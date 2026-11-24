@@ -54,6 +54,9 @@ type Reconciler struct {
 
 	specCh <-chan core.SpecChange
 	sub    *events.Subscription
+	// retry receives units whose repair found the unit busy (for example
+	// the apply job that created it was still running).
+	retry chan core.UnitID
 
 	mu        sync.Mutex
 	repairAt  map[core.UnitID]time.Time
@@ -75,7 +78,7 @@ func New(opts Options) *Reconciler {
 		opts.RepairBackoff = 10 * time.Second
 	}
 	return &Reconciler{opts: opts, log: opts.Logger.With("component", "reconciler"),
-		repairAt: map[core.UnitID]time.Time{}, unhealthy: map[core.UnitID]bool{}}
+		repairAt: map[core.UnitID]time.Time{}, unhealthy: map[core.UnitID]bool{}, retry: make(chan core.UnitID, 256)}
 }
 
 // Init loads all specs into the unit table and adopts every unit from its
@@ -189,6 +192,8 @@ func (r *Reconciler) Run(ctx context.Context) error {
 				return nil
 			}
 			r.evaluate(ctx, ev.Unit)
+		case id := <-r.retry:
+			r.evaluate(ctx, id)
 		case <-ticker.C():
 			r.resync(ctx)
 		}
@@ -276,7 +281,22 @@ func (r *Reconciler) submit(ctx context.Context, action core.Action, id core.Uni
 	j, err := r.opts.Jobs.Submit(pctx, core.JobRequest{Action: action, Targets: []core.UnitID{id}, Reason: reason})
 	switch {
 	case core.IsCode(err, core.CodeUnitBusy):
-		r.log.Debug("repair skipped, unit busy", "unit", id, "action", action)
+		// Another job holds the unit; forget this attempt and look again
+		// shortly instead of waiting for the next full resync.
+		r.mu.Lock()
+		if action == core.ActionStart {
+			delete(r.repairAt, id)
+		} else {
+			delete(r.unhealthy, id)
+		}
+		r.mu.Unlock()
+		r.log.Debug("repair deferred, unit busy", "unit", id, "action", action)
+		r.opts.Clock.AfterFunc(500*time.Millisecond, func() {
+			select {
+			case r.retry <- id:
+			default:
+			}
+		})
 	case err != nil:
 		r.log.Error("submit repair job", "unit", id, "action", action, "err", err)
 	default:

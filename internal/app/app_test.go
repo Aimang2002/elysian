@@ -58,8 +58,13 @@ func killLeftovers(t *testing.T, home string) {
 
 func start(t *testing.T, home, bootID string) *harness {
 	t.Helper()
+	return startWith(t, home, bootID, time.Second)
+}
+
+func startWith(t *testing.T, home, bootID string, resync time.Duration) *harness {
+	t.Helper()
 	cfg := config.Default(home)
-	cfg.Reconcile.Interval = core.Duration(time.Second)
+	cfg.Reconcile.Interval = core.Duration(resync)
 	cfg.Boot.SettleTimeout = core.Duration(30 * time.Second)
 	cfg.Logs.RotateCheck = core.Duration(100 * time.Millisecond)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -197,6 +202,31 @@ func TestEnabledUnitStartsAndManualStopIsHeld(t *testing.T) {
 	if len(repairs) == 0 || !strings.Contains(repairs[len(repairs)-1].Reason, "auto-repair") {
 		t.Fatalf("auto-repair not audited: %+v", repairs)
 	}
+}
+
+func TestAppliedEnabledUnitIsStarted(t *testing.T) {
+	home := t.TempDir()
+	t.Cleanup(func() { killLeftovers(t, home) })
+	// A long resync interval proves the retry, not the resync, starts it.
+	h := startWith(t, home, "boot-1", time.Minute)
+	cfg := map[string]any{"process": map[string]any{"command": []any{"/bin/sh", fixture(t, "service.sh")}, "stop": map[string]any{"timeout": "2s"}}}
+	u := core.Unit{Metadata: core.Metadata{Name: "fresh"}, Spec: core.Spec{Provider: "process", Enabled: true, Config: cfg}}
+	j, err := h.app.Jobs.Submit(core.WithPrincipal(context.Background(), admin), core.JobRequest{Action: core.ActionApply, Spec: &u})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = j
+	// The reconciler's first repair attempt finds the apply job still
+	// holding the unit; it must retry instead of waiting for a resync.
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if v, ok := h.app.Units.Get(h.id("fresh")); ok && v.Status.Phase == core.PhaseRunning {
+			return
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	v, _ := h.app.Units.Get(h.id("fresh"))
+	t.Fatalf("applied enabled unit not started within 5s: %+v", v.Status)
 }
 
 func TestUnhealthyUnitIsRestarted(t *testing.T) {
