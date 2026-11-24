@@ -29,7 +29,7 @@ Operations 是一个服务管理面板：把散落在服务器各处的服务（
 
 1. **依赖方向只能自上而下**：`api` → 应用层（`jobs`、`reconcile`、`boot`、`alert`、`policy`）→ `core` ← 各扩展点实现。`internal/core` 不导入仓库内任何其它包。
 2. **Provider 之间互不导入**；核心代码不出现 `if provider == "docker"` 这类判断，差异通过接口和能力表达。
-3. **所有变更都走 Job**，Job 执行前都过策略层。不允许处理器直接调用 Provider 的启停方法。
+3. **所有变更都走 Job**，Job 执行前都过策略层。不允许处理器直接调用 Provider 的启停方法。这里的"变更"指所有改变期望状态或绕开已声明策略的操作；Provider 执行 Spec 里已经声明的监督策略（崩溃后按退避重启）不生成 Job，但每次阶段变化都必须发布到事件总线（[ADR-0010](docs/adr/0010-crash-restart-is-provider-supervision.md)）。
 4. **所有请求都有主体（Principal）**，从请求上下文里取，不用全局变量。
 5. **状态的三个维度（phase、health、intent）互相独立**，`sync` 只由计算得出，不直接赋值。
 6. **状态变化通过事件总线发布**，不允许模块之间直接回调通知。

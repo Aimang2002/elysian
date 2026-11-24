@@ -329,12 +329,12 @@ Provider 在启动时向注册表登记。核心对 Provider 的调用都带超�
 - 只对"意图是运行、`sync` 为 `drifted`、阶段为 `stopped`"的 Unit 发起启动 Job（例如开机后还没起、管理器停机期间被外部停掉）。阶段为 `exited`、`failed` 的 Unit 是按自身重启策略结束的，调和器不覆盖重启策略，只展示漂移。
 - 同一个 Unit 两次自动修复之间有最小间隔，避免反复提交。
 - 健康检查配置了 `on_unhealthy: restart` 时，每个"不健康期"只提交一次重启 Job；重启后是新的实例，健康状态从 `unknown` 重新开始计算。
-- 崩溃后的退避重启是 Provider 自身的监督行为（process Provider 按 `restart` 策略执行，Docker、systemd 用各自的机制），不经过调和器，也不生成 Job（见 [ADR-0010](../adr/0010-crash-restart-is-provider-supervision.md)，提议中）。
+- 崩溃后的退避重启是 Provider 自身的监督行为（process Provider 按 `restart` 策略执行，Docker、systemd 用各自的机制），不经过调和器，也不生成 Job（见 [ADR-0010](../adr/0010-crash-restart-is-provider-supervision.md)）。
 - 调和器发起的 Job 使用 `system` 主体（`system:reconciler`），同样经过策略层、落库和审计。
 
 ### 7.2 Job
 
-所有变更（包括调和器自己发起的）都走 Job：
+所有变更（包括调和器自己发起的）都走 Job。"变更"指所有改变期望状态或绕开已声明策略的操作；Provider 执行 Spec 里已经声明的监督策略（崩溃后按退避重启）不生成 Job，但每次阶段变化都发布到事件总线（[ADR-0010](../adr/0010-crash-restart-is-provider-supervision.md)）。Job 的特点：
 
 - 有唯一 ID、发起者（用户 / 令牌 / 系统）、目标、步骤、进度、结果。
 - 同一个 Unit 同一时刻只允许一个 Job，后来的排队或被拒绝，避免"启动中又点停止"的竞态。
