@@ -75,8 +75,10 @@ func (u *unit) observe() core.Observation {
 	return u.snapshotLocked()
 }
 
-// recordLocked captures the record to persist; nil means "remove".
+// recordLocked captures the record to persist; nil means "remove". Every
+// call must be followed by commit, which performs the write.
 func (u *unit) recordLocked() (uint64, *stateRecord) {
+	u.p.writes.Add(1)
 	u.recSeq++
 	if u.phase == core.PhaseStopped || u.phase == core.PhaseUnknown {
 		return u.recSeq, nil
@@ -96,6 +98,7 @@ func (u *unit) recordLocked() (uint64, *stateRecord) {
 // commit persists the current state and notifies watchers. It must be
 // called without mu held, with the values returned by recordLocked.
 func (u *unit) commit(seq uint64, rec *stateRecord) {
+	defer u.p.writes.Done()
 	u.writeRecord(seq, rec)
 	u.p.notify(u.id)
 }

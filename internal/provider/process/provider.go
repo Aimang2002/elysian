@@ -48,6 +48,9 @@ type Provider struct {
 	log    *slog.Logger
 	bootID string
 
+	// writes tracks run-record writes in flight so Close can wait for them.
+	writes sync.WaitGroup
+
 	mu    sync.Mutex
 	units map[core.UnitID]*unit
 	dirty map[core.UnitID]struct{}
@@ -215,6 +218,7 @@ func (p *Provider) Close() {
 	for _, u := range units {
 		u.release()
 	}
+	p.writes.Wait()
 }
 
 func (p *Provider) notify(id core.UnitID) {
