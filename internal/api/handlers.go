@@ -76,6 +76,25 @@ func (s *Server) me(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
+func (s *Server) changePassword(w http.ResponseWriter, r *http.Request) error {
+	info := infoFrom(r.Context())
+	if info.principal.Kind != core.PrincipalUser {
+		return core.NewError(core.CodeForbidden, "only a logged-in user can change a password").WithHint("log in with the account in a browser session or use `ops admin passwd`")
+	}
+	var req struct {
+		Current string `json:"current_password"`
+		New     string `json:"new_password"`
+	}
+	if err := decodeJSON(r, &req, false); err != nil {
+		return err
+	}
+	if err := s.d.Auth.ChangeOwnPassword(r.Context(), info.principal.ID, req.Current, req.New, info.clientIP, info.session); err != nil {
+		return err
+	}
+	w.WriteHeader(http.StatusNoContent)
+	return nil
+}
+
 // --- tokens -----------------------------------------------------------------
 
 func (s *Server) listTokens(w http.ResponseWriter, r *http.Request) error {

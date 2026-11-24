@@ -115,7 +115,7 @@
 | 分类 | 接口 |
 |---|---|
 | 基础 | `GET /healthz` |
-| 认证 | `POST /auth/login`、`POST /auth/logout`、`GET /auth/me` |
+| 认证 | `POST /auth/login`、`POST /auth/logout`、`GET /auth/me`、`POST /auth/password`（WP3 设置页"修改密码"需要，实现中补充） |
 | 令牌 | `GET/POST /tokens`、`DELETE /tokens/{id}` |
 | 总览 | `GET /overview` |
 | 服务 | `GET/POST /units`、`GET/PUT/DELETE /units/{id}` |

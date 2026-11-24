@@ -169,6 +169,40 @@ func lockedError(until, now time.Time) *core.Error {
 		WithHint("wait before trying again").WithDetail("retry_after_seconds", secs)
 }
 
+// ChangeOwnPassword verifies the current password of a user (counting
+// failures towards the source's lockout), sets the new one and ends every
+// other session of the user; keep is the session to keep (may be nil).
+func (s *Service) ChangeOwnPassword(ctx context.Context, userID, current, next, source string, keep *core.Session) error {
+	u, err := s.opts.Store.GetUser(ctx, userID)
+	if err != nil {
+		return err
+	}
+	if _, _, err := s.CheckPassword(ctx, u.Username, current, source); err != nil {
+		if core.IsCode(err, core.CodeUnauthenticated) {
+			return core.NewError(core.CodeInvalidArgument, "the current password is wrong").
+				WithHint("repeated failures lock this client address for 5 minutes")
+		}
+		return err
+	}
+	if err := CheckPasswordPolicy(next); err != nil {
+		return err
+	}
+	hash, err := HashPassword(next, s.opts.Params)
+	if err != nil {
+		return err
+	}
+	if err := s.opts.Store.UpdateUserPassword(ctx, u.ID, hash); err != nil {
+		return err
+	}
+	if err := s.opts.Store.DeleteUserSessions(ctx, u.ID); err != nil {
+		return err
+	}
+	if keep != nil {
+		return s.opts.Store.CreateSession(ctx, *keep)
+	}
+	return nil
+}
+
 // LoginResult is a new session. Secret and CSRFToken are returned to the
 // client once and never stored in clear.
 type LoginResult struct {

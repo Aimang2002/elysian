@@ -115,3 +115,4 @@
 | `POST /units`、`PUT /units/{id}`、`DELETE /units/{id}` | R3 | | | ✓ |
 | `GET/POST /tokens`、`DELETE /tokens/{id}` | forbidden | | | ✓（agent 不可） |
 | `POST /auth/login`、`POST /auth/logout`、`GET /auth/me`、`GET /healthz` | R0 | 不需要作用域 |  |  |
+| `POST /auth/password` | R0 | 只接受用户主体，只能改自己的口令，需要当前口令 |  |  |

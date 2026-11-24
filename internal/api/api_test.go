@@ -107,6 +107,36 @@ func TestSessionLoginCSRFAndLogout(t *testing.T) {
 	}
 }
 
+func TestChangePassword(t *testing.T) {
+	e := newEnv(t, nil)
+	c := e.client("")
+	c.login("admin", adminPassword)
+	other := e.client("")
+	other.login("admin", adminPassword)
+	if r := c.do("POST", "/auth/password", map[string]string{"current_password": "nope nope nope", "new_password": "a brand new password"}, nil); r.status != 400 {
+		t.Fatalf("wrong current: %d %s", r.status, r.raw)
+	}
+	if r := c.do("POST", "/auth/password", map[string]string{"current_password": adminPassword, "new_password": "short"}, nil); r.status != 400 {
+		t.Fatalf("weak new: %d %s", r.status, r.raw)
+	}
+	if r := c.do("POST", "/auth/password", map[string]string{"current_password": adminPassword, "new_password": "a brand new password"}, nil); r.status != 204 {
+		t.Fatalf("change: %d %s", r.status, r.raw)
+	}
+	if r := c.do("GET", "/auth/me", nil, nil); r.status != 200 {
+		t.Fatalf("calling session ended: %d", r.status)
+	}
+	if r := other.do("GET", "/auth/me", nil, nil); r.status != 401 {
+		t.Fatalf("other session survived: %d", r.status)
+	}
+	if r := e.client("").login("admin", "a brand new password"); r.status != 200 {
+		t.Fatalf("login with new password: %d", r.status)
+	}
+	tok := e.client(e.token(core.ScopeAdmin, core.TokenKindToken))
+	if r := tok.do("POST", "/auth/password", map[string]string{"current_password": "x", "new_password": "a brand new password"}, nil); r.status != 403 {
+		t.Fatalf("token principal: %d", r.status)
+	}
+}
+
 func TestLoginLockout(t *testing.T) {
 	e := newEnv(t, nil)
 	c := e.client("")

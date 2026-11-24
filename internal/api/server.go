@@ -124,6 +124,7 @@ func (s *Server) routeTable() []*route {
 		{method: "POST", path: "/auth/login", action: "auth.login", risk: r0, public: true, mutating: true, h: s.login},
 		{method: "POST", path: "/auth/logout", action: "auth.logout", risk: r0, mutating: true, h: s.logout},
 		{method: "GET", path: "/auth/me", action: "auth.me", risk: r0, h: s.me},
+		{method: "POST", path: "/auth/password", action: "auth.password", risk: r0, mutating: true, h: s.changePassword},
 		{method: "GET", path: "/tokens", action: "tokens.list", risk: rf, h: s.listTokens},
 		{method: "POST", path: "/tokens", action: "tokens.create", risk: rf, mutating: true, h: s.createToken},
 		{method: "DELETE", path: "/tokens/{token_id}", action: "tokens.revoke", risk: rf, mutating: true, h: s.revokeToken},

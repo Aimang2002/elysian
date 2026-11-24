@@ -102,6 +102,33 @@ paths:
             application/json:
               schema: {$ref: "#/components/schemas/Me"}
         "401": {$ref: "#/components/responses/Error"}
+  /auth/password:
+    post:
+      operationId: changePassword
+      tags: [auth]
+      summary: Change the caller's own password
+      description: |
+        Changes the password of the logged-in user after verifying the current one. Only user
+        principals can call it (tokens and agents get 403); it only ever changes the caller's
+        own credential. All other sessions of the user are ended; the calling session stays
+        valid. Wrong current passwords count towards the per-address login lockout.
+      x-ops-risk: R0
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [current_password, new_password]
+              properties:
+                current_password: {type: string, format: password}
+                new_password: {type: string, format: password, minLength: 10}
+      responses:
+        "204": {description: Password changed.}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "429": {$ref: "#/components/responses/Error"}
   /tokens:
     get:
       operationId: listTokens
