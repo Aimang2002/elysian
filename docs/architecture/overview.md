@@ -223,6 +223,9 @@ spec:
 | `health` | 健康检查；与 Provider 无关，任何 Unit 都能配 |
 | `notify` | 该 Unit 的通知规则（覆盖全局规则） |
 | `links` | 相关链接（Web 界面地址等），在详情页显示为快捷入口 |
+| `auto_repair` | 可选；`drifted` 时是否由调和器自动修复。缺省取 Provider 的默认值（进程类开启，对接类关闭，见 7.1） |
+
+Unit 名称（`metadata.name`）在同一节点内唯一，与 Provider 无关；`units.d/` 下一个文件可以包含多个以 `---` 分隔的 Unit。
 
 ---
 
@@ -251,7 +254,13 @@ type Statser    interface { Stats(ctx, ref Ref) (Stats, error) }             // 
 type Restarter  interface { Restart(ctx, ref Ref) error }                    // 原生重启，否则核心用停+启
 type BootToggler interface { SetBoot(ctx, ref Ref, on bool) error }          // 同步外部的开机自启设置
 type Execer     interface { Exec(ctx, ref Ref, cmd []string) (Session, error) } // 预留：网页终端
+type Adopter    interface { Adopt(ctx, ref Ref) (Observation, error) }       // 管理器启动时重新接管存活的实例
+type Forgetter  interface { Forget(ctx, id UnitID) }                         // Unit 被删除后释放监督状态（不停止任何东西）
+type Defaulter  interface { Defaults() ProviderDefaults }                   // 通用字段的 Provider 级默认值（如 auto_repair）
+type CapabilityLimiter interface { DeniedCapabilities(ref Ref) []Capability } // 按 Unit 收回能力（如只读的系统级单元）
 ```
+
+所有扩展点接口（Provider 及可选接口、Probe、LogSource、SpecStore/StateStore、AuthProvider、Policy、Notifier、AlertEvaluator、Responder）都定义在 `internal/core`，实现包只依赖 `core`。注册表是 `core.Registry[T]` 的实例，由组装层（`internal/app`）创建并登记实现，不使用包级全局注册。process Provider 内部的 `Runner` 与 `Runtime` 两个扩展点只对 process 有意义，接口与注册表放在 `internal/provider/process` 下。
 
 Provider 在启动时向注册表登记。核心对 Provider 的调用都带超时和错误隔离：一个 Provider 挂掉（比如 Docker 守护进程没起），只影响它名下的 Unit，标记为 `unknown`，不影响其它。
 
@@ -352,9 +361,11 @@ Probe 是独立扩展点，接口只有一个 `Check(ctx) Result`。内置：
 
 ```text
 unit.phase_changed   unit.health_changed   unit.sync_changed
-unit.spec_changed    job.started           job.finished
-boot.started         boot.settled          auth.login   auth.failed
+unit.spec_changed    spec.invalid          job.started   job.finished
+boot.started         boot.settled          auth.login    auth.failed
 ```
+
+`spec.invalid` 表示 `units.d/` 下某个文件校验失败（原有服务不受影响），载荷里带文件名和逐字段的错误。
 
 订阅者：SSE 推送、事件落库（历史时间线）、通知路由、指标。新增订阅者不影响发布方。
 
@@ -468,7 +479,7 @@ Notifier 接口 `Send(ctx, Message)`，只负责"把一条消息送到某个渠�
 
 ### 13.4 主体与策略层
 
-每个请求都归属于一个**主体**（Principal），类型有三种：`user`（登录的人）、`token`（脚本和 CLI）、`agent`（AI）。
+每个请求都归属于一个**主体**（Principal），类型有三种：`user`（登录的人）、`token`（脚本和 CLI）、`agent`（AI）。管理器自身的组件（调和器、健康检查、开机会话）发起的 Job 使用第四种内部主体 `system`，它不能通过 API 获得。
 
 所有变更在生成 Job 之前都经过**策略层**：输入是（主体、动作、目标、上下文），输出是 `allow`、`deny` 或 `require_approval`。策略层是独立扩展点，第一版内置基于风险等级的规则。完整设计见 [AI 接入与安全](ai-access.md)。
 
@@ -553,12 +564,13 @@ Vue 3 + TypeScript + Vite + Pinia + Vue Router + Naive UI。构建产物内嵌�
 operations/
 ├── cmd/ops/                 # 唯一入口：serve / agent / status / start ...
 ├── internal/
-│   ├── core/                # 领域模型：Unit、Spec、Status、Capability、Event、Job
-│   ├── registry/            # Unit 注册表、Spec 加载与校验
+│   ├── core/                # 领域模型：Unit、Spec、Status、Capability、Event、Job；全部扩展点接口与泛型注册表
+│   ├── app/                 # 组装层：创建注册表、存储、总线、调和器、Job 引擎并启动它们
+│   ├── config/              # config.yaml 与环境变量
+│   ├── registry/            # Unit 表（Spec + Status + 能力）、Spec 校验
 │   ├── reconcile/           # 调和器
 │   ├── jobs/                # Job 引擎、依赖编排
 │   ├── provider/
-│   │   ├── provider.go      # 接口与注册
 │   │   ├── process/         # 含 runner/、runtime/
 │   │   ├── docker/
 │   │   └── systemd/

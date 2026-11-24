@@ -1,0 +1,186 @@
+package core
+
+import (
+	"context"
+	"time"
+)
+
+// SpecChangeKind classifies a change of the spec set.
+type SpecChangeKind string
+
+// Spec change kinds.
+const (
+	SpecAdded   SpecChangeKind = "added"
+	SpecUpdated SpecChangeKind = "updated"
+	SpecRemoved SpecChangeKind = "removed"
+	// SpecInvalid reports a file that failed validation; the previously
+	// loaded units of that file stay in effect.
+	SpecInvalid SpecChangeKind = "invalid"
+)
+
+// SpecChange is one change delivered by SpecStore.Watch.
+type SpecChange struct {
+	Kind SpecChangeKind `json:"kind"`
+	Unit Unit           `json:"unit,omitzero"`
+	// Problem is set for SpecInvalid.
+	Problem *SpecProblem `json:"problem,omitempty"`
+}
+
+// SpecProblem is a file in units.d that cannot be loaded.
+type SpecProblem struct {
+	File   string       `json:"file"`
+	Errors []FieldError `json:"errors"`
+	Time   time.Time    `json:"time"`
+}
+
+// SpecValidator validates one unit in the context of the full set it would
+// become part of (needed for dependency checks).
+type SpecValidator interface {
+	ValidateUnit(u Unit, set []Unit) error
+}
+
+// SpecStore persists unit specs (the desired state).
+//
+// Contract for implementers: Put and Delete are atomic (readers see the old
+// or the new content, never a partial write) and run the same validation as
+// loading; an invalid source never replaces the last valid units; Watch
+// delivers changes made through the store and by external edits alike.
+type SpecStore interface {
+	// List returns the currently valid units sorted by name.
+	List(ctx context.Context) ([]Unit, error)
+	// Get returns one unit by name.
+	Get(ctx context.Context, name string) (Unit, error)
+	// Put creates or replaces a unit after validation.
+	Put(ctx context.Context, u Unit) error
+	// Delete removes a unit.
+	Delete(ctx context.Context, name string) error
+	// Problems lists sources that currently fail to load.
+	Problems(ctx context.Context) []SpecProblem
+	// Watch delivers changes until ctx is done.
+	Watch(ctx context.Context) (<-chan SpecChange, error)
+}
+
+// EventQuery filters persisted events.
+type EventQuery struct {
+	Unit    UnitID
+	Types   []EventType
+	AfterID uint64
+	Limit   int
+}
+
+// EventLog persists events.
+type EventLog interface {
+	AppendEvents(ctx context.Context, events []Event) error
+	ListEvents(ctx context.Context, q EventQuery) ([]Event, error)
+	LastEventID(ctx context.Context) (uint64, error)
+}
+
+// JobQuery filters persisted jobs.
+type JobQuery struct {
+	Unit   UnitID
+	States []JobState
+	Limit  int
+}
+
+// IdempotencyRecord binds an idempotency key to the job it created.
+type IdempotencyRecord struct {
+	PrincipalID string
+	Key         string
+	RequestHash string
+	JobID       string
+	ExpiresAt   time.Time
+}
+
+// JobStore persists jobs and idempotency keys.
+type JobStore interface {
+	SaveJob(ctx context.Context, j *Job) error
+	GetJob(ctx context.Context, id string) (*Job, error)
+	ListJobs(ctx context.Context, q JobQuery) ([]*Job, error)
+	// ReserveIdempotencyKey atomically stores rec unless a live record for
+	// the same principal and key exists, in which case that record is
+	// returned with created=false.
+	ReserveIdempotencyKey(ctx context.Context, rec IdempotencyRecord) (existing IdempotencyRecord, created bool, err error)
+	// ReleaseIdempotencyKey removes a reservation whose job was never
+	// created (for example because the submission was rejected).
+	ReleaseIdempotencyKey(ctx context.Context, principalID, key string) error
+}
+
+// AuditEntry is one audit record: who did what to which targets, why, and
+// what the policy and the execution said.
+type AuditEntry struct {
+	ID        int64          `json:"id"`
+	Time      time.Time      `json:"time"`
+	Principal Principal      `json:"principal"`
+	Action    string         `json:"action"`
+	Targets   []UnitID       `json:"targets,omitempty"`
+	Reason    string         `json:"reason,omitempty"`
+	Decision  Effect         `json:"decision,omitempty"`
+	Result    string         `json:"result"`
+	JobID     string         `json:"job_id,omitempty"`
+	RequestID string         `json:"request_id,omitempty"`
+	Details   map[string]any `json:"details,omitempty"`
+}
+
+// AuditQuery filters audit records.
+type AuditQuery struct {
+	PrincipalID string
+	Unit        UnitID
+	Limit       int
+}
+
+// AuditLog persists audit records.
+type AuditLog interface {
+	AppendAudit(ctx context.Context, e AuditEntry) error
+	ListAudit(ctx context.Context, q AuditQuery) ([]AuditEntry, error)
+}
+
+// BootUnit records when a unit became ready during a boot session.
+type BootUnit struct {
+	Unit    UnitID    `json:"unit"`
+	ReadyAt time.Time `json:"ready_at,omitzero"`
+	// Outcome is "ready", "failed" or "pending".
+	Outcome string `json:"outcome"`
+}
+
+// BootSession is one boot of the machine, identified by the kernel boot id.
+type BootSession struct {
+	ID string `json:"id"`
+	// StartedAt is the kernel boot time.
+	StartedAt time.Time `json:"started_at"`
+	// DetectedAt is when the manager first saw this boot.
+	DetectedAt time.Time  `json:"detected_at"`
+	SettledAt  time.Time  `json:"settled_at,omitzero"`
+	Units      []BootUnit `json:"units,omitempty"`
+}
+
+// BootStore persists boot sessions.
+type BootStore interface {
+	SaveBoot(ctx context.Context, b BootSession) error
+	SaveBootUnit(ctx context.Context, bootID string, u BootUnit) error
+	GetBoot(ctx context.Context, id string) (*BootSession, error)
+	LatestBoot(ctx context.Context) (*BootSession, error)
+	ListBoots(ctx context.Context, limit int) ([]BootSession, error)
+}
+
+// IntentStore persists the runtime intent of units so that a manager
+// restart keeps "manually stopped" units stopped.
+type IntentStore interface {
+	LoadIntents(ctx context.Context) (map[UnitID]Intent, error)
+	SaveIntent(ctx context.Context, id UnitID, intent Intent) error
+	DeleteIntent(ctx context.Context, id UnitID) error
+	// ClearIntents forgets all intents (used on a new boot, when intent is
+	// reset to the spec's enabled value).
+	ClearIntents(ctx context.Context) error
+}
+
+// StateStore is the runtime-state database (SQLite in M0). Users, sessions
+// and tokens tables exist from M0 on; their accessors are added with the
+// auth work package.
+type StateStore interface {
+	EventLog
+	JobStore
+	AuditLog
+	BootStore
+	IntentStore
+	Close() error
+}
