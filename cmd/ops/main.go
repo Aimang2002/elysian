@@ -31,6 +31,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 	case "version", "--version", "-v":
 		fmt.Fprintln(stdout, "ops", version.Version)
 		return 0
+	case "serve":
+		return serve(args[1:], stderr)
 	case "help", "--help", "-h":
 		usage(stdout)
 		return 0
