@@ -104,8 +104,11 @@ func ts(t time.Time) any {
 	if t.IsZero() {
 		return nil
 	}
-	return t.UTC().Format(time.RFC3339Nano)
+	return t.UTC().Format(tsLayout)
 }
+
+// tsLayout is fixed-width so that stored times sort correctly as text.
+const tsLayout = "2006-01-02T15:04:05.000000000Z07:00"
 
 func parseTS(v sql.NullString) time.Time {
 	if !v.Valid || v.String == "" {
@@ -175,6 +178,10 @@ func (s *Store) AppendEvents(ctx context.Context, events []core.Event) error {
 func (s *Store) ListEvents(ctx context.Context, q core.EventQuery) ([]core.Event, error) {
 	where := []string{"id > ?"}
 	args := []any{int64(q.AfterID)}
+	if q.BeforeID > 0 {
+		where = append(where, "id < ?")
+		args = append(args, int64(q.BeforeID))
+	}
 	if !q.Unit.IsZero() {
 		where = append(where, "unit = ?")
 		args = append(args, q.Unit.String())
@@ -192,7 +199,11 @@ func (s *Store) ListEvents(ctx context.Context, q core.EventQuery) ([]core.Event
 		limit = 1000
 	}
 	args = append(args, limit)
-	rows, err := s.db.QueryContext(ctx, `SELECT id, type, version, time, unit, job_id, actor, data FROM events WHERE `+strings.Join(where, " AND ")+` ORDER BY id LIMIT ?`, args...)
+	order := "ASC"
+	if q.Desc {
+		order = "DESC"
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT id, type, version, time, unit, job_id, actor, data FROM events WHERE `+strings.Join(where, " AND ")+` ORDER BY id `+order+` LIMIT ?`, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list events: %w", err)
 	}
@@ -292,6 +303,11 @@ func (s *Store) ListJobs(ctx context.Context, q core.JobQuery) ([]*core.Job, err
 			args = append(args, string(st))
 		}
 		where = append(where, "state IN ("+strings.Join(ph, ",")+")")
+	}
+	if !q.BeforeCreated.IsZero() {
+		where = append(where, "(created_at < ? OR (created_at = ? AND id < ?))")
+		c := ts(q.BeforeCreated)
+		args = append(args, c, c, q.BeforeID)
 	}
 	sqlq := `SELECT body FROM jobs`
 	if len(where) > 0 {
@@ -399,6 +415,10 @@ func (s *Store) ListAudit(ctx context.Context, q core.AuditQuery) ([]core.AuditE
 	if !q.Unit.IsZero() {
 		where = append(where, "targets LIKE ?")
 		args = append(args, `%"`+q.Unit.String()+`"%`)
+	}
+	if q.BeforeID > 0 {
+		where = append(where, "id < ?")
+		args = append(args, q.BeforeID)
 	}
 	sqlq := `SELECT id, time, principal_kind, principal_id, principal_name, action, targets, reason, decision, result, job_id, request_id, details FROM audit`
 	if len(where) > 0 {

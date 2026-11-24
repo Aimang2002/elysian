@@ -259,3 +259,24 @@ func TestRiskText(t *testing.T) {
 		t.Error("R9 accepted")
 	}
 }
+
+func TestUnitJSONRoundTrip(t *testing.T) {
+	in := `{"apiVersion":"ops/v1","kind":"Unit","metadata":{"name":"web"},"spec":{"provider":"process","enabled":true,
+		"health":{"type":"tcp","port":8080,"interval":"5s"},"process":{"command":["sleep","1"],"logs":{"keep":2},"ratio":1.5}}}`
+	var u Unit
+	if err := json.Unmarshal([]byte(in), &u); err != nil {
+		t.Fatal(err)
+	}
+	proc := u.Spec.Config["process"].(map[string]any)
+	if proc["logs"].(map[string]any)["keep"] != 2 || proc["ratio"] != 1.5 {
+		t.Fatalf("numbers not normalized: %#v", proc)
+	}
+	if u.Spec.Health.Config["port"] != 8080 || u.Spec.Health.Interval.D() != 5*time.Second || !u.Spec.Enabled {
+		t.Fatalf("health %+v", u.Spec.Health)
+	}
+	b, _ := json.Marshal(u)
+	var back Unit
+	if err := json.Unmarshal(b, &back); err != nil || back.Spec.Config["process"] == nil {
+		t.Fatalf("round trip: %s %v", b, err)
+	}
+}

@@ -71,6 +71,9 @@ type JobRequest struct {
 	Confirm string `json:"confirm,omitempty"`
 	// RequestID correlates the job with the API request that created it.
 	RequestID string `json:"request_id,omitempty"`
+	// Spec is the unit document for ActionApply; the target is derived
+	// from it and the unit may not exist yet.
+	Spec *Unit `json:"spec,omitempty"`
 }
 
 // PlanStep is one unit action inside a plan.
@@ -88,6 +91,9 @@ type Plan struct {
 	Layers           [][]PlanStep `json:"layers"`
 	Risk             Risk         `json:"risk"`
 	RequiresApproval bool         `json:"requires_approval"`
+	// ConfirmRequired lists protected units whose names the caller must
+	// confirm (filled in by the API layer).
+	ConfirmRequired []string `json:"confirm_required,omitempty"`
 }
 
 // JobStep records the execution of one plan step.
@@ -117,9 +123,11 @@ type Job struct {
 	Plan           *Plan     `json:"plan,omitempty"`
 	Steps          []JobStep `json:"steps,omitempty"`
 	Error          *Error    `json:"error,omitempty"`
-	CreatedAt      time.Time `json:"created_at"`
-	StartedAt      time.Time `json:"started_at,omitzero"`
-	FinishedAt     time.Time `json:"finished_at,omitzero"`
+	// Spec is the document an apply job writes.
+	Spec       *Unit     `json:"spec,omitempty"`
+	CreatedAt  time.Time `json:"created_at"`
+	StartedAt  time.Time `json:"started_at,omitzero"`
+	FinishedAt time.Time `json:"finished_at,omitzero"`
 }
 
 // JobSubmitter submits jobs. The job engine implements it; responders,

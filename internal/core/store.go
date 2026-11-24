@@ -60,12 +60,15 @@ type SpecStore interface {
 	Watch(ctx context.Context) (<-chan SpecChange, error)
 }
 
-// EventQuery filters persisted events.
+// EventQuery filters persisted events. Results are in ascending id order,
+// or descending when Desc is set (then BeforeID pages backwards).
 type EventQuery struct {
-	Unit    UnitID
-	Types   []EventType
-	AfterID uint64
-	Limit   int
+	Unit     UnitID
+	Types    []EventType
+	AfterID  uint64
+	BeforeID uint64
+	Desc     bool
+	Limit    int
 }
 
 // EventLog persists events.
@@ -75,11 +78,14 @@ type EventLog interface {
 	LastEventID(ctx context.Context) (uint64, error)
 }
 
-// JobQuery filters persisted jobs.
+// JobQuery filters persisted jobs (newest first). BeforeCreated and
+// BeforeID page backwards from a previous result.
 type JobQuery struct {
-	Unit   UnitID
-	States []JobState
-	Limit  int
+	Unit          UnitID
+	States        []JobState
+	BeforeCreated time.Time
+	BeforeID      string
+	Limit         int
 }
 
 // IdempotencyRecord binds an idempotency key to the job it created.
@@ -121,10 +127,11 @@ type AuditEntry struct {
 	Details   map[string]any `json:"details,omitempty"`
 }
 
-// AuditQuery filters audit records.
+// AuditQuery filters audit records (newest first; BeforeID pages).
 type AuditQuery struct {
 	PrincipalID string
 	Unit        UnitID
+	BeforeID    int64
 	Limit       int
 }
 
@@ -173,14 +180,15 @@ type IntentStore interface {
 	ClearIntents(ctx context.Context) error
 }
 
-// StateStore is the runtime-state database (SQLite in M0). Users, sessions
-// and tokens tables exist from M0 on; their accessors are added with the
-// auth work package.
+// StateStore is the runtime-state database (SQLite in M0).
 type StateStore interface {
 	EventLog
 	JobStore
 	AuditLog
 	BootStore
 	IntentStore
+	UserStore
+	SessionStore
+	TokenStore
 	Close() error
 }

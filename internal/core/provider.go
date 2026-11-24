@@ -139,14 +139,14 @@ type BootToggler interface {
 	SetBoot(ctx context.Context, ref Ref, on bool) error
 }
 
-// Session is an interactive exec session (reserved for the web terminal).
-type Session interface {
+// ExecSession is an interactive exec session (reserved for the web terminal).
+type ExecSession interface {
 	io.ReadWriteCloser
 }
 
 // Execer is reserved for the web terminal.
 type Execer interface {
-	Exec(ctx context.Context, ref Ref, cmd []string) (Session, error)
+	Exec(ctx context.Context, ref Ref, cmd []string) (ExecSession, error)
 }
 
 // ProviderDefaults are provider-wide defaults for generic spec fields.

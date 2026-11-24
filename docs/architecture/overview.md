@@ -253,7 +253,7 @@ type Logger     interface { Logs(ctx, ref Ref, q LogQuery) (LogStream, error) }
 type Statser    interface { Stats(ctx, ref Ref) (Stats, error) }             // CPU / 内存
 type Restarter  interface { Restart(ctx, ref Ref) error }                    // 原生重启，否则核心用停+启
 type BootToggler interface { SetBoot(ctx, ref Ref, on bool) error }          // 同步外部的开机自启设置
-type Execer     interface { Exec(ctx, ref Ref, cmd []string) (Session, error) } // 预留：网页终端
+type Execer     interface { Exec(ctx, ref Ref, cmd []string) (ExecSession, error) } // 预留：网页终端
 type Adopter    interface { Adopt(ctx, ref Ref) (Observation, error) }       // 管理器启动时重新接管存活的实例
 type Forgetter  interface { Forget(ctx, id UnitID) }                         // Unit 被删除后释放监督状态（不停止任何东西）
 type Defaulter  interface { Defaults() ProviderDefaults }                   // 通用字段的 Provider 级默认值（如 auto_repair）
