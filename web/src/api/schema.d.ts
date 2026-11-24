@@ -170,7 +170,8 @@ export interface paths {
          * Home page summary
          * @description Counts of units per sync state (ok, converging, drifted = should run but does not,
          *     held = manually paused), per-group summaries with abnormal units first, the current
-         *     boot session and spec files that currently fail to load.
+         *     boot session and spec files that currently fail to load. Keep `spec_problems` current
+         *     from the `spec.problems_changed` event, whose payload is the complete new list.
          */
         get: operations["getOverview"];
         put?: never;

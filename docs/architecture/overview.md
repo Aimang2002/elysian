@@ -369,11 +369,12 @@ Probe 是独立扩展点，接口只有一个 `Check(ctx) Result`。内置：
 
 ```text
 unit.phase_changed   unit.health_changed   unit.sync_changed
-unit.spec_changed    spec.invalid          job.started   job.finished
-boot.started         boot.settled          auth.login    auth.failed
+unit.spec_changed    spec.invalid          spec.problems_changed
+job.started          job.finished          boot.started  boot.settled
+auth.login           auth.failed
 ```
 
-`spec.invalid` 表示 `units.d/` 下某个文件校验失败（原有服务不受影响），载荷里带文件名和逐字段的错误。
+`spec.invalid` 表示 `units.d/` 下某个文件校验失败（原有服务不受影响），载荷里带文件名和逐字段的错误。`spec.problems_changed` 在加载失败的文件集合发生任何变化时发布（文件变为无效、修好、或无效文件被删除），载荷是当前完整的问题列表，客户端用它替换已显示的错误，不会留下过期的提示。
 
 订阅者：SSE 推送、事件落库（历史时间线）、通知路由、指标。新增订阅者不影响发布方。
 

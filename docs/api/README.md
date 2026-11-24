@@ -39,7 +39,7 @@
 | 受保护服务 | 停止、重启、删除受保护的 Unit 必须带 `confirm`（值为 Unit 名称；批量操作为所含受保护 Unit 名称的逗号分隔列表），否则 `428 confirmation_required`。演练不需要确认，计划里的 `confirm_required` 列出需要确认的 Unit |
 | 请求体大小 | 默认上限 1 MiB，超出返回 `413 payload_too_large` |
 | 写请求的内容类型 | 带请求体的写请求必须是 `application/json` 或 `application/yaml`，挡住浏览器表单式的跨站提交 |
-| Spec 加载错误 | 在 `GET /overview` 的 `spec_problems` 里，同时有 `spec.invalid` 事件 |
+| Spec 加载错误 | 在 `GET /overview` 的 `spec_problems` 里；某个文件出错时有 `spec.invalid` 事件，问题集合有任何变化（包括全部消失）时有 `spec.problems_changed` 事件，载荷就是新的完整列表 |
 
 ### 认证与 CSRF
 
@@ -96,6 +96,7 @@
 | `unit.sync_changed` | `from`、`to` |
 | `unit.spec_changed` | `change`：`added` / `updated` / `removed` |
 | `spec.invalid` | `file`、`errors`（同 `validation_failed` 的字段列表） |
+| `spec.problems_changed` | `problems`：当前全部无法加载的文件（同 `GET /overview` 的 `spec_problems`，可能为空）；`count` |
 | `job.started` / `job.finished` | `action`、`state`、`targets`，失败时 `error` |
 | `boot.started` | `boot_id`、`started_at` |
 | `boot.settled` | `boot_id`、`ready`、`failed`、`duration_seconds` |
