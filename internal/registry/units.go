@@ -3,7 +3,9 @@ package registry
 import (
 	"context"
 	"log/slog"
+	"reflect"
 	"sort"
+	"strconv"
 	"sync"
 
 	"github.com/Aimang2002/operations/internal/core"
@@ -122,6 +124,16 @@ func (u *Units) Phase(id core.UnitID) core.Phase {
 	return v.Status.Phase
 }
 
+// InstanceState implements probe.StateFunc: the phase plus an identity of
+// the running instance (pid and start time).
+func (u *Units) InstanceState(id core.UnitID) (core.Phase, string) {
+	v, ok := u.Get(id)
+	if !ok {
+		return core.PhaseUnknown, ""
+	}
+	return v.Status.Phase, strconv.Itoa(v.Status.PID) + "@" + strconv.FormatInt(v.Status.StartedAt.UnixNano(), 10)
+}
+
 // Upsert adds or replaces a unit's spec. It reports whether the unit is new.
 func (u *Units) Upsert(unit core.Unit) (core.UnitID, bool) {
 	id := unit.ID(u.opts.Node)
@@ -149,6 +161,10 @@ func (u *Units) Upsert(unit core.Unit) (core.UnitID, bool) {
 		}}
 		u.entries[id] = e
 		u.byName[unit.Metadata.Name] = id
+	}
+	if exists && reflect.DeepEqual(e.unit, unit) {
+		u.mu.Unlock()
+		return id, false
 	}
 	e.unit, e.caps, e.autoRepair = unit, caps, autoRepair
 	switch {

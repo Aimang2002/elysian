@@ -2,6 +2,7 @@ package probe
 
 import (
 	"context"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -188,11 +189,12 @@ func TestSchedulerThresholdAndPhase(t *testing.T) {
 	var running atomic.Bool
 	running.Store(true)
 	s := &sink{}
-	sched := NewScheduler(NewRegistry(core.SystemClock{}), s, func(core.UnitID) core.Phase {
+	var instance atomic.Int32
+	sched := NewScheduler(NewRegistry(core.SystemClock{}), s, func(core.UnitID) (core.Phase, string) {
 		if running.Load() {
-			return core.PhaseRunning
+			return core.PhaseRunning, fmt.Sprint(instance.Load())
 		}
-		return core.PhaseStopped
+		return core.PhaseStopped, ""
 	}, nil)
 	defer sched.Close()
 	id := core.UnitID{Node: "local", Provider: "process", Name: "x"}
@@ -209,6 +211,11 @@ func TestSchedulerThresholdAndPhase(t *testing.T) {
 	if n != 2 {
 		t.Fatalf("expected healthy then unhealthy without flapping, got %v", s.changes)
 	}
+
+	// A new instance (restart) starts over from unknown.
+	instance.Add(1)
+	waitHealth(t, s, core.HealthUnknown)
+	waitHealth(t, s, core.HealthUnhealthy)
 
 	running.Store(false)
 	waitHealth(t, s, core.HealthUnknown)

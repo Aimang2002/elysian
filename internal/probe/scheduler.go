@@ -15,9 +15,11 @@ type HealthSink interface {
 	SetHealth(id core.UnitID, h core.Health, message string)
 }
 
-// PhaseFunc reports the current phase of a unit; probes only run while
-// the unit is running.
-type PhaseFunc func(id core.UnitID) core.Phase
+// StateFunc reports the current phase of a unit and an identity of its
+// running instance (for example pid and start time). Probes only run while
+// the unit is running; when the instance identity changes (the unit was
+// restarted) the failure count and health start over.
+type StateFunc func(id core.UnitID) (core.Phase, string)
 
 // Scheduler runs one check loop per unit with a health spec. Checks start
 // at a random offset and each interval is jittered by ±10% so that checks
@@ -26,7 +28,7 @@ type PhaseFunc func(id core.UnitID) core.Phase
 type Scheduler struct {
 	probes *Registry
 	sink   HealthSink
-	phase  PhaseFunc
+	state  StateFunc
 	log    *slog.Logger
 
 	ctx    context.Context
@@ -44,12 +46,12 @@ type check struct {
 }
 
 // NewScheduler creates a scheduler; Close stops all checks.
-func NewScheduler(probes *Registry, sink HealthSink, phase PhaseFunc, log *slog.Logger) *Scheduler {
+func NewScheduler(probes *Registry, sink HealthSink, state StateFunc, log *slog.Logger) *Scheduler {
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	return &Scheduler{probes: probes, sink: sink, phase: phase, log: log, ctx: ctx, cancel: cancel, checks: map[core.UnitID]*check{}}
+	return &Scheduler{probes: probes, sink: sink, state: state, log: log, ctx: ctx, cancel: cancel, checks: map[core.UnitID]*check{}}
 }
 
 // Set starts, replaces or (h == nil) removes the check of a unit.
@@ -112,11 +114,12 @@ func (s *Scheduler) loop(ctx context.Context, id core.UnitID, h core.HealthSpec,
 		first = time.Second
 	}
 	wait := time.Duration(rand.Int64N(int64(first) + 1))
-	state := core.HealthUnknown
+	health := core.HealthUnknown
 	failures := 0
+	instance := ""
 	set := func(next core.Health, msg string) {
-		if next != state {
-			state = next
+		if next != health {
+			health = next
 			s.sink.SetHealth(id, next, msg)
 		}
 	}
@@ -128,10 +131,15 @@ func (s *Scheduler) loop(ctx context.Context, id core.UnitID, h core.HealthSpec,
 		}
 		jitter := time.Duration(rand.Int64N(int64(interval)/5+1)) - interval/10
 		wait = interval + jitter
-		if s.phase(id) != core.PhaseRunning {
-			failures = 0
+		phase, inst := s.state(id)
+		if phase != core.PhaseRunning {
+			failures, instance = 0, ""
 			set(core.HealthUnknown, "")
 			continue
+		}
+		if inst != instance {
+			failures, instance = 0, inst
+			set(core.HealthUnknown, "")
 		}
 		cctx, cancel := context.WithTimeout(ctx, h.EffectiveTimeout())
 		res := p.Check(cctx)

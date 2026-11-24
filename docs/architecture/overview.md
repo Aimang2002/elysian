@@ -322,7 +322,15 @@ Provider 在启动时向注册表登记。核心对 Provider 的调用都带超�
 2. `sync` 为 `drifted` 且该 Unit 允许自动修复 → 提交一个启动 Job。
 3. 每 N 秒做一次全量核对，防止漏事件。
 
-对接类 Unit 的自动修复默认关闭（Docker、systemd 自己有重启机制，避免两套机制打架），只展示漂移；进程类默认开启。
+对接类 Unit 的自动修复默认关闭（Docker、systemd 自己有重启机制，避免两套机制打架），只展示漂移；进程类默认开启。默认值由 Provider 通过 `Defaulter` 给出，单个 Unit 可以用 `auto_repair` 覆盖。
+
+自动修复的边界：
+
+- 只对"意图是运行、`sync` 为 `drifted`、阶段为 `stopped`"的 Unit 发起启动 Job（例如开机后还没起、管理器停机期间被外部停掉）。阶段为 `exited`、`failed` 的 Unit 是按自身重启策略结束的，调和器不覆盖重启策略，只展示漂移。
+- 同一个 Unit 两次自动修复之间有最小间隔，避免反复提交。
+- 健康检查配置了 `on_unhealthy: restart` 时，每个"不健康期"只提交一次重启 Job；重启后是新的实例，健康状态从 `unknown` 重新开始计算。
+- 崩溃后的退避重启是 Provider 自身的监督行为（process Provider 按 `restart` 策略执行，Docker、systemd 用各自的机制），不经过调和器。
+- 调和器发起的 Job 使用 `system` 主体（`system:reconciler`），同样经过策略层、落库和审计。
 
 ### 7.2 Job
 
