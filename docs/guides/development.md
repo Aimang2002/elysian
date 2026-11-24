@@ -21,12 +21,15 @@
 
 | 命令 | 作用 |
 |---|---|
-| `make build` | 编译 `bin/ops`（`CGO_ENABLED=0`，版本号取自 `git describe`） |
+| `make build` | 先构建前端（`make web`），再编译 `bin/ops`（`CGO_ENABLED=0`，版本号取自 `git describe`，前端构建内嵌其中） |
+| `make build-go` | 只编译 Go 部分，内嵌 `internal/webui/dist` 里现有的内容（只改后端时用） |
 | `make test` | 全部 Go 测试（单元 + Linux 集成测试），默认带 `-race` |
 | `make lint` | `gofmt` 检查 + `go vet` |
 | `make depcheck` | 依赖方向检查（`internal/archtest`）：`core` 不导入仓库内其它包；Provider 之间互不导入；扩展点实现不导入应用层 |
-| `make web` / `make web-check` | 前端构建与检查；WP3 之前 `web/package.json` 不存在，直接跳过 |
-| `make check` | 提交前必须通过：lint、build、depcheck、test、web-check |
+| `make web` | 安装前端依赖（`pnpm install --frozen-lockfile`）并构建到 `internal/webui/dist` |
+| `make web-gen` | 从 `api/openapi.yaml` 重新生成 `web/src/api/schema.d.ts` |
+| `make web-check` | 生成的类型是否最新、`vue-tsc` 类型检查、eslint + prettier、vitest |
+| `make check` | 提交前必须通过：lint、build（含前端）、depcheck、test、web-check。需要不走缓存时用 `make check TESTFLAGS="-race -count=1"` |
 | `make dev` | 编译并以 `OPS_HOME=.dev` 在 `127.0.0.1:7790` 前台运行开发实例（Ctrl-C 退出，被托管的进程不会随之退出） |
 | `make clean` | 目前只打印构建产物位置；需要手动删除 `bin/ops`（删除命令待所有者补上） |
 
@@ -139,6 +142,58 @@ OPS_HOME=$PWD/.dev ./bin/ops logs -f some-unit
 
 测试规则：被托管的进程只能是 `testdata/fixtures/` 下的脚本；测试用临时目录，结束时按记录的 pgid 结束进程组。跑完测试后可以用 `ps -eo pid,args | grep "[t]estdata/fixtures"` 确认没有残留（只用来查看，不用来杀进程）。
 
-## 待补
+## 前端
 
-- [ ] 前端开发流程与类型生成（WP3）
+`web/` 是 Vite + Vue 3（`<script setup lang="ts">`）+ TypeScript 严格模式 + Pinia + Vue Router + Naive UI + vue-i18n 的工程，包管理器 pnpm（corepack，版本写在 `package.json` 的 `packageManager`）。
+
+### 环境
+
+```bash
+source ~/.nvm/nvm.sh          # Node 24
+corepack enable pnpm          # 一次即可；corepack 下载 pnpm 慢时设 COREPACK_NPM_REGISTRY
+cd web && pnpm install
+```
+
+npm 镜像配置在用户级 `~/.npmrc`，仓库里不提交 `.npmrc`。
+
+### 开发流程
+
+1. 后端开发实例跑在 `127.0.0.1:7790`（见上文）。
+2. `cd web && pnpm dev`：Vite 开发服务器在 `127.0.0.1:5173`，把 `/api` 代理到 7790，Cookie 同源可用。从自己电脑访问用 SSH 转发 5173。
+3. 提交前 `make web-check`（或 `make check`）。
+
+### 接口类型
+
+`web/src/api/schema.d.ts` 由 openapi-typescript 从 `api/openapi.yaml` 生成，**不手改**，生成结果提交到仓库。改了接口后 `make web-gen`；`make web-check` 会在它过期时失败。业务代码通过 `src/api/types.ts` 里的别名使用这些类型，通过 `src/api/client.ts` 调接口。
+
+`src/api/http.ts` 是唯一的请求入口：写请求自动带 `X-CSRF-Token` 和 `Idempotency-Key`；错误统一成 `ApiError`，界面只按 `code` 分支；401 跳转登录页；428 `confirmation_required` 弹出"输入名称确认"的对话框后带 `confirm` 重发。
+
+### 状态与实时更新
+
+- 服务器状态只放在 Pinia 仓库里（`src/stores/`），组件不自己缓存。
+- `units` 仓库是 Unit 状态的唯一来源：首次拉取 `/units`，之后由 `src/sse/eventStream.ts` 订阅 `/events/stream` 增量更新（先按事件载荷立即修正，再合并重新拉取该 Unit）。断线后按退避重连并用 `last_event_id` 补发；收到 `stream.reset` 或重连成功时整体重新同步。连接不是"实时"时页头显示断开，页面变暗并提示数据可能过期。
+- `jobs`、`timeline`、`logs`、`tokens`、`session` 各管一类数据；`preferences` 只存本机偏好（主题）。
+
+### 新增一个页面
+
+1. 在 `src/pages/` 新建 `XxxPage.vue`，用 `StateView` 处理加载中、空、出错三种状态。
+2. 在 `src/router.ts` 的子路由里登记；需要导航入口时在 `src/components/AppLayout.vue` 的 `nav` 里加一项。
+3. 所有文字放进 `src/i18n/zh-CN.ts`，模板里用 `t()`；eslint 的 `vue/no-bare-strings-in-template` 会拦住写死的文字。
+4. 需要的服务器数据放进一个 Pinia 仓库。
+
+### 新增一个详情面板
+
+某个 Provider 需要专属展示时，新建组件（props 为 `unit: UnitView`），在启动时调用 `registerPanel('<provider kind>', Component)`（`src/panels/registry.ts`）。没有登记的 Provider 使用 `GenericPanel`。按钮和标签页只看 `capabilities`，不按 Provider 类型写分支。
+
+### 演示数据（看齐所有状态）
+
+```bash
+make build
+sed "s#@REPO@#$PWD#g" testdata/demo/units.yaml.in > .dev/demo-units.yaml
+touch .dev/demo-healthy
+OPS_HOME=$PWD/.dev OPS_LISTEN=127.0.0.1:7790 ./bin/ops serve &   # 记下 $!
+OPS_HOME=$PWD/.dev ./bin/ops apply -f .dev/demo-units.yaml
+sleep 5 && OPS_HOME=$PWD/.dev ./bin/ops stop demo-paused --reason demo
+```
+
+得到：`demo-web` 正常、`demo-crashy` 反复崩溃（进行中/等待重试）、`demo-paused` 手动暂停、`demo-once` 一次性任务已完成、`demo-unhealthy` 健康检查失败（应开未开）、`demo-down` 应开未开（`auto_repair: false`，可用"全部启动"）。结束时用 `ops delete` 删除这些 Unit（会先停止进程），再按记下的 pid 结束管理器。

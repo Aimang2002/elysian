@@ -1,0 +1,57 @@
+# Demo units for looking at every status on the overview page (dev instance only).
+# Render with: sed "s#@REPO@#$PWD#g" testdata/demo/units.yaml.in > .dev/demo-units.yaml
+# All commands are the repository fixtures; demo-web is healthy while .dev/demo-healthy exists.
+apiVersion: ops/v1
+kind: Unit
+metadata: {name: demo-web, title: "演示：正常运行", group: demo}
+spec:
+  provider: process
+  enabled: true
+  health: {type: cmd, command: [@REPO@/testdata/fixtures/check-file.sh, @REPO@/.dev/demo-healthy], interval: 5s, failures: 2}
+  process: {command: [/bin/sh, @REPO@/testdata/fixtures/service.sh], env: {FIXTURE_INTERVAL: "2"}, stop: {timeout: 2s}}
+---
+apiVersion: ops/v1
+kind: Unit
+metadata: {name: demo-crashy, title: "演示：反复崩溃", group: demo}
+spec:
+  provider: process
+  enabled: true
+  process:
+    command: [/bin/sh, @REPO@/testdata/fixtures/service.sh]
+    env: {FIXTURE_EXIT_AFTER: "3", FIXTURE_EXIT_CODE: "1", FIXTURE_INTERVAL: "1"}
+    restart: {policy: on-failure, delay: 5s, max_delay: 60s}
+    stop: {timeout: 2s}
+---
+apiVersion: ops/v1
+kind: Unit
+metadata: {name: demo-paused, title: "演示：手动暂停", group: demo}
+spec:
+  provider: process
+  enabled: true
+  process: {command: [/bin/sh, @REPO@/testdata/fixtures/service.sh], env: {FIXTURE_INTERVAL: "2"}, stop: {timeout: 2s}}
+---
+apiVersion: ops/v1
+kind: Unit
+metadata: {name: demo-once, title: "演示：一次性任务", group: batch}
+spec:
+  provider: process
+  enabled: true
+  process: {type: oneshot, command: [/bin/sh, @REPO@/testdata/fixtures/service.sh], env: {FIXTURE_EXIT_AFTER: "1"}}
+---
+apiVersion: ops/v1
+kind: Unit
+metadata: {name: demo-unhealthy, title: "演示：健康检查失败", group: demo}
+spec:
+  provider: process
+  enabled: true
+  health: {type: cmd, command: [@REPO@/testdata/fixtures/check-file.sh, @REPO@/.dev/demo-missing], interval: 3s, failures: 2}
+  process: {command: [/bin/sh, @REPO@/testdata/fixtures/service.sh], env: {FIXTURE_INTERVAL: "2"}, stop: {timeout: 2s}}
+---
+apiVersion: ops/v1
+kind: Unit
+metadata: {name: demo-down, title: "演示：应开未开", group: batch}
+spec:
+  provider: process
+  enabled: true
+  auto_repair: false
+  process: {command: [/bin/sh, @REPO@/testdata/fixtures/service.sh], env: {FIXTURE_INTERVAL: "2"}, stop: {timeout: 2s}}
