@@ -27,7 +27,7 @@
 | `make depcheck` | 依赖方向检查（`internal/archtest`）：`core` 不导入仓库内其它包；Provider 之间互不导入；扩展点实现不导入应用层 |
 | `make web` / `make web-check` | 前端构建与检查；WP3 之前 `web/package.json` 不存在，直接跳过 |
 | `make check` | 提交前必须通过：lint、build、depcheck、test、web-check |
-| `make dev` | 编译并以 `OPS_HOME=.dev` 前台运行开发实例（WP1 没有 HTTP 监听；Ctrl-C 退出，被托管的进程不会随之退出） |
+| `make dev` | 编译并以 `OPS_HOME=.dev` 在 `127.0.0.1:7790` 前台运行开发实例（Ctrl-C 退出，被托管的进程不会随之退出） |
 | `make clean` | 目前只打印构建产物位置；需要手动删除 `bin/ops`（删除命令待所有者补上） |
 
 只跑一部分测试：`go test -race ./internal/provider/process/`；跳过端到端测试：`go test -short ./...`。
@@ -41,6 +41,26 @@
 | 前端开发服务器 | `127.0.0.1:5173` |
 
 从自己的电脑访问开发实例，用 SSH 端口转发，不要改监听地址。
+
+第一次使用开发实例：
+
+```bash
+make build
+OPS_HOME=$PWD/.dev ./bin/ops admin init        # 交互输入口令；同时生成 .dev/cli-token
+make dev                                       # 另开一个终端，或后台运行并记下 pid
+OPS_HOME=$PWD/.dev ./bin/ops apply -f some-unit.yaml
+OPS_HOME=$PWD/.dev ./bin/ops start some-unit
+OPS_HOME=$PWD/.dev ./bin/ops status
+OPS_HOME=$PWD/.dev ./bin/ops logs -f some-unit
+```
+
+用 curl 调试接口：`curl -H "Authorization: Bearer $(cat .dev/cli-token)" http://127.0.0.1:7790/api/v1/units`。事件流：`curl -N -H "Authorization: Bearer ..." http://127.0.0.1:7790/api/v1/events/stream`。
+
+### 接口开发
+
+- 接口的唯一事实来源是 `api/openapi.yaml`：先改它，再改 `internal/api` 的路由表和处理器。`internal/api` 的 `TestRoutesMatchOpenAPI` 会检查两者一一对应、`x-ops-risk` 一致、每个操作都有 `summary` 和 `description`。
+- 处理器不写业务逻辑：变更一律交给 `Jobs.Submit`，错误一律返回 `core.Error`，由 `writeError` 统一映射 HTTP 状态码（映射表只有 `internal/api/errors.go` 一处）。
+- 测试用 `httptest`（见 `internal/api/helpers_test.go`），或监听 `127.0.0.1:0`；不要用固定端口。
 
 ## 这台服务器上的安全规则
 
@@ -67,9 +87,15 @@
 
 | 包 | 职责 |
 |---|---|
-| `cmd/ops` | 唯一入口。WP1 有 `serve`（前台运行管理器）和 `version` |
+| `cmd/ops` | 唯一入口：`serve`、`admin`、`import-legacy`、`version`，以及 API 客户端命令 `status`、`start`、`stop`、`restart`、`logs`、`apply`、`delete`、`token` |
 | `internal/core` | 领域模型（UnitID、Unit/Spec、Phase/Health/Intent/Sync 与 `ComputeSync`、Capability、Event、Job、Principal、错误码、时钟）、依赖图算法、全部扩展点接口和泛型注册表 `Registry[T]`。不导入仓库内任何其它包 |
-| `internal/app` | 组装层：创建所有注册表和存储、检测开机会话、装配 Unit 表、Job 引擎、调和器、健康检查调度器，`Run` 启动后台循环。WP2 在这里拿到 `*App` 挂接 HTTP 处理器 |
+| `internal/app` | 组装层：创建所有注册表和存储、检测开机会话、装配 Unit 表、Job 引擎、调和器、健康检查调度器、认证服务、资源采样和 HTTP 接口，`Run` 启动后台循环并在就绪后开始监听 |
+| `internal/api` | HTTP 层：`/api/v1` 路由与中间件、统一错误、SSE、静态前端托管；与 `api/openapi.yaml` 一一对应 |
+| `internal/auth` | 本地账号（argon2id）、会话与 CSRF、API 令牌、按来源的登录锁定 |
+| `internal/stats` | 资源统计环形缓冲 |
+| `internal/client` | CLI 使用的 API 客户端（含 SSE 读取） |
+| `internal/legacy` | 旧 `services.d/*.json` 到 Unit Spec 的转换 |
+| `internal/webui` | 内嵌的前端构建（`internal/webui/dist`）与占位页 |
 | `internal/config` | `config.yaml` + `OPS_*` 环境变量；所有路径由 `OPS_HOME` 推导 |
 | `internal/registry` | Unit 表（Spec + Status + 能力，计算 `sync`，发布状态事件）和语义校验器 |
 | `internal/reconcile` | 调和器：同步 Spec 与观测，定时全量核对，提交自动修复和健康重启的 Job |

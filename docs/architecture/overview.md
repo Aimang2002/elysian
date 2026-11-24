@@ -461,7 +461,9 @@ Notifier 接口 `Send(ctx, Message)`，只负责"把一条消息送到某个渠�
 
 ### 12.3 CLI
 
-`ops` 是同一个二进制的子命令，只是 API 客户端：`ops status`、`ops start <unit|@group>`、`ops logs -f <unit>`、`ops apply -f unit.yaml`。本机默认读本地令牌，免登录。
+`ops` 是同一个二进制的子命令，只是 API 客户端：`ops status`、`ops start <unit|@group>`、`ops logs -f <unit>`、`ops apply -f unit.yaml`。本机默认读本地令牌，免登录：`ops admin init` 创建第一个管理员时，同时生成一个 `admin` 作用域的令牌，存在 `$OPS_HOME/cli-token`（权限 600）；CLI 从运行中的管理器写下的 `run/http.addr` 得知监听地址。
+
+例外：`serve`（运行管理器）、`admin init` / `admin passwd`（直接操作本机数据库，管理器不必运行）、`import-legacy`（离线转换文件）不经过 API。
 
 ---
 
