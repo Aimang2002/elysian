@@ -2,7 +2,7 @@
 
 | 项 | 内容 |
 |---|---|
-| 状态 | 已批准 |
+| 状态 | 实现中 |
 | 日期 | 2026-11-24 |
 | 里程碑 | M0 |
 | 依据 | [总体设计](../architecture/overview.md)、[AI 接入与安全](../architecture/ai-access.md)、[告警](../architecture/alerting.md)、ADR-0001 至 0009 |
