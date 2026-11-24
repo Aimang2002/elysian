@@ -23,7 +23,7 @@
 ## 待补
 
 - [ ] 构建与安装步骤
-- [ ] systemd 用户单元 `ops.service`
+- [ ] systemd 用户单元 `ops.service`。注意（WP1 实现时确认）：单元必须设置 `KillMode=process`，否则 systemd 停止或重启 `ops.service` 时会按 cgroup 结束所有子进程，也就是全部被托管的服务（违反 ADR-0006）。被托管的进程虽然在独立会话里，但仍在管理器的 cgroup 中
 - [ ] 首次初始化（创建管理员）
 - [ ] 升级与回退
 - [ ] 备份与恢复（`units.d/`、`config.yaml`、`secrets.yaml`、`data/ops.db`）

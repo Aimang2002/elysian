@@ -2,7 +2,7 @@
 
 | 项 | 内容 |
 |---|---|
-| 状态 | 草案（标注"待补"的部分在 M0 完成时补全） |
+| 状态 | 草案（后端部分随 SPEC-0001 WP1 补全；前端部分待 WP3） |
 
 ## 环境
 
@@ -17,7 +17,20 @@
 
 ## 常用命令
 
-待补：`make` 各目标的说明。
+非交互式 shell 先 `export PATH=$PATH:/usr/local/go/bin`。
+
+| 命令 | 作用 |
+|---|---|
+| `make build` | 编译 `bin/ops`（`CGO_ENABLED=0`，版本号取自 `git describe`） |
+| `make test` | 全部 Go 测试（单元 + Linux 集成测试），默认带 `-race` |
+| `make lint` | `gofmt` 检查 + `go vet` |
+| `make depcheck` | 依赖方向检查（`internal/archtest`）：`core` 不导入仓库内其它包；Provider 之间互不导入；扩展点实现不导入应用层 |
+| `make web` / `make web-check` | 前端构建与检查；WP3 之前 `web/package.json` 不存在，直接跳过 |
+| `make check` | 提交前必须通过：lint、build、depcheck、test、web-check |
+| `make dev` | 编译并以 `OPS_HOME=.dev` 前台运行开发实例（WP1 没有 HTTP 监听；Ctrl-C 退出，被托管的进程不会随之退出） |
+| `make clean` | 目前只打印构建产物位置；需要手动删除 `bin/ops`（删除命令待所有者补上） |
+
+只跑一部分测试：`go test -race ./internal/provider/process/`；跳过端到端测试：`go test -short ./...`。
 
 ## 开发实例
 
@@ -48,9 +61,58 @@
 
 运行 `make check`，全部通过再提交。提交规范见 [CONTRIBUTING.md](../../CONTRIBUTING.md)。
 
+## 目录结构与各包职责
+
+依赖方向：`cmd/ops` → `internal/app` → 应用层（`jobs`、`reconcile`、`boot`、`policy`、`registry`）→ `core` ← 扩展点实现。`make depcheck` 强制检查。
+
+| 包 | 职责 |
+|---|---|
+| `cmd/ops` | 唯一入口。WP1 有 `serve`（前台运行管理器）和 `version` |
+| `internal/core` | 领域模型（UnitID、Unit/Spec、Phase/Health/Intent/Sync 与 `ComputeSync`、Capability、Event、Job、Principal、错误码、时钟）、依赖图算法、全部扩展点接口和泛型注册表 `Registry[T]`。不导入仓库内任何其它包 |
+| `internal/app` | 组装层：创建所有注册表和存储、检测开机会话、装配 Unit 表、Job 引擎、调和器、健康检查调度器，`Run` 启动后台循环。WP2 在这里拿到 `*App` 挂接 HTTP 处理器 |
+| `internal/config` | `config.yaml` + `OPS_*` 环境变量；所有路径由 `OPS_HOME` 推导 |
+| `internal/registry` | Unit 表（Spec + Status + 能力，计算 `sync`，发布状态事件）和语义校验器 |
+| `internal/reconcile` | 调和器：同步 Spec 与观测，定时全量核对，提交自动修复和健康重启的 Job |
+| `internal/jobs` | Job 引擎：计划（拓扑分层）、策略、幂等、单 Unit 互斥、执行、落库、审计 |
+| `internal/policy` | 策略注册表与内置策略 |
+| `internal/boot` | 开机会话：按内核 boot id 识别新开机、重置意图、记录就绪时间 |
+| `internal/events` | 进程内事件总线（发布不阻塞）和事件落库 |
+| `internal/store/specfs` | `units.d/*.yaml` 的读取、校验、原子写入和目录监听 |
+| `internal/store/sqlite` | SQLite 状态存储与迁移 |
+| `internal/provider/process` | process Provider：Spec 解析、监督状态机、运行记录 `run/<name>.json`、日志、资源统计 |
+| `internal/provider/process/runner` | Runner 扩展点；`runner/native` 是 fork/exec + setsid + pidfd 实现 |
+| `internal/provider/process/runtime` | Runtime 扩展点与 `python-venv`、`shell-login` 预设 |
+| `internal/probe` | tcp/http/cmd 健康检查和调度器 |
+| `internal/logs` | 文件 LogSource（尾部、跟随、跨轮转）与按大小轮转 |
+| `internal/procfs` | `/proc` 读取与带保护的信号发送（拒绝 pid/pgid ≤ 1 和管理器自身） |
+| `internal/fsutil` | 原子写文件 |
+| `internal/archtest` | 依赖方向测试 |
+| `testdata/fixtures` | 测试唯一允许托管的夹具脚本 |
+
+## 如何新增一个扩展实现
+
+所有扩展点接口都在 `internal/core`，接口注释写明了实现者必须遵守的约定。新增实现不改 `core`：
+
+1. **Provider**：新建 `internal/provider/<kind>/`，实现 `core.Provider`，按需要实现可选接口（`Watcher`、`Adopter`、`Logger`、`Statser`、`Restarter`、`Defaulter`、`CapabilityLimiter` 等）——能力集合由这些接口自动推导，不需要别处判断 Provider 类型。`Validate` 返回 `*core.ValidationError`，字段路径相对 `spec`。不得导入其它 Provider 的包。在 `internal/app/app.go` 的 `New` 里构造并 `Providers.Register`，用 `cfg.ProviderEnabled(kind)` 控制开关。
+2. **Probe**：实现 `core.ProbeFactory`（`Type`、`Validate`、`New`），在 `probe.NewRegistry` 或 `app.New` 里注册。`Validate` 只检查类型专属的键，字段路径相对 `spec.health`。
+3. **Runtime 预设**：实现 `runtime.Runtime`，只改写命令和环境变量，在 `runtime.NewRegistry` 里注册。
+4. **Notifier / AlertEvaluator / Responder / AuthProvider**：M0 只有接口和 `app.New` 里的空注册表；实现时新建 `internal/notify`、`internal/alert`、`internal/auth` 下的包，在 `app.New` 里注册。Responder 只能通过 `core.JobSubmitter` 发起变更。
+5. **新的 Job 动作**（如 WP2 的 `unit.apply`）：`App.Jobs.RegisterExecutor(action, fn)`，并在 `core.ActionRisk` 里给出风险等级。
+
+## 如何调试被托管的进程
+
+| 想知道 | 看哪里 |
+|---|---|
+| 进程的 pid、启动时间、重启次数、上次退出 | `$OPS_HOME/run/<name>.json` |
+| 进程输出 | `$OPS_HOME/logs/<name>.log`（轮转副本 `.1`、`.2`…） |
+| 管理器在做什么 | `ops serve` 的标准错误（`OPS_LOG_LEVEL=debug` 更详细）；状态变化都有 `unit phase`、`unit health`、`job started/finished` 日志 |
+| 历史事件、Job、审计 | `$OPS_HOME/data/ops.db`：`sqlite3 .dev/data/ops.db 'select id,type,unit,data from events order by id desc limit 20'` |
+| 进程树 | `ps -o pid,pgid,sid,stat,args -g <pgid>`（每个服务自成会话，pgid = sid = 主进程 pid） |
+
+只结束自己启动、记录了 pid 的进程：按运行记录里的 pgid 结束整组，绝不按名字。管理器退出（包括 `kill -9`）不会结束服务，这是有意的；开发实例的服务要用 Job 停掉，或按运行记录里的 pgid 手动清理。
+
+测试规则：被托管的进程只能是 `testdata/fixtures/` 下的脚本；测试用临时目录，结束时按记录的 pgid 结束进程组。跑完测试后可以用 `ps -eo pid,args | grep "[t]estdata/fixtures"` 确认没有残留（只用来查看，不用来杀进程）。
+
 ## 待补
 
-- [ ] 目录结构与各包职责
-- [ ] 如何新增一个 Provider / Probe / Notifier
-- [ ] 如何调试被托管的进程
-- [ ] 前端开发流程与类型生成
+- [ ] 前端开发流程与类型生成（WP3）
