@@ -1,0 +1,306 @@
+// Package api is the HTTP layer: the REST API under /api/v1 described by
+// api/openapi.yaml, SSE streams, and the embedded frontend. It contains no
+// business logic: every change is submitted to the job engine, which runs
+// it through the policy layer.
+package api
+
+import (
+	"bytes"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"mime"
+	"net/http"
+	"net/netip"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/Aimang2002/operations/internal/auth"
+	"github.com/Aimang2002/operations/internal/config"
+	"github.com/Aimang2002/operations/internal/core"
+	"github.com/Aimang2002/operations/internal/events"
+	"github.com/Aimang2002/operations/internal/jobs"
+	"github.com/Aimang2002/operations/internal/registry"
+	"github.com/Aimang2002/operations/internal/stats"
+)
+
+// Prefix is the API path prefix.
+const Prefix = "/api/v1"
+
+// SpecStore is what the API needs from the spec store.
+type SpecStore interface {
+	core.SpecStore
+}
+
+// Deps are the server's dependencies, wired by internal/app.
+type Deps struct {
+	Config    config.Config
+	Clock     core.Clock
+	Logger    *slog.Logger
+	Version   string
+	Units     *registry.Units
+	Jobs      *jobs.Engine
+	Specs     SpecStore
+	State     core.StateStore
+	Bus       *events.Bus
+	Providers *core.Registry[core.Provider]
+	Policy    core.Policy
+	Auth      *auth.Service
+	Stats     *stats.Sampler
+	// Ready is closed when the unit table is loaded; until then API
+	// requests get 503.
+	Ready <-chan struct{}
+	// Static serves the frontend for non-API paths (nil: 404).
+	Static http.Handler
+}
+
+// Server is the HTTP API.
+type Server struct {
+	d              Deps
+	log            *slog.Logger
+	trustedProxies []netip.Prefix
+	limiter        *rateLimiter
+	routes         []*route
+	handler        http.Handler
+	heartbeat      time.Duration
+}
+
+type handlerFunc func(w http.ResponseWriter, r *http.Request) error
+
+type route struct {
+	method   string
+	path     string // relative to Prefix
+	action   string // policy action and audit action
+	risk     core.Risk
+	public   bool
+	mutating bool
+	h        handlerFunc
+}
+
+// RouteInfo describes a route (for the OpenAPI consistency test).
+type RouteInfo struct {
+	Method string
+	Path   string
+	Risk   string
+}
+
+// New builds the server.
+func New(d Deps) (*Server, error) {
+	if d.Logger == nil {
+		d.Logger = slog.New(slog.DiscardHandler)
+	}
+	tp, err := d.Config.TrustedProxyPrefixes()
+	if err != nil {
+		return nil, err
+	}
+	s := &Server{d: d, log: d.Logger.With("component", "api"), trustedProxies: tp,
+		limiter: newRateLimiter(d.Config.HTTP.RateLimit, d.Config.HTTP.RateBurst, d.Clock), heartbeat: d.Config.HTTP.Heartbeat.D()}
+	s.routes = s.routeTable()
+	s.handler = s.build()
+	return s, nil
+}
+
+// Routes lists the API routes.
+func (s *Server) Routes() []RouteInfo {
+	out := make([]RouteInfo, 0, len(s.routes))
+	for _, rt := range s.routes {
+		out = append(out, RouteInfo{Method: rt.method, Path: rt.path, Risk: rt.risk.String()})
+	}
+	return out
+}
+
+// Handler returns the root handler.
+func (s *Server) Handler() http.Handler { return s.handler }
+
+const unitPath = "/units/{node}/{provider}/{name}"
+
+func (s *Server) routeTable() []*route {
+	r0, r1, r2, r3, rf := core.RiskR0, core.RiskR1, core.RiskR2, core.RiskR3, core.RiskForbidden
+	return []*route{
+		{method: "GET", path: "/healthz", action: "system.healthz", risk: r0, public: true, h: s.healthz},
+		{method: "POST", path: "/auth/login", action: "auth.login", risk: r0, public: true, mutating: true, h: s.login},
+		{method: "POST", path: "/auth/logout", action: "auth.logout", risk: r0, mutating: true, h: s.logout},
+		{method: "GET", path: "/auth/me", action: "auth.me", risk: r0, h: s.me},
+		{method: "GET", path: "/tokens", action: "tokens.list", risk: rf, h: s.listTokens},
+		{method: "POST", path: "/tokens", action: "tokens.create", risk: rf, mutating: true, h: s.createToken},
+		{method: "DELETE", path: "/tokens/{token_id}", action: "tokens.revoke", risk: rf, mutating: true, h: s.revokeToken},
+		{method: "GET", path: "/overview", action: "overview.get", risk: r0, h: s.overview},
+		{method: "GET", path: "/units", action: "units.list", risk: r0, h: s.listUnits},
+		{method: "POST", path: "/units", action: string(core.ActionApply), risk: r3, mutating: true, h: s.createUnit},
+		{method: "GET", path: unitPath, action: "units.get", risk: r0, h: s.getUnit},
+		{method: "PUT", path: unitPath, action: string(core.ActionApply), risk: r3, mutating: true, h: s.updateUnit},
+		{method: "DELETE", path: unitPath, action: string(core.ActionDelete), risk: r3, mutating: true, h: s.deleteUnit},
+		{method: "POST", path: unitPath + "/actions/start", action: string(core.ActionStart), risk: r1, mutating: true, h: s.unitAction(core.ActionStart)},
+		{method: "POST", path: unitPath + "/actions/stop", action: string(core.ActionStop), risk: r2, mutating: true, h: s.unitAction(core.ActionStop)},
+		{method: "POST", path: unitPath + "/actions/restart", action: string(core.ActionRestart), risk: r1, mutating: true, h: s.unitAction(core.ActionRestart)},
+		{method: "POST", path: "/actions/batch", action: "unit.batch", risk: r2, mutating: true, h: s.batch},
+		{method: "GET", path: unitPath + "/logs", action: "units.logs", risk: r0, h: s.unitLogs},
+		{method: "GET", path: unitPath + "/events", action: "units.events", risk: r0, h: s.unitEvents},
+		{method: "GET", path: unitPath + "/stats", action: "units.stats", risk: r0, h: s.unitStats},
+		{method: "GET", path: "/events/stream", action: "events.stream", risk: r0, h: s.streamEvents},
+		{method: "GET", path: "/jobs", action: "jobs.list", risk: r0, h: s.listJobs},
+		{method: "GET", path: "/jobs/{job_id}", action: "jobs.get", risk: r0, h: s.getJob},
+		{method: "GET", path: "/groups", action: "groups.list", risk: r0, h: s.listGroups},
+		{method: "GET", path: "/providers", action: "providers.list", risk: r0, h: s.listProviders},
+		{method: "GET", path: "/nodes", action: "nodes.list", risk: r0, h: s.listNodes},
+		{method: "GET", path: "/boots", action: "boots.list", risk: r0, h: s.listBoots},
+		{method: "GET", path: "/audit", action: "audit.list", risk: r0, h: s.listAudit},
+	}
+}
+
+func (s *Server) build() http.Handler {
+	mux := http.NewServeMux()
+	for _, rt := range s.routes {
+		rt := rt
+		var h http.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if err := rt.h(w, r); err != nil {
+				s.writeError(w, r, err)
+			}
+		})
+		// Spec order: authentication -> principal -> rate limit -> policy -> audit.
+		h = s.audit(rt, h)
+		h = s.policy(rt, h)
+		h = s.rateLimit(rt, h)
+		h = s.requirePrincipal(rt, h)
+		h = s.authenticate(rt, h)
+		mux.Handle(rt.method+" "+Prefix+rt.path, h)
+	}
+	mux.HandleFunc(Prefix+"/", func(w http.ResponseWriter, r *http.Request) {
+		s.writeError(w, r, core.Errorf(core.CodeNotFound, "no API operation %s %s", r.Method, r.URL.Path).WithHint("see api/openapi.yaml"))
+	})
+	static := s.d.Static
+	if static == nil {
+		static = http.NotFoundHandler()
+	}
+	mux.Handle("/", static)
+
+	limit := s.d.Config.HTTP.MaxBodyBytes
+	var h http.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Body != nil {
+			r.Body = http.MaxBytesReader(w, r.Body, limit)
+		}
+		if strings.HasPrefix(r.URL.Path, Prefix+"/") && s.d.Ready != nil {
+			select {
+			case <-s.d.Ready:
+			default:
+				s.writeError(w, r, core.NewError(core.CodeUnavailable, "the manager is starting"))
+				return
+			}
+		}
+		mux.ServeHTTP(w, r)
+	})
+	// Outer chain: request id -> logging -> recovery.
+	h = s.withRecovery(h)
+	h = s.withLogging(h)
+	h = s.withRequestID(h)
+	return h
+}
+
+// --- helpers ----------------------------------------------------------------
+
+func (s *Server) setCookies(w http.ResponseWriter, secret, csrf string, expires time.Time) {
+	secure := s.d.Config.HTTP.SecureCookies
+	http.SetCookie(w, &http.Cookie{Name: sessionCookie, Value: secret, Path: "/", Expires: expires, HttpOnly: true, Secure: secure, SameSite: http.SameSiteStrictMode})
+	http.SetCookie(w, &http.Cookie{Name: csrfCookie, Value: csrf, Path: "/", Expires: expires, HttpOnly: false, Secure: secure, SameSite: http.SameSiteStrictMode})
+}
+
+func (s *Server) clearCookies(w http.ResponseWriter) {
+	secure := s.d.Config.HTTP.SecureCookies
+	for _, name := range []string{sessionCookie, csrfCookie} {
+		http.SetCookie(w, &http.Cookie{Name: name, Value: "", Path: "/", MaxAge: -1, HttpOnly: name == sessionCookie, Secure: secure, SameSite: http.SameSiteStrictMode})
+	}
+}
+
+func mediaType(r *http.Request) string {
+	mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if err != nil {
+		return ""
+	}
+	return mt
+}
+
+// decodeJSON decodes a JSON body strictly. An empty body leaves v as is
+// when optional is true.
+func decodeJSON(r *http.Request, v any, optional bool) error {
+	data, err := io.ReadAll(r.Body)
+	if err != nil {
+		return err
+	}
+	if len(bytes.TrimSpace(data)) == 0 {
+		if optional {
+			return nil
+		}
+		return core.NewError(core.CodeInvalidArgument, "request body is required")
+	}
+	if mediaType(r) != "application/json" {
+		return core.NewError(core.CodeInvalidArgument, "Content-Type must be application/json")
+	}
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(v); err != nil {
+		return core.Errorf(core.CodeInvalidArgument, "invalid JSON body: %v", err)
+	}
+	return nil
+}
+
+// unitID reads {node}/{provider}/{name} from the path.
+func unitID(r *http.Request) (core.UnitID, error) {
+	return core.NewUnitID(r.PathValue("node"), r.PathValue("provider"), r.PathValue("name"))
+}
+
+func (s *Server) lookupUnit(r *http.Request) (registry.View, error) {
+	id, err := unitID(r)
+	if err != nil {
+		return registry.View{}, err
+	}
+	return s.d.Units.Lookup(id)
+}
+
+func limitParam(r *http.Request, def, max int) (int, error) {
+	v := r.URL.Query().Get("limit")
+	if v == "" {
+		return def, nil
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil || n < 1 || n > max {
+		return 0, core.Errorf(core.CodeInvalidArgument, "limit must be between 1 and %d", max)
+	}
+	return n, nil
+}
+
+func encodeCursor(s string) string { return base64.RawURLEncoding.EncodeToString([]byte(s)) }
+
+func decodeCursor(r *http.Request) (string, error) {
+	c := r.URL.Query().Get("cursor")
+	if c == "" {
+		return "", nil
+	}
+	b, err := base64.RawURLEncoding.DecodeString(c)
+	if err != nil {
+		return "", core.NewError(core.CodeInvalidArgument, "invalid cursor")
+	}
+	return string(b), nil
+}
+
+func boolParam(r *http.Request, name string) bool {
+	switch strings.ToLower(r.URL.Query().Get(name)) {
+	case "1", "true", "yes":
+		return true
+	}
+	return false
+}
+
+func splitList(s string) []string {
+	var out []string
+	for _, p := range strings.Split(s, ",") {
+		if p = strings.TrimSpace(p); p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+var errNotFlushable = errors.New("streaming not supported by this connection")

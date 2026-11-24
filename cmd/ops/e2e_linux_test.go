@@ -77,7 +77,7 @@ spec:
 
 	// A second manager on the same OPS_HOME is refused.
 	second := exec.Command(bin, "serve")
-	second.Env = append(os.Environ(), "OPS_HOME="+home)
+	second.Env = append(os.Environ(), "OPS_HOME="+home, "OPS_LISTEN=127.0.0.1:0")
 	out, err := second.CombinedOutput()
 	if err == nil || !strings.Contains(string(out), "another manager is already running") {
 		t.Fatalf("second manager: %v\n%s", err, out)
@@ -165,7 +165,7 @@ func startManager(t *testing.T, bin, home, name string) *manager {
 	}
 	defer f.Close()
 	cmd := exec.Command(bin, "serve")
-	cmd.Env = append(os.Environ(), "OPS_HOME="+home, "OPS_LOG_LEVEL=debug")
+	cmd.Env = append(os.Environ(), "OPS_HOME="+home, "OPS_LOG_LEVEL=debug", "OPS_LISTEN=127.0.0.1:0")
 	cmd.Stdout, cmd.Stderr = f, f
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if err := cmd.Start(); err != nil {

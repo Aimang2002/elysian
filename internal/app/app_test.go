@@ -67,6 +67,7 @@ func start(t *testing.T, home, bootID string) *harness {
 		BootID:        func() (string, error) { return bootID, nil },
 		RepairBackoff: 200 * time.Millisecond,
 		LogPoll:       20 * time.Millisecond,
+		DisableHTTP:   true,
 	})
 	if err != nil {
 		cancel()

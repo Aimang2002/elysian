@@ -1,0 +1,366 @@
+package api
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"fmt"
+	"net"
+	"net/http"
+	"net/netip"
+	"regexp"
+	"runtime/debug"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/Aimang2002/operations/internal/auth"
+	"github.com/Aimang2002/operations/internal/core"
+)
+
+// reqInfo is per-request state shared by the middleware chain.
+type reqInfo struct {
+	requestID string
+	clientIP  string
+	principal core.Principal
+	session   *core.Session
+	sessionID string // the session cookie value (needed to derive CSRF)
+	viaCookie bool
+	errCode   core.Code
+	decision  core.Effect // route-level policy decision
+	audit     *auditRecord
+}
+
+type infoKey struct{}
+
+func infoFrom(ctx context.Context) *reqInfo {
+	if i, ok := ctx.Value(infoKey{}).(*reqInfo); ok {
+		return i
+	}
+	return &reqInfo{}
+}
+
+// auditRecord is filled by handlers and written by the audit middleware.
+type auditRecord struct {
+	principal *core.Principal // overrides the request principal (login)
+	targets   []core.UnitID
+	reason    string
+	decision  core.Effect
+	jobID     string
+	details   map[string]any
+}
+
+// recorder captures the status for logging and auditing.
+type recorder struct {
+	http.ResponseWriter
+	status int
+}
+
+func (r *recorder) WriteHeader(code int) {
+	if r.status == 0 {
+		r.status = code
+	}
+	r.ResponseWriter.WriteHeader(code)
+}
+
+func (r *recorder) Write(b []byte) (int, error) {
+	if r.status == 0 {
+		r.status = http.StatusOK
+	}
+	return r.ResponseWriter.Write(b)
+}
+
+func (r *recorder) Flush() {
+	if f, ok := r.ResponseWriter.(http.Flusher); ok {
+		f.Flush()
+	}
+}
+
+// Unwrap lets http.ResponseController reach the underlying writer.
+func (r *recorder) Unwrap() http.ResponseWriter { return r.ResponseWriter }
+
+var requestIDRe = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
+
+func newRequestID() string {
+	b := make([]byte, 8)
+	_, _ = rand.Read(b)
+	return hex.EncodeToString(b)
+}
+
+// --- outer chain: request id -> logging -> recovery -----------------------
+
+func (s *Server) withRequestID(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		id := r.Header.Get("X-Request-ID")
+		if !requestIDRe.MatchString(id) {
+			id = newRequestID()
+		}
+		info := &reqInfo{requestID: id, clientIP: s.clientIP(r)}
+		w.Header().Set("X-Request-ID", id)
+		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), infoKey{}, info)))
+	})
+}
+
+func (s *Server) withLogging(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		start := time.Now()
+		rec := &recorder{ResponseWriter: w}
+		next.ServeHTTP(rec, r)
+		info := infoFrom(r.Context())
+		attrs := []any{"request_id", info.requestID, "method", r.Method, "path", r.URL.Path,
+			"status", rec.status, "duration_ms", time.Since(start).Milliseconds(), "client", info.clientIP}
+		if !info.principal.IsZero() {
+			attrs = append(attrs, "principal", info.principal.String())
+		}
+		if info.errCode != "" {
+			attrs = append(attrs, "code", info.errCode)
+		}
+		s.log.Info("http request", attrs...)
+	})
+}
+
+func (s *Server) withRecovery(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		defer func() {
+			if v := recover(); v != nil {
+				if v == http.ErrAbortHandler {
+					panic(v)
+				}
+				s.log.Error("panic in handler", "request_id", infoFrom(r.Context()).requestID, "panic", fmt.Sprint(v), "stack", string(debug.Stack()))
+				s.writeError(w, r, fmt.Errorf("panic: %v", v))
+			}
+		}()
+		next.ServeHTTP(w, r)
+	})
+}
+
+// clientIP returns the client address. X-Forwarded-For is only used when
+// the TCP peer is a configured trusted proxy; then the right-most address
+// that is not itself a trusted proxy is the client.
+func (s *Server) clientIP(r *http.Request) string {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		host = r.RemoteAddr
+	}
+	peer, err := netip.ParseAddr(host)
+	if err != nil || !s.trusted(peer) {
+		return host
+	}
+	xff := r.Header.Values("X-Forwarded-For")
+	var hops []string
+	for _, v := range xff {
+		for _, p := range strings.Split(v, ",") {
+			if p = strings.TrimSpace(p); p != "" {
+				hops = append(hops, p)
+			}
+		}
+	}
+	for i := len(hops) - 1; i >= 0; i-- {
+		a, err := netip.ParseAddr(hops[i])
+		if err != nil {
+			return host
+		}
+		if !s.trusted(a) {
+			return a.String()
+		}
+	}
+	return host
+}
+
+func (s *Server) trusted(a netip.Addr) bool {
+	a = a.Unmap()
+	for _, p := range s.trustedProxies {
+		if p.Contains(a) {
+			return true
+		}
+	}
+	return false
+}
+
+// --- per-route chain: authentication -> principal -> rate limit -> policy -> audit
+
+const (
+	sessionCookie = "ops_session"
+	csrfCookie    = "ops_csrf"
+	csrfHeader    = "X-CSRF-Token"
+)
+
+func (s *Server) authenticate(rt *route, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		info := infoFrom(r.Context())
+		if h := r.Header.Get("Authorization"); h != "" {
+			tok, ok := strings.CutPrefix(h, "Bearer ")
+			p, err := s.d.Auth.AuthenticateToken(r.Context(), strings.TrimSpace(tok))
+			if !ok || err != nil {
+				if !rt.public {
+					if err == nil {
+						err = core.NewError(core.CodeUnauthenticated, "unsupported Authorization scheme")
+					}
+					s.writeError(w, r, err)
+					return
+				}
+			} else {
+				info.principal = p
+			}
+		} else if c, err := r.Cookie(sessionCookie); err == nil && c.Value != "" {
+			p, sess, err := s.d.Auth.AuthenticateSession(r.Context(), c.Value)
+			if err != nil {
+				s.clearCookies(w)
+				if !rt.public {
+					s.writeError(w, r, err)
+					return
+				}
+			} else {
+				info.principal, info.session, info.sessionID, info.viaCookie = p, sess, c.Value, true
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func (s *Server) requirePrincipal(rt *route, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		info := infoFrom(r.Context())
+		if rt.public {
+			next.ServeHTTP(w, r)
+			return
+		}
+		if info.principal.IsZero() {
+			s.writeError(w, r, core.NewError(core.CodeUnauthenticated, "authentication required"))
+			return
+		}
+		if info.viaCookie && rt.mutating && !auth.CheckCSRF(info.session, r.Header.Get(csrfHeader)) {
+			s.writeError(w, r, core.NewError(core.CodeCSRFInvalid, "missing or invalid CSRF token"))
+			return
+		}
+		next.ServeHTTP(w, r.WithContext(core.WithPrincipal(r.Context(), info.principal)))
+	})
+}
+
+func (s *Server) rateLimit(_ *route, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		info := infoFrom(r.Context())
+		key := "ip:" + info.clientIP
+		if !info.principal.IsZero() {
+			key = info.principal.String()
+		}
+		if !s.limiter.allow(key) {
+			s.writeError(w, r, core.NewError(core.CodeRateLimited, "too many requests"))
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func (s *Server) policy(rt *route, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if rt.public {
+			next.ServeHTTP(w, r)
+			return
+		}
+		info := infoFrom(r.Context())
+		d, err := s.d.Policy.Decide(r.Context(), core.PolicyRequest{Principal: info.principal, Action: core.Action(rt.action), Risk: rt.risk})
+		if err != nil {
+			d = core.Decision{Effect: core.EffectDeny, Reason: "policy error", Policy: s.d.Policy.Name(), Risk: rt.risk}
+		}
+		info.decision = d.Effect
+		if d.Effect != core.EffectAllow {
+			rec := &recorder{ResponseWriter: w}
+			s.writeError(rec, r, core.Errorf(core.CodePolicyDenied, "denied by policy %s: %s", d.Policy, d.Reason).WithDetail("risk", d.Risk.String()))
+			if rt.mutating {
+				// Denials never reach the audit stage; record them here.
+				s.recordAudit(r, rt, rec.status, &auditRecord{decision: d.Effect, details: map[string]any{"policy_reason": d.Reason}})
+			}
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// audit records every mutating request with principal, reason, policy
+// decision and result. It is the innermost stage (spec order); requests the
+// policy stage denies are recorded by that stage.
+func (s *Server) audit(rt *route, next http.Handler) http.Handler {
+	if !rt.mutating {
+		return next
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		info := infoFrom(r.Context())
+		info.audit = &auditRecord{decision: info.decision}
+		rec := &recorder{ResponseWriter: w}
+		next.ServeHTTP(rec, r)
+		s.recordAudit(r, rt, rec.status, info.audit)
+	})
+}
+
+func (s *Server) recordAudit(r *http.Request, rt *route, status int, a *auditRecord) {
+	{
+		info := infoFrom(r.Context())
+		p := info.principal
+		if a.principal != nil {
+			p = *a.principal
+		}
+		if p.IsZero() {
+			p = core.Principal{Kind: core.PrincipalUser, ID: "-", Name: "anonymous"}
+		}
+		result := fmt.Sprintf("http %d", status)
+		if info.errCode != "" {
+			result += " " + string(info.errCode)
+		}
+		entry := core.AuditEntry{Time: s.d.Clock.Now(), Principal: p, Action: rt.action, Targets: a.targets, Reason: a.reason,
+			Decision: a.decision, Result: result, JobID: a.jobID, RequestID: info.requestID, Details: a.details}
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 5*time.Second)
+		defer cancel()
+		if err := s.d.State.AppendAudit(ctx, entry); err != nil {
+			s.log.Error("append audit", "request_id", info.requestID, "err", err)
+		}
+	}
+}
+
+// --- rate limiter -------------------------------------------------------------
+
+type rateLimiter struct {
+	rate  float64
+	burst float64
+	clock core.Clock
+
+	mu      sync.Mutex
+	buckets map[string]*bucket
+}
+
+type bucket struct {
+	tokens float64
+	last   time.Time
+}
+
+func newRateLimiter(rate float64, burst int, clock core.Clock) *rateLimiter {
+	return &rateLimiter{rate: rate, burst: float64(burst), clock: clock, buckets: map[string]*bucket{}}
+}
+
+func (l *rateLimiter) allow(key string) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	now := l.clock.Now()
+	if len(l.buckets) > 10000 {
+		for k, b := range l.buckets {
+			if now.Sub(b.last) > time.Minute {
+				delete(l.buckets, k)
+			}
+		}
+	}
+	b, ok := l.buckets[key]
+	if !ok {
+		b = &bucket{tokens: l.burst, last: now}
+		l.buckets[key] = b
+	}
+	b.tokens += now.Sub(b.last).Seconds() * l.rate
+	if b.tokens > l.burst {
+		b.tokens = l.burst
+	}
+	b.last = now
+	if b.tokens < 1 {
+		return false
+	}
+	b.tokens--
+	return true
+}

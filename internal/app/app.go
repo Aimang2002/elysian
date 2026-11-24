@@ -13,6 +13,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"sync"
@@ -20,6 +22,8 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"github.com/Aimang2002/operations/internal/api"
+	"github.com/Aimang2002/operations/internal/auth"
 	"github.com/Aimang2002/operations/internal/boot"
 	"github.com/Aimang2002/operations/internal/config"
 	"github.com/Aimang2002/operations/internal/core"
@@ -35,8 +39,11 @@ import (
 	"github.com/Aimang2002/operations/internal/provider/process/runtime"
 	"github.com/Aimang2002/operations/internal/reconcile"
 	"github.com/Aimang2002/operations/internal/registry"
+	"github.com/Aimang2002/operations/internal/stats"
 	"github.com/Aimang2002/operations/internal/store/specfs"
 	"github.com/Aimang2002/operations/internal/store/sqlite"
+	"github.com/Aimang2002/operations/internal/version"
+	"github.com/Aimang2002/operations/internal/webui"
 )
 
 // Options carries injectable dependencies (tests override them).
@@ -51,6 +58,10 @@ type Options struct {
 	RepairBackoff time.Duration
 	// LogPoll is the polling interval of following log streams.
 	LogPoll time.Duration
+	// DisableHTTP skips the HTTP listener (tests use Handler directly).
+	DisableHTTP bool
+	// PasswordParams overrides the argon2id cost (tests use cheap ones).
+	PasswordParams auth.Params
 }
 
 // App is the assembled manager. Fields are ready after New; background
@@ -84,11 +95,15 @@ type App struct {
 	Health     *probe.Scheduler
 	Reconciler *reconcile.Reconciler
 	Boot       *boot.Tracker
+	Auth       *auth.Service
+	Stats      *stats.Sampler
+	API        *api.Server
 	// BootSession is the current boot; NewBoot reports whether this
 	// manager start is the first one of the boot.
 	BootSession core.BootSession
 	NewBoot     bool
 
+	opts     Options
 	recorder *events.Recorder
 	process  *process.Provider
 	lock     *os.File
@@ -114,7 +129,7 @@ func New(ctx context.Context, cfg config.Config, opts Options) (_ *App, err erro
 			return time.Unix(s, 0), err
 		}
 	}
-	a := &App{Config: cfg, Clock: opts.Clock, Log: opts.Logger, ready: make(chan struct{})}
+	a := &App{Config: cfg, Clock: opts.Clock, Log: opts.Logger, ready: make(chan struct{}), opts: opts}
 	defer func() {
 		if err != nil {
 			a.closeStores()
@@ -162,9 +177,14 @@ func New(ctx context.Context, cfg config.Config, opts Options) (_ *App, err erro
 	a.Probes = probe.NewRegistry(opts.Clock)
 	a.Policies = policy.NewRegistry()
 	a.Policy, _ = a.Policies.Get(policy.BuiltinName)
-	// Registered from WP2 (local accounts and tokens), M4 (webhook and
-	// OneBot notifiers, alert rules) and M6 (responders).
-	a.AuthProviders = core.NewRegistry[core.AuthProvider]("auth provider")
+	a.Auth, err = auth.New(auth.Options{Store: a.State, Clock: opts.Clock, Logger: opts.Logger,
+		SessionTTL: cfg.Auth.SessionTTL.D(), Params: opts.PasswordParams})
+	if err != nil {
+		return nil, err
+	}
+	a.AuthProviders = auth.NewRegistry(a.Auth)
+	// Registered from M4 (webhook and OneBot notifiers, alert rules) and
+	// M6 (responders).
 	a.Notifiers = core.NewRegistry[core.Notifier]("notifier")
 	a.AlertEvaluators = core.NewRegistry[core.AlertEvaluator]("alert evaluator")
 	a.Responders = core.NewRegistry[core.Responder]("responder")
@@ -198,6 +218,16 @@ func New(ctx context.Context, cfg config.Config, opts Options) (_ *App, err erro
 		Logger: opts.Logger, StepTimeout: cfg.Jobs.StepTimeout.D(), IdempotencyTTL: cfg.Jobs.IdempotencyTTL.D(),
 		HealthyWaitTimeout: cfg.Jobs.HealthyWaitTimeout.D(),
 	})
+	a.Stats = stats.New(stats.Options{Units: a.Units, Providers: a.Providers, Clock: opts.Clock, Logger: opts.Logger,
+		Interval: cfg.Stats.Interval.D(), Keep: cfg.Stats.Keep})
+	a.API, err = api.New(api.Deps{
+		Config: cfg, Clock: opts.Clock, Logger: opts.Logger, Version: version.Version,
+		Units: a.Units, Jobs: a.Jobs, Specs: a.Specs, State: a.State, Bus: a.Bus, Providers: a.Providers,
+		Policy: a.Policy, Auth: a.Auth, Stats: a.Stats, Ready: a.ready, Static: webui.Handler(),
+	})
+	if err != nil {
+		return nil, err
+	}
 	a.Reconciler = reconcile.New(reconcile.Options{
 		Node: cfg.Node, Units: a.Units, Specs: a.Specs, Providers: a.Providers, Health: a.Health, Jobs: a.Jobs,
 		Bus: a.Bus, Clock: opts.Clock, Logger: opts.Logger, Interval: cfg.Reconcile.Interval.D(),
@@ -252,7 +282,20 @@ func (a *App) Run(ctx context.Context) error {
 	close(a.ready)
 	a.Log.Info("manager ready", "home", a.Config.Home, "units", len(a.Units.List()), "boot", a.BootSession.ID, "new_boot", a.NewBoot)
 
-	wg.Add(3)
+	if !a.opts.DisableHTTP {
+		if err := a.listen(ctx, &wg); err != nil {
+			a.Jobs.Close(time.Second)
+			a.Health.Close()
+			stopRecorder()
+			<-recDone
+			return fmt.Errorf("listen on %s: %w", a.Config.Listen, err)
+		}
+	}
+	wg.Add(4)
+	go func() {
+		defer wg.Done()
+		a.Stats.Run(ctx)
+	}()
 	go func() {
 		defer wg.Done()
 		if err := a.Specs.Run(ctx); err != nil {
@@ -280,6 +323,50 @@ func (a *App) Run(ctx context.Context) error {
 	}
 	stopRecorder()
 	<-recDone
+	return nil
+}
+
+// listen starts the HTTP server on Config.Listen and records the actual
+// address in run/http.addr for local CLI clients. The server stops when ctx
+// is done; streaming handlers end through the cancelled base context.
+func (a *App) listen(ctx context.Context, wg *sync.WaitGroup) error {
+	ln, err := net.Listen("tcp", a.Config.Listen)
+	if err != nil {
+		return err
+	}
+	h := a.Config.HTTP
+	baseCtx, cancelBase := context.WithCancel(context.Background())
+	srv := &http.Server{
+		Handler:           a.API.Handler(),
+		ReadHeaderTimeout: h.ReadHeaderTimeout.D(),
+		ReadTimeout:       h.ReadTimeout.D(),
+		WriteTimeout:      h.WriteTimeout.D(),
+		IdleTimeout:       h.IdleTimeout.D(),
+		MaxHeaderBytes:    64 << 10,
+		BaseContext:       func(net.Listener) context.Context { return baseCtx },
+		ErrorLog:          slog.NewLogLogger(a.Log.Handler(), slog.LevelWarn),
+	}
+	addr := ln.Addr().String()
+	if err := os.WriteFile(a.Config.HTTPAddrPath(), []byte("http://"+addr+"\n"), 0o600); err != nil {
+		a.Log.Warn("write http.addr", "err", err)
+	}
+	a.Log.Info("http listening", "addr", addr)
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			a.Log.Error("http server stopped", "err", err)
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		<-ctx.Done()
+		cancelBase()
+		sctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = srv.Shutdown(sctx)
+		_ = os.Remove(a.Config.HTTPAddrPath())
+	}()
 	return nil
 }
 

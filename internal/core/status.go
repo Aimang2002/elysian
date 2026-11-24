@@ -81,14 +81,14 @@ type Observation struct {
 	Phase Phase  `json:"phase"`
 	// PID is the main process id, 0 when not applicable.
 	PID       int       `json:"pid,omitempty"`
-	StartedAt time.Time `json:"started_at,omitempty"`
+	StartedAt time.Time `json:"started_at,omitzero"`
 	// Adopted is true when the running instance was re-adopted after a
 	// manager restart instead of being started by this manager process.
 	Adopted bool      `json:"adopted,omitempty"`
 	Exit    *ExitInfo `json:"exit,omitempty"`
 	// Restarts counts automatic restarts by the provider's restart policy.
 	Restarts      int       `json:"restarts"`
-	NextRestartAt time.Time `json:"next_restart_at,omitempty"`
+	NextRestartAt time.Time `json:"next_restart_at,omitzero"`
 	// Completed is true when the unit ran to successful completion and is
 	// not expected to keep running (oneshot semantics).
 	Completed  bool      `json:"completed,omitempty"`
