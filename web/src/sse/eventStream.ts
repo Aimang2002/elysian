@@ -11,6 +11,7 @@ export const EVENT_TYPES = [
   'unit.sync_changed',
   'unit.spec_changed',
   'spec.invalid',
+  'spec.problems_changed',
   'job.started',
   'job.finished',
   'boot.started',

@@ -166,6 +166,34 @@ describe('units store', () => {
     }
   })
 
+  it('follows spec.problems_changed in both directions and resyncs from /overview', async () => {
+    const problem = { file: 'broken.yaml', errors: [{ file: 'broken.yaml', line: 3, message: 'bad' }] }
+    mocked.overview.mockResolvedValue({ ...overview, spec_problems: [problem] })
+    const s = useUnitsStore()
+    await s.load()
+    expect(s.specProblems).toHaveLength(1)
+    s.applyEvent({
+      id: 20,
+      type: 'spec.problems_changed',
+      version: 1,
+      time: '2026-01-01T00:00:00Z',
+      data: { problems: [], count: 0 },
+    })
+    expect(s.specProblems).toEqual([])
+    s.applyEvent({
+      id: 21,
+      type: 'spec.problems_changed',
+      version: 1,
+      time: '2026-01-01T00:00:00Z',
+      data: { problems: [problem], count: 1 },
+    })
+    expect(s.specProblems).toEqual([problem])
+    // A resync (reset or reconnect) takes the server's current list.
+    mocked.overview.mockResolvedValue({ ...overview, spec_problems: [] })
+    await s.resync()
+    expect(s.specProblems).toEqual([])
+  })
+
   it('keeps the previous state and exposes the error when a load fails', async () => {
     const s = useUnitsStore()
     await s.load()

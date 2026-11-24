@@ -530,6 +530,53 @@ func TestRequestLimits(t *testing.T) {
 	}
 }
 
+// TestSpecProblemsEvents: the problem set is announced whenever it
+// changes, and /overview agrees each time.
+func TestSpecProblemsEvents(t *testing.T) {
+	e := newEnv(t, nil)
+	admin := e.client(e.token(core.ScopeAdmin, core.TokenKindToken))
+	sub := e.app.Bus.Subscribe("test", 100, func(ev core.Event) bool { return ev.Type == core.EventSpecProblems })
+	defer sub.Close()
+	path := filepath.Join(e.home, "units.d", "broken.yaml")
+	expect := func(step string, want int) {
+		t.Helper()
+		select {
+		case ev := <-sub.C():
+			if ev.Data["count"] != want {
+				t.Fatalf("%s: event %+v, want count %d", step, ev.Data, want)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("%s: no spec.problems_changed event", step)
+		}
+		ov := admin.do("GET", "/overview", nil, nil)
+		if got := len(ov.body["spec_problems"].([]any)); got != want {
+			t.Fatalf("%s: /overview has %d problems, want %d", step, got, want)
+		}
+	}
+	if err := os.WriteFile(path, []byte("apiVersion: ops/v1\nkind: Unit\nmetadata: {name: broken\n"), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	expect("invalid file", 1)
+	if err := os.WriteFile(path, []byte(unitYAML(t, "broken", false, "")), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	expect("file fixed", 0)
+	if err := os.WriteFile(path, []byte("kind: [\n"), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	expect("invalid again", 1)
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	expect("invalid file deleted", 0)
+	// The event was persisted with the full list.
+	time.Sleep(300 * time.Millisecond)
+	evs, _ := e.app.State.ListEvents(context.Background(), core.EventQuery{Types: []core.EventType{core.EventSpecProblems}})
+	if len(evs) != 4 {
+		t.Fatalf("persisted %d spec.problems_changed events", len(evs))
+	}
+}
+
 // TestRoutesMatchOpenAPI keeps the router and api/openapi.yaml in sync.
 func TestRoutesMatchOpenAPI(t *testing.T) {
 	e := newEnv(t, nil)

@@ -16,6 +16,10 @@ const (
 	// SpecInvalid reports a file that failed validation; the previously
 	// loaded units of that file stay in effect.
 	SpecInvalid SpecChangeKind = "invalid"
+	// SpecProblemsChanged reports that the set of failing sources changed
+	// in either direction (new problem, fixed file, removed file); Problems
+	// holds the complete new set, possibly empty.
+	SpecProblemsChanged SpecChangeKind = "problems_changed"
 )
 
 // SpecChange is one change delivered by SpecStore.Watch.
@@ -24,6 +28,8 @@ type SpecChange struct {
 	Unit Unit           `json:"unit,omitzero"`
 	// Problem is set for SpecInvalid.
 	Problem *SpecProblem `json:"problem,omitempty"`
+	// Problems is set for SpecProblemsChanged.
+	Problems []SpecProblem `json:"problems,omitempty"`
 }
 
 // SpecProblem is a file in units.d that cannot be loaded.

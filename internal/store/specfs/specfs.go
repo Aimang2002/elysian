@@ -627,7 +627,37 @@ func diff(old, next map[string]*fileState) []core.SpecChange {
 		pc := *p
 		changes = append(changes, core.SpecChange{Kind: core.SpecInvalid, Problem: &pc})
 	}
+	if !sameProblems(old, next) {
+		changes = append(changes, core.SpecChange{Kind: core.SpecProblemsChanged, Problems: problemList(next)})
+	}
 	return changes
+}
+
+// problemList returns the problems of a file set sorted by file.
+func problemList(files map[string]*fileState) []core.SpecProblem {
+	out := []core.SpecProblem{}
+	for _, f := range files {
+		if f.problem != nil {
+			out = append(out, *f.problem)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].File < out[j].File })
+	return out
+}
+
+// sameProblems compares the failing files and their errors (not the
+// time a problem was first seen).
+func sameProblems(a, b map[string]*fileState) bool {
+	pa, pb := problemList(a), problemList(b)
+	if len(pa) != len(pb) {
+		return false
+	}
+	for i := range pa {
+		if pa[i].File != pb[i].File || !reflect.DeepEqual(pa[i].Errors, pb[i].Errors) {
+			return false
+		}
+	}
+	return true
 }
 
 var lineRe = regexp.MustCompile(`line (\d+): (.*)$`)

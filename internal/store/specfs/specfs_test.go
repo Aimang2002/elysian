@@ -239,14 +239,66 @@ func TestMultiDocFileUpdateKeepsOtherDocs(t *testing.T) {
 	}
 }
 
+// next returns the next change other than SpecProblemsChanged.
 func next(t *testing.T, ch <-chan core.SpecChange) core.SpecChange {
 	t.Helper()
-	select {
-	case c := <-ch:
-		return c
-	case <-time.After(5 * time.Second):
-		t.Fatal("no spec change delivered")
-		return core.SpecChange{}
+	for {
+		select {
+		case c := <-ch:
+			if c.Kind == core.SpecProblemsChanged {
+				continue
+			}
+			return c
+		case <-time.After(5 * time.Second):
+			t.Fatal("no spec change delivered")
+			return core.SpecChange{}
+		}
+	}
+}
+
+func nextProblems(t *testing.T, ch <-chan core.SpecChange) []core.SpecProblem {
+	t.Helper()
+	for {
+		select {
+		case c := <-ch:
+			if c.Kind == core.SpecProblemsChanged {
+				return c.Problems
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("no problems change delivered")
+			return nil
+		}
+	}
+}
+
+func TestProblemsChangedInBothDirections(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	dir := t.TempDir()
+	s := open(t, dir)
+	ch, _ := s.Watch(ctx)
+	go func() { _ = s.Run(ctx) }()
+	good := "apiVersion: ops/v1\nkind: Unit\nmetadata: {name: x}\nspec: {provider: process, process: {command: [a]}}\n"
+	write(t, dir, "x.yaml", "apiVersion: ops/v1\nkind: Unit\nmetadata: {name: x\n")
+	if p := nextProblems(t, ch); len(p) != 1 || p[0].File != "x.yaml" {
+		t.Fatalf("after breaking: %+v", p)
+	}
+	write(t, dir, "x.yaml", good)
+	if p := nextProblems(t, ch); p == nil || len(p) != 0 {
+		t.Fatalf("after fixing: %+v", p)
+	}
+	write(t, dir, "y.yaml", "not: [valid\n")
+	if p := nextProblems(t, ch); len(p) != 1 || p[0].File != "y.yaml" {
+		t.Fatalf("second problem: %+v", p)
+	}
+	if err := os.Remove(filepath.Join(dir, "y.yaml")); err != nil {
+		t.Fatal(err)
+	}
+	if p := nextProblems(t, ch); p == nil || len(p) != 0 {
+		t.Fatalf("after removing the invalid file: %+v", p)
+	}
+	if len(s.Problems(ctx)) != 0 {
+		t.Fatal("store still reports problems")
 	}
 }
 

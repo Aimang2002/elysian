@@ -12,6 +12,7 @@ const (
 	EventUnitSyncChanged   EventType = "unit.sync_changed"
 	EventUnitSpecChanged   EventType = "unit.spec_changed"
 	EventSpecInvalid       EventType = "spec.invalid"
+	EventSpecProblems      EventType = "spec.problems_changed"
 	EventJobStarted        EventType = "job.started"
 	EventJobFinished       EventType = "job.finished"
 	EventBootStarted       EventType = "boot.started"

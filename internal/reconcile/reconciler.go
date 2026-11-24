@@ -211,6 +211,12 @@ func (r *Reconciler) applySpec(ctx context.Context, c core.SpecChange) {
 		if c.Problem != nil {
 			r.publishProblem(*c.Problem)
 		}
+	case core.SpecProblemsChanged:
+		problems := c.Problems
+		if problems == nil {
+			problems = []core.SpecProblem{}
+		}
+		r.opts.Bus.Publish(core.Event{Type: core.EventSpecProblems, Data: map[string]any{"problems": problems, "count": len(problems)}})
 	}
 }
 

@@ -30,6 +30,9 @@ function unit(name: string, sync: UnitView['status']['sync'], phase: UnitView['s
 }
 
 const units = [unit('down', 'drifted', 'stopped'), unit('web', 'ok', 'running')]
+const specProblems = [
+  { file: 'broken.yaml', errors: [{ file: 'broken.yaml', line: 3, field: 'metadata', message: 'bad' }] },
+]
 const requests: { method: string; url: string; body?: string }[] = []
 
 async function fakeFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
@@ -48,7 +51,7 @@ async function fakeFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
     return jsonResponse(200, {
       counts: { total: 2, ok: 1, converging: 0, drifted: 1, held: 0 },
       groups: [],
-      spec_problems: [],
+      spec_problems: specProblems,
       boot: {
         id: 'b1',
         started_at: new Date(Date.now() - 3600_000).toISOString(),
@@ -119,6 +122,20 @@ describe('app shell', () => {
     src!.open()
     await settle()
     expect(root.textContent).toContain('实时')
+  })
+
+  it('clears the spec problems banner when the problem set becomes empty', async () => {
+    expect(root.textContent).toContain('个配置文件无法加载')
+    const src = FakeEventSource.instances.find((s) => s.url.startsWith('/api/v1/events/stream'))!
+    src.emit('spec.problems_changed', {
+      id: 50,
+      type: 'spec.problems_changed',
+      version: 1,
+      time: new Date().toISOString(),
+      data: { problems: [], count: 0 },
+    })
+    await settle()
+    expect(root.textContent).not.toContain('个配置文件无法加载')
   })
 
   it('shows the overview with the start-all button and an honest boot line', async () => {
