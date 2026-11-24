@@ -52,6 +52,7 @@ func TestInvalid(t *testing.T) {
 		"bad node":      "node: Bad Node\n",
 		"bad listen":    "listen: nope\n",
 		"bad interval":  "reconcile: {interval: 10ms}\n",
+		"bad proxy":     "http: {trusted_proxies: [nope]}\n",
 	}
 	for name, content := range cases {
 		home := t.TempDir()

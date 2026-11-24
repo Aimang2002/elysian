@@ -2,6 +2,8 @@ package auth
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/base64"
 	"log/slog"
 	"regexp"
 	"strings"
@@ -187,10 +189,7 @@ func (s *Service) Login(ctx context.Context, username, password, source string) 
 	if err != nil {
 		return nil, false, err
 	}
-	csrf, err := randomSecret("")
-	if err != nil {
-		return nil, false, err
-	}
+	csrf := DeriveCSRF(secret)
 	now := s.opts.Clock.Now()
 	sess := core.Session{IDHash: HashSecret(secret), UserID: u.ID, CSRFHash: HashSecret(csrf), Source: source,
 		CreatedAt: now, ExpiresAt: now.Add(s.opts.SessionTTL), LastSeenAt: now}
@@ -228,6 +227,14 @@ func (s *Service) AuthenticateSession(ctx context.Context, secret string) (core.
 		_ = s.opts.Store.TouchSession(ctx, sess.IDHash, now)
 	}
 	return UserPrincipal(u), sess, nil
+}
+
+// DeriveCSRF returns the CSRF token of a session. It is derived from the
+// session secret, so the server can hand it out again (GET /auth/me)
+// without storing it; only its hash is kept with the session.
+func DeriveCSRF(sessionSecret string) string {
+	sum := sha256.Sum256([]byte("ops-csrf:" + sessionSecret))
+	return base64.RawURLEncoding.EncodeToString(sum[:])
 }
 
 // CheckCSRF compares a presented CSRF token with the session's, in

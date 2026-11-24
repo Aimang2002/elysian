@@ -638,6 +638,13 @@ var (
 	healthDurs = []string{"interval", "timeout"}
 )
 
+// ParseDocuments parses YAML unit documents with the same structural
+// checks as loading from units.d; errors carry the given name and lines.
+func ParseDocuments(name string, data []byte) ([]core.Unit, []core.FieldError) {
+	p := parseFile(name, data)
+	return p.units, p.errs
+}
+
 func parseFile(name string, data []byte) *parsed {
 	p := &parsed{}
 	dec := yaml.NewDecoder(bytes.NewReader(data))

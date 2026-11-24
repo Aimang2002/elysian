@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"time"
@@ -43,6 +44,45 @@ type Config struct {
 	Jobs      JobsConfig                `yaml:"jobs"`
 	Boot      BootConfig                `yaml:"boot"`
 	Logs      LogsConfig                `yaml:"logs"`
+	HTTP      HTTPConfig                `yaml:"http"`
+	Auth      AuthConfig                `yaml:"auth"`
+	Stats     StatsConfig               `yaml:"stats"`
+}
+
+// HTTPConfig tunes the HTTP server.
+type HTTPConfig struct {
+	// SecureCookies adds the Secure flag to cookies; enable it when the
+	// panel is reached through a TLS-terminating proxy.
+	SecureCookies bool `yaml:"secure_cookies"`
+	// TrustedProxies lists proxy addresses or CIDRs whose
+	// X-Forwarded-For header is believed. Empty means the TCP peer is
+	// always the client.
+	TrustedProxies []string `yaml:"trusted_proxies"`
+	// MaxBodyBytes limits request bodies (default 1 MiB).
+	MaxBodyBytes int64 `yaml:"max_body_bytes"`
+	// RateLimit is the sustained requests per second allowed per
+	// principal or client address, with RateBurst as the burst.
+	RateLimit float64 `yaml:"rate_limit"`
+	RateBurst int     `yaml:"rate_burst"`
+	// Timeouts of the server.
+	ReadHeaderTimeout core.Duration `yaml:"read_header_timeout"`
+	ReadTimeout       core.Duration `yaml:"read_timeout"`
+	WriteTimeout      core.Duration `yaml:"write_timeout"`
+	IdleTimeout       core.Duration `yaml:"idle_timeout"`
+	// Heartbeat is the SSE keep-alive interval.
+	Heartbeat core.Duration `yaml:"heartbeat"`
+}
+
+// AuthConfig tunes authentication.
+type AuthConfig struct {
+	// SessionTTL is the lifetime of a browser session.
+	SessionTTL core.Duration `yaml:"session_ttl"`
+}
+
+// StatsConfig tunes resource sampling.
+type StatsConfig struct {
+	Interval core.Duration `yaml:"interval"`
+	Keep     int           `yaml:"keep"`
 }
 
 // ProviderConfig switches one provider.
@@ -94,6 +134,14 @@ func Default(home string) Config {
 		},
 		Boot: BootConfig{SettleTimeout: core.Duration(5 * time.Minute)},
 		Logs: LogsConfig{RotateCheck: core.Duration(10 * time.Second)},
+		HTTP: HTTPConfig{
+			MaxBodyBytes: 1 << 20, RateLimit: 20, RateBurst: 60,
+			ReadHeaderTimeout: core.Duration(10 * time.Second), ReadTimeout: core.Duration(30 * time.Second),
+			WriteTimeout: core.Duration(60 * time.Second), IdleTimeout: core.Duration(120 * time.Second),
+			Heartbeat: core.Duration(15 * time.Second),
+		},
+		Auth:  AuthConfig{SessionTTL: core.Duration(24 * time.Hour)},
+		Stats: StatsConfig{Interval: core.Duration(10 * time.Second), Keep: 360},
 	}
 }
 
@@ -180,8 +228,47 @@ func (c Config) Validate() error {
 	if c.Logs.RotateCheck.D() <= 0 {
 		v.Add("logs.rotate_check", "must be positive")
 	}
+	if _, err := c.TrustedProxyPrefixes(); err != nil {
+		v.Add("http.trusted_proxies", "%v", err)
+	}
+	if c.HTTP.MaxBodyBytes <= 0 || c.HTTP.RateLimit <= 0 || c.HTTP.RateBurst <= 0 {
+		v.Add("http", "max_body_bytes, rate_limit and rate_burst must be positive")
+	}
+	if c.HTTP.ReadHeaderTimeout.D() <= 0 || c.HTTP.ReadTimeout.D() <= 0 || c.HTTP.WriteTimeout.D() <= 0 || c.HTTP.IdleTimeout.D() <= 0 || c.HTTP.Heartbeat.D() <= 0 {
+		v.Add("http", "timeouts and heartbeat must be positive")
+	}
+	if c.Auth.SessionTTL.D() < time.Minute {
+		v.Add("auth.session_ttl", "must be at least 1m")
+	}
+	if c.Stats.Interval.D() < time.Second || c.Stats.Keep <= 0 {
+		v.Add("stats", "interval must be at least 1s and keep positive")
+	}
 	return v.Err()
 }
+
+// TrustedProxyPrefixes parses http.trusted_proxies (addresses or CIDRs).
+func (c Config) TrustedProxyPrefixes() ([]netip.Prefix, error) {
+	var out []netip.Prefix
+	for _, s := range c.HTTP.TrustedProxies {
+		if p, err := netip.ParsePrefix(s); err == nil {
+			out = append(out, p.Masked())
+			continue
+		}
+		a, err := netip.ParseAddr(s)
+		if err != nil {
+			return nil, fmt.Errorf("%q is neither an address nor a CIDR", s)
+		}
+		out = append(out, netip.PrefixFrom(a.Unmap(), a.Unmap().BitLen()))
+	}
+	return out, nil
+}
+
+// CLITokenPath is OPS_HOME/cli-token: the local CLI's API token (0600).
+func (c Config) CLITokenPath() string { return filepath.Join(c.Home, "cli-token") }
+
+// HTTPAddrPath is OPS_HOME/run/http.addr: the address the running manager
+// listens on, written by ops serve for local CLI clients.
+func (c Config) HTTPAddrPath() string { return filepath.Join(c.RunDir(), "http.addr") }
 
 // ProviderEnabled reports whether a provider kind is enabled.
 func (c Config) ProviderEnabled(kind string) bool {
