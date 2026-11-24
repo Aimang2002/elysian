@@ -1,0 +1,652 @@
+# 总体设计
+
+| 项 | 内容 |
+|---|---|
+| 状态 | 已评审 v0.2（2026-11-24） |
+| 范围 | 重写 `~/Operations`：后端、前端、数据模型、部署方式 |
+| 取代 | 现有 `manager.py`（Python 单文件，1461 行）+ `web/index.html` |
+| 相关 | [AI 接入与安全](ai-access.md) · [告警](alerting.md) · [决策记录](../adr/README.md) · [路线图](../roadmap.md) |
+
+本文是全局架构的唯一权威描述。单项决策的理由见 ADR，每个迭代的具体需求见 `docs/specs/`。
+
+---
+
+## 1. 背景与目标
+
+### 1.1 要解决的问题
+
+服务器重启后，无法快速点清"哪些服务该开、哪些已开、哪些没起来"，也无法在一个地方把它们拉起或停掉。根源是服务散落在多种启动方式里：
+
+| 启动方式 | 现状举例 |
+|---|---|
+| 手动在终端里起 | KleinBot、xray |
+| cron `@reboot` + tmux | Shigure-Kira 前端静态服务 |
+| 现有 Operations 管理器 | frp |
+| Docker | napcat、if_napcat、xunlei |
+| systemd 用户级 | bticket-monitor |
+| systemd 系统级 | ddns-go、redis、tomcat9（不归本人管） |
+| 没人管、需要时才起 | GPT-SoVITS（Python + 虚拟环境） |
+
+### 1.2 目标
+
+1. **一个页面看全**：所有来源的服务用同一套状态模型展示，重点突出"应开未开"。
+2. **快速拉起/暂停**：单个、按分组、全部，一键完成；开机后自动把该开的拉起。
+3. **统一托管散落进程**：任意命令（二进制、脚本、带虚拟环境的 Python、Node）都能登记、守护、看日志。
+4. **在网页上维护**：新增、编辑、删除服务不需要 SSH 上去手写配置。
+5. **高可扩展**：新的服务来源、检查方式、通知渠道、认证方式、节点，都通过既定扩展点接入，不改核心。
+6. **可被 AI 接管**：人能在网页上做的事，AI 都能通过同一套 API 做到；同时权限、审批、审计可控（见 [AI 接入与安全](ai-access.md)）。
+7. **运维告警**：服务异常时主动通知，告警可以触发自动处置（见 [告警](alerting.md)）。
+
+### 1.3 非目标
+
+- 不做通用服务器面板（文件管理、网站、数据库管理等，那是 1Panel 的领域）。
+- 不做容器编排，不替代 Docker / systemd，只对接它们。
+- 不做时序监控系统；只保留短期资源曲线，长期指标留 Prometheus 出口。
+
+---
+
+## 2. 设计原则
+
+1. **期望状态与实际状态分离**。每个服务都有"应该怎样"（期望）和"现在怎样"（观测）。两者之差就是首页要展示的东西，也是自动拉起的依据。
+2. **核心不认识具体来源**。核心只操作抽象的 Unit；进程、容器、systemd 单元都是 Provider 的实现细节。
+3. **能力驱动**。每个 Unit 声明自己支持哪些操作（启动、日志、编辑……），前端按能力渲染按钮。新增 Provider 不需要改前端。
+4. **配置即文件，运行态进数据库**。服务定义是可手改、可进 Git 的声明式文件；历史、事件、会话放 SQLite。
+5. **管理器是可重启的**。管理器自身升级或崩溃，不能连带重启它托管的服务。
+6. **所有变更都是可追溯的异步任务**。谁在什么时候对什么做了什么，有记录、有进度、有结果。
+7. **API 优先**。网页、命令行、将来的自动化和 AI 接入，都是同一套版本化 API 的客户端。
+8. **从第一天就带上 Node 维度**。现在只有本机一个节点，但标识、API、存储都按多节点设计。
+
+---
+
+## 3. 核心概念
+
+| 概念 | 说明 |
+|---|---|
+| **Node** | 一台机器。当前只有 `local`；将来 VPS 可作为第二个节点接入。 |
+| **Unit** | 一个被管理的服务，是全系统的基本对象。 |
+| **Provider** | 服务来源的驱动：`process`、`docker`、`systemd`……负责发现、观测、控制。 |
+| **Spec** | Unit 的声明式定义（期望），存为文件。 |
+| **Status** | Unit 的观测结果（实际），由 Provider 上报，只在内存和事件里。 |
+| **Capability** | Unit 支持的操作集合，决定前端显示哪些按钮。 |
+| **Group / Tag** | 分组用于批量操作和首页布局；标签用于筛选。 |
+| **Probe** | 健康检查方式：tcp、http、cmd……与 Provider 无关。 |
+| **Job** | 一次变更操作（启动、停止、整组拉起……），异步执行、可查进度。 |
+| **Event** | 状态变化或操作记录，经事件总线分发给推送、通知、审计。 |
+| **Boot Session** | 一次开机的记录：哪些 Unit 起来了、用了多久、哪些失败。 |
+
+### 3.1 Unit 标识
+
+```text
+<node>/<provider>/<name>
+local/process/klein
+local/docker/napcat
+local/systemd-user/bticket-monitor
+```
+
+标识全局唯一、URL 安全、创建后不可改；显示名（`title`）另存，可随时改。
+
+### 3.2 纳管模型：发现 → 纳管 / 忽略
+
+`docker` 和 `systemd` 这类 Provider 的对象本来就存在，系统会自动**发现**它们，放进"未纳管"收件箱。用户对每个对象二选一：
+
+- **纳管**：生成一份 Spec，进入主列表，参与期望状态和批量操作。
+- **忽略**：不再提示（例如 ddns-go、redis、tomcat9）。
+
+`process` Provider 的对象由用户直接创建，天然是纳管状态。
+
+### 3.3 状态模型
+
+每个 Unit 的状态由三个互相独立的维度组成：
+
+| 维度 | 取值 | 含义 |
+|---|---|---|
+| `phase`（运行阶段） | `unknown` `stopped` `starting` `running` `stopping` `backoff` `exited` `failed` | 进程/容器此刻的生命周期位置 |
+| `health`（健康） | `disabled` `unknown` `healthy` `unhealthy` | 探活结果 |
+| `intent`（当前意图） | `running` `stopped` | 用户此刻希望它怎样 |
+
+由此派生出首页用的 `sync`：
+
+| `sync` | 条件 | 首页呈现 |
+|---|---|---|
+| `ok` | 意图与阶段一致，且健康 | 正常 |
+| `converging` | 正在启动/停止/退避重试 | 进行中 |
+| `drifted` | 意图是运行，但没在运行或不健康 | **应开未开（醒目）** |
+| `held` | `enabled` 为真但被手动停止 | 手动暂停（提示，不报警） |
+
+`enabled` 与 `intent` 的区别沿用 systemd 的习惯：
+
+- `enabled`（写在 Spec 里）：开机后是否应该运行。
+- `intent`（运行态）：现在是否应该运行。开机时重置为 `enabled` 的值；点"停止"只改 `intent`，除非同时勾选"取消开机自启"。
+
+---
+
+## 4. 总体架构
+
+```text
+┌──────────────────────────────────────────────────────────────┐
+│  客户端：Web（Vue 3）  │  CLI（ops）  │  自动化 / 将来的 AI 接入  │
+└───────────────┬──────────────────────────────────────────────┘
+                │  REST /api/v1  +  SSE 事件流
+┌───────────────▼──────────────────────────────────────────────┐
+│ 接入层   路由 · 认证中间件 · 限流 · OpenAPI · 静态资源（内嵌）    │
+├──────────────────────────────────────────────────────────────┤
+│ 应用层   Job 引擎 · 调和器 · 依赖编排 · 开机会话 · 发现/纳管      │
+├──────────────────────────────────────────────────────────────┤
+│ 领域层   Unit · Spec · Status · Capability · Group · Event     │
+├───────────────┬──────────────┬───────────────┬───────────────┤
+│ Provider      │ Probe        │ LogSource     │ Notifier      │
+│ process       │ tcp/http/cmd │ file          │ webhook       │
+│ docker        │ （可扩展）    │ docker        │ onebot（QQ）   │
+│ systemd       │              │ journald      │ （可扩展）     │
+│ （可扩展）     │              │               │               │
+├───────────────┴──────────────┴───────────────┴───────────────┤
+│ 基础设施  事件总线 · Spec 文件存储 · SQLite · 密钥存储 · 调度器   │
+└──────────────────────────────────────────────────────────────┘
+```
+
+依赖方向只能自上而下。领域层不依赖任何具体 Provider；Provider 之间互不依赖。
+
+---
+
+## 5. Spec 格式
+
+每个 Unit 一个 YAML 文件，放在 `units.d/`。带 `apiVersion`，以后字段演进时可以自动迁移。
+
+### 5.1 进程类（带虚拟环境的 Python）
+
+```yaml
+apiVersion: ops/v1
+kind: Unit
+metadata:
+  name: gpt-sovits
+  title: GPT-SoVITS API
+  group: ai
+  tags: [python, gpu]
+spec:
+  provider: process
+  enabled: false              # 开机不自动起，需要时手动拉起
+  protected: false
+  process:
+    type: daemon              # daemon | oneshot
+    command: [python, api_v2.py]
+    cwd: /home/you/GPT-soVITS
+    runtime:                  # 运行环境预设，展开为 PATH 等环境变量
+      type: python-venv
+      path: env
+    env: { HF_ENDPOINT: "https://hf-mirror.com" }
+    env_file: .env
+    restart: { policy: on-failure, delay: 3s, max_delay: 60s, stable_after: 60s }
+    stop: { signal: TERM, timeout: 10s, kill_tree: true }
+    logs: { max_size: 20MB, keep: 5 }
+  health:
+    type: http
+    url: http://127.0.0.1:9880/
+    interval: 15s
+    timeout: 3s
+    failures: 3
+    on_unhealthy: restart     # none | restart | notify
+  depends_on: []
+```
+
+`runtime` 是预设机制：`python-venv`、`node-nvm`、`shell-login` 等只是把环境变量和解释器路径展开成普通的 `command`/`env`，核心不认识它们。以后加 `conda`、`uv` 只是加一个预设。
+
+### 5.2 对接类（Docker / systemd）
+
+对象的生命周期定义归外部系统所有，Spec 只是一层"覆盖"：
+
+```yaml
+apiVersion: ops/v1
+kind: Unit
+metadata: { name: napcat, title: NapCat QQ, group: bot }
+spec:
+  provider: docker
+  enabled: true
+  ref: { container: napcat }
+  health: { type: tcp, port: 6099 }
+---
+apiVersion: ops/v1
+kind: Unit
+metadata: { name: bticket-monitor, title: B站票务监控, group: monitor }
+spec:
+  provider: systemd
+  enabled: true
+  ref: { scope: user, unit: bticket-monitor.service }
+```
+
+### 5.3 通用字段
+
+| 字段 | 说明 |
+|---|---|
+| `enabled` | 开机后是否应运行 |
+| `protected` | 受保护服务，停止/重启需要二次确认（见 13.3） |
+| `depends_on` | 依赖的 Unit 及条件（`started` / `healthy`），决定批量启动顺序 |
+| `health` | 健康检查；与 Provider 无关，任何 Unit 都能配 |
+| `notify` | 该 Unit 的通知规则（覆盖全局规则） |
+| `links` | 相关链接（Web 界面地址等），在详情页显示为快捷入口 |
+
+---
+
+## 6. Provider
+
+### 6.1 接口
+
+必须实现的最小接口，加上若干**可选接口**。核心用接口断言判断某个 Provider 是否具备某项能力，并据此生成 Unit 的 Capability。
+
+```go
+// 必须实现
+type Provider interface {
+    Kind() string
+    Validate(spec RawSpec) error
+    Schema() JSONSchema                           // 驱动前端表单
+    Observe(ctx, ref Ref) (Observation, error)    // 拉取当前状态
+    Start(ctx, ref Ref, opt StartOptions) error
+    Stop(ctx, ref Ref, opt StopOptions) error
+}
+
+// 可选能力
+type Watcher    interface { Watch(ctx, sink chan<- Observation) error }      // 推送式状态变化
+type Discoverer interface { Discover(ctx) ([]Discovered, error) }            // 自动发现
+type Logger     interface { Logs(ctx, ref Ref, q LogQuery) (LogStream, error) }
+type Statser    interface { Stats(ctx, ref Ref) (Stats, error) }             // CPU / 内存
+type Restarter  interface { Restart(ctx, ref Ref) error }                    // 原生重启，否则核心用停+启
+type BootToggler interface { SetBoot(ctx, ref Ref, on bool) error }          // 同步外部的开机自启设置
+type Execer     interface { Exec(ctx, ref Ref, cmd []string) (Session, error) } // 预留：网页终端
+```
+
+Provider 在启动时向注册表登记。核心对 Provider 的调用都带超时和错误隔离：一个 Provider 挂掉（比如 Docker 守护进程没起），只影响它名下的 Unit，标记为 `unknown`，不影响其它。
+
+### 6.2 process（自有进程托管）
+
+这是替代现有 `manager.py` 核心能力的部分，有三个相对现状的关键改进：
+
+**管理器重启不连带重启服务。** 现有实现在管理器重启时会先清理旧进程再重新拉起，frp 因此断一下，SSH 22022 会闪断。新实现：
+
+- 子进程用独立会话（`setsid`）启动，管理器退出不影响它们。
+- 标准输出/错误直接写到日志文件的文件描述符，不经过管理器的管道。
+- 运行态记录 `pid + 进程启动时间`（取自 `/proc/<pid>/stat`），管理器启动时据此**重新接管**；启动时间不匹配说明 pid 已被复用，按进程已退出处理。
+- 接管后的进程不是管理器的子进程，无法 `wait`，改用 `pidfd`（内核 6.8 可用）监听退出。
+
+**进程树完整清理。** 停止时先向进程组发 `TERM`，超时再 `KILL`，避免留下孤儿。
+
+**Runner 抽象。** process Provider 内部再分一层 Runner：
+
+| Runner | 说明 | 阶段 |
+|---|---|---|
+| `native` | fork/exec + 进程组 + pidfd，零外部依赖 | 首个实现 |
+| `systemd-run` | 用 systemd 用户级临时单元托管，获得 cgroup 级进程跟踪和资源限制（内存上限、CPU 配额） | 预留 |
+
+本机 `Linger=yes`，`systemd-run` 路线可行；先做 `native` 是为了不依赖 systemd 也能跑。
+
+其它：`oneshot` 类型用于开机只跑一次的脚本；重启退避沿用现有策略（延迟翻倍到上限，稳定运行一段时间后重置）。
+
+### 6.3 docker
+
+- 通过 `/var/run/docker.sock` 调 Docker Engine API（当前用户已在 `docker` 组）。
+- 订阅 Docker 事件流实现 `Watcher`，状态变化即时反映，不靠轮询。
+- 支持发现、启停、重启、日志、资源统计。
+- 容器自身的重启策略（如 `unless-stopped`）与本系统的 `enabled` 可能冲突：纳管时检测并提示，默认以本系统为准、不改容器配置，由用户决定是否同步。
+- 预留：按 Compose 项目聚合成一个逻辑 Unit。
+
+### 6.4 systemd
+
+- 通过 D-Bus 对接，`scope: user` 走用户总线，`scope: system` 走系统总线。
+- 系统级单元的控制需要权限。启动时探测权限，没有权限则该 Unit 的 Capability 降为只读，前端自动隐藏启停按钮。
+- 订阅 `PropertiesChanged` 信号实现 `Watcher`；日志走 journald。
+
+### 6.5 预留的 Provider
+
+| Provider | 用途 |
+|---|---|
+| `probe` | 只探活、不控制。用于不归自己管但想看状态的东西（VPS 上的端口、外部网站） |
+| `remote` | 通过节点代理控制另一台机器上的 Unit（见第 15 节） |
+| `exec-plugin` | 外部可执行文件按约定协议（标准输入输出上的 JSON-RPC）实现 Provider，不用重新编译主程序 |
+
+---
+
+## 7. 调和器、Job 与依赖编排
+
+### 7.1 调和器
+
+事件驱动为主，定时全量核对兜底：
+
+1. Provider 上报观测 → 更新 Status → 计算 `sync`。
+2. `sync` 为 `drifted` 且该 Unit 允许自动修复 → 提交一个启动 Job。
+3. 每 N 秒做一次全量核对，防止漏事件。
+
+对接类 Unit 的自动修复默认关闭（Docker、systemd 自己有重启机制，避免两套机制打架），只展示漂移；进程类默认开启。
+
+### 7.2 Job
+
+所有变更（包括调和器自己发起的）都走 Job：
+
+- 有唯一 ID、发起者（用户 / 令牌 / 系统）、目标、步骤、进度、结果。
+- 同一个 Unit 同一时刻只允许一个 Job，后来的排队或被拒绝，避免"启动中又点停止"的竞态。
+- 批量操作是一个父 Job 加若干子步骤，前端可以显示整体进度。
+- Job 记录落库，同时就是审计日志的来源。
+
+### 7.3 依赖编排
+
+`depends_on` 构成有向无环图。批量启动时按拓扑顺序、分层并行；`condition: healthy` 会等依赖健康后才启动下一层。停止时反向。保存 Spec 时检查环。
+
+---
+
+## 8. 健康检查
+
+Probe 是独立扩展点，接口只有一个 `Check(ctx) Result`。内置：
+
+| 类型 | 判定 |
+|---|---|
+| `tcp` | 端口可连接 |
+| `http` | 状态码在期望集合内，可选校验响应内容 |
+| `cmd` | 命令退出码为 0 |
+
+预留：`log`（日志中出现/未出现某模式）、`script`、`grpc`。检查由统一调度器驱动，带抖动避免同时触发；连续失败达到阈值才判为不健康。
+
+---
+
+## 9. 事件、通知、审计
+
+### 9.1 事件总线
+
+进程内发布订阅。事件类型有稳定的命名和版本：
+
+```text
+unit.phase_changed   unit.health_changed   unit.sync_changed
+unit.spec_changed    job.started           job.finished
+boot.started         boot.settled          auth.login   auth.failed
+```
+
+订阅者：SSE 推送、事件落库（历史时间线）、通知路由、指标。新增订阅者不影响发布方。
+
+### 9.2 通知
+
+Notifier 接口 `Send(ctx, Message)`，只负责"把一条消息送到某个渠道"。内置 `webhook`；`onebot` 可直接复用机器上的 NapCat 推送到 QQ。预留邮件、Telegram 等。
+
+什么情况下发、发给谁、如何去重和静默，由告警子系统决定，见 [告警](alerting.md)。
+
+### 9.3 审计
+
+登录、Spec 变更（保留变更前后内容）、所有 Job 都记录，可在界面上按 Unit 或时间查询。
+
+---
+
+## 10. 日志与资源统计
+
+- **LogSource** 接口统一三种来源：文件、Docker、journald。能力包括取尾部 N 行、按时间范围取、实时跟随。
+- 实时日志用 SSE 推给前端；前端用虚拟滚动，支持暂停、搜索、ANSI 颜色。
+- 自有进程的日志由本系统轮转（大小和份数可配）。
+- 资源统计（CPU、内存）采样进内存环形缓冲，保留最近若干小时，供详情页画小图；长期存储不做，预留 `/metrics` 给 Prometheus。
+
+---
+
+## 11. 存储
+
+| 数据 | 位置 | 理由 |
+|---|---|---|
+| Unit Spec | `units.d/*.yaml` | 可手改、可进 Git、可整目录备份迁移 |
+| 全局配置 | `config.yaml` | 监听地址、Provider 开关、通知渠道 |
+| 密钥 | `secrets.yaml`（权限 600） | 与 Spec 分离；Spec 里用 `secret://名字` 引用，API 永不返回明文 |
+| 事件、Job、审计、会话、开机记录、忽略列表 | `data/ops.db`（SQLite） | 需要查询和保留策略 |
+| 进程运行态（pid、启动时间） | `run/*.json` | 管理器重启后接管用，必须在数据库不可用时也能读 |
+
+规则：
+
+- 网页上的编辑最终都落成对 `units.d/` 的原子写入；监听目录变化，手改文件同样即时生效。两条路径走同一套校验。
+- SQLite 用纯 Go 驱动，不需要 CGO，交叉编译简单。
+- 数据库结构带版本号，启动时自动迁移。
+- 存储层有接口隔离，将来多节点时可换成中心化存储。
+
+---
+
+## 12. API
+
+### 12.1 约定
+
+- 前缀 `/api/v1`，JSON；破坏性变更才升大版本。
+- 用 OpenAPI 描述，前端的类型定义和 CLI 都从它生成。
+- 统一错误结构：`{ "error": { "code": "unit_busy", "message": "...", "details": {} } }`。
+- 变更类接口返回 `202` 和 Job ID，不阻塞等待结果。
+- 变更类接口都支持 `dry_run=true`：只返回"将要做什么、按什么顺序、是否需要审批"，不执行。
+- 变更类接口都接受 `Idempotency-Key` 请求头，重复提交不会重复执行。
+- 每个请求都归属于一个主体（Principal：用户、令牌或 AI 代理），先过策略层再执行（见 13.4）。
+- 实时更新用 SSE（单向推送足够，穿透 nginx 和 frp 更省心）；WebSocket 留给将来的网页终端。
+
+### 12.2 资源
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/overview` | 首页汇总：各 `sync` 计数、分组概览、本次开机摘要 |
+| GET | `/units` | 列表，支持按节点、分组、标签、Provider、`sync` 筛选 |
+| POST | `/units` | 新建（进程类）或纳管（对接类） |
+| GET / PUT / DELETE | `/units/{id}` | 详情（Spec + Status + Capability）/ 修改 / 删除 |
+| POST | `/units/{id}/actions/{start\|stop\|restart}` | 单个操作 |
+| POST | `/actions/batch` | 批量操作，目标可以是 ID 列表、分组、标签或全部 |
+| GET | `/units/{id}/logs` | 日志；`follow=1` 时为 SSE 流 |
+| GET | `/units/{id}/stats` | 资源曲线 |
+| GET | `/units/{id}/events` | 该 Unit 的历史时间线 |
+| GET | `/discovered` | 未纳管收件箱；`POST .../adopt`、`POST .../ignore` |
+| GET | `/groups`、`/providers`、`/nodes` | 分组、Provider 及其表单 Schema、节点 |
+| GET | `/jobs`、`/jobs/{id}` | 任务列表与进度 |
+| GET | `/boots`、`/boots/{id}` | 开机会话 |
+| GET | `/events/stream` | 全局 SSE 事件流 |
+| GET | `/audit` | 审计日志 |
+| POST | `/auth/login`、`/auth/logout`；GET `/auth/me` | 会话 |
+| GET / POST / DELETE | `/tokens` | API 令牌管理 |
+| GET | `/units/{id}/diagnosis` | 排障用的打包信息：状态、最近事件、日志尾部 |
+| GET | `/alerts`；POST `/alerts/{id}/ack` | 告警列表与确认 |
+| GET / POST / PUT / DELETE | `/alert-rules` | 告警规则 |
+| GET | `/approvals`；POST `/approvals/{id}/{approve\|reject}` | 待审批的操作 |
+| GET / PUT | `/policy` | 策略规则 |
+| POST | `/automation/pause`、`/automation/resume` | 一键暂停/恢复所有自动化与 AI 操作 |
+| GET | `/healthz` | 存活检查，免认证 |
+
+### 12.3 CLI
+
+`ops` 是同一个二进制的子命令，只是 API 客户端：`ops status`、`ops start <unit|@group>`、`ops logs -f <unit>`、`ops apply -f unit.yaml`。本机默认读本地令牌，免登录。
+
+---
+
+## 13. 认证与安全
+
+### 13.1 认证
+
+- **AuthProvider 接口**。首个实现是本地账号密码（argon2id 哈希），会话用 HttpOnly + SameSite Cookie。
+- 登录失败按来源限流并临时锁定（沿用现有 5 次锁 5 分钟的策略）。
+- **API 令牌**带作用域（只读 / 操作 / 管理），供 CLI 和自动化使用，可单独吊销。
+- 预留：TOTP 二次验证、OIDC 单点登录。
+- 数据模型里保留用户和角色（管理员 / 操作员 / 只读），当前只有一个管理员。
+
+### 13.2 安全边界
+
+- 只监听 `127.0.0.1`；对外仍走 frp + VPS nginx 的 TLS。
+- 本系统的本质是"通过网页执行任意命令"，所以：编辑 Spec 仅管理员可做；所有写操作校验 CSRF；所有变更进审计。
+- 密钥不进 Spec、不进日志、不出 API。
+
+### 13.3 受保护服务
+
+`protected: true` 的 Unit（典型是 frp）停止或重启需要输入名称确认。原因很具体：**面板本身经 frp 的 `ops-panel` 代理对外，SSH 也经 frp 的 `shine-ssh`**，在网页上停掉 frp 等于把自己锁在外面。重启受保护服务时由后端作为一个原子 Job 完成（停 + 启都在服务器本地执行），不依赖浏览器连接保持。
+
+### 13.4 主体与策略层
+
+每个请求都归属于一个**主体**（Principal），类型有三种：`user`（登录的人）、`token`（脚本和 CLI）、`agent`（AI）。
+
+所有变更在生成 Job 之前都经过**策略层**：输入是（主体、动作、目标、上下文），输出是 `allow`、`deny` 或 `require_approval`。策略层是独立扩展点，第一版内置基于风险等级的规则。完整设计见 [AI 接入与安全](ai-access.md)。
+
+这一层从骨架阶段就存在，即使当时只有一个管理员、规则只有"全部允许"——以后加 AI 和多用户时不需要改调用路径。
+
+---
+
+## 14. 前端
+
+### 14.1 技术栈
+
+Vue 3 + TypeScript + Vite + Pinia + Vue Router + Naive UI。构建产物内嵌进后端二进制，部署只有一个文件。预留 vue-i18n（默认简体中文）。
+
+### 14.2 页面
+
+| 页面 | 内容 |
+|---|---|
+| **总览** | 顶部一行汇总（正常 / 应开未开 / 手动暂停 / 进行中）；本次开机摘要；按分组的卡片墙，异常项置顶 |
+| **服务列表** | 表格/卡片两种视图，筛选、搜索、多选批量操作 |
+| **服务详情** | 状态、操作按钮、实时日志、资源小图、历史时间线、配置（表单/YAML 双模式） |
+| **未纳管** | 发现的容器和 systemd 单元，逐个或批量纳管/忽略 |
+| **任务** | 进行中和历史 Job |
+| **开机记录** | 每次开机的时间线和耗时 |
+| **设置** | 分组、通知渠道、令牌、账号、Provider 开关 |
+
+### 14.3 可扩展性做法
+
+- **能力驱动**：按钮和标签页根据 Unit 的 Capability 渲染。
+- **Schema 驱动表单**：新建/编辑表单由 Provider 返回的 JSON Schema 生成，后端加字段前端不用改。
+- **详情面板注册表**：某个 Provider 需要专属展示时（如 Docker 的端口映射），注册一个组件即可，不动通用页面。
+- **状态单一来源**：Pinia 里的 Unit 仓库由首次拉取 + SSE 增量更新维护，所有页面读同一份。
+
+---
+
+## 15. 多节点（预留）
+
+现在只实现 `local`，但以下几点从第一版就定下来，避免以后返工：
+
+- Unit 标识带节点前缀；API 的筛选和批量操作都有节点维度。
+- 节点代理与主程序是**同一个二进制**的不同运行模式（`ops serve` / `ops agent`）。
+- 代理**主动向外**连接中心（长连接），所以在内网、NAT 后面的机器不需要开端口——这台机器自己就是经 frp 才能被访问的，这个方向是必须的。
+- 中心通过 `remote` Provider 把代理上的 Unit 映射进来，对上层透明。
+
+---
+
+## 16. 扩展点一览
+
+| 扩展点 | 接口 | 首批实现 | 预留 |
+|---|---|---|---|
+| 服务来源 | `Provider` | process、docker、systemd | probe、remote、exec-plugin、compose |
+| 进程运行方式 | `Runner` | native | systemd-run |
+| 运行环境预设 | `Runtime` | python-venv、shell-login | node-nvm、conda、uv |
+| 健康检查 | `Probe` | tcp、http、cmd | log、script、grpc |
+| 日志来源 | `LogSource` | file、docker、journald | 远程节点 |
+| 通知渠道 | `Notifier` | webhook、onebot | 邮件、Telegram |
+| 认证方式 | `AuthProvider` | 本地账号 + 令牌 | TOTP、OIDC |
+| 存储 | `SpecStore` / `StateStore` | 文件 + SQLite | 中心化存储 |
+| 授权策略 | `Policy` | 基于风险等级的规则 | 外部策略引擎 |
+| 告警规则 | `AlertEvaluator` | 漂移、不健康、反复重启、开机未就绪 | 资源阈值、日志模式、外部告警接入 |
+| 自动处置 | `Responder` | 无（只通知） | 预设动作、AI 代理 |
+| AI 接入协议 | — | REST | MCP 服务（`ops mcp`） |
+| 前端详情面板 | 组件注册表 | 通用面板 | 各 Provider 专属面板 |
+
+---
+
+## 17. 工程结构与部署
+
+### 17.1 后端语言：Go
+
+| 考量 | 说明 |
+|---|---|
+| 部署 | 编译成单个静态二进制，前端内嵌，运行时不依赖任何解释器 |
+| 并发 | 托管进程、事件流、探活、SSE 都是并发场景，goroutine 很合适 |
+| 生态 | Docker 官方 SDK、systemd 的 D-Bus 库都是 Go 一等公民 |
+| 构建 | 开发、构建、测试都在服务器上进行（Go 1.27 + nvm 下的 Node 24），进程托管相关的 Linux 专属代码可以直接实测 |
+
+### 17.2 仓库结构
+
+源码仓库在服务器的 `~/workspace/operations`，与运行目录 `~/Operations` 分开：清理仓库不会碰到运行数据，开发中的实例也不会碰到线上实例。Go 模块路径为 `github.com/Aimang2002/operations`。
+
+```text
+operations/
+├── cmd/ops/                 # 唯一入口：serve / agent / status / start ...
+├── internal/
+│   ├── core/                # 领域模型：Unit、Spec、Status、Capability、Event、Job
+│   ├── registry/            # Unit 注册表、Spec 加载与校验
+│   ├── reconcile/           # 调和器
+│   ├── jobs/                # Job 引擎、依赖编排
+│   ├── provider/
+│   │   ├── provider.go      # 接口与注册
+│   │   ├── process/         # 含 runner/、runtime/
+│   │   ├── docker/
+│   │   └── systemd/
+│   ├── probe/
+│   ├── logs/
+│   ├── events/              # 事件总线
+│   ├── notify/
+│   ├── boot/                # 开机会话
+│   ├── auth/                # 主体、会话、令牌
+│   ├── policy/              # 策略层、审批
+│   ├── alert/               # 告警规则、告警生命周期、路由
+│   ├── store/               # 文件存储、SQLite、迁移
+│   └── api/                 # 路由、处理器、SSE、中间件
+├── api/openapi.yaml         # API 的唯一事实来源
+├── web/                     # Vue 3 前端
+├── deploy/                  # systemd 用户单元、nginx 片段、部署脚本
+├── docs/                    # 见 docs/README.md
+├── CLAUDE.md                # 给 AI 实现者的规则
+└── Makefile
+```
+
+### 17.3 运行目录（服务器）
+
+```text
+~/Operations/
+├── ops                      # 二进制
+├── config.yaml
+├── secrets.yaml             # 600
+├── units.d/
+├── data/ops.db
+├── logs/
+├── run/
+└── frp/                     # 保持不动
+```
+
+### 17.4 管理器自身的守护
+
+改用 systemd 用户级单元 `ops.service`（`Restart=always`，本机已开启 Linger，开机即启），取代现在每 2 分钟一次的 cron 看门狗。cron 方式保留为备选。
+
+---
+
+## 18. 迁移方案
+
+原则：**新旧并行，逐个切换，随时可回退**；全程不动 frp 的运行，避免 SSH 中断。
+
+1. 新系统部署到 `127.0.0.1:7778`，与旧管理器（7777）并存，初期所有 Unit 只读观测。
+2. 提供导入命令，把旧的 `services.d/*.json` 转成 `units.d/*.yaml`。
+3. 先登记新服务（KleinBot、Shigure-Kira、GPT-SoVITS），验证托管能力。Shigure-Kira 改为直接运行 `serve_dist.py`，去掉 tmux 和对应的 `@reboot`。
+4. 纳管 Docker 容器和 `bticket-monitor`；忽略 ddns-go、redis、tomcat9。
+5. frp 最后切：新系统用"接管现有进程"的方式接手正在运行的 frpc，旧管理器先摘掉 frp 的配置再退出，全程 frpc 不重启。
+6. 新系统切到 7777，移除旧的 cron 条目和 `manager.py`（保留备份）。
+
+---
+
+## 19. 里程碑
+
+| 阶段 | 内容 | 完成标志 |
+|---|---|---|
+| **M0 骨架** | 仓库、领域模型、全部扩展点接口、process Provider（native Runner、重启后接管）、Spec 文件存储、调和器、Job 引擎、主体与策略层（默认全部允许）、REST + SSE、登录与令牌、前端框架（总览 / 列表 / 详情 / 日志）、旧配置导入 | 新系统在开发端口上托管一个测试服务，管理器重启后服务不中断 |
+| **M1 可用** | 网页增删改（Schema 表单）、分组与批量操作、受保护服务、开机会话与总览摘要 | KleinBot、Shigure-Kira、GPT-SoVITS 全部在面板里一键启停 |
+| **M2 Docker** | docker Provider、发现与纳管收件箱 | napcat、xunlei 等出现在同一页面 |
+| **M3 systemd** | systemd Provider（用户级 + 系统级只读降级）、依赖编排 | bticket-monitor 纳管；完成 frp 切换，下线旧管理器 |
+| **M4 告警** | 告警规则与生命周期、通知渠道（webhook、QQ）、告警中心、审计界面、资源小图 | 服务异常时 QQ 收到提醒，恢复后收到恢复通知 |
+| **M5 AI 接入** | 风险分级策略、审批流、`agent` 主体与预算、MCP 服务、诊断接口、一键暂停自动化 | AI 能独立完成"发现异常 → 诊断 → 重启"，高风险操作等待人工批准 |
+| **M6 扩展** | 节点代理、exec-plugin、TOTP / OIDC、告警自动处置 | VPS 作为第二个节点接入 |
+
+M0 就把第 16 节的接口全部定好并留出注册位置，即使当时只有一个实现；后续阶段只是往里填实现。各阶段的进度在 [路线图](../roadmap.md) 里跟踪。
+
+---
+
+## 20. 已确认的决策与风险
+
+### 已确认
+
+| # | 决策 | 记录 |
+|---|---|---|
+| 1 | 后端用 Go | [ADR-0001](../adr/0001-backend-go.md) |
+| 2 | 前端用 Vue 3 + TypeScript + Naive UI | [ADR-0002](../adr/0002-frontend-vue3.md) |
+| 3 | 源码和 Git 仓库都在服务器上（`~/workspace/operations`），本机不存任何文件；将来可能推到 GitHub | [ADR-0009](../adr/0009-docs-first-and-repo.md) |
+| 4 | 登录去掉图形验证码，改为限流 + 锁定，后续加 TOTP | 13.1 |
+| 5 | 沿用 `Operations` 名字和 7777 端口 | 第 18 节 |
+
+### 风险
+
+| 风险 | 应对 |
+|---|---|
+| 切换过程中误停 frp，导致 SSH 和面板同时失联 | frp 最后迁移、用接管方式、标记为受保护；迁移步骤在服务器本地以脚本原子执行 |
+| 接管的进程无法被 `wait` | 用 pidfd 监听；pidfd 不可用时退化为轮询 `/proc` |
+| 本系统与 Docker / systemd 各自的重启机制互相打架 | 对接类 Unit 默认不自动修复，只展示漂移 |
+| 网页可执行任意命令 | 仅本地监听 + TLS 反代、管理员权限、CSRF、审计、限流 |
+| 磁盘已用 86% | 日志轮转有上限；事件和 Job 记录有保留期 |

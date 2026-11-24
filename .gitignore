@@ -1,0 +1,38 @@
+# 构建产物
+/bin/
+/dist/
+/web/dist/
+/web/node_modules/
+*.test
+*.out
+coverage.*
+
+# 开发实例的运行目录
+/.dev/
+
+# 运行时数据（任何位置都不应提交）
+*.db
+*.db-shm
+*.db-wal
+*.pid
+*.log
+/run/
+/logs/
+/data/
+
+# 密钥与本地配置
+secrets.yaml
+secrets.*.yaml
+config.local.yaml
+.env
+.env.*
+!.env.example
+
+# 编辑器与系统
+.idea/
+.vscode/
+*.swp
+.DS_Store
+
+# AI 工具的本地状态
+.claude/settings.local.json

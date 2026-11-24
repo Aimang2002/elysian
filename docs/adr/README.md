@@ -1,0 +1,31 @@
+# 架构决策记录（ADR）
+
+记录"当初为什么这样选"。一篇只讲一个决策，写完采纳后不再改正文；决策变了就新写一篇取代它。
+
+## 什么时候写
+
+- 在几个方案里做了取舍，而且以后改起来代价大（语言、框架、存储、协议、核心模型）。
+- 引入一个新的第三方依赖。
+- 违背或修改了已有的 ADR。
+
+日常实现细节不需要 ADR。
+
+## 怎么写
+
+1. 复制 [template.md](template.md)，按下一个编号命名：`NNNN-简短英文标题.md`。
+2. 状态先写"提议"，评审通过后改为"已采纳"。
+3. 在下面的索引里加一行。
+
+## 索引
+
+| 编号 | 标题 | 状态 |
+|---|---|---|
+| [0001](0001-backend-go.md) | 后端使用 Go | 已采纳 |
+| [0002](0002-frontend-vue3.md) | 前端使用 Vue 3 + TypeScript + Naive UI | 已采纳 |
+| [0003](0003-desired-observed-reconcile.md) | 期望状态与观测状态分离，用调和模型 | 已采纳 |
+| [0004](0004-provider-and-capabilities.md) | 用 Provider 抽象服务来源，能力驱动界面 | 已采纳 |
+| [0005](0005-storage-files-and-sqlite.md) | 服务定义存文件，运行态存 SQLite | 已采纳 |
+| [0006](0006-manager-restart-keeps-services.md) | 管理器重启不重启被托管的服务 | 已采纳 |
+| [0007](0007-api-first-rest-sse.md) | API 优先，REST + SSE | 已采纳 |
+| [0008](0008-ai-access-via-policy-layer.md) | AI 走同一套 API，经策略层授权 | 已采纳 |
+| [0009](0009-docs-first-and-repo.md) | 文档先行；仓库放在服务器上 | 已采纳 |
