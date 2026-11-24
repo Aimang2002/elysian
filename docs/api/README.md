@@ -2,7 +2,7 @@
 
 | 项 | 内容 |
 |---|---|
-| 状态 | 草案（M0 实现时补全） |
+| 状态 | 草案（M0 WP2 补全） |
 
 接口定义的唯一事实来源是仓库根目录的 [`api/openapi.yaml`](../../api/openapi.yaml)。本页只写约定，不重复接口列表。
 
@@ -28,8 +28,90 @@
 4. 实现后端，补测试。
 5. 更新 `CHANGELOG.md`。
 
-## 待补
+## 补充约定（M0）
 
-- [ ] 错误码清单
-- [ ] 事件类型与载荷清单
-- [ ] 令牌作用域与接口的对应表
+| 项 | 约定 |
+|---|---|
+| Unit 标识在路径里 | `<node>/<provider>/<name>` 展开成三段：`/units/local/process/klein` |
+| 单个操作 | 每个动作是独立的接口：`.../actions/start`、`.../actions/stop`、`.../actions/restart`（便于各自标注风险等级，也便于生成独立的 AI 工具） |
+| Spec 请求体 | JSON（字段与 YAML 相同，Provider 段落如 `spec.process` 原样放在 `spec` 下），或 `Content-Type: application/yaml` 直接提交 YAML 文档（CLI 用这种方式，校验错误带行号） |
+| 账号与令牌接口 | 登录、退出、令牌的创建和吊销不是对 Unit 的变更，同步返回（`200`/`201`/`204`），不生成 Job，但同样记入审计 |
+| 受保护服务 | 停止、重启、删除受保护的 Unit 必须带 `confirm`（值为 Unit 名称；批量操作为所含受保护 Unit 名称的逗号分隔列表），否则 `428 confirmation_required`。演练不需要确认，计划里的 `confirm_required` 列出需要确认的 Unit |
+| 请求体大小 | 默认上限 1 MiB，超出返回 `413 payload_too_large` |
+| 写请求的内容类型 | 带请求体的写请求必须是 `application/json` 或 `application/yaml`，挡住浏览器表单式的跨站提交 |
+| Spec 加载错误 | 在 `GET /overview` 的 `spec_problems` 里，同时有 `spec.invalid` 事件 |
+
+### 认证与 CSRF
+
+- 浏览器：`POST /auth/login` 成功后服务端设置 `ops_session`（HttpOnly、SameSite=Strict、`Path=/`，经 TLS 反代时由配置 `http.secure_cookies` 加 `Secure`）和可读的 `ops_csrf`。响应体和 `GET /auth/me` 也返回 `csrf_token`。
+- 用会话 Cookie 认证的写请求（POST、PUT、DELETE）必须带请求头 `X-CSRF-Token`，值等于该会话的 CSRF 令牌，否则 `403 csrf_token_invalid`。
+- 程序：`Authorization: Bearer <令牌>`，不需要 CSRF 令牌。令牌形如 `opst_...`，只在创建时返回一次，库里只存哈希。
+- 登录失败按来源地址计数：5 次失败后该地址锁定 5 分钟（`429 login_locked`，带 `Retry-After`）。来源地址默认取 TCP 对端地址；只有配置 `http.trusted_proxies` 列出的代理转发来的请求才使用 `X-Forwarded-For`。
+
+### 实时事件（SSE）
+
+- `GET /events/stream?unit=<id>&type=a,b`：每条消息 `id: <事件 id>`、`event: <事件类型>`、`data: <Event JSON>`。
+- 断线重连带 `Last-Event-ID`（或查询参数 `last_event_id`），服务端先从事件库补发缺失的事件，再接上实时流。
+- 心跳：定期发送注释行 `: ping`。
+- 客户端跟不上时服务端发送 `event: stream.reset` 并关闭连接，客户端带 `Last-Event-ID` 重连补齐即可。慢客户端不会拖慢服务端。
+- `GET /units/{id}/logs?follow=1&tail=200` 也是 SSE：每行一条 `event: line`，`data` 为 `{"time","text"}`。
+
+## 错误码
+
+| `code` | HTTP | 含义 |
+|---|---|---|
+| `invalid_argument` | 400 | 参数格式错误 |
+| `validation_failed` | 422 | Spec 校验失败，`details.fields` 列出文件、行号、字段和原因 |
+| `not_found` | 404 | 对象不存在 |
+| `already_exists` | 409 | 已存在（如新建同名 Unit） |
+| `conflict` | 409 | 与当前状态冲突（如删除仍被依赖的 Unit） |
+| `unit_busy` | 409 | 该 Unit 正有一个 Job 在执行，`details.job_id` 给出是哪一个 |
+| `dependency_cycle` | 422 | 依赖成环，`details.cycle` 给出环 |
+| `idempotency_key_reused` | 422 | 同一个幂等键用于不同的请求 |
+| `unauthenticated` | 401 | 未登录、会话过期、令牌无效或已吊销 |
+| `forbidden` | 403 | 当前主体不能做这件事（接口级） |
+| `policy_denied` | 403 | 策略层拒绝，Job 以 `rejected` 记录 |
+| `approval_required` | 202 | 需要审批（M5）；Job 处于 `pending_approval` |
+| `confirmation_required` | 428 | 操作受保护服务需要 `confirm` |
+| `csrf_token_invalid` | 403 | Cookie 认证的写请求缺少或带错 `X-CSRF-Token` |
+| `login_locked` | 429 | 登录失败过多，暂时锁定 |
+| `rate_limited` | 429 | 请求过于频繁 |
+| `payload_too_large` | 413 | 请求体超过上限 |
+| `unsupported` | 501 | 该 Unit 的 Provider 不支持此能力（如没有日志） |
+| `provider_unavailable` | 503 | Provider 不可用 |
+| `timeout` | 504 | 超时 |
+| `unavailable` | 503 | 管理器尚未就绪或正在关闭 |
+| `internal` | 500 | 内部错误 |
+
+每个错误都带 `hint`，说明下一步可以怎么做。
+
+## 事件类型与载荷
+
+所有事件的公共字段：`id`、`type`、`version`（当前为 1）、`time`、`unit`（如有）、`job_id`（如有）、`actor`（`kind:id`，如有）、`data`。
+
+| 类型 | `data` |
+|---|---|
+| `unit.phase_changed` | `from`、`to`、`restarts`，以及有值时的 `pid`、`adopted`、`next_restart_at`、`exit`、`message` |
+| `unit.health_changed` | `from`、`to`、`message` |
+| `unit.sync_changed` | `from`、`to` |
+| `unit.spec_changed` | `change`：`added` / `updated` / `removed` |
+| `spec.invalid` | `file`、`errors`（同 `validation_failed` 的字段列表） |
+| `job.started` / `job.finished` | `action`、`state`、`targets`，失败时 `error` |
+| `boot.started` | `boot_id`、`started_at` |
+| `boot.settled` | `boot_id`、`ready`、`failed`、`duration_seconds` |
+| `auth.login` | `username`、`source` |
+| `auth.failed` | `username`、`source`、`locked`（是否因此被锁定） |
+| `stream.reset` | 只出现在 SSE 流里，不落库：`reason` |
+
+## 令牌作用域与接口
+
+风险等级来自各接口的 `x-ops-risk`。内置策略：`read` 可做 R0，`operate` 可做 R0 至 R2，`admin` 全部可做；`agent` 类令牌在任何作用域下都不能做 `forbidden` 级操作，且对受保护 Unit 的任何操作按 R3 处理。用户角色：`admin` 全部可做，`operator` 至 R2，`viewer` 只有 R0。
+
+| 接口 | 风险 | read | operate | admin |
+|---|---|---|---|---|
+| 所有 GET（含 SSE、日志、统计、审计） | R0 | ✓ | ✓ | ✓ |
+| `POST .../actions/start`、`.../actions/restart` | R1（受保护 Unit 对 agent 为 R3） | | ✓ | ✓ |
+| `POST .../actions/stop`、`POST /actions/batch` | R2 | | ✓ | ✓ |
+| `POST /units`、`PUT /units/{id}`、`DELETE /units/{id}` | R3 | | | ✓ |
+| `GET/POST /tokens`、`DELETE /tokens/{id}` | forbidden | | | ✓（agent 不可） |
+| `POST /auth/login`、`POST /auth/logout`、`GET /auth/me`、`GET /healthz` | R0 | 不需要作用域 |  |  |

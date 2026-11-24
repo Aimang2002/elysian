@@ -133,6 +133,15 @@
 - 变更类接口统一支持 `dry_run`、`Idempotency-Key`、`reason`，返回 `202` 加 Job。
 - 统一错误结构；错误码是稳定的枚举，带 `hint`。
 - 中间件顺序：请求 ID → 日志 → 异常恢复 → 认证 → 主体 → 限流 → 策略 → 审计。
+- 实现中的澄清（接口细节以 `api/openapi.yaml` 和 [API 约定](../api/README.md) 为准）：
+  - 所有接口在 `/api/v1` 下，包括 `GET /api/v1/healthz`；Unit 标识在路径里展开成三段 `/units/{node}/{provider}/{name}`。
+  - 单个操作拆成三个接口 `.../actions/start|stop|restart`，各自标注风险等级。
+  - 新建、修改、删除 Unit 也是 Job（动作 `unit.apply`、`unit.delete`）；删除 Job 先停止 Unit（整个进程树）再删除 Spec。
+  - 登录、退出、令牌管理不是对 Unit 的变更，同步返回，不生成 Job，但记入审计。
+  - 受保护服务的确认字段是 `confirm`，缺少时返回 `428 confirmation_required`；批量操作里为所含受保护 Unit 名称的逗号分隔列表。删除受保护 Unit 也需要确认。
+  - 新增错误码 `csrf_token_invalid`、`login_locked`、`rate_limited`、`payload_too_large`。
+  - SSE 客户端跟不上时服务端发 `stream.reset` 并断开，客户端用 `Last-Event-ID` 重连补齐。
+  - Spec 加载错误通过 `GET /overview` 的 `spec_problems` 和 `spec.invalid` 事件暴露。
 
 **认证**
 
