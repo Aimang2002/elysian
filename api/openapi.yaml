@@ -239,8 +239,11 @@ paths:
       description: |
         Creates a unit from a spec document (JSON, or YAML with Content-Type application/yaml).
         Creating a process unit means running an arbitrary command on the server, hence R3.
-        The spec is validated before the job is created; validation errors name the field.
-        The job writes units.d/<name>.yaml; it does not start the unit.
+        The spec is validated before the job is created; validation errors name the field and
+        unknown fields carry a `suggestion`. With `dry_run=true` the job comes back with a
+        `preflight`: warnings (for example a missing executable; computed only for principals
+        allowed to create units) and the effects of saving. The job writes units.d/<name>.yaml;
+        an enabled unit with auto repair is then started by the reconciler.
       x-ops-risk: R3
       parameters:
         - {$ref: "#/components/parameters/DryRun"}
@@ -283,9 +286,16 @@ paths:
       operationId: updateUnit
       tags: [units]
       summary: Replace a unit's spec
-      description: Replaces the spec (name and provider must match the path). A running unit keeps running; the new spec applies at its next start. R3 because it can change the command that runs.
+      description: |
+        Replaces the spec (name and provider must match the path). Generic fields (title, group,
+        tags, links, enabled, protected, auto_repair, depends_on, health) apply at once. Changes the
+        provider marks as process-affecting apply at the next start; while the old process keeps
+        running the status shows `restart_required`. With `restart=true` the job restarts the unit
+        after saving ("save and restart"). `dry_run=true` returns the preflight. R3 because it can
+        change the command that runs.
       x-ops-risk: R3
       parameters:
+        - {name: restart, in: query, description: Restart the unit after saving if it is running., schema: {type: boolean, default: false}}
         - {$ref: "#/components/parameters/DryRun"}
         - {$ref: "#/components/parameters/IdempotencyKey"}
         - {$ref: "#/components/parameters/Reason"}
@@ -401,6 +411,78 @@ paths:
         "404": {$ref: "#/components/responses/Error"}
         "409": {$ref: "#/components/responses/Error"}
         "428": {$ref: "#/components/responses/Error"}
+  /units/{node}/{provider}/{name}/actions/enable:
+    parameters:
+      - {$ref: "#/components/parameters/Node"}
+      - {$ref: "#/components/parameters/Provider"}
+      - {$ref: "#/components/parameters/Name"}
+    post:
+      operationId: enableUnit
+      x-ops-planned: true
+      tags: [actions]
+      summary: Turn on start-on-boot
+      description: Sets spec.enabled to true (written to the unit's file). Does not start or stop the process; use the start action for that.
+      x-ops-risk: R2
+      parameters:
+        - {$ref: "#/components/parameters/DryRun"}
+        - {$ref: "#/components/parameters/IdempotencyKey"}
+      requestBody:
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/ActionRequest"}
+      responses:
+        "202": {$ref: "#/components/responses/Job"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}
+  /units/{node}/{provider}/{name}/actions/disable:
+    parameters:
+      - {$ref: "#/components/parameters/Node"}
+      - {$ref: "#/components/parameters/Provider"}
+      - {$ref: "#/components/parameters/Name"}
+    post:
+      operationId: disableUnit
+      x-ops-planned: true
+      tags: [actions]
+      summary: Turn off start-on-boot
+      description: Sets spec.enabled to false. Does not stop a running process; a stopped, disabled unit shows as ok instead of held.
+      x-ops-risk: R2
+      parameters:
+        - {$ref: "#/components/parameters/DryRun"}
+        - {$ref: "#/components/parameters/IdempotencyKey"}
+      requestBody:
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/ActionRequest"}
+      responses:
+        "202": {$ref: "#/components/responses/Job"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}
+  /schemas/unit:
+    get:
+      operationId: getUnitSchema
+      x-ops-planned: true
+      tags: [meta]
+      summary: JSON Schema of the generic unit fields
+      description: |
+        Schema of everything in a unit document that is not provider specific (metadata, enabled,
+        protected, auto_repair, depends_on, health, links), with `x-ops-*` UI annotations. Together
+        with a provider's schema from /providers it drives the create and edit form.
+      x-ops-risk: R0
+      responses:
+        "200":
+          description: The schema.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [schema]
+                properties:
+                  schema: {type: object, additionalProperties: true}
+        "401": {$ref: "#/components/responses/Error"}
   /actions/batch:
     post:
       operationId: batchAction
@@ -661,6 +743,7 @@ paths:
       parameters:
         - {name: principal, in: query, description: Principal id (user id, token id or system component)., schema: {type: string}}
         - {name: unit, in: query, schema: {type: string}}
+        - {name: job_id, in: query, description: Only the records of one job., schema: {type: string}}
         - {$ref: "#/components/parameters/Limit"}
         - {$ref: "#/components/parameters/Cursor"}
       responses:
@@ -673,6 +756,35 @@ paths:
                 required: [items]
                 properties:
                   items: {type: array, items: {$ref: "#/components/schemas/AuditEntry"}}
+                  next_cursor: {type: string}
+        "401": {$ref: "#/components/responses/Error"}
+  /audit/jobs:
+    get:
+      operationId: listAuditByJob
+      x-ops-planned: true
+      tags: [records]
+      summary: Read the audit log grouped by job
+      description: |
+        The same records as /audit, newest first, merged per job: one change produces an HTTP
+        record and the job's queued and finished records; here they form one group with the
+        principal, reason, decision and latest result. Records without a job form groups of one.
+        The cursor pages over records, so a job's group can continue on the next page.
+      x-ops-risk: R0
+      parameters:
+        - {name: principal, in: query, schema: {type: string}}
+        - {name: unit, in: query, schema: {type: string}}
+        - {$ref: "#/components/parameters/Limit"}
+        - {$ref: "#/components/parameters/Cursor"}
+      responses:
+        "200":
+          description: A page of groups.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [groups]
+                properties:
+                  groups: {type: array, items: {$ref: "#/components/schemas/AuditJobGroup"}}
                   next_cursor: {type: string}
         "401": {$ref: "#/components/responses/Error"}
 components:
@@ -739,7 +851,10 @@ components:
         payload_too_large, unsupported, provider_unavailable, timeout, unavailable, internal]
     Risk: {type: string, enum: [R0, R1, R2, R3, forbidden]}
     Phase: {type: string, enum: [unknown, stopped, starting, running, stopping, backoff, exited, failed]}
-    Health: {type: string, enum: [disabled, unknown, healthy, unhealthy]}
+    Health:
+      type: string
+      enum: [disabled, unknown, starting, healthy, unhealthy]
+      description: "`starting`: the check fails but the unit is still within the health check's `start_period`; failures do not count yet."
     Intent: {type: string, enum: [running, stopped]}
     Sync: {type: string, enum: [ok, converging, drifted, held]}
     Capability: {type: string, enum: [start, stop, restart, logs, stats, set_boot, exec, edit, delete]}
@@ -785,6 +900,7 @@ components:
                 interval: {type: string}
                 timeout: {type: string}
                 failures: {type: integer}
+                start_period: {type: string, description: "Grace period after a start during which failed checks do not count (shown as health `starting`)."}
                 on_unhealthy: {type: string, enum: [none, restart, notify]}
             links:
               type: array
@@ -819,6 +935,9 @@ components:
         restarts: {type: integer}
         next_restart_at: {type: string, format: date-time}
         completed: {type: boolean}
+        restart_required:
+          type: boolean
+          description: The unit is running with an older version of its process-affecting configuration; a restart applies the saved spec. Which fields count is decided by the provider.
         message: {type: string}
         observed_at: {type: string, format: date-time}
     UnitView:
@@ -836,6 +955,8 @@ components:
         reason: {type: string, maxLength: 500}
         confirm: {type: string, description: The unit name; required to stop or restart a protected unit.}
         dry_run: {type: boolean}
+        enable_boot: {type: boolean, description: "start only: also set spec.enabled to true (the job is then at least R2)."}
+        disable_boot: {type: boolean, description: "stop only: also set spec.enabled to false."}
     BatchRequest:
       type: object
       required: [action, targets]
@@ -907,7 +1028,7 @@ components:
       required: [id, action, targets, principal, state, created_at]
       properties:
         id: {type: string}
-        action: {type: string, enum: [unit.start, unit.stop, unit.restart, unit.apply, unit.delete]}
+        action: {type: string, enum: [unit.start, unit.stop, unit.restart, unit.apply, unit.delete, unit.enable, unit.disable]}
         targets: {type: array, items: {type: string}}
         principal: {$ref: "#/components/schemas/Principal"}
         reason: {type: string}
@@ -917,6 +1038,11 @@ components:
         request_id: {type: string}
         decision: {$ref: "#/components/schemas/Decision"}
         plan: {$ref: "#/components/schemas/Plan"}
+        preflight: {$ref: "#/components/schemas/Preflight"}
+        spec: {type: object, additionalProperties: true, description: The unit document an apply job writes.}
+        spec_before: {type: object, additionalProperties: true, description: The unit document before an apply or delete job (absent when creating).}
+        restart_after: {type: boolean, description: "An apply job that restarts the unit after saving (\"save and restart\")."}
+        set_enabled: {type: boolean, description: A start or stop job that also changes spec.enabled.}
         steps: {type: array, items: {$ref: "#/components/schemas/JobStep"}}
         error:
           type: object
@@ -1039,15 +1165,7 @@ components:
       properties:
         file: {type: string}
         time: {type: string, format: date-time}
-        errors:
-          type: array
-          items:
-            type: object
-            properties:
-              file: {type: string}
-              line: {type: integer}
-              field: {type: string}
-              message: {type: string}
+        errors: {type: array, items: {$ref: "#/components/schemas/FieldError"}}
     Overview:
       type: object
       required: [counts, groups, spec_problems]
@@ -1058,12 +1176,74 @@ components:
         spec_problems: {type: array, items: {$ref: "#/components/schemas/SpecProblem"}}
     ProviderInfo:
       type: object
-      required: [kind, capabilities, schema]
+      required: [kind, capabilities, schema, templates]
       properties:
         kind: {type: string}
         capabilities: {type: array, items: {$ref: "#/components/schemas/Capability"}}
         auto_repair_default: {type: boolean}
-        schema: {type: object, additionalProperties: true}
+        schema:
+          type: object
+          additionalProperties: true
+          description: JSON Schema of the provider's section of `spec`, with `x-ops-*` UI annotations (see docs/guides/development.md).
+        templates: {type: array, items: {$ref: "#/components/schemas/Template"}}
+    Template:
+      type: object
+      required: [id, title, unit]
+      description: A starting point for a new unit offered by a provider. `unit` is a partial unit document that prefills the create form.
+      properties:
+        id: {type: string}
+        title: {type: string}
+        description: {type: string}
+        unit: {type: object, additionalProperties: true}
+    FieldError:
+      type: object
+      required: [message]
+      properties:
+        file: {type: string}
+        line: {type: integer}
+        field: {type: string, description: "Dotted path from the document root, for example spec.process.command."}
+        message: {type: string}
+        suggestion: {type: string, description: For unknown fields, the closest known field name.}
+    PreflightIssue:
+      type: object
+      required: [code, message]
+      properties:
+        code:
+          type: string
+          description: "Stable warning code: executable_missing, not_executable, cwd_missing, venv_missing, venv_interpreter_missing, env_file_missing."
+        field: {type: string}
+        message: {type: string}
+        params: {type: object, additionalProperties: {type: string}}
+    PreflightEffect:
+      type: object
+      required: [code, message]
+      properties:
+        code:
+          type: string
+          description: "Stable effect code: create_and_start, create_stopped, applies_now, restart_required, restart_now, enable_boot, disable_boot, stop_then_delete, no_change."
+        message: {type: string}
+        params: {type: object, additionalProperties: {type: string}}
+    Preflight:
+      type: object
+      required: [warnings, effects]
+      description: Result of checking a change before it is made. Errors are not here; they make the request fail with validation_failed and field paths. Warnings do not block saving.
+      properties:
+        warnings: {type: array, items: {$ref: "#/components/schemas/PreflightIssue"}}
+        effects: {type: array, items: {$ref: "#/components/schemas/PreflightEffect"}}
+    AuditJobGroup:
+      type: object
+      required: [job_id, entries]
+      properties:
+        job_id: {type: string, description: Empty for records that belong to no job (for example logins).}
+        action: {type: string}
+        principal: {$ref: "#/components/schemas/Principal"}
+        targets: {type: array, items: {type: string}}
+        reason: {type: string}
+        decision: {type: string}
+        result: {type: string, description: Result of the newest record of the group.}
+        first_time: {type: string, format: date-time}
+        last_time: {type: string, format: date-time}
+        entries: {type: array, items: {$ref: "#/components/schemas/AuditEntry"}}
     Node:
       type: object
       required: [name, self]

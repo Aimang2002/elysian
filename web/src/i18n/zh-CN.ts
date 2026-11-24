@@ -66,7 +66,7 @@ export default {
     exited: '已退出',
     failed: '失败',
   },
-  health: { disabled: '未配置', unknown: '检查中', healthy: '健康', unhealthy: '不健康' },
+  health: { disabled: '未配置', unknown: '检查中', starting: '启动中', healthy: '健康', unhealthy: '不健康' },
   intent: { running: '应运行', stopped: '应停止' },
   action: {
     start: '启动',

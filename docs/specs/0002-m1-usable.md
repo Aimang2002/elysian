@@ -107,6 +107,14 @@ M0 之后，登记和修改服务仍然要 SSH 上去写 YAML，面板也只跑�
 
 新建、修改、删除的审计记录保存变更前后的完整配置。
 
+**实现中的澄清（接口形态，2026-11-24，实现者决定）**
+
+- 通用字段的 Schema 由 `GET /schemas/unit` 提供；模板在 `GET /providers` 每项的 `templates` 里。界面提示用 Schema 注解 `x-ops-order`、`x-ops-widget`、`x-ops-immutable`、`x-ops-effect` 等表达，词汇写在开发指南里。
+- 预检是 `dry_run` 的一部分：错误照旧以 `422 validation_failed` 返回（每个字段错误带 `field`，未知字段带 `suggestion`）；成功时计划中的 Job 带 `preflight.warnings` 和 `preflight.effects`（稳定的 `code` 加参数，界面按 `code` 翻译）。警告只在策略允许该主体新建/修改服务时计算。
+- 哪些字段"下次启动时生效"由 Provider 决定：Provider 给出进程相关配置的指纹（process Provider 计算 `process` 段落解码后的内容），启动时记入运行记录；当前配置的指纹与运行中实例的不同即 `restart_required`。上表是 process Provider 的结果。
+- "保存并重启"：`PUT /units/{id}?restart=true`，同一个 Job 先保存再重启（仅当服务在运行）。
+- 审计：apply / delete Job 保存 `spec_before`、`spec`，审计记录的 `details` 带同样内容。
+
 ### A2 开机自启开关与启停语义
 
 沿用总体设计 3.3 的定义：`enabled` 表示开机后是否应运行，`intent` 表示现在是否应运行。
@@ -118,6 +126,7 @@ M0 之后，登记和修改服务仍然要 SSH 上去写 YAML，面板也只跑�
 | 启动一个未开启开机自启的服务 | 只启动；提供"同时设为开机自启" |
 
 - 开关"开机自启"属于 R2；随启停一并修改时，整个操作按较高的等级处理。
+- 实现中的澄清：开关是 `POST .../actions/enable` / `.../actions/disable`（动作 `unit.enable` / `unit.disable`，写回 Spec 文件，不启停进程）；随启停一并修改是启动请求里的 `enable_boot: true`、停止请求里的 `disable_boot: true`。
 - 界面上要让人分清两件事：现在是否在运行，开机是否会自动运行。
 
 ### A3 分组
@@ -196,7 +205,9 @@ spec:
 
 ### A6 健康检查的启动宽限期
 
-健康检查增加 `start_period`：服务启动后的这段时间内，检查失败不计入失败次数，状态显示为"启动中"而不是"不健康"。加载模型这类启动很慢的服务（如 GPT-SoVITS）需要它，否则会在启动过程中被判为不健康并被反复重启。
+健康检查增加 `start_period`：服务启动后的这段时间内，检查失败不计入失败次数，状态显示为"启动中"而不是"不健康"。
+
+实现中的澄清："启动中"是健康维度的新取值 `starting`（ADR-0003：新的状态信息归入现有维度），`sync` 计算把运行中 + `starting` 视为"进行中"。宽限期从实例的启动时间算起；检查一旦通过即结束宽限期。管理器重启后重新接管的实例按它原来的启动时间计算。加载模型这类启动很慢的服务（如 GPT-SoVITS）需要它，否则会在启动过程中被判为不健康并被反复重启。
 
 ### A7 部署所需的文件与文档
 
@@ -215,6 +226,7 @@ spec:
 - 任务页在任何一页都能随事件实时刷新；任务详情展示每个步骤。
 - 详情页显示服务的 `links`，作为快捷入口。
 - 审计：一次变更目前产生三条记录（HTTP 请求、Job 排队、Job 完成）。本阶段不改记录方式，只在接口上提供按 Job 归并查询的能力，为 M4 的审计界面做准备。
+- 实现中的澄清：按 Job 归并的查询是 `GET /audit/jobs`，另外 `GET /audit` 增加 `job_id` 筛选。任务步骤的实时进度通过新事件 `job.updated` 推送；任务详情是单独的页面 `/jobs/{id}`。
 
 ---
 

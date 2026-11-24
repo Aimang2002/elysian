@@ -199,8 +199,11 @@ export interface paths {
          * Create a unit
          * @description Creates a unit from a spec document (JSON, or YAML with Content-Type application/yaml).
          *     Creating a process unit means running an arbitrary command on the server, hence R3.
-         *     The spec is validated before the job is created; validation errors name the field.
-         *     The job writes units.d/<name>.yaml; it does not start the unit.
+         *     The spec is validated before the job is created; validation errors name the field and
+         *     unknown fields carry a `suggestion`. With `dry_run=true` the job comes back with a
+         *     `preflight`: warnings (for example a missing executable; computed only for principals
+         *     allowed to create units) and the effects of saving. The job writes units.d/<name>.yaml;
+         *     an enabled unit with auto repair is then started by the reconciler.
          */
         post: operations["createUnit"];
         delete?: never;
@@ -227,7 +230,12 @@ export interface paths {
         get: operations["getUnit"];
         /**
          * Replace a unit's spec
-         * @description Replaces the spec (name and provider must match the path). A running unit keeps running; the new spec applies at its next start. R3 because it can change the command that runs.
+         * @description Replaces the spec (name and provider must match the path). Generic fields (title, group,
+         *     tags, links, enabled, protected, auto_repair, depends_on, health) apply at once. Changes the
+         *     provider marks as process-affecting apply at the next start; while the old process keeps
+         *     running the status shows `restart_required`. With `restart=true` the job restarts the unit
+         *     after saving ("save and restart"). `dry_run=true` returns the preflight. R3 because it can
+         *     change the command that runs.
          */
         put: operations["updateUnit"];
         post?: never;
@@ -311,6 +319,76 @@ export interface paths {
          * @description Stops and starts the unit as one job executed on the server (it does not depend on the client staying connected). A protected unit requires `confirm` equal to its name.
          */
         post: operations["restartUnit"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/units/{node}/{provider}/{name}/actions/enable": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                node: components["parameters"]["Node"];
+                provider: components["parameters"]["Provider"];
+                name: components["parameters"]["Name"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Turn on start-on-boot
+         * @description Sets spec.enabled to true (written to the unit's file). Does not start or stop the process; use the start action for that.
+         */
+        post: operations["enableUnit"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/units/{node}/{provider}/{name}/actions/disable": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                node: components["parameters"]["Node"];
+                provider: components["parameters"]["Provider"];
+                name: components["parameters"]["Name"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Turn off start-on-boot
+         * @description Sets spec.enabled to false. Does not stop a running process; a stopped, disabled unit shows as ok instead of held.
+         */
+        post: operations["disableUnit"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/schemas/unit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * JSON Schema of the generic unit fields
+         * @description Schema of everything in a unit document that is not provider specific (metadata, enabled,
+         *     protected, auto_repair, depends_on, health, links), with `x-ops-*` UI annotations. Together
+         *     with a provider's schema from /providers it drives the create and edit form.
+         */
+        get: operations["getUnitSchema"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -580,6 +658,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/audit/jobs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read the audit log grouped by job
+         * @description The same records as /audit, newest first, merged per job: one change produces an HTTP
+         *     record and the job's queued and finished records; here they form one group with the
+         *     principal, reason, decision and latest result. Records without a job form groups of one.
+         *     The cursor pages over records, so a job's group can continue on the next page.
+         */
+        get: operations["listAuditByJob"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -601,8 +702,11 @@ export interface components {
         Risk: "R0" | "R1" | "R2" | "R3" | "forbidden";
         /** @enum {string} */
         Phase: "unknown" | "stopped" | "starting" | "running" | "stopping" | "backoff" | "exited" | "failed";
-        /** @enum {string} */
-        Health: "disabled" | "unknown" | "healthy" | "unhealthy";
+        /**
+         * @description `starting`: the check fails but the unit is still within the health check's `start_period`; failures do not count yet.
+         * @enum {string}
+         */
+        Health: "disabled" | "unknown" | "starting" | "healthy" | "unhealthy";
         /** @enum {string} */
         Intent: "running" | "stopped";
         /** @enum {string} */
@@ -638,6 +742,8 @@ export interface components {
                     interval?: string;
                     timeout?: string;
                     failures?: number;
+                    /** @description Grace period after a start during which failed checks do not count (shown as health `starting`). */
+                    start_period?: string;
                     /** @enum {string} */
                     on_unhealthy?: "none" | "restart" | "notify";
                 } & {
@@ -679,6 +785,8 @@ export interface components {
             /** Format: date-time */
             next_restart_at?: string;
             completed?: boolean;
+            /** @description The unit is running with an older version of its process-affecting configuration; a restart applies the saved spec. Which fields count is decided by the provider. */
+            restart_required?: boolean;
             message?: string;
             /** Format: date-time */
             observed_at: string;
@@ -695,6 +803,10 @@ export interface components {
             /** @description The unit name; required to stop or restart a protected unit. */
             confirm?: string;
             dry_run?: boolean;
+            /** @description start only: also set spec.enabled to true (the job is then at least R2). */
+            enable_boot?: boolean;
+            /** @description stop only: also set spec.enabled to false. */
+            disable_boot?: boolean;
         };
         BatchRequest: {
             /** @enum {string} */
@@ -758,7 +870,7 @@ export interface components {
         Job: {
             id: string;
             /** @enum {string} */
-            action: "unit.start" | "unit.stop" | "unit.restart" | "unit.apply" | "unit.delete";
+            action: "unit.start" | "unit.stop" | "unit.restart" | "unit.apply" | "unit.delete" | "unit.enable" | "unit.disable";
             targets: string[];
             principal: components["schemas"]["Principal"];
             reason?: string;
@@ -768,6 +880,19 @@ export interface components {
             request_id?: string;
             decision?: components["schemas"]["Decision"];
             plan?: components["schemas"]["Plan"];
+            preflight?: components["schemas"]["Preflight"];
+            /** @description The unit document an apply job writes. */
+            spec?: {
+                [key: string]: unknown;
+            };
+            /** @description The unit document before an apply or delete job (absent when creating). */
+            spec_before?: {
+                [key: string]: unknown;
+            };
+            /** @description An apply job that restarts the unit after saving ("save and restart"). */
+            restart_after?: boolean;
+            /** @description A start or stop job that also changes spec.enabled. */
+            set_enabled?: boolean;
             steps?: components["schemas"]["JobStep"][];
             error?: {
                 code?: components["schemas"]["ErrorCode"];
@@ -890,12 +1015,7 @@ export interface components {
             file: string;
             /** Format: date-time */
             time?: string;
-            errors: {
-                file?: string;
-                line?: number;
-                field?: string;
-                message?: string;
-            }[];
+            errors: components["schemas"]["FieldError"][];
         };
         Overview: {
             counts: components["schemas"]["SyncCounts"];
@@ -907,9 +1027,67 @@ export interface components {
             kind: string;
             capabilities: components["schemas"]["Capability"][];
             auto_repair_default?: boolean;
+            /** @description JSON Schema of the provider's section of `spec`, with `x-ops-*` UI annotations (see docs/guides/development.md). */
             schema: {
                 [key: string]: unknown;
             };
+            templates: components["schemas"]["Template"][];
+        };
+        /** @description A starting point for a new unit offered by a provider. `unit` is a partial unit document that prefills the create form. */
+        Template: {
+            id: string;
+            title: string;
+            description?: string;
+            unit: {
+                [key: string]: unknown;
+            };
+        };
+        FieldError: {
+            file?: string;
+            line?: number;
+            /** @description Dotted path from the document root, for example spec.process.command. */
+            field?: string;
+            message: string;
+            /** @description For unknown fields */
+            suggestion?: string;
+        };
+        PreflightIssue: {
+            /** @description Stable warning code: executable_missing, not_executable, cwd_missing, venv_missing, venv_interpreter_missing, env_file_missing. */
+            code: string;
+            field?: string;
+            message: string;
+            params?: {
+                [key: string]: string;
+            };
+        };
+        PreflightEffect: {
+            /** @description Stable effect code: create_and_start, create_stopped, applies_now, restart_required, restart_now, enable_boot, disable_boot, stop_then_delete, no_change. */
+            code: string;
+            message: string;
+            params?: {
+                [key: string]: string;
+            };
+        };
+        /** @description Result of checking a change before it is made. Errors are not here; they make the request fail with validation_failed and field paths. Warnings do not block saving. */
+        Preflight: {
+            warnings: components["schemas"]["PreflightIssue"][];
+            effects: components["schemas"]["PreflightEffect"][];
+        };
+        AuditJobGroup: {
+            /** @description Empty for records that belong to no job (for example logins). */
+            job_id: string;
+            action?: string;
+            principal?: components["schemas"]["Principal"];
+            targets?: string[];
+            reason?: string;
+            decision?: string;
+            /** @description Result of the newest record of the group. */
+            result?: string;
+            /** Format: date-time */
+            first_time?: string;
+            /** Format: date-time */
+            last_time?: string;
+            entries: components["schemas"]["AuditEntry"][];
         };
         Node: {
             name: string;
@@ -1283,6 +1461,8 @@ export interface operations {
     updateUnit: {
         parameters: {
             query?: {
+                /** @description Restart the unit after saving if it is running. */
+                restart?: boolean;
                 /** @description Only plan; nothing is executed or stored. The job comes back with state `planned`, the ordered plan and the policy decision. */
                 dry_run?: components["parameters"]["DryRun"];
                 /** @description Why the change is made; recorded in the job and the audit log. */
@@ -1435,6 +1615,91 @@ export interface operations {
             404: components["responses"]["Error"];
             409: components["responses"]["Error"];
             428: components["responses"]["Error"];
+        };
+    };
+    enableUnit: {
+        parameters: {
+            query?: {
+                /** @description Only plan; nothing is executed or stored. The job comes back with state `planned`, the ordered plan and the policy decision. */
+                dry_run?: components["parameters"]["DryRun"];
+            };
+            header?: {
+                /** @description Repeating a request with the same key (per principal, for 24h) returns the original job instead of executing again. Reusing a key for a different request fails with idempotency_key_reused. */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                node: components["parameters"]["Node"];
+                provider: components["parameters"]["Provider"];
+                name: components["parameters"]["Name"];
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["ActionRequest"];
+            };
+        };
+        responses: {
+            202: components["responses"]["Job"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+        };
+    };
+    disableUnit: {
+        parameters: {
+            query?: {
+                /** @description Only plan; nothing is executed or stored. The job comes back with state `planned`, the ordered plan and the policy decision. */
+                dry_run?: components["parameters"]["DryRun"];
+            };
+            header?: {
+                /** @description Repeating a request with the same key (per principal, for 24h) returns the original job instead of executing again. Reusing a key for a different request fails with idempotency_key_reused. */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                node: components["parameters"]["Node"];
+                provider: components["parameters"]["Provider"];
+                name: components["parameters"]["Name"];
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["ActionRequest"];
+            };
+        };
+        responses: {
+            202: components["responses"]["Job"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+        };
+    };
+    getUnitSchema: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The schema. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        schema: {
+                            [key: string]: unknown;
+                        };
+                    };
+                };
+            };
+            401: components["responses"]["Error"];
         };
     };
     batchAction: {
@@ -1747,6 +2012,8 @@ export interface operations {
                 /** @description Principal id (user id */
                 principal?: string;
                 unit?: string;
+                /** @description Only the records of one job. */
+                job_id?: string;
                 limit?: components["parameters"]["Limit"];
                 /** @description Opaque cursor from a previous next_cursor. */
                 cursor?: components["parameters"]["Cursor"];
@@ -1765,6 +2032,36 @@ export interface operations {
                 content: {
                     "application/json": {
                         items: components["schemas"]["AuditEntry"][];
+                        next_cursor?: string;
+                    };
+                };
+            };
+            401: components["responses"]["Error"];
+        };
+    };
+    listAuditByJob: {
+        parameters: {
+            query?: {
+                principal?: string;
+                unit?: string;
+                limit?: components["parameters"]["Limit"];
+                /** @description Opaque cursor from a previous next_cursor. */
+                cursor?: components["parameters"]["Cursor"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of groups. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        groups: components["schemas"]["AuditJobGroup"][];
                         next_cursor?: string;
                     };
                 };

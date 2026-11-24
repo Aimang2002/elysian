@@ -20,6 +20,10 @@
 | 认证 | 浏览器用会话 Cookie；程序用 `Authorization: Bearer <令牌>` |
 | 风险标注 | 每个操作带 `x-ops-risk`（R0 至 R3），见 [AI 接入与安全](../architecture/ai-access.md) |
 
+## 先写接口、后写实现
+
+接口变更先提交 `api/openapi.yaml`，实现随后提交。尚未实现的操作标注 `x-ops-planned: true`：路由一致性测试暂时跳过它们，实现时去掉这个标注，测试随即要求路由存在。
+
 ## 修改接口的步骤
 
 1. 在规格里写明接口变更。
@@ -55,6 +59,15 @@
 - 心跳：定期发送注释行 `: ping`。
 - 客户端跟不上时服务端发送 `event: stream.reset` 并关闭连接，客户端带 `Last-Event-ID` 重连补齐即可。慢客户端不会拖慢服务端。
 - `GET /units/{id}/logs?follow=1&tail=200` 也是 SSE：每行一条 `event: line`，`data` 为 `{"time","text"}`。
+
+### 新建、编辑与预检（M1）
+
+- 表单由两份 JSON Schema 驱动：通用字段 `GET /schemas/unit`，Provider 专属字段 `GET /providers` 的 `schema`；新建时的起步模板也在 `GET /providers` 的 `templates` 里。Schema 里的界面提示用 `x-ops-*` 注解表达（词汇见 [开发指南](../guides/development.md)），前端不按 Provider 类型写逻辑。
+- 预检：`POST /units` 或 `PUT /units/{id}` 带 `dry_run=true`。错误使请求失败（`422 validation_failed`，`details.fields` 每项带 `field`、`message`，未知字段还带 `suggestion`）；成功时返回计划中的 Job，其中 `preflight.warnings`（不阻止保存）和 `preflight.effects`（保存后会发生什么）。警告只对有权新建服务的主体计算，避免借预检探测文件系统。
+- "保存并重启"：`PUT /units/{id}?restart=true`。哪些字段要重启才生效由 Provider 决定；运行中的服务有这类未生效的修改时，状态里 `restart_required` 为真。
+- 开机自启：`POST .../actions/enable` / `.../actions/disable` 只改 `spec.enabled`；启动时带 `enable_boot: true`、停止时带 `disable_boot: true` 可一并修改，这时整个操作至少是 R2。
+- 新建、修改、删除的 Job 里保存 `spec_before` 和 `spec`，审计记录的 `details` 里也有变更前后的完整配置。
+- `GET /audit/jobs` 按 Job 归并审计记录；`GET /audit?job_id=` 取一个 Job 的全部记录。
 
 ## 错误码
 
@@ -98,6 +111,7 @@
 | `spec.invalid` | `file`、`errors`（同 `validation_failed` 的字段列表） |
 | `spec.problems_changed` | `problems`：当前全部无法加载的文件（同 `GET /overview` 的 `spec_problems`，可能为空）；`count` |
 | `job.started` / `job.finished` | `action`、`state`、`targets`，失败时 `error` |
+| `job.updated` | 某个步骤的状态变化：`action`、`state`、`step`（`unit`、`state`、`error`）；界面据此实时显示步骤进度 |
 | `boot.started` | `boot_id`、`started_at` |
 | `boot.settled` | `boot_id`、`ready`、`failed`、`duration_seconds` |
 | `auth.login` | `username`、`source` |
@@ -113,7 +127,9 @@
 | 所有 GET（含 SSE、日志、统计、审计） | R0 | ✓ | ✓ | ✓ |
 | `POST .../actions/start`、`.../actions/restart` | R1（受保护 Unit 对 agent 为 R3） | | ✓ | ✓ |
 | `POST .../actions/stop`、`POST /actions/batch` | R2 | | ✓ | ✓ |
+| `POST .../actions/enable`、`.../actions/disable`；启停时带 `enable_boot` / `disable_boot` | R2 | | ✓ | ✓ |
 | `POST /units`、`PUT /units/{id}`、`DELETE /units/{id}` | R3 | | | ✓ |
 | `GET/POST /tokens`、`DELETE /tokens/{id}` | forbidden | | | ✓（agent 不可） |
+| `GET /schemas/unit`、`GET /audit/jobs` | R0 | ✓ | ✓ | ✓ |
 | `POST /auth/login`、`POST /auth/logout`、`GET /auth/me`、`GET /healthz` | R0 | 不需要作用域 |  |  |
 | `POST /auth/password` | R0 | 只接受用户主体，只能改自己的口令，需要当前口令 |  |  |

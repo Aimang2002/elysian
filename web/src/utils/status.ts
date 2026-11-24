@@ -4,6 +4,7 @@ import {
   CheckmarkCircle,
   EllipseOutline,
   HelpCircleOutline,
+  HourglassOutline,
   PauseCircle,
   RefreshCircle,
   RemoveCircleOutline,
@@ -36,6 +37,7 @@ export const phaseTone: Record<Phase, Tone> = {
 export const healthLook: Record<Health, { icon: Component; tone: Tone }> = {
   disabled: { icon: RemoveCircleOutline, tone: 'muted' },
   unknown: { icon: HelpCircleOutline, tone: 'muted' },
+  starting: { icon: HourglassOutline, tone: 'info' },
   healthy: { icon: EllipseOutline, tone: 'ok' },
   unhealthy: { icon: WarningOutline, tone: 'danger' },
 }
