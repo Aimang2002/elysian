@@ -329,7 +329,7 @@ Provider 在启动时向注册表登记。核心对 Provider 的调用都带超�
 - 只对"意图是运行、`sync` 为 `drifted`、阶段为 `stopped`"的 Unit 发起启动 Job（例如开机后还没起、管理器停机期间被外部停掉）。阶段为 `exited`、`failed` 的 Unit 是按自身重启策略结束的，调和器不覆盖重启策略，只展示漂移。
 - 同一个 Unit 两次自动修复之间有最小间隔，避免反复提交。
 - 健康检查配置了 `on_unhealthy: restart` 时，每个"不健康期"只提交一次重启 Job；重启后是新的实例，健康状态从 `unknown` 重新开始计算。
-- 崩溃后的退避重启是 Provider 自身的监督行为（process Provider 按 `restart` 策略执行，Docker、systemd 用各自的机制），不经过调和器。
+- 崩溃后的退避重启是 Provider 自身的监督行为（process Provider 按 `restart` 策略执行，Docker、systemd 用各自的机制），不经过调和器，也不生成 Job（见 [ADR-0010](../adr/0010-crash-restart-is-provider-supervision.md)，提议中）。
 - 调和器发起的 Job 使用 `system` 主体（`system:reconciler`），同样经过策略层、落库和审计。
 
 ### 7.2 Job
@@ -393,7 +393,7 @@ Notifier 接口 `Send(ctx, Message)`，只负责"把一条消息送到某个渠�
 
 - **LogSource** 接口统一三种来源：文件、Docker、journald。能力包括取尾部 N 行、按时间范围取、实时跟随。
 - 实时日志用 SSE 推给前端；前端用虚拟滚动，支持暂停、搜索、ANSI 颜色。
-- 自有进程的日志由本系统轮转（大小和份数可配）。
+- 自有进程的日志由本系统轮转（大小和份数可配）。因为进程直接写日志文件（不经过管理器的管道），轮转用"复制后截断"（进程以 `O_APPEND` 打开文件，截断后接着写在新的文件末尾）；复制与截断之间写入的极少量内容可能丢失。实时跟随能识别截断和改名两种轮转，并从 `.1` 副本补回尚未读到的内容。
 - 资源统计（CPU、内存）采样进内存环形缓冲，保留最近若干小时，供详情页画小图；长期存储不做，预留 `/metrics` 给 Prometheus。
 
 ---
@@ -405,7 +405,7 @@ Notifier 接口 `Send(ctx, Message)`，只负责"把一条消息送到某个渠�
 | Unit Spec | `units.d/*.yaml` | 可手改、可进 Git、可整目录备份迁移 |
 | 全局配置 | `config.yaml` | 监听地址、Provider 开关、通知渠道 |
 | 密钥 | `secrets.yaml`（权限 600） | 与 Spec 分离；Spec 里用 `secret://名字` 引用，API 永不返回明文 |
-| 事件、Job、审计、会话、开机记录、忽略列表 | `data/ops.db`（SQLite） | 需要查询和保留策略 |
+| 事件、Job、审计、会话、开机记录、忽略列表、Unit 的当前意图 | `data/ops.db`（SQLite） | 需要查询和保留策略；意图在新的一次开机时清空，回到 Spec 的 `enabled` |
 | 进程运行态（pid、启动时间） | `run/*.json` | 管理器重启后接管用，必须在数据库不可用时也能读 |
 
 规则：
