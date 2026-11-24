@@ -36,3 +36,7 @@ config.local.yaml
 
 # AI 工具的本地状态
 .claude/settings.local.json
+
+# Embedded frontend build output (WP3 fills it; only the keep file is tracked)
+/internal/webui/dist/*
+!/internal/webui/dist/.keep

@@ -1,0 +1,165 @@
+package core
+
+import "time"
+
+// Phase is where the unit's process/container is in its lifecycle.
+type Phase string
+
+// Phases (docs/architecture/overview.md 3.3).
+const (
+	PhaseUnknown  Phase = "unknown"
+	PhaseStopped  Phase = "stopped"
+	PhaseStarting Phase = "starting"
+	PhaseRunning  Phase = "running"
+	PhaseStopping Phase = "stopping"
+	PhaseBackoff  Phase = "backoff"
+	PhaseExited   Phase = "exited"
+	PhaseFailed   Phase = "failed"
+)
+
+// Health is the result of the unit's health check.
+type Health string
+
+// Health values.
+const (
+	HealthDisabled  Health = "disabled"
+	HealthUnknown   Health = "unknown"
+	HealthHealthy   Health = "healthy"
+	HealthUnhealthy Health = "unhealthy"
+)
+
+// Intent is what the user wants the unit to be doing right now.
+type Intent string
+
+// Intent values.
+const (
+	IntentRunning Intent = "running"
+	IntentStopped Intent = "stopped"
+)
+
+// Sync is derived from intent, phase and health; it is never assigned
+// directly, only computed by ComputeSync.
+type Sync string
+
+// Sync values.
+const (
+	SyncOK         Sync = "ok"
+	SyncConverging Sync = "converging"
+	SyncDrifted    Sync = "drifted"
+	SyncHeld       Sync = "held"
+)
+
+// ExitReason explains how an instance ended.
+type ExitReason string
+
+// Exit reasons. ExitUnknown is used when the manager could not observe the
+// exit status, which happens for instances adopted after a manager restart
+// (they are not children of the manager and cannot be waited for).
+const (
+	ExitCode     ExitReason = "exited"
+	ExitSignaled ExitReason = "signaled"
+	ExitUnknown  ExitReason = "unknown"
+)
+
+// ExitInfo describes the last exit of a unit instance. Code is nil unless
+// Reason is ExitCode; Signal is set only when Reason is ExitSignaled.
+type ExitInfo struct {
+	Reason ExitReason `json:"reason"`
+	Code   *int       `json:"code"`
+	Signal string     `json:"signal,omitempty"`
+	At     time.Time  `json:"at"`
+}
+
+// Success reports whether the exit is known to be a clean exit (code 0).
+func (e *ExitInfo) Success() bool {
+	return e != nil && e.Reason == ExitCode && e.Code != nil && *e.Code == 0
+}
+
+// Observation is what a provider reports about a unit instance.
+type Observation struct {
+	ID    UnitID `json:"id"`
+	Phase Phase  `json:"phase"`
+	// PID is the main process id, 0 when not applicable.
+	PID       int       `json:"pid,omitempty"`
+	StartedAt time.Time `json:"started_at,omitzero"`
+	// Adopted is true when the running instance was re-adopted after a
+	// manager restart instead of being started by this manager process.
+	Adopted bool      `json:"adopted,omitempty"`
+	Exit    *ExitInfo `json:"exit,omitempty"`
+	// Restarts counts automatic restarts by the provider's restart policy.
+	Restarts      int       `json:"restarts"`
+	NextRestartAt time.Time `json:"next_restart_at,omitzero"`
+	// Completed is true when the unit ran to successful completion and is
+	// not expected to keep running (oneshot semantics).
+	Completed  bool      `json:"completed,omitempty"`
+	Message    string    `json:"message,omitempty"`
+	ObservedAt time.Time `json:"observed_at"`
+}
+
+// Status is the observed state of a unit combined with health, intent and
+// the derived sync.
+type Status struct {
+	Observation
+	Health        Health `json:"health"`
+	HealthMessage string `json:"health_message,omitempty"`
+	Intent        Intent `json:"intent"`
+	Sync          Sync   `json:"sync"`
+}
+
+// SyncInput is everything ComputeSync looks at.
+type SyncInput struct {
+	Enabled   bool
+	Intent    Intent
+	Phase     Phase
+	Health    Health
+	Completed bool
+}
+
+// ComputeSync derives sync from the three independent state dimensions:
+//
+//   - starting, stopping and backoff are always converging;
+//   - intent running: running and healthy (or health disabled) is ok,
+//     running with health unknown is converging, running and unhealthy is
+//     drifted, a completed oneshot is ok, anything else is drifted;
+//   - intent stopped: a running instance is drifted (it should not run);
+//     otherwise held when the unit is enabled (manually paused) and ok when
+//     it is not.
+func ComputeSync(in SyncInput) Sync {
+	switch in.Phase {
+	case PhaseStarting, PhaseStopping, PhaseBackoff:
+		return SyncConverging
+	}
+	if in.Intent == IntentRunning {
+		switch {
+		case in.Phase == PhaseRunning:
+			switch in.Health {
+			case HealthUnhealthy:
+				return SyncDrifted
+			case HealthUnknown:
+				return SyncConverging
+			default:
+				return SyncOK
+			}
+		case in.Phase == PhaseExited && in.Completed:
+			return SyncOK
+		default:
+			return SyncDrifted
+		}
+	}
+	if in.Phase == PhaseRunning {
+		return SyncDrifted
+	}
+	if in.Enabled {
+		return SyncHeld
+	}
+	return SyncOK
+}
+
+// Active reports whether the phase means an instance exists or is about to.
+func (p Phase) Active() bool {
+	switch p {
+	case PhaseStarting, PhaseRunning, PhaseStopping, PhaseBackoff:
+		return true
+	}
+	return false
+}

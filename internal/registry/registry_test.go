@@ -1,0 +1,184 @@
+package registry
+
+import (
+	"context"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/Aimang2002/operations/internal/core"
+	"github.com/Aimang2002/operations/internal/events"
+	"github.com/Aimang2002/operations/internal/probe"
+)
+
+type fakeProvider struct{ autoRepair bool }
+
+func (fakeProvider) Kind() string { return "fake" }
+func (fakeProvider) Validate(s core.RawSpec) error {
+	if _, ok := s.Config["fake"]; !ok {
+		v := &core.ValidationError{}
+		v.Add("fake.cmd", "required")
+		return v.Err()
+	}
+	return nil
+}
+func (fakeProvider) Schema() core.JSONSchema { return nil }
+func (fakeProvider) Observe(context.Context, core.Ref) (core.Observation, error) {
+	return core.Observation{}, nil
+}
+func (fakeProvider) Start(context.Context, core.Ref, core.StartOptions) error { return nil }
+func (fakeProvider) Stop(context.Context, core.Ref, core.StopOptions) error   { return nil }
+func (f fakeProvider) Defaults() core.ProviderDefaults {
+	return core.ProviderDefaults{AutoRepair: f.autoRepair}
+}
+
+func providers() *core.Registry[core.Provider] {
+	r := core.NewRegistry[core.Provider]("provider")
+	_ = r.Register("fake", fakeProvider{autoRepair: true})
+	return r
+}
+
+func unit(name string, deps ...string) core.Unit {
+	u := core.Unit{APIVersion: core.APIVersion, Kind: core.KindUnit, Metadata: core.Metadata{Name: name},
+		Spec: core.Spec{Provider: "fake", Enabled: true, Config: map[string]any{"fake": map[string]any{}}}}
+	for _, d := range deps {
+		u.Spec.DependsOn = append(u.Spec.DependsOn, core.Dependency{Unit: d})
+	}
+	return u
+}
+
+func TestValidator(t *testing.T) {
+	v := NewValidator("local", providers(), probe.NewRegistry(core.SystemClock{}))
+	ok := unit("a")
+	if err := v.ValidateUnit(ok, []core.Unit{ok}); err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct {
+		name  string
+		mod   func(*core.Unit)
+		field string
+	}{
+		{"unknown provider", func(u *core.Unit) { u.Spec.Provider = "docker" }, "spec.provider"},
+		{"provider error", func(u *core.Unit) { u.Spec.Config = nil }, "spec.fake.cmd"},
+		{"no probe type", func(u *core.Unit) { u.Spec.Health = &core.HealthSpec{} }, "spec.health.type"},
+		{"unknown probe", func(u *core.Unit) { u.Spec.Health = &core.HealthSpec{Type: "grpc"} }, "spec.health.type"},
+		{"probe error", func(u *core.Unit) { u.Spec.Health = &core.HealthSpec{Type: "tcp"} }, "spec.health.port"},
+		{"bad on_unhealthy", func(u *core.Unit) {
+			u.Spec.Health = &core.HealthSpec{Type: "tcp", OnUnhealthy: "reboot", Config: map[string]any{"port": 1}}
+		}, "spec.health.on_unhealthy"},
+		{"tiny interval", func(u *core.Unit) {
+			u.Spec.Health = &core.HealthSpec{Type: "tcp", Interval: core.Duration(time.Millisecond), Config: map[string]any{"port": 1}}
+		}, "spec.health.interval"},
+		{"unknown dependency", func(u *core.Unit) { u.Spec.DependsOn = []core.Dependency{{Unit: "zzz"}} }, "spec.depends_on.0.unit"},
+		{"self dependency", func(u *core.Unit) { u.Spec.DependsOn = []core.Dependency{{Unit: "a"}} }, "spec.depends_on.0.unit"},
+		{"bad condition", func(u *core.Unit) { u.Spec.DependsOn = []core.Dependency{{Unit: "b", Condition: "ready"}} }, "spec.depends_on.0.condition"},
+		{"other node", func(u *core.Unit) { u.Spec.DependsOn = []core.Dependency{{Unit: "vps/fake/b"}} }, "spec.depends_on.0.unit"},
+	}
+	for _, c := range cases {
+		u := unit("a")
+		c.mod(&u)
+		err := v.ValidateUnit(u, []core.Unit{u, unit("b")})
+		if err == nil || !strings.Contains(err.Error(), c.field+":") {
+			t.Errorf("%s: want error on %s, got %v", c.name, c.field, err)
+		}
+	}
+	a, b, c := unit("a", "c"), unit("b", "a"), unit("c", "b")
+	err := v.ValidateUnit(a, []core.Unit{a, b, c})
+	if !core.IsCode(err, core.CodeDependencyCycle) || !strings.Contains(err.Error(), "a -> c -> b -> a") {
+		t.Fatalf("cycle: %v", err)
+	}
+}
+
+type memIntents struct{ m map[core.UnitID]core.Intent }
+
+func (s *memIntents) LoadIntents(context.Context) (map[core.UnitID]core.Intent, error) {
+	return s.m, nil
+}
+func (s *memIntents) SaveIntent(_ context.Context, id core.UnitID, i core.Intent) error {
+	s.m[id] = i
+	return nil
+}
+func (s *memIntents) DeleteIntent(_ context.Context, id core.UnitID) error {
+	delete(s.m, id)
+	return nil
+}
+func (s *memIntents) ClearIntents(context.Context) error {
+	s.m = map[core.UnitID]core.Intent{}
+	return nil
+}
+
+func TestUnitsStateAndEvents(t *testing.T) {
+	bus := events.NewBus(core.SystemClock{}, 0, nil)
+	sub := bus.Subscribe("t", 100, nil)
+	defer sub.Close()
+	store := &memIntents{m: map[core.UnitID]core.Intent{}}
+	us := NewUnits(Options{Node: "local", Providers: providers(), Bus: bus, Intents: store, Clock: core.SystemClock{}}, nil)
+
+	u := unit("svc")
+	u.Spec.Health = &core.HealthSpec{Type: "tcp", Config: map[string]any{"port": 1}}
+	id, isNew := us.Upsert(u)
+	if !isNew || id.String() != "local/fake/svc" {
+		t.Fatalf("upsert %v %v", id, isNew)
+	}
+	v, _ := us.Get(id)
+	if v.Status.Intent != core.IntentRunning || v.Status.Health != core.HealthUnknown || v.Status.Sync != core.SyncDrifted || !v.AutoRepair {
+		t.Fatalf("initial %+v", v)
+	}
+	if !v.Capabilities.Has(core.CapStart) || v.Capabilities.Has(core.CapLogs) {
+		t.Fatalf("caps %v", v.Capabilities)
+	}
+	us.Observe(core.Observation{ID: id, Phase: core.PhaseRunning, PID: 42})
+	if v, _ = us.Get(id); v.Status.Sync != core.SyncConverging {
+		t.Fatalf("running, health unknown: %s", v.Status.Sync)
+	}
+	us.SetHealth(id, core.HealthHealthy, "")
+	if v, _ = us.Get(id); v.Status.Sync != core.SyncOK {
+		t.Fatalf("healthy: %s", v.Status.Sync)
+	}
+	// Manual stop of an enabled unit is held, not drifted.
+	if err := us.SetIntent(context.Background(), id, core.IntentStopped, "user:admin"); err != nil {
+		t.Fatal(err)
+	}
+	us.Observe(core.Observation{ID: id, Phase: core.PhaseStopped})
+	if v, _ = us.Get(id); v.Status.Sync != core.SyncHeld {
+		t.Fatalf("manual stop: %s", v.Status.Sync)
+	}
+	if store.m[id] != core.IntentStopped {
+		t.Fatal("intent not persisted")
+	}
+
+	var types []core.EventType
+	for len(sub.C()) > 0 {
+		types = append(types, (<-sub.C()).Type)
+	}
+	want := map[core.EventType]bool{core.EventUnitSpecChanged: true, core.EventUnitPhaseChanged: true, core.EventUnitSyncChanged: true, core.EventUnitHealthChanged: true}
+	for _, ty := range types {
+		delete(want, ty)
+	}
+	if len(want) != 0 {
+		t.Fatalf("missing events %v in %v", want, types)
+	}
+
+	// A persisted intent wins over enabled for a re-created table.
+	us2 := NewUnits(Options{Node: "local", Providers: providers(), Clock: core.SystemClock{}}, store.m)
+	id2, _ := us2.Upsert(unit("svc"))
+	if v, _ := us2.Get(id2); v.Status.Intent != core.IntentStopped {
+		t.Fatalf("persisted intent ignored: %s", v.Status.Intent)
+	}
+
+	// auto_repair overrides the provider default.
+	off := false
+	u3 := unit("manual")
+	u3.Spec.AutoRepair = &off
+	id3, _ := us.Upsert(u3)
+	if v, _ := us.Get(id3); v.AutoRepair {
+		t.Fatal("auto_repair override ignored")
+	}
+	us.Remove(context.Background(), id3)
+	if _, ok := us.Get(id3); ok {
+		t.Fatal("unit not removed")
+	}
+	if _, ok := us.GetByName("svc"); !ok || len(us.List()) != 1 {
+		t.Fatal("lookup by name / list")
+	}
+}

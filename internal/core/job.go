@@ -1,0 +1,139 @@
+package core
+
+import (
+	"context"
+	"time"
+)
+
+// Action names a change operation. Actions are the unit of policy decisions
+// and audit records.
+type Action string
+
+// Unit actions executed by the job engine in M0. WP2 adds spec actions
+// (apply, delete) as additional step executors.
+const (
+	ActionStart   Action = "unit.start"
+	ActionStop    Action = "unit.stop"
+	ActionRestart Action = "unit.restart"
+	ActionApply   Action = "unit.apply"
+	ActionDelete  Action = "unit.delete"
+)
+
+// JobState is the lifecycle state of a job.
+type JobState string
+
+// Job states. planned is only used for dry-run results, which are never
+// persisted or executed.
+const (
+	JobPlanned         JobState = "planned"
+	JobQueued          JobState = "queued"
+	JobPendingApproval JobState = "pending_approval"
+	JobRunning         JobState = "running"
+	JobSucceeded       JobState = "succeeded"
+	JobFailed          JobState = "failed"
+	JobRejected        JobState = "rejected"
+	JobCanceled        JobState = "canceled"
+)
+
+// Terminal reports whether no further transition happens.
+func (s JobState) Terminal() bool {
+	switch s {
+	case JobSucceeded, JobFailed, JobRejected, JobCanceled, JobPlanned:
+		return true
+	}
+	return false
+}
+
+// StepState is the state of one job step.
+type StepState string
+
+// Step states.
+const (
+	StepPending   StepState = "pending"
+	StepRunning   StepState = "running"
+	StepSucceeded StepState = "succeeded"
+	StepFailed    StepState = "failed"
+	StepSkipped   StepState = "skipped"
+)
+
+// JobRequest is what a client asks the job engine to do. The principal is
+// taken from the context, never from the request.
+type JobRequest struct {
+	Action  Action   `json:"action"`
+	Targets []UnitID `json:"targets"`
+	Reason  string   `json:"reason,omitempty"`
+	DryRun  bool     `json:"dry_run,omitempty"`
+	// IdempotencyKey makes resubmission safe: the same principal and key
+	// return the original job instead of executing again.
+	IdempotencyKey string `json:"idempotency_key,omitempty"`
+	// Confirm must equal the unit name when acting on a protected unit
+	// (enforced by the API layer, recorded here for audit).
+	Confirm string `json:"confirm,omitempty"`
+	// RequestID correlates the job with the API request that created it.
+	RequestID string `json:"request_id,omitempty"`
+	// Spec is the unit document for ActionApply; the target is derived
+	// from it and the unit may not exist yet.
+	Spec *Unit `json:"spec,omitempty"`
+}
+
+// PlanStep is one unit action inside a plan.
+type PlanStep struct {
+	Unit   UnitID `json:"unit"`
+	Action Action `json:"action"`
+	// WaitFor lists units of earlier layers this step waits on, with the
+	// condition to wait for.
+	WaitFor []Dependency `json:"wait_for,omitempty"`
+}
+
+// Plan is the ordered execution plan of a job: layers run one after the
+// other, steps inside a layer run in parallel.
+type Plan struct {
+	Layers           [][]PlanStep `json:"layers"`
+	Risk             Risk         `json:"risk"`
+	RequiresApproval bool         `json:"requires_approval"`
+	// ConfirmRequired lists protected units whose names the caller must
+	// confirm (filled in by the API layer).
+	ConfirmRequired []string `json:"confirm_required,omitempty"`
+}
+
+// JobStep records the execution of one plan step.
+type JobStep struct {
+	Unit       UnitID    `json:"unit"`
+	Action     Action    `json:"action"`
+	Layer      int       `json:"layer"`
+	State      StepState `json:"state"`
+	Error      string    `json:"error,omitempty"`
+	StartedAt  time.Time `json:"started_at,omitzero"`
+	FinishedAt time.Time `json:"finished_at,omitzero"`
+}
+
+// Job is one asynchronous change operation. Job records double as the audit
+// trail of changes.
+type Job struct {
+	ID             string    `json:"id"`
+	Action         Action    `json:"action"`
+	Targets        []UnitID  `json:"targets"`
+	Principal      Principal `json:"principal"`
+	Reason         string    `json:"reason,omitempty"`
+	State          JobState  `json:"state"`
+	DryRun         bool      `json:"dry_run,omitempty"`
+	IdempotencyKey string    `json:"idempotency_key,omitempty"`
+	RequestID      string    `json:"request_id,omitempty"`
+	Decision       *Decision `json:"decision,omitempty"`
+	Plan           *Plan     `json:"plan,omitempty"`
+	Steps          []JobStep `json:"steps,omitempty"`
+	Error          *Error    `json:"error,omitempty"`
+	// Spec is the document an apply job writes.
+	Spec       *Unit     `json:"spec,omitempty"`
+	CreatedAt  time.Time `json:"created_at"`
+	StartedAt  time.Time `json:"started_at,omitzero"`
+	FinishedAt time.Time `json:"finished_at,omitzero"`
+}
+
+// JobSubmitter submits jobs. The job engine implements it; responders,
+// the reconciler and API handlers depend on this interface only.
+type JobSubmitter interface {
+	// Submit validates, plans, authorizes and (unless dry-run or not
+	// allowed) enqueues the request. The principal comes from ctx.
+	Submit(ctx context.Context, req JobRequest) (*Job, error)
+}

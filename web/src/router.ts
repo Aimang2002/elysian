@@ -1,0 +1,51 @@
+import { createRouter, createWebHistory, type RouteLocationRaw } from 'vue-router'
+
+import AppLayout from '@/components/AppLayout.vue'
+import { useSessionStore } from '@/stores/session'
+
+export const router = createRouter({
+  history: createWebHistory(),
+  routes: [
+    {
+      path: '/login',
+      name: 'login',
+      component: () => import('@/pages/LoginPage.vue'),
+      meta: { public: true },
+    },
+    {
+      path: '/',
+      component: AppLayout,
+      children: [
+        { path: '', name: 'overview', component: () => import('@/pages/OverviewPage.vue') },
+        { path: 'units', name: 'units', component: () => import('@/pages/UnitListPage.vue') },
+        {
+          path: 'units/:node/:provider/:name',
+          name: 'unit',
+          component: () => import('@/pages/UnitDetailPage.vue'),
+          props: true,
+        },
+        { path: 'jobs', name: 'jobs', component: () => import('@/pages/JobsPage.vue') },
+        { path: 'settings', name: 'settings', component: () => import('@/pages/SettingsPage.vue') },
+        { path: ':rest(.*)*', name: 'notfound', component: () => import('@/pages/NotFoundPage.vue') },
+      ],
+    },
+  ],
+})
+
+router.beforeEach(async (to) => {
+  if (to.meta.public) return true
+  const session = useSessionStore()
+  let ok: boolean
+  try {
+    ok = await session.ensure()
+  } catch {
+    ok = false
+  }
+  return ok ? true : { name: 'login', query: { redirect: to.fullPath } }
+})
+
+/** Route of a unit detail page (ids are node/provider/name). */
+export function unitRoute(id: string): RouteLocationRaw {
+  const [node = '', provider = '', name = ''] = id.split('/')
+  return { name: 'unit', params: { node, provider, name } }
+}

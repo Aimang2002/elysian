@@ -223,6 +223,9 @@ spec:
 | `health` | 健康检查；与 Provider 无关，任何 Unit 都能配 |
 | `notify` | 该 Unit 的通知规则（覆盖全局规则） |
 | `links` | 相关链接（Web 界面地址等），在详情页显示为快捷入口 |
+| `auto_repair` | 可选；`drifted` 时是否由调和器自动修复。缺省取 Provider 的默认值（进程类开启，对接类关闭，见 7.1） |
+
+Unit 名称（`metadata.name`）在同一节点内唯一，与 Provider 无关；`units.d/` 下一个文件可以包含多个以 `---` 分隔的 Unit。
 
 ---
 
@@ -250,8 +253,14 @@ type Logger     interface { Logs(ctx, ref Ref, q LogQuery) (LogStream, error) }
 type Statser    interface { Stats(ctx, ref Ref) (Stats, error) }             // CPU / 内存
 type Restarter  interface { Restart(ctx, ref Ref) error }                    // 原生重启，否则核心用停+启
 type BootToggler interface { SetBoot(ctx, ref Ref, on bool) error }          // 同步外部的开机自启设置
-type Execer     interface { Exec(ctx, ref Ref, cmd []string) (Session, error) } // 预留：网页终端
+type Execer     interface { Exec(ctx, ref Ref, cmd []string) (ExecSession, error) } // 预留：网页终端
+type Adopter    interface { Adopt(ctx, ref Ref) (Observation, error) }       // 管理器启动时重新接管存活的实例
+type Forgetter  interface { Forget(ctx, id UnitID) }                         // Unit 被删除后释放监督状态（不停止任何东西）
+type Defaulter  interface { Defaults() ProviderDefaults }                   // 通用字段的 Provider 级默认值（如 auto_repair）
+type CapabilityLimiter interface { DeniedCapabilities(ref Ref) []Capability } // 按 Unit 收回能力（如只读的系统级单元）
 ```
+
+所有扩展点接口（Provider 及可选接口、Probe、LogSource、SpecStore/StateStore、AuthProvider、Policy、Notifier、AlertEvaluator、Responder）都定义在 `internal/core`，实现包只依赖 `core`。注册表是 `core.Registry[T]` 的实例，由组装层（`internal/app`）创建并登记实现，不使用包级全局注册。process Provider 内部的 `Runner` 与 `Runtime` 两个扩展点只对 process 有意义，接口与注册表放在 `internal/provider/process` 下。
 
 Provider 在启动时向注册表登记。核心对 Provider 的调用都带超时和错误隔离：一个 Provider 挂掉（比如 Docker 守护进程没起），只影响它名下的 Unit，标记为 `unknown`，不影响其它。
 
@@ -313,11 +322,19 @@ Provider 在启动时向注册表登记。核心对 Provider 的调用都带超�
 2. `sync` 为 `drifted` 且该 Unit 允许自动修复 → 提交一个启动 Job。
 3. 每 N 秒做一次全量核对，防止漏事件。
 
-对接类 Unit 的自动修复默认关闭（Docker、systemd 自己有重启机制，避免两套机制打架），只展示漂移；进程类默认开启。
+对接类 Unit 的自动修复默认关闭（Docker、systemd 自己有重启机制，避免两套机制打架），只展示漂移；进程类默认开启。默认值由 Provider 通过 `Defaulter` 给出，单个 Unit 可以用 `auto_repair` 覆盖。
+
+自动修复的边界：
+
+- 只对"意图是运行、`sync` 为 `drifted`、阶段为 `stopped`"的 Unit 发起启动 Job（例如开机后还没起、管理器停机期间被外部停掉）。阶段为 `exited`、`failed` 的 Unit 是按自身重启策略结束的，调和器不覆盖重启策略，只展示漂移。
+- 同一个 Unit 两次自动修复之间有最小间隔，避免反复提交。
+- 健康检查配置了 `on_unhealthy: restart` 时，每个"不健康期"只提交一次重启 Job；重启后是新的实例，健康状态从 `unknown` 重新开始计算。
+- 崩溃后的退避重启是 Provider 自身的监督行为（process Provider 按 `restart` 策略执行，Docker、systemd 用各自的机制），不经过调和器，也不生成 Job（见 [ADR-0010](../adr/0010-crash-restart-is-provider-supervision.md)）。
+- 调和器发起的 Job 使用 `system` 主体（`system:reconciler`），同样经过策略层、落库和审计。
 
 ### 7.2 Job
 
-所有变更（包括调和器自己发起的）都走 Job：
+所有变更（包括调和器自己发起的）都走 Job。"变更"指所有改变期望状态或绕开已声明策略的操作；Provider 执行 Spec 里已经声明的监督策略（崩溃后按退避重启）不生成 Job，但每次阶段变化都发布到事件总线（[ADR-0010](../adr/0010-crash-restart-is-provider-supervision.md)）。Job 的特点：
 
 - 有唯一 ID、发起者（用户 / 令牌 / 系统）、目标、步骤、进度、结果。
 - 同一个 Unit 同一时刻只允许一个 Job，后来的排队或被拒绝，避免"启动中又点停止"的竞态。
@@ -352,9 +369,12 @@ Probe 是独立扩展点，接口只有一个 `Check(ctx) Result`。内置：
 
 ```text
 unit.phase_changed   unit.health_changed   unit.sync_changed
-unit.spec_changed    job.started           job.finished
-boot.started         boot.settled          auth.login   auth.failed
+unit.spec_changed    spec.invalid          spec.problems_changed
+job.started          job.finished          boot.started  boot.settled
+auth.login           auth.failed
 ```
+
+`spec.invalid` 表示 `units.d/` 下某个文件校验失败（原有服务不受影响），载荷里带文件名和逐字段的错误。`spec.problems_changed` 在加载失败的文件集合发生任何变化时发布（文件变为无效、修好、或无效文件被删除），载荷是当前完整的问题列表，客户端用它替换已显示的错误，不会留下过期的提示。
 
 订阅者：SSE 推送、事件落库（历史时间线）、通知路由、指标。新增订阅者不影响发布方。
 
@@ -374,7 +394,7 @@ Notifier 接口 `Send(ctx, Message)`，只负责"把一条消息送到某个渠�
 
 - **LogSource** 接口统一三种来源：文件、Docker、journald。能力包括取尾部 N 行、按时间范围取、实时跟随。
 - 实时日志用 SSE 推给前端；前端用虚拟滚动，支持暂停、搜索、ANSI 颜色。
-- 自有进程的日志由本系统轮转（大小和份数可配）。
+- 自有进程的日志由本系统轮转（大小和份数可配）。因为进程直接写日志文件（不经过管理器的管道），轮转用"复制后截断"（进程以 `O_APPEND` 打开文件，截断后接着写在新的文件末尾）；复制与截断之间写入的极少量内容可能丢失。实时跟随能识别截断和改名两种轮转，并从 `.1` 副本补回尚未读到的内容。
 - 资源统计（CPU、内存）采样进内存环形缓冲，保留最近若干小时，供详情页画小图；长期存储不做，预留 `/metrics` 给 Prometheus。
 
 ---
@@ -386,7 +406,7 @@ Notifier 接口 `Send(ctx, Message)`，只负责"把一条消息送到某个渠�
 | Unit Spec | `units.d/*.yaml` | 可手改、可进 Git、可整目录备份迁移 |
 | 全局配置 | `config.yaml` | 监听地址、Provider 开关、通知渠道 |
 | 密钥 | `secrets.yaml`（权限 600） | 与 Spec 分离；Spec 里用 `secret://名字` 引用，API 永不返回明文 |
-| 事件、Job、审计、会话、开机记录、忽略列表 | `data/ops.db`（SQLite） | 需要查询和保留策略 |
+| 事件、Job、审计、会话、开机记录、忽略列表、Unit 的当前意图 | `data/ops.db`（SQLite） | 需要查询和保留策略；意图在新的一次开机时清空，回到 Spec 的 `enabled` |
 | 进程运行态（pid、启动时间） | `run/*.json` | 管理器重启后接管用，必须在数据库不可用时也能读 |
 
 规则：
@@ -442,7 +462,9 @@ Notifier 接口 `Send(ctx, Message)`，只负责"把一条消息送到某个渠�
 
 ### 12.3 CLI
 
-`ops` 是同一个二进制的子命令，只是 API 客户端：`ops status`、`ops start <unit|@group>`、`ops logs -f <unit>`、`ops apply -f unit.yaml`。本机默认读本地令牌，免登录。
+`ops` 是同一个二进制的子命令，只是 API 客户端：`ops status`、`ops start <unit|@group>`、`ops logs -f <unit>`、`ops apply -f unit.yaml`。本机默认读本地令牌，免登录：`ops admin init` 创建第一个管理员时，同时生成一个 `admin` 作用域的令牌，存在 `$OPS_HOME/cli-token`（权限 600）；CLI 从运行中的管理器写下的 `run/http.addr` 得知监听地址。
+
+例外：`serve`（运行管理器）、`admin init` / `admin passwd`（直接操作本机数据库，管理器不必运行）、`import-legacy`（离线转换文件）不经过 API。
 
 ---
 
@@ -468,7 +490,7 @@ Notifier 接口 `Send(ctx, Message)`，只负责"把一条消息送到某个渠�
 
 ### 13.4 主体与策略层
 
-每个请求都归属于一个**主体**（Principal），类型有三种：`user`（登录的人）、`token`（脚本和 CLI）、`agent`（AI）。
+每个请求都归属于一个**主体**（Principal），类型有三种：`user`（登录的人）、`token`（脚本和 CLI）、`agent`（AI）。管理器自身的组件（调和器、健康检查、开机会话）发起的 Job 使用第四种内部主体 `system`，它不能通过 API 获得。
 
 所有变更在生成 Job 之前都经过**策略层**：输入是（主体、动作、目标、上下文），输出是 `allow`、`deny` 或 `require_approval`。策略层是独立扩展点，第一版内置基于风险等级的规则。完整设计见 [AI 接入与安全](ai-access.md)。
 
@@ -553,12 +575,13 @@ Vue 3 + TypeScript + Vite + Pinia + Vue Router + Naive UI。构建产物内嵌�
 operations/
 ├── cmd/ops/                 # 唯一入口：serve / agent / status / start ...
 ├── internal/
-│   ├── core/                # 领域模型：Unit、Spec、Status、Capability、Event、Job
-│   ├── registry/            # Unit 注册表、Spec 加载与校验
+│   ├── core/                # 领域模型：Unit、Spec、Status、Capability、Event、Job；全部扩展点接口与泛型注册表
+│   ├── app/                 # 组装层：创建注册表、存储、总线、调和器、Job 引擎并启动它们
+│   ├── config/              # config.yaml 与环境变量
+│   ├── registry/            # Unit 表（Spec + Status + 能力）、Spec 校验
 │   ├── reconcile/           # 调和器
 │   ├── jobs/                # Job 引擎、依赖编排
 │   ├── provider/
-│   │   ├── provider.go      # 接口与注册
 │   │   ├── process/         # 含 runner/、runtime/
 │   │   ├── docker/
 │   │   └── systemd/

@@ -1,0 +1,127 @@
+package sqlite
+
+// migrations are applied in order; the schema version is PRAGMA
+// user_version = len(applied). Never edit a released migration: append a
+// new one.
+var migrations = []string{
+	// 1: initial M0 schema.
+	`
+CREATE TABLE events (
+	id      INTEGER PRIMARY KEY,
+	type    TEXT    NOT NULL,
+	version INTEGER NOT NULL,
+	time    TEXT    NOT NULL,
+	unit    TEXT,
+	job_id  TEXT,
+	actor   TEXT,
+	data    TEXT
+);
+CREATE INDEX events_unit ON events(unit, id);
+CREATE INDEX events_type ON events(type, id);
+
+CREATE TABLE jobs (
+	id              TEXT PRIMARY KEY,
+	action          TEXT NOT NULL,
+	state           TEXT NOT NULL,
+	principal_kind  TEXT NOT NULL,
+	principal_id    TEXT NOT NULL,
+	reason          TEXT,
+	idempotency_key TEXT,
+	created_at      TEXT NOT NULL,
+	finished_at     TEXT,
+	body            TEXT NOT NULL
+);
+CREATE INDEX jobs_created ON jobs(created_at);
+CREATE INDEX jobs_state ON jobs(state);
+
+CREATE TABLE job_units (
+	job_id TEXT NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+	unit   TEXT NOT NULL,
+	PRIMARY KEY (job_id, unit)
+);
+CREATE INDEX job_units_unit ON job_units(unit);
+
+CREATE TABLE idempotency_keys (
+	principal_id TEXT NOT NULL,
+	key          TEXT NOT NULL,
+	request_hash TEXT NOT NULL,
+	job_id       TEXT NOT NULL,
+	expires_at   TEXT NOT NULL,
+	PRIMARY KEY (principal_id, key)
+);
+
+CREATE TABLE audit (
+	id             INTEGER PRIMARY KEY AUTOINCREMENT,
+	time           TEXT NOT NULL,
+	principal_kind TEXT NOT NULL,
+	principal_id   TEXT NOT NULL,
+	principal_name TEXT,
+	action         TEXT NOT NULL,
+	targets        TEXT,
+	reason         TEXT,
+	decision       TEXT,
+	result         TEXT NOT NULL,
+	job_id         TEXT,
+	request_id     TEXT,
+	details        TEXT
+);
+CREATE INDEX audit_principal ON audit(principal_id, id);
+CREATE INDEX audit_time ON audit(time);
+
+CREATE TABLE users (
+	id            TEXT PRIMARY KEY,
+	username      TEXT NOT NULL UNIQUE,
+	password_hash TEXT NOT NULL,
+	role          TEXT NOT NULL,
+	disabled      INTEGER NOT NULL DEFAULT 0,
+	created_at    TEXT NOT NULL,
+	updated_at    TEXT NOT NULL
+);
+
+CREATE TABLE sessions (
+	id_hash      TEXT PRIMARY KEY,
+	user_id      TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+	csrf_hash    TEXT NOT NULL,
+	source       TEXT,
+	created_at   TEXT NOT NULL,
+	expires_at   TEXT NOT NULL,
+	last_seen_at TEXT NOT NULL
+);
+CREATE INDEX sessions_user ON sessions(user_id);
+
+CREATE TABLE tokens (
+	id           TEXT PRIMARY KEY,
+	name         TEXT NOT NULL,
+	kind         TEXT NOT NULL,
+	secret_hash  TEXT NOT NULL UNIQUE,
+	scopes       TEXT NOT NULL,
+	tier         TEXT,
+	created_by   TEXT,
+	created_at   TEXT NOT NULL,
+	expires_at   TEXT,
+	last_used_at TEXT,
+	revoked_at   TEXT
+);
+
+CREATE TABLE boots (
+	id          TEXT PRIMARY KEY,
+	started_at  TEXT NOT NULL,
+	detected_at TEXT NOT NULL,
+	settled_at  TEXT
+);
+
+CREATE TABLE boot_units (
+	boot_id  TEXT NOT NULL REFERENCES boots(id) ON DELETE CASCADE,
+	unit     TEXT NOT NULL,
+	ready_at TEXT,
+	outcome  TEXT NOT NULL,
+	PRIMARY KEY (boot_id, unit)
+);
+
+CREATE TABLE unit_intents (
+	unit       TEXT PRIMARY KEY,
+	intent     TEXT NOT NULL,
+	updated_at TEXT NOT NULL
+);
+`,
+}

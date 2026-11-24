@@ -1,0 +1,383 @@
+// Package app is the composition root: it creates every registry, store,
+// the event bus, the unit table, the job engine, the reconciler, the health
+// scheduler and the boot tracker, and runs them. It is the only place that
+// knows concrete implementations; adding one means registering it here.
+//
+// WP2 attaches the HTTP API on top: build the server from an *App after
+// New, start serving once Ready is closed, and submit every change through
+// App.Jobs (never call providers directly).
+package app
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"sync"
+	"time"
+
+	"golang.org/x/sys/unix"
+
+	"github.com/Aimang2002/operations/internal/api"
+	"github.com/Aimang2002/operations/internal/auth"
+	"github.com/Aimang2002/operations/internal/boot"
+	"github.com/Aimang2002/operations/internal/config"
+	"github.com/Aimang2002/operations/internal/core"
+	"github.com/Aimang2002/operations/internal/events"
+	"github.com/Aimang2002/operations/internal/jobs"
+	"github.com/Aimang2002/operations/internal/logs"
+	"github.com/Aimang2002/operations/internal/policy"
+	"github.com/Aimang2002/operations/internal/probe"
+	"github.com/Aimang2002/operations/internal/procfs"
+	"github.com/Aimang2002/operations/internal/provider/process"
+	"github.com/Aimang2002/operations/internal/provider/process/runner"
+	"github.com/Aimang2002/operations/internal/provider/process/runner/native"
+	"github.com/Aimang2002/operations/internal/provider/process/runtime"
+	"github.com/Aimang2002/operations/internal/reconcile"
+	"github.com/Aimang2002/operations/internal/registry"
+	"github.com/Aimang2002/operations/internal/stats"
+	"github.com/Aimang2002/operations/internal/store/specfs"
+	"github.com/Aimang2002/operations/internal/store/sqlite"
+	"github.com/Aimang2002/operations/internal/version"
+	"github.com/Aimang2002/operations/internal/webui"
+)
+
+// Options carries injectable dependencies (tests override them).
+type Options struct {
+	Logger *slog.Logger
+	Clock  core.Clock
+	// BootID and BootTime identify the current boot (default: /proc).
+	BootID   func() (string, error)
+	BootTime func() (time.Time, error)
+	// RepairBackoff is the minimum time between automatic repairs of one
+	// unit (tests shorten it).
+	RepairBackoff time.Duration
+	// LogPoll is the polling interval of following log streams.
+	LogPoll time.Duration
+	// DisableHTTP skips the HTTP listener (tests use Handler directly).
+	DisableHTTP bool
+	// PasswordParams overrides the argon2id cost (tests use cheap ones).
+	PasswordParams auth.Params
+}
+
+// App is the assembled manager. Fields are ready after New; background
+// loops run inside Run.
+type App struct {
+	Config config.Config
+	Clock  core.Clock
+	Log    *slog.Logger
+
+	Bus   *events.Bus
+	State *sqlite.Store
+	Specs *specfs.Store
+
+	// Extension registries (overview section 16).
+	Providers       *core.Registry[core.Provider]
+	Probes          *core.Registry[core.ProbeFactory]
+	LogSources      *core.Registry[core.LogSource]
+	Policies        *core.Registry[core.Policy]
+	AuthProviders   *core.Registry[core.AuthProvider]
+	Notifiers       *core.Registry[core.Notifier]
+	AlertEvaluators *core.Registry[core.AlertEvaluator]
+	Responders      *core.Registry[core.Responder]
+	Runners         *runner.Registry
+	Runtimes        *runtime.Registry
+
+	// Policy is the active policy, consulted before every job.
+	Policy core.Policy
+
+	Units      *registry.Units
+	Jobs       *jobs.Engine
+	Health     *probe.Scheduler
+	Reconciler *reconcile.Reconciler
+	Boot       *boot.Tracker
+	Auth       *auth.Service
+	Stats      *stats.Sampler
+	API        *api.Server
+	// BootSession is the current boot; NewBoot reports whether this
+	// manager start is the first one of the boot.
+	BootSession core.BootSession
+	NewBoot     bool
+
+	opts     Options
+	recorder *events.Recorder
+	process  *process.Provider
+	lock     *os.File
+	ready    chan struct{}
+}
+
+// New assembles the manager for cfg. It takes the OPS_HOME lock, opens the
+// stores, detects the boot session (resetting intents on a new boot) and
+// loads persisted intents. It does not start any background work.
+func New(ctx context.Context, cfg config.Config, opts Options) (_ *App, err error) {
+	if opts.Logger == nil {
+		opts.Logger = slog.New(slog.DiscardHandler)
+	}
+	if opts.Clock == nil {
+		opts.Clock = core.SystemClock{}
+	}
+	if opts.BootID == nil {
+		opts.BootID = procfs.BootID
+	}
+	if opts.BootTime == nil {
+		opts.BootTime = func() (time.Time, error) {
+			s, err := procfs.BootTime()
+			return time.Unix(s, 0), err
+		}
+	}
+	a := &App{Config: cfg, Clock: opts.Clock, Log: opts.Logger, ready: make(chan struct{}), opts: opts}
+	defer func() {
+		if err != nil {
+			a.closeStores()
+		}
+	}()
+	for _, d := range []string{cfg.Home, cfg.UnitsDir(), cfg.RunDir(), cfg.LogsDir(), filepath.Dir(cfg.DatabasePath())} {
+		if err := os.MkdirAll(d, 0o750); err != nil {
+			return nil, fmt.Errorf("create %s: %w", d, err)
+		}
+	}
+	if err := a.takeLock(); err != nil {
+		return nil, err
+	}
+
+	a.State, err = sqlite.Open(ctx, cfg.DatabasePath(), opts.Clock)
+	if err != nil {
+		return nil, err
+	}
+	lastID, err := a.State.LastEventID(ctx)
+	if err != nil {
+		return nil, err
+	}
+	a.Bus = events.NewBus(opts.Clock, lastID, opts.Logger)
+	a.recorder = events.NewRecorder(a.Bus, a.State, opts.Logger)
+
+	// Extension registries.
+	a.LogSources = core.NewRegistry[core.LogSource]("log source")
+	fileLogs := logs.NewFileSource(opts.Clock, opts.LogPoll)
+	_ = a.LogSources.Register(fileLogs.Kind(), fileLogs)
+	a.Runners = runner.NewRegistry()
+	_ = a.Runners.Register(native.Name, native.New(opts.Clock, native.WithBootID(opts.BootID)))
+	a.Runtimes = runtime.NewRegistry()
+	a.Providers = core.NewRegistry[core.Provider]("provider")
+	if cfg.ProviderEnabled(process.Kind) {
+		a.process, err = process.New(process.Options{
+			RunDir: cfg.RunDir(), LogsDir: cfg.LogsDir(), Clock: opts.Clock, Logger: opts.Logger,
+			Runners: a.Runners, Runtimes: a.Runtimes, LogSource: fileLogs,
+			RotateCheck: cfg.Logs.RotateCheck.D(), BootID: opts.BootID,
+		})
+		if err != nil {
+			return nil, err
+		}
+		_ = a.Providers.Register(process.Kind, a.process)
+	}
+	a.Probes = probe.NewRegistry(opts.Clock)
+	a.Policies = policy.NewRegistry()
+	a.Policy, _ = a.Policies.Get(policy.BuiltinName)
+	a.Auth, err = auth.New(auth.Options{Store: a.State, Clock: opts.Clock, Logger: opts.Logger,
+		SessionTTL: cfg.Auth.SessionTTL.D(), Params: opts.PasswordParams})
+	if err != nil {
+		return nil, err
+	}
+	a.AuthProviders = auth.NewRegistry(a.Auth)
+	// Registered from M4 (webhook and OneBot notifiers, alert rules) and
+	// M6 (responders).
+	a.Notifiers = core.NewRegistry[core.Notifier]("notifier")
+	a.AlertEvaluators = core.NewRegistry[core.AlertEvaluator]("alert evaluator")
+	a.Responders = core.NewRegistry[core.Responder]("responder")
+
+	a.Specs, err = specfs.Open(specfs.Options{
+		Dir: cfg.UnitsDir(), Validator: registry.NewValidator(cfg.Node, a.Providers, a.Probes),
+		Clock: opts.Clock, Logger: opts.Logger,
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	a.Boot = boot.New(boot.Options{
+		Store: a.State, Intents: a.State, Bus: a.Bus, Clock: opts.Clock, Logger: opts.Logger,
+		SettleTimeout: cfg.Boot.SettleTimeout.D(), BootID: opts.BootID, BootTime: opts.BootTime,
+	})
+	a.BootSession, a.NewBoot, err = a.Boot.Detect(ctx)
+	if err != nil {
+		return nil, err
+	}
+	intents, err := a.State.LoadIntents(ctx)
+	if err != nil {
+		return nil, err
+	}
+	a.Units = registry.NewUnits(registry.Options{
+		Node: cfg.Node, Providers: a.Providers, Bus: a.Bus, Intents: a.State, Clock: opts.Clock, Logger: opts.Logger,
+	}, intents)
+	a.Health = probe.NewScheduler(a.Probes, a.Units, a.Units.InstanceState, opts.Logger)
+	a.Jobs = jobs.New(jobs.Options{
+		Units: a.Units, Providers: a.Providers, Policy: a.Policy, Store: a.State, Specs: a.Specs, Bus: a.Bus, Clock: opts.Clock,
+		Logger: opts.Logger, StepTimeout: cfg.Jobs.StepTimeout.D(), IdempotencyTTL: cfg.Jobs.IdempotencyTTL.D(),
+		HealthyWaitTimeout: cfg.Jobs.HealthyWaitTimeout.D(),
+	})
+	a.Stats = stats.New(stats.Options{Units: a.Units, Providers: a.Providers, Clock: opts.Clock, Logger: opts.Logger,
+		Interval: cfg.Stats.Interval.D(), Keep: cfg.Stats.Keep})
+	a.API, err = api.New(api.Deps{
+		Config: cfg, Clock: opts.Clock, Logger: opts.Logger, Version: version.Version,
+		Units: a.Units, Jobs: a.Jobs, Specs: a.Specs, State: a.State, Bus: a.Bus, Providers: a.Providers,
+		Policy: a.Policy, Auth: a.Auth, Stats: a.Stats, Ready: a.ready, Static: webui.Handler(),
+	})
+	if err != nil {
+		return nil, err
+	}
+	a.Reconciler = reconcile.New(reconcile.Options{
+		Node: cfg.Node, Units: a.Units, Specs: a.Specs, Providers: a.Providers, Health: a.Health, Jobs: a.Jobs,
+		Bus: a.Bus, Clock: opts.Clock, Logger: opts.Logger, Interval: cfg.Reconcile.Interval.D(),
+		RepairBackoff: opts.RepairBackoff,
+	})
+	return a, nil
+}
+
+// takeLock makes sure only one manager runs per OPS_HOME. The lock file is
+// opened close-on-exec, so supervised processes never inherit it.
+func (a *App) takeLock() error {
+	f, err := os.OpenFile(filepath.Join(a.Config.RunDir(), "manager.lock"), os.O_RDWR|os.O_CREATE, 0o600)
+	if err != nil {
+		return fmt.Errorf("open manager lock: %w", err)
+	}
+	if err := unix.Flock(int(f.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
+		_ = f.Close()
+		if errors.Is(err, unix.EWOULDBLOCK) {
+			return core.Errorf(core.CodeConflict, "another manager is already running with OPS_HOME=%s", a.Config.Home)
+		}
+		return fmt.Errorf("lock manager: %w", err)
+	}
+	_ = f.Truncate(0)
+	_, _ = fmt.Fprintf(f, "%d\n", os.Getpid())
+	a.lock = f
+	return nil
+}
+
+// Ready is closed once the unit table reflects the specs and every unit
+// has been adopted; serve the API only after that.
+func (a *App) Ready() <-chan struct{} { return a.ready }
+
+// Run starts all background work and blocks until ctx is done, then shuts
+// down. Shutting down never stops supervised services (ADR-0006).
+func (a *App) Run(ctx context.Context) error {
+	defer a.closeStores()
+	var wg sync.WaitGroup
+	recCtx, stopRecorder := context.WithCancel(context.Background())
+	recDone := make(chan struct{})
+	go func() { a.recorder.Run(recCtx); close(recDone) }()
+
+	if err := a.Jobs.Recover(ctx); err != nil {
+		stopRecorder()
+		<-recDone
+		return err
+	}
+	if err := a.Reconciler.Init(ctx); err != nil {
+		stopRecorder()
+		<-recDone
+		return err
+	}
+	close(a.ready)
+	a.Log.Info("manager ready", "home", a.Config.Home, "units", len(a.Units.List()), "boot", a.BootSession.ID, "new_boot", a.NewBoot)
+
+	if !a.opts.DisableHTTP {
+		if err := a.listen(ctx, &wg); err != nil {
+			a.Jobs.Close(time.Second)
+			a.Health.Close()
+			stopRecorder()
+			<-recDone
+			return fmt.Errorf("listen on %s: %w", a.Config.Listen, err)
+		}
+	}
+	wg.Add(4)
+	go func() {
+		defer wg.Done()
+		a.Stats.Run(ctx)
+	}()
+	go func() {
+		defer wg.Done()
+		if err := a.Specs.Run(ctx); err != nil {
+			a.Log.Error("spec watcher stopped", "err", err)
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		if err := a.Reconciler.Run(ctx); err != nil {
+			a.Log.Error("reconciler stopped", "err", err)
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		a.Boot.Run(ctx, a.BootSession, a.Units)
+	}()
+
+	<-ctx.Done()
+	a.Log.Info("manager shutting down; supervised services keep running")
+	a.Jobs.Close(10 * time.Second)
+	a.Health.Close()
+	wg.Wait()
+	if a.process != nil {
+		a.process.Close()
+	}
+	stopRecorder()
+	<-recDone
+	return nil
+}
+
+// listen starts the HTTP server on Config.Listen and records the actual
+// address in run/http.addr for local CLI clients. The server stops when ctx
+// is done; streaming handlers end through the cancelled base context.
+func (a *App) listen(ctx context.Context, wg *sync.WaitGroup) error {
+	ln, err := net.Listen("tcp", a.Config.Listen)
+	if err != nil {
+		return err
+	}
+	h := a.Config.HTTP
+	baseCtx, cancelBase := context.WithCancel(context.Background())
+	srv := &http.Server{
+		Handler:           a.API.Handler(),
+		ReadHeaderTimeout: h.ReadHeaderTimeout.D(),
+		ReadTimeout:       h.ReadTimeout.D(),
+		WriteTimeout:      h.WriteTimeout.D(),
+		IdleTimeout:       h.IdleTimeout.D(),
+		MaxHeaderBytes:    64 << 10,
+		BaseContext:       func(net.Listener) context.Context { return baseCtx },
+		ErrorLog:          slog.NewLogLogger(a.Log.Handler(), slog.LevelWarn),
+	}
+	addr := ln.Addr().String()
+	if err := os.WriteFile(a.Config.HTTPAddrPath(), []byte("http://"+addr+"\n"), 0o600); err != nil {
+		a.Log.Warn("write http.addr", "err", err)
+	}
+	a.Log.Info("http listening", "addr", addr)
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			a.Log.Error("http server stopped", "err", err)
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		<-ctx.Done()
+		cancelBase()
+		sctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = srv.Shutdown(sctx)
+		_ = os.Remove(a.Config.HTTPAddrPath())
+	}()
+	return nil
+}
+
+func (a *App) closeStores() {
+	if a.State != nil {
+		_ = a.State.Close()
+		a.State = nil
+	}
+	if a.lock != nil {
+		_ = unix.Flock(int(a.lock.Fd()), unix.LOCK_UN)
+		_ = a.lock.Close()
+		a.lock = nil
+	}
+}

@@ -1,0 +1,353 @@
+package registry
+
+import (
+	"context"
+	"log/slog"
+	"reflect"
+	"sort"
+	"strconv"
+	"sync"
+
+	"github.com/Aimang2002/operations/internal/core"
+	"github.com/Aimang2002/operations/internal/events"
+)
+
+// View is a consistent snapshot of one unit.
+type View struct {
+	ID           core.UnitID        `json:"id"`
+	Unit         core.Unit          `json:"unit"`
+	Status       core.Status        `json:"status"`
+	Capabilities core.CapabilitySet `json:"capabilities"`
+	// AutoRepair is spec.auto_repair with the provider default applied.
+	AutoRepair bool `json:"auto_repair"`
+}
+
+// Ref returns the provider reference of the unit.
+func (v View) Ref() core.Ref { return v.Unit.Ref(v.ID.Node) }
+
+type entry struct {
+	unit       core.Unit
+	status     core.Status
+	caps       core.CapabilitySet
+	autoRepair bool
+}
+
+// Options configures the unit table.
+type Options struct {
+	Node      string
+	Providers *core.Registry[core.Provider]
+	Bus       *events.Bus
+	Intents   core.IntentStore
+	Clock     core.Clock
+	Logger    *slog.Logger
+}
+
+// Units is the in-memory table of all units: desired state (spec, intent)
+// and observed state (status). It computes sync and publishes every state
+// change on the event bus. It is safe for concurrent use; it never holds
+// its lock while publishing or doing I/O.
+type Units struct {
+	opts Options
+	log  *slog.Logger
+
+	mu      sync.RWMutex
+	entries map[core.UnitID]*entry
+	byName  map[string]core.UnitID
+	intents map[core.UnitID]core.Intent
+}
+
+// NewUnits creates an empty table. intents are the persisted intents
+// (loaded by the caller after boot detection).
+func NewUnits(opts Options, intents map[core.UnitID]core.Intent) *Units {
+	if opts.Logger == nil {
+		opts.Logger = slog.New(slog.DiscardHandler)
+	}
+	if intents == nil {
+		intents = map[core.UnitID]core.Intent{}
+	}
+	return &Units{opts: opts, log: opts.Logger, entries: map[core.UnitID]*entry{}, byName: map[string]core.UnitID{}, intents: intents}
+}
+
+func (u *Units) view(id core.UnitID, e *entry) View {
+	return View{ID: id, Unit: e.unit, Status: e.status, Capabilities: e.caps, AutoRepair: e.autoRepair}
+}
+
+// Node returns the node name of this table.
+func (u *Units) Node() string { return u.opts.Node }
+
+// Get returns a unit by id.
+func (u *Units) Get(id core.UnitID) (View, bool) {
+	u.mu.RLock()
+	defer u.mu.RUnlock()
+	e, ok := u.entries[id]
+	if !ok {
+		return View{}, false
+	}
+	return u.view(id, e), true
+}
+
+// Lookup is Get with a not_found error.
+func (u *Units) Lookup(id core.UnitID) (View, error) {
+	v, ok := u.Get(id)
+	if !ok {
+		return View{}, core.Errorf(core.CodeNotFound, "unit %s not found", id)
+	}
+	return v, nil
+}
+
+// GetByName returns a unit by name.
+func (u *Units) GetByName(name string) (View, bool) {
+	u.mu.RLock()
+	id, ok := u.byName[name]
+	u.mu.RUnlock()
+	if !ok {
+		return View{}, false
+	}
+	return u.Get(id)
+}
+
+// List returns all units sorted by id.
+func (u *Units) List() []View {
+	u.mu.RLock()
+	out := make([]View, 0, len(u.entries))
+	for id, e := range u.entries {
+		out = append(out, u.view(id, e))
+	}
+	u.mu.RUnlock()
+	sort.Slice(out, func(i, j int) bool { return out[i].ID.String() < out[j].ID.String() })
+	return out
+}
+
+// Phase returns the current phase of a unit (unknown when absent).
+func (u *Units) Phase(id core.UnitID) core.Phase {
+	v, ok := u.Get(id)
+	if !ok {
+		return core.PhaseUnknown
+	}
+	return v.Status.Phase
+}
+
+// InstanceState implements probe.StateFunc: the phase plus an identity of
+// the running instance (pid and start time).
+func (u *Units) InstanceState(id core.UnitID) (core.Phase, string) {
+	v, ok := u.Get(id)
+	if !ok {
+		return core.PhaseUnknown, ""
+	}
+	return v.Status.Phase, strconv.Itoa(v.Status.PID) + "@" + strconv.FormatInt(v.Status.StartedAt.UnixNano(), 10)
+}
+
+// Upsert adds or replaces a unit's spec. It reports whether the unit is new.
+func (u *Units) Upsert(unit core.Unit) (core.UnitID, bool) {
+	id := unit.ID(u.opts.Node)
+	caps := core.NewCapabilitySet()
+	autoRepair := false
+	if p, ok := u.opts.Providers.Get(unit.Spec.Provider); ok {
+		caps = core.UnitCapabilities(p, unit.Ref(u.opts.Node))
+		if d, ok := p.(core.Defaulter); ok {
+			autoRepair = d.Defaults().AutoRepair
+		}
+	}
+	if unit.Spec.AutoRepair != nil {
+		autoRepair = *unit.Spec.AutoRepair
+	}
+	u.mu.Lock()
+	e, exists := u.entries[id]
+	if !exists {
+		intent, ok := u.intents[id]
+		if !ok {
+			intent = intentFor(unit.Spec.Enabled)
+		}
+		e = &entry{status: core.Status{
+			Observation: core.Observation{ID: id, Phase: core.PhaseUnknown, ObservedAt: u.opts.Clock.Now()},
+			Intent:      intent,
+		}}
+		u.entries[id] = e
+		u.byName[unit.Metadata.Name] = id
+	}
+	if exists && reflect.DeepEqual(e.unit, unit) {
+		u.mu.Unlock()
+		return id, false
+	}
+	e.unit, e.caps, e.autoRepair = unit, caps, autoRepair
+	switch {
+	case unit.Spec.Health == nil:
+		e.status.Health, e.status.HealthMessage = core.HealthDisabled, ""
+	case e.status.Health == core.HealthDisabled || e.status.Health == "":
+		e.status.Health = core.HealthUnknown
+	}
+	from := e.status.Sync
+	e.status.Sync = u.syncOf(e)
+	to := e.status.Sync
+	u.mu.Unlock()
+	kind := core.SpecUpdated
+	if !exists {
+		kind = core.SpecAdded
+	}
+	u.publish(core.Event{Type: core.EventUnitSpecChanged, Unit: id, Data: map[string]any{"change": string(kind)}})
+	if exists && from != to {
+		u.publishSync(id, from, to)
+	}
+	return id, !exists
+}
+
+// Remove deletes a unit from the table.
+func (u *Units) Remove(ctx context.Context, id core.UnitID) {
+	u.mu.Lock()
+	e, ok := u.entries[id]
+	if ok {
+		delete(u.entries, id)
+		delete(u.byName, e.unit.Metadata.Name)
+		delete(u.intents, id)
+	}
+	u.mu.Unlock()
+	if !ok {
+		return
+	}
+	if u.opts.Intents != nil {
+		if err := u.opts.Intents.DeleteIntent(ctx, id); err != nil {
+			u.log.Error("delete intent", "unit", id, "err", err)
+		}
+	}
+	u.publish(core.Event{Type: core.EventUnitSpecChanged, Unit: id, Data: map[string]any{"change": string(core.SpecRemoved)}})
+}
+
+func intentFor(enabled bool) core.Intent {
+	if enabled {
+		return core.IntentRunning
+	}
+	return core.IntentStopped
+}
+
+func (u *Units) syncOf(e *entry) core.Sync {
+	return core.ComputeSync(core.SyncInput{
+		Enabled: e.unit.Spec.Enabled, Intent: e.status.Intent, Phase: e.status.Phase,
+		Health: e.status.Health, Completed: e.status.Completed,
+	})
+}
+
+// Observe records a provider observation.
+func (u *Units) Observe(obs core.Observation) {
+	u.mu.Lock()
+	e, ok := u.entries[obs.ID]
+	if !ok {
+		u.mu.Unlock()
+		return
+	}
+	prev := e.status.Observation
+	if obs.ObservedAt.IsZero() {
+		obs.ObservedAt = u.opts.Clock.Now()
+	}
+	e.status.Observation = obs
+	fromSync := e.status.Sync
+	e.status.Sync = u.syncOf(e)
+	toSync := e.status.Sync
+	u.mu.Unlock()
+
+	changed := prev.Phase != obs.Phase || prev.PID != obs.PID || prev.Restarts != obs.Restarts ||
+		!prev.NextRestartAt.Equal(obs.NextRestartAt) || prev.Adopted != obs.Adopted || prev.Message != obs.Message
+	if changed {
+		data := map[string]any{"from": string(prev.Phase), "to": string(obs.Phase), "restarts": obs.Restarts}
+		if obs.PID > 0 {
+			data["pid"] = obs.PID
+		}
+		if obs.Adopted {
+			data["adopted"] = true
+		}
+		if !obs.NextRestartAt.IsZero() {
+			data["next_restart_at"] = obs.NextRestartAt
+		}
+		if obs.Exit != nil {
+			data["exit"] = obs.Exit
+		}
+		if obs.Message != "" {
+			data["message"] = obs.Message
+		}
+		u.publish(core.Event{Type: core.EventUnitPhaseChanged, Unit: obs.ID, Data: data})
+		u.log.Info("unit phase", "unit", obs.ID, "from", prev.Phase, "to", obs.Phase, "pid", obs.PID,
+			"adopted", obs.Adopted, "restarts", obs.Restarts, "message", obs.Message)
+	}
+	if fromSync != toSync {
+		u.publishSync(obs.ID, fromSync, toSync)
+	}
+}
+
+// ObserveError marks a unit unknown because its provider failed.
+func (u *Units) ObserveError(id core.UnitID, err error) {
+	v, ok := u.Get(id)
+	if !ok {
+		return
+	}
+	obs := v.Status.Observation
+	obs.Phase = core.PhaseUnknown
+	obs.Message = "provider error: " + err.Error()
+	obs.ObservedAt = u.opts.Clock.Now()
+	u.Observe(obs)
+}
+
+// SetHealth implements probe.HealthSink.
+func (u *Units) SetHealth(id core.UnitID, h core.Health, message string) {
+	u.mu.Lock()
+	e, ok := u.entries[id]
+	if !ok || e.unit.Spec.Health == nil {
+		u.mu.Unlock()
+		return
+	}
+	from := e.status.Health
+	e.status.Health, e.status.HealthMessage = h, message
+	fromSync := e.status.Sync
+	e.status.Sync = u.syncOf(e)
+	toSync := e.status.Sync
+	u.mu.Unlock()
+	if from != h {
+		data := map[string]any{"from": string(from), "to": string(h)}
+		if message != "" {
+			data["message"] = message
+		}
+		u.publish(core.Event{Type: core.EventUnitHealthChanged, Unit: id, Data: data})
+		u.log.Info("unit health", "unit", id, "from", from, "to", h, "message", message)
+	}
+	if fromSync != toSync {
+		u.publishSync(id, fromSync, toSync)
+	}
+}
+
+// SetIntent changes and persists a unit's intent.
+func (u *Units) SetIntent(ctx context.Context, id core.UnitID, intent core.Intent, actor string) error {
+	u.mu.Lock()
+	e, ok := u.entries[id]
+	if !ok {
+		u.mu.Unlock()
+		return core.Errorf(core.CodeNotFound, "unit %s not found", id)
+	}
+	e.status.Intent = intent
+	u.intents[id] = intent
+	fromSync := e.status.Sync
+	e.status.Sync = u.syncOf(e)
+	toSync := e.status.Sync
+	u.mu.Unlock()
+	if u.opts.Intents != nil {
+		if err := u.opts.Intents.SaveIntent(ctx, id, intent); err != nil {
+			return core.WrapError(core.CodeInternal, err, "persist intent of %s", id)
+		}
+	}
+	if fromSync != toSync {
+		u.publishSyncActor(id, fromSync, toSync, actor)
+	}
+	return nil
+}
+
+func (u *Units) publishSync(id core.UnitID, from, to core.Sync) { u.publishSyncActor(id, from, to, "") }
+
+func (u *Units) publishSyncActor(id core.UnitID, from, to core.Sync, actor string) {
+	if from == "" {
+		return
+	}
+	u.publish(core.Event{Type: core.EventUnitSyncChanged, Unit: id, Actor: actor, Data: map[string]any{"from": string(from), "to": string(to)}})
+}
+
+func (u *Units) publish(ev core.Event) {
+	if u.opts.Bus != nil {
+		u.opts.Bus.Publish(ev)
+	}
+}
