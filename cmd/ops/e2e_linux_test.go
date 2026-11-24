@@ -128,8 +128,10 @@ func waitRecord(t *testing.T, home, name string, cond func(runRecord) bool) runR
 }
 
 // killRecorded kills the fixture process group recorded by the managers.
-func killRecorded(t *testing.T, home string) {
-	if r, ok := readRecord(home, "keep"); ok && r.Process != nil && r.Process.PGID > 1 {
+func killRecorded(t *testing.T, home string) { killRecordedName(home, "keep") }
+
+func killRecordedName(home, name string) {
+	if r, ok := readRecord(home, name); ok && r.Process != nil && r.Process.PGID > 1 {
 		_ = procfs.SignalGroup(r.Process.PGID, syscall.SIGKILL)
 	}
 }

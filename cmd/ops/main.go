@@ -1,44 +1,108 @@
-// Command ops is the single entry point of Operations: it runs the manager
-// daemon (serve) and, from WP2 on, the CLI clients.
+// Command ops is the single entry point of Operations: the manager daemon
+// (serve), local administration (admin, import-legacy) and the API client
+// commands.
 package main
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
 
+	"github.com/Aimang2002/operations/internal/client"
 	"github.com/Aimang2002/operations/internal/version"
 )
 
 func main() {
-	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
+	os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
 }
 
 func usage(w io.Writer) {
-	fmt.Fprintln(w, "usage: ops <command>")
-	fmt.Fprintln(w, "")
-	fmt.Fprintln(w, "commands:")
-	fmt.Fprintln(w, "  serve     run the manager daemon")
-	fmt.Fprintln(w, "  version   print the version")
+	fmt.Fprint(w, `usage: ops <command> [flags]
+
+daemon and local administration (no running manager needed):
+  serve                       run the manager in the foreground
+  admin init [--username U]   create the first admin account and the local CLI token
+  admin passwd [--username U] change an account password
+  import-legacy --from DIR    convert old services.d/*.json into units.d/*.yaml
+  version                     print the version
+
+API clients (use $OPS_TOKEN or $OPS_HOME/cli-token, and $OPS_SERVER or the running manager):
+  status [UNIT...]                    show units
+  start|stop|restart TARGET...        TARGET is a unit name, a unit id or @group
+  logs [-f] [-n N] UNIT               show (and follow) a unit's output
+  apply -f FILE                       create or update units from YAML (- for stdin)
+  delete UNIT                         stop a unit and remove its spec
+  token create --name N --scope S     create an API token (the secret is shown once)
+
+Run "ops <command> -h" for the flags of a command.
+`)
 }
 
-func run(args []string, stdout, stderr io.Writer) int {
+// run executes a command and returns the exit code.
+func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
 		usage(stderr)
 		return 2
 	}
+	var err error
 	switch args[0] {
 	case "version", "--version", "-v":
 		fmt.Fprintln(stdout, "ops", version.Version)
 		return 0
-	case "serve":
-		return serve(args[1:], stderr)
 	case "help", "--help", "-h":
 		usage(stdout)
 		return 0
+	case "serve":
+		return serve(args[1:], stderr)
+	case "admin":
+		err = adminCmd(args[1:], stdin, stdout, stderr)
+	case "import-legacy":
+		err = importLegacy(args[1:], stdout, stderr)
+	case "status":
+		err = statusCmd(args[1:], stdout, stderr)
+	case "start", "stop", "restart":
+		err = actionCmd(args[0], args[1:], stdout, stderr)
+	case "logs":
+		err = logsCmd(args[1:], stdout, stderr)
+	case "apply":
+		err = applyCmd(args[1:], stdin, stdout, stderr)
+	case "delete":
+		err = deleteCmd(args[1:], stdout, stderr)
+	case "token":
+		err = tokenCmd(args[1:], stdout, stderr)
 	default:
 		fmt.Fprintf(stderr, "ops: unknown command %q\n", args[0])
 		usage(stderr)
 		return 2
 	}
+	if err == nil {
+		return 0
+	}
+	var ue usageError
+	if errors.As(err, &ue) {
+		fmt.Fprintln(stderr, "ops:", ue.msg)
+		return 2
+	}
+	var ae *client.Error
+	if errors.As(err, &ae) {
+		fmt.Fprintf(stderr, "ops: %s: %s\n", ae.Code, ae.Message)
+		if ae.Hint != "" {
+			fmt.Fprintln(stderr, "hint:", ae.Hint)
+		}
+		if fields, ok := ae.Details["fields"].([]any); ok {
+			for _, f := range fields {
+				if m, ok := f.(map[string]any); ok {
+					fmt.Fprintf(stderr, "  %v:%v %v: %v\n", m["file"], m["line"], m["field"], m["message"])
+				}
+			}
+		}
+		return 1
+	}
+	fmt.Fprintln(stderr, "ops:", err)
+	return 1
 }
+
+type usageError struct{ msg string }
+
+func (e usageError) Error() string { return e.msg }

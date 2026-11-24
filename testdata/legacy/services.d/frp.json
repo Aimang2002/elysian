@@ -1,0 +1,16 @@
+{
+  "name": "frp",
+  "description": "frp client (SSH and panel tunnels)",
+  "command": ["/opt/legacy/frp/frpc", "-c", "/opt/legacy/frp/frpc.toml"],
+  "cwd": "/opt/legacy/frp",
+  "autostart": true,
+  "adopt_existing": true,
+  "process_match": "frpc -c /opt/legacy/frp/frpc.toml",
+  "restart": true,
+  "restart_delay": 3,
+  "max_restart_delay": 60,
+  "stop_timeout": 10,
+  "log_file": "logs/frp.log",
+  "tags": ["network", "critical"],
+  "healthcheck": {"type": "process"}
+}

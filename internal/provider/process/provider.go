@@ -109,6 +109,13 @@ func New(opts Options) (*Provider, error) {
 	}, nil
 }
 
+// ValidatorOnly returns a provider that can only Validate and describe its
+// Schema (no directories, no supervision). Offline tools such as
+// import-legacy use it to check generated specs.
+func ValidatorOnly(runners *runner.Registry, runtimes *runtime.Registry) *Provider {
+	return &Provider{opts: Options{Runners: runners, Runtimes: runtimes}}
+}
+
 // Kind implements core.Provider.
 func (p *Provider) Kind() string { return Kind }
 
