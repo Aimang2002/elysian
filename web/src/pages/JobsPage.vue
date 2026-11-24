@@ -1,0 +1,115 @@
+<script setup lang="ts">
+import { NButton, NDataTable, NTag, type DataTableColumns } from 'naive-ui'
+import { computed, h, onBeforeUnmount, onMounted } from 'vue'
+import { useI18n } from 'vue-i18n'
+
+import type { Job, JobState } from '@/api/types'
+import StateView from '@/components/StateView.vue'
+import { useJobsStore } from '@/stores/jobs'
+import { formatTime, unitName } from '@/utils/format'
+
+const store = useJobsStore()
+const { t, te } = useI18n()
+
+const stateType: Record<JobState, 'default' | 'info' | 'success' | 'warning' | 'error'> = {
+  planned: 'default',
+  queued: 'info',
+  pending_approval: 'warning',
+  running: 'info',
+  succeeded: 'success',
+  failed: 'error',
+  rejected: 'error',
+  canceled: 'default',
+}
+
+function actionLabel(a: string): string {
+  return te(`jobs.actions.${a}`) ? t(`jobs.actions.${a}`) : a
+}
+
+const columns = computed<DataTableColumns<Job>>(() => [
+  {
+    type: 'expand',
+    renderExpand: (j) =>
+      h('div', { class: 'steps' }, [
+        ...(j.steps ?? []).map((s) =>
+          h('div', { class: 'step' }, [
+            h(
+              NTag,
+              {
+                size: 'small',
+                type: s.state === 'failed' ? 'error' : s.state === 'succeeded' ? 'success' : 'default',
+                bordered: false,
+              },
+              () => s.state,
+            ),
+            ' ',
+            h('span', { class: 'mono' }, s.unit),
+            s.error ? h('div', { class: 'tone-danger err' }, s.error) : null,
+          ]),
+        ),
+        j.error ? h('div', { class: 'tone-danger err' }, j.error.message) : null,
+      ]),
+  },
+  { title: t('jobs.created'), key: 'created_at', width: 170, render: (j) => formatTime(j.created_at) },
+  { title: t('jobs.action'), key: 'action', width: 100, render: (j) => actionLabel(j.action) },
+  { title: t('jobs.targets'), key: 'targets', render: (j) => j.targets.map(unitName).join(', ') },
+  {
+    title: t('jobs.state'),
+    key: 'state',
+    width: 100,
+    render: (j) =>
+      h(NTag, { size: 'small', type: stateType[j.state], bordered: false }, () =>
+        t(`jobs.states.${j.state}`),
+      ),
+  },
+  {
+    title: t('jobs.principal'),
+    key: 'principal',
+    width: 160,
+    render: (j) => `${j.principal.kind}:${j.principal.name ?? j.principal.id}`,
+  },
+  { title: t('jobs.reason'), key: 'reason', render: (j) => j.reason ?? '' },
+])
+
+onMounted(() => {
+  void store.load()
+  store.watchLive()
+})
+onBeforeUnmount(() => store.unwatch())
+</script>
+
+<template>
+  <div class="page">
+    <StateView
+      :loading="!store.loaded && store.loading"
+      :error="!store.loaded ? store.error : null"
+      :empty="store.loaded && store.items.length === 0"
+      :empty-text="t('jobs.empty')"
+      @retry="store.load()"
+    >
+      <NDataTable
+        :columns="columns"
+        :data="store.items"
+        :row-key="(j: Job) => j.id"
+        size="small"
+        :scroll-x="900"
+      />
+      <NButton v-if="store.nextCursor" class="more" size="small" @click="store.loadMore()">{{
+        t('common.loadMore')
+      }}</NButton>
+    </StateView>
+  </div>
+</template>
+
+<style scoped>
+.more {
+  margin-top: 12px;
+}
+:deep(.step) {
+  margin: 4px 0;
+}
+:deep(.err) {
+  font-size: 12px;
+  margin-top: 2px;
+}
+</style>

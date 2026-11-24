@@ -1,5 +1,6 @@
 # Operations build entry points. See docs/guides/development.md.
 
+SHELL     := /bin/bash
 GO        ?= go
 PKG       := github.com/Aimang2002/operations
 VERSION   ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
@@ -8,12 +9,16 @@ TESTFLAGS ?= -race -timeout 600s
 OPS_HOME  ?= $(CURDIR)/.dev
 GO_DIRS   := cmd internal
 
-.PHONY: all build test lint fmt-check vet depcheck web web-check check dev clean
+.PHONY: all build build-go test lint fmt-check vet depcheck web web-gen web-check check dev clean
 
 all: build
 
-## build: compile the ops binary into bin/ops
-build:
+## build: build the frontend and compile the ops binary into bin/ops
+build: web
+	CGO_ENABLED=0 $(GO) build -trimpath -ldflags '$(LDFLAGS)' -o bin/ops ./cmd/ops
+
+## build-go: compile bin/ops with whatever is in internal/webui/dist
+build-go:
 	CGO_ENABLED=0 $(GO) build -trimpath -ldflags '$(LDFLAGS)' -o bin/ops ./cmd/ops
 
 ## test: run all Go tests (unit and Linux integration tests)
@@ -33,22 +38,27 @@ vet:
 depcheck:
 	$(GO) test -count=1 ./internal/archtest/
 
-# --- Web (WP3 hook) -------------------------------------------------------
-# WP3 fills these in: pnpm install, type generation from api/openapi.yaml,
-# type-check, lint and the production build embedded into the binary.
-# Until web/package.json exists they are no-ops so `make check` passes.
+# --- Web ------------------------------------------------------------------
+# The frontend lives in web/ (pnpm via corepack, Node 24 from nvm). Its
+# production build goes to internal/webui/dist and is embedded into bin/ops.
+WEB_ENV := if [ -s "$$HOME/.nvm/nvm.sh" ]; then . "$$HOME/.nvm/nvm.sh" >/dev/null; fi; cd web &&
 
-## web: build the frontend (WP3)
+## web: install frontend dependencies and build into internal/webui/dist
 web:
-	@if [ -f web/package.json ]; then echo "web: build not wired yet (WP3)"; exit 1; else echo "web: no frontend yet (WP3), skipping"; fi
+	$(WEB_ENV) pnpm install --frozen-lockfile && pnpm run build
 
+## web-gen: regenerate web/src/api/schema.d.ts from api/openapi.yaml
+web-gen:
+	$(WEB_ENV) pnpm run gen
+
+## web-check: generated types up to date, vue-tsc, eslint + prettier, vitest
 web-check:
-	@if [ -f web/package.json ]; then echo "web-check: not wired yet (WP3)"; exit 1; else echo "web-check: no frontend yet (WP3), skipping"; fi
+	$(WEB_ENV) pnpm install --frozen-lockfile && pnpm run gen:check && pnpm run typecheck && pnpm run lint && pnpm run test
 
 ## check: everything CI would run
 check: lint build depcheck test web-check
 
-## dev: run a development instance with OPS_HOME=.dev (no HTTP listener in WP1)
+## dev: run a development instance with OPS_HOME=.dev on 127.0.0.1:7790
 dev: build
 	@mkdir -p $(OPS_HOME)
 	OPS_HOME=$(OPS_HOME) ./bin/ops serve
