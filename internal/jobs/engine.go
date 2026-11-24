@@ -1,0 +1,613 @@
+// Package jobs implements the job engine: every change (start, stop,
+// restart, and from WP2 on spec changes) is a job that is planned in
+// dependency order, authorized by the policy layer, executed with at most
+// one active job per unit, persisted and audited.
+package jobs
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"log/slog"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/Aimang2002/operations/internal/core"
+	"github.com/Aimang2002/operations/internal/events"
+	"github.com/Aimang2002/operations/internal/registry"
+)
+
+// Store is what the engine persists to.
+type Store interface {
+	core.JobStore
+	core.AuditLog
+}
+
+// StepFunc executes one plan step for one unit. It runs with the step
+// timeout in ctx and the principal of the job in ctx.
+type StepFunc func(ctx context.Context, unit registry.View, step core.PlanStep) error
+
+// Options configures the engine.
+type Options struct {
+	Units     *registry.Units
+	Providers *core.Registry[core.Provider]
+	Policy    core.Policy
+	Store     Store
+	Bus       *events.Bus
+	Clock     core.Clock
+	Logger    *slog.Logger
+	// StepTimeout bounds one step (default 2m).
+	StepTimeout time.Duration
+	// IdempotencyTTL is how long keys are remembered (default 24h).
+	IdempotencyTTL time.Duration
+	// HealthyWaitTimeout bounds waiting for a dependency condition.
+	HealthyWaitTimeout time.Duration
+}
+
+// Engine is the job engine. It implements core.JobSubmitter.
+type Engine struct {
+	opts Options
+	log  *slog.Logger
+
+	ctx    context.Context
+	cancel context.CancelFunc
+	wg     sync.WaitGroup
+
+	mu        sync.Mutex
+	active    map[core.UnitID]string
+	executors map[core.Action]StepFunc
+	closed    bool
+}
+
+var _ core.JobSubmitter = (*Engine)(nil)
+
+// New creates an engine with the built-in start, stop and restart
+// executors.
+func New(opts Options) *Engine {
+	if opts.Logger == nil {
+		opts.Logger = slog.New(slog.DiscardHandler)
+	}
+	if opts.StepTimeout <= 0 {
+		opts.StepTimeout = 2 * time.Minute
+	}
+	if opts.IdempotencyTTL <= 0 {
+		opts.IdempotencyTTL = 24 * time.Hour
+	}
+	if opts.HealthyWaitTimeout <= 0 {
+		opts.HealthyWaitTimeout = 2 * time.Minute
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	e := &Engine{opts: opts, log: opts.Logger.With("component", "jobs"), ctx: ctx, cancel: cancel,
+		active: map[core.UnitID]string{}, executors: map[core.Action]StepFunc{}}
+	e.executors[core.ActionStart] = e.execStart
+	e.executors[core.ActionStop] = e.execStop
+	e.executors[core.ActionRestart] = e.execRestart
+	return e
+}
+
+// RegisterExecutor adds the executor of a new action (for example spec
+// apply and delete in WP2). Registering an existing action fails.
+func (e *Engine) RegisterExecutor(a core.Action, f StepFunc) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if _, ok := e.executors[a]; ok {
+		return core.Errorf(core.CodeAlreadyExists, "executor for %s already registered", a)
+	}
+	e.executors[a] = f
+	return nil
+}
+
+// Recover marks jobs that were queued or running when the manager stopped
+// as failed. Call once at startup before submitting.
+func (e *Engine) Recover(ctx context.Context) error {
+	jobs, err := e.opts.Store.ListJobs(ctx, core.JobQuery{States: []core.JobState{core.JobQueued, core.JobRunning}, Limit: 1000})
+	if err != nil {
+		return err
+	}
+	for _, j := range jobs {
+		j.State = core.JobFailed
+		j.FinishedAt = e.opts.Clock.Now()
+		j.Error = core.NewError(core.CodeUnavailable, "interrupted by a manager restart").WithHint("check the unit state and resubmit if needed")
+		for i := range j.Steps {
+			if j.Steps[i].State == core.StepPending || j.Steps[i].State == core.StepRunning {
+				j.Steps[i].State = core.StepSkipped
+			}
+		}
+		if err := e.opts.Store.SaveJob(ctx, j); err != nil {
+			return err
+		}
+		e.log.Warn("job interrupted by manager restart", "job", j.ID)
+	}
+	return nil
+}
+
+// Get returns a job.
+func (e *Engine) Get(ctx context.Context, id string) (*core.Job, error) {
+	return e.opts.Store.GetJob(ctx, id)
+}
+
+// List lists jobs.
+func (e *Engine) List(ctx context.Context, q core.JobQuery) ([]*core.Job, error) {
+	return e.opts.Store.ListJobs(ctx, q)
+}
+
+// ActiveJob returns the id of the job currently holding a unit.
+func (e *Engine) ActiveJob(id core.UnitID) (string, bool) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	j, ok := e.active[id]
+	return j, ok
+}
+
+func newID() string {
+	var b [10]byte
+	_, _ = rand.Read(b[:])
+	return "j_" + hex.EncodeToString(b[:])
+}
+
+func requestHash(req core.JobRequest) string {
+	ids := make([]string, len(req.Targets))
+	for i, t := range req.Targets {
+		ids[i] = t.String()
+	}
+	sort.Strings(ids)
+	sum := sha256.Sum256([]byte(string(req.Action) + "\n" + strings.Join(ids, ",")))
+	return hex.EncodeToString(sum[:])
+}
+
+// Submit implements core.JobSubmitter.
+func (e *Engine) Submit(ctx context.Context, req core.JobRequest) (*core.Job, error) {
+	principal, ok := core.PrincipalFrom(ctx)
+	if !ok {
+		return nil, core.NewError(core.CodeUnauthenticated, "no principal in request context")
+	}
+	e.mu.Lock()
+	_, known := e.executors[req.Action]
+	closed := e.closed
+	e.mu.Unlock()
+	if closed {
+		return nil, core.NewError(core.CodeUnavailable, "job engine is shutting down")
+	}
+	if !known {
+		return nil, core.Errorf(core.CodeInvalidArgument, "unknown action %q", req.Action)
+	}
+	if len(req.Targets) == 0 {
+		return nil, core.NewError(core.CodeInvalidArgument, "no targets")
+	}
+	views := make(map[string]registry.View, len(req.Targets))
+	targets := make([]core.UnitID, 0, len(req.Targets))
+	for _, id := range req.Targets {
+		v, err := e.opts.Units.Lookup(id)
+		if err != nil {
+			return nil, err
+		}
+		if _, dup := views[v.ID.Name]; dup {
+			continue
+		}
+		views[v.ID.Name] = v
+		targets = append(targets, v.ID)
+	}
+	plan, err := e.plan(req.Action, views)
+	if err != nil {
+		return nil, err
+	}
+	ptargets := make([]core.PolicyTarget, 0, len(targets))
+	for _, id := range targets {
+		v := views[id.Name]
+		ptargets = append(ptargets, core.PolicyTarget{ID: id, Protected: v.Unit.Spec.Protected, Group: v.Unit.Metadata.Group, Tags: v.Unit.Metadata.Tags})
+	}
+	risk := core.ActionRisk(req.Action, len(targets))
+	decision, err := e.opts.Policy.Decide(ctx, core.PolicyRequest{Principal: principal, Action: req.Action, Risk: risk, Targets: ptargets, Reason: req.Reason, DryRun: req.DryRun})
+	if err != nil {
+		// Fail closed.
+		decision = core.Decision{Effect: core.EffectDeny, Reason: "policy error: " + err.Error(), Policy: e.opts.Policy.Name(), Risk: risk}
+	}
+	plan.Risk = decision.Risk
+	plan.RequiresApproval = decision.Effect == core.EffectRequireApproval
+
+	job := &core.Job{
+		ID: newID(), Action: req.Action, Targets: targets, Principal: principal, Reason: req.Reason,
+		DryRun: req.DryRun, IdempotencyKey: req.IdempotencyKey, RequestID: req.RequestID,
+		Decision: &decision, Plan: plan, CreatedAt: e.opts.Clock.Now(),
+	}
+	for li, layer := range plan.Layers {
+		for _, s := range layer {
+			job.Steps = append(job.Steps, core.JobStep{Unit: s.Unit, Action: s.Action, Layer: li, State: core.StepPending})
+		}
+	}
+	if req.DryRun {
+		job.State = core.JobPlanned
+		return job, nil
+	}
+
+	if req.IdempotencyKey != "" {
+		existing, created, err := e.opts.Store.ReserveIdempotencyKey(ctx, core.IdempotencyRecord{
+			PrincipalID: principal.String(), Key: req.IdempotencyKey, RequestHash: requestHash(req),
+			JobID: job.ID, ExpiresAt: e.opts.Clock.Now().Add(e.opts.IdempotencyTTL),
+		})
+		if err != nil {
+			return nil, err
+		}
+		if !created {
+			if existing.RequestHash != requestHash(req) {
+				return nil, core.NewError(core.CodeIdempotencyMismatch, "idempotency key was used for a different request").
+					WithHint("use a new key for a different request").WithDetail("job_id", existing.JobID)
+			}
+			return e.waitForJob(ctx, existing.JobID)
+		}
+	}
+
+	switch decision.Effect {
+	case core.EffectDeny:
+		job.State = core.JobRejected
+		job.FinishedAt = job.CreatedAt
+		job.Error = core.Errorf(core.CodePolicyDenied, "denied by policy %s: %s", decision.Policy, decision.Reason)
+		e.persist(job)
+		e.audit(job, "rejected")
+		return job, job.Error
+	case core.EffectRequireApproval:
+		// Approvals arrive in M5; the job is recorded and not executed.
+		job.State = core.JobPendingApproval
+		e.persist(job)
+		e.audit(job, "pending_approval")
+		return job, nil
+	}
+
+	if busy := e.acquire(job.ID, targets); busy != nil {
+		if req.IdempotencyKey != "" {
+			_ = e.opts.Store.ReleaseIdempotencyKey(context.WithoutCancel(ctx), principal.String(), req.IdempotencyKey)
+		}
+		return nil, busy
+	}
+	job.State = core.JobQueued
+	if err := e.opts.Store.SaveJob(ctx, job); err != nil {
+		e.release(job.ID, targets)
+		if req.IdempotencyKey != "" {
+			_ = e.opts.Store.ReleaseIdempotencyKey(context.WithoutCancel(ctx), principal.String(), req.IdempotencyKey)
+		}
+		return nil, err
+	}
+	e.audit(job, "queued")
+	snapshot := cloneJob(job)
+	e.wg.Add(1)
+	go e.run(job)
+	return snapshot, nil
+}
+
+// waitForJob returns the job of an idempotent resubmission; the original
+// submission may still be saving it.
+func (e *Engine) waitForJob(ctx context.Context, id string) (*core.Job, error) {
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		j, err := e.opts.Store.GetJob(ctx, id)
+		if err == nil || !core.IsCode(err, core.CodeNotFound) || time.Now().After(deadline) {
+			return j, err
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
+}
+
+func (e *Engine) acquire(jobID string, ids []core.UnitID) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for _, id := range ids {
+		if other, busy := e.active[id]; busy {
+			return core.Errorf(core.CodeUnitBusy, "unit %s already has an active job", id).
+				WithDetail("job_id", other).WithHint("wait for the active job to finish")
+		}
+	}
+	for _, id := range ids {
+		e.active[id] = jobID
+	}
+	return nil
+}
+
+func (e *Engine) release(jobID string, ids []core.UnitID) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for _, id := range ids {
+		if e.active[id] == jobID {
+			delete(e.active, id)
+		}
+	}
+}
+
+// plan orders the steps by depends_on: start and restart run dependencies
+// first, stop runs dependents first. Only dependencies inside the target
+// set are ordered; dependencies outside it are neither started nor waited
+// for (orchestration across the whole graph is M3).
+func (e *Engine) plan(action core.Action, views map[string]registry.View) (*core.Plan, error) {
+	names := make([]string, 0, len(views))
+	units := make([]core.Unit, 0, len(views))
+	for n, v := range views {
+		names = append(names, n)
+		units = append(units, v.Unit)
+	}
+	deps := core.DependencyMap(units)
+	layers, cycle := core.TopoLayers(names, deps)
+	if cycle != nil {
+		return nil, core.Errorf(core.CodeDependencyCycle, "dependency cycle: %s", strings.Join(cycle, " -> ")).WithDetail("cycle", cycle)
+	}
+	if action == core.ActionStop {
+		for i, j := 0, len(layers)-1; i < j; i, j = i+1, j-1 {
+			layers[i], layers[j] = layers[j], layers[i]
+		}
+	}
+	plan := &core.Plan{}
+	for _, layer := range layers {
+		var steps []core.PlanStep
+		for _, n := range layer {
+			v := views[n]
+			step := core.PlanStep{Unit: v.ID, Action: action}
+			if action != core.ActionStop {
+				for _, d := range v.Unit.Spec.DependsOn {
+					if _, inSet := views[core.DependencyName(d)]; inSet {
+						step.WaitFor = append(step.WaitFor, core.Dependency{Unit: core.DependencyName(d), Condition: d.EffectiveCondition()})
+					}
+				}
+			}
+			steps = append(steps, step)
+		}
+		plan.Layers = append(plan.Layers, steps)
+	}
+	return plan, nil
+}
+
+func cloneJob(j *core.Job) *core.Job {
+	c := *j
+	c.Steps = append([]core.JobStep(nil), j.Steps...)
+	c.Targets = append([]core.UnitID(nil), j.Targets...)
+	return &c
+}
+
+func (e *Engine) persist(j *core.Job) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := e.opts.Store.SaveJob(ctx, j); err != nil {
+		e.log.Error("save job", "job", j.ID, "err", err)
+	}
+}
+
+func (e *Engine) audit(j *core.Job, result string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	entry := core.AuditEntry{
+		Time: e.opts.Clock.Now(), Principal: j.Principal, Action: string(j.Action), Targets: j.Targets,
+		Reason: j.Reason, Result: result, JobID: j.ID, RequestID: j.RequestID,
+	}
+	if j.Decision != nil {
+		entry.Decision = j.Decision.Effect
+		entry.Details = map[string]any{"policy": j.Decision.Policy, "risk": j.Decision.Risk.String(), "policy_reason": j.Decision.Reason}
+	}
+	if j.Error != nil {
+		if entry.Details == nil {
+			entry.Details = map[string]any{}
+		}
+		entry.Details["error"] = j.Error.Message
+	}
+	if err := e.opts.Store.AppendAudit(ctx, entry); err != nil {
+		e.log.Error("append audit", "job", j.ID, "err", err)
+	}
+}
+
+func (e *Engine) publish(j *core.Job, t core.EventType) {
+	data := map[string]any{"action": string(j.Action), "state": string(j.State), "targets": j.Targets}
+	if j.Error != nil {
+		data["error"] = j.Error.Message
+	}
+	e.opts.Bus.Publish(core.Event{Type: t, JobID: j.ID, Actor: j.Principal.String(), Data: data})
+}
+
+// run executes a job layer by layer.
+func (e *Engine) run(j *core.Job) {
+	defer e.wg.Done()
+	defer e.release(j.ID, j.Targets)
+	ctx := core.WithPrincipal(e.ctx, j.Principal)
+	var mu sync.Mutex
+	j.State = core.JobRunning
+	j.StartedAt = e.opts.Clock.Now()
+	e.persist(j)
+	e.publish(j, core.EventJobStarted)
+	e.log.Info("job started", "job", j.ID, "action", j.Action, "targets", j.Targets, "actor", j.Principal.String(), "reason", j.Reason)
+
+	failed := false
+	for li, layer := range j.Plan.Layers {
+		if failed {
+			break
+		}
+		var wg sync.WaitGroup
+		for _, step := range layer {
+			idx := stepIndex(j, step.Unit, li)
+			wg.Add(1)
+			go func(step core.PlanStep, idx int) {
+				defer wg.Done()
+				mu.Lock()
+				j.Steps[idx].State = core.StepRunning
+				j.Steps[idx].StartedAt = e.opts.Clock.Now()
+				mu.Unlock()
+				err := e.runStep(ctx, step)
+				mu.Lock()
+				j.Steps[idx].FinishedAt = e.opts.Clock.Now()
+				if err != nil {
+					j.Steps[idx].State = core.StepFailed
+					j.Steps[idx].Error = err.Error()
+					failed = true
+				} else {
+					j.Steps[idx].State = core.StepSucceeded
+				}
+				mu.Unlock()
+			}(step, idx)
+		}
+		wg.Wait()
+		e.persist(j)
+	}
+	// Free the units before the terminal state becomes visible, so a
+	// client that sees the job finished can submit the next one at once.
+	e.release(j.ID, j.Targets)
+	j.FinishedAt = e.opts.Clock.Now()
+	if failed {
+		j.State = core.JobFailed
+		var msgs []string
+		for i := range j.Steps {
+			switch j.Steps[i].State {
+			case core.StepPending:
+				j.Steps[i].State = core.StepSkipped
+			case core.StepFailed:
+				msgs = append(msgs, j.Steps[i].Unit.Name+": "+j.Steps[i].Error)
+			}
+		}
+		j.Error = core.Errorf(core.CodeInternal, "%s", strings.Join(msgs, "; "))
+	} else {
+		j.State = core.JobSucceeded
+	}
+	e.persist(j)
+	e.publish(j, core.EventJobFinished)
+	e.audit(j, string(j.State))
+	e.log.Info("job finished", "job", j.ID, "state", j.State)
+}
+
+func stepIndex(j *core.Job, id core.UnitID, layer int) int {
+	for i, s := range j.Steps {
+		if s.Unit == id && s.Layer == layer {
+			return i
+		}
+	}
+	return -1
+}
+
+func (e *Engine) runStep(ctx context.Context, step core.PlanStep) error {
+	ctx, cancel := context.WithTimeout(ctx, e.opts.StepTimeout)
+	defer cancel()
+	for _, d := range step.WaitFor {
+		if err := e.waitDependency(ctx, step.Unit.Node, d); err != nil {
+			return err
+		}
+	}
+	v, err := e.opts.Units.Lookup(step.Unit)
+	if err != nil {
+		return err
+	}
+	e.mu.Lock()
+	exec := e.executors[step.Action]
+	e.mu.Unlock()
+	return exec(ctx, v, step)
+}
+
+// waitDependency waits until a dependency is started (running or a
+// completed oneshot) or healthy.
+func (e *Engine) waitDependency(ctx context.Context, node string, d core.Dependency) error {
+	ctx, cancel := context.WithTimeout(ctx, e.opts.HealthyWaitTimeout)
+	defer cancel()
+	for {
+		v, ok := e.opts.Units.GetByName(d.Unit)
+		if ok {
+			st := v.Status
+			started := st.Phase == core.PhaseRunning || (st.Phase == core.PhaseExited && st.Completed)
+			switch d.Condition {
+			case core.ConditionHealthy:
+				if started && (st.Health == core.HealthHealthy || st.Health == core.HealthDisabled) {
+					return nil
+				}
+			default:
+				if started {
+					return nil
+				}
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("dependency %s did not become %s: %w", d.Unit, d.Condition, ctx.Err())
+		case <-time.After(50 * time.Millisecond):
+		}
+	}
+}
+
+func (e *Engine) provider(v registry.View) (core.Provider, error) {
+	p, ok := e.opts.Providers.Get(v.Unit.Spec.Provider)
+	if !ok {
+		return nil, core.Errorf(core.CodeProviderUnavailable, "provider %q is not available", v.Unit.Spec.Provider)
+	}
+	return p, nil
+}
+
+func (e *Engine) refresh(ctx context.Context, p core.Provider, v registry.View) {
+	obs, err := p.Observe(ctx, v.Ref())
+	if err != nil {
+		e.opts.Units.ObserveError(v.ID, err)
+		return
+	}
+	e.opts.Units.Observe(obs)
+}
+
+func actor(ctx context.Context) string {
+	p, _ := core.PrincipalFrom(ctx)
+	return p.String()
+}
+
+func (e *Engine) execStart(ctx context.Context, v registry.View, _ core.PlanStep) error {
+	p, err := e.provider(v)
+	if err != nil {
+		return err
+	}
+	if err := e.opts.Units.SetIntent(ctx, v.ID, core.IntentRunning, actor(ctx)); err != nil {
+		return err
+	}
+	err = p.Start(ctx, v.Ref(), core.StartOptions{})
+	e.refresh(ctx, p, v)
+	return err
+}
+
+func (e *Engine) execStop(ctx context.Context, v registry.View, _ core.PlanStep) error {
+	p, err := e.provider(v)
+	if err != nil {
+		return err
+	}
+	if err := e.opts.Units.SetIntent(ctx, v.ID, core.IntentStopped, actor(ctx)); err != nil {
+		return err
+	}
+	err = p.Stop(ctx, v.Ref(), core.StopOptions{})
+	e.refresh(ctx, p, v)
+	return err
+}
+
+func (e *Engine) execRestart(ctx context.Context, v registry.View, _ core.PlanStep) error {
+	p, err := e.provider(v)
+	if err != nil {
+		return err
+	}
+	if err := e.opts.Units.SetIntent(ctx, v.ID, core.IntentRunning, actor(ctx)); err != nil {
+		return err
+	}
+	if r, ok := p.(core.Restarter); ok {
+		err = r.Restart(ctx, v.Ref())
+	} else if err = p.Stop(ctx, v.Ref(), core.StopOptions{}); err == nil {
+		err = p.Start(ctx, v.Ref(), core.StartOptions{})
+	}
+	e.refresh(ctx, p, v)
+	return err
+}
+
+// Close stops accepting jobs and waits up to timeout for running jobs;
+// after that their contexts are cancelled.
+func (e *Engine) Close(timeout time.Duration) {
+	e.mu.Lock()
+	e.closed = true
+	e.mu.Unlock()
+	done := make(chan struct{})
+	go func() { e.wg.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(timeout):
+		e.cancel()
+		<-done
+	}
+	e.cancel()
+}

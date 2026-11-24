@@ -1,6 +1,9 @@
 package core
 
-import "context"
+import (
+	"context"
+	"fmt"
+)
 
 // Risk is the risk level of an action (ai-access.md section 4).
 type Risk int
@@ -32,6 +35,17 @@ func (r Risk) String() string {
 
 // MarshalText implements encoding.TextMarshaler.
 func (r Risk) MarshalText() ([]byte, error) { return []byte(r.String()), nil }
+
+// UnmarshalText implements encoding.TextUnmarshaler.
+func (r *Risk) UnmarshalText(b []byte) error {
+	for _, x := range []Risk{RiskR0, RiskR1, RiskR2, RiskR3, RiskForbidden} {
+		if x.String() == string(b) {
+			*r = x
+			return nil
+		}
+	}
+	return fmt.Errorf("unknown risk level %q", string(b))
+}
 
 // ActionRisk returns the base risk of an action on non-protected units with
 // a single target. Batches of more than one unit are at least R2; any action

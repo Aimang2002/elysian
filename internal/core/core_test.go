@@ -245,3 +245,17 @@ func TestPrincipalContext(t *testing.T) {
 		t.Fatalf("got %+v %v", got, ok)
 	}
 }
+
+func TestRiskText(t *testing.T) {
+	for _, r := range []Risk{RiskR0, RiskR1, RiskR2, RiskR3, RiskForbidden} {
+		b, _ := r.MarshalText()
+		var back Risk
+		if err := back.UnmarshalText(b); err != nil || back != r {
+			t.Errorf("round trip %s: %v %v", r, back, err)
+		}
+	}
+	var r Risk
+	if err := r.UnmarshalText([]byte("R9")); err == nil {
+		t.Error("R9 accepted")
+	}
+}
