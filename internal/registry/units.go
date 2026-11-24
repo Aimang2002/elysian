@@ -72,6 +72,9 @@ func (u *Units) view(id core.UnitID, e *entry) View {
 	return View{ID: id, Unit: e.unit, Status: e.status, Capabilities: e.caps, AutoRepair: e.autoRepair}
 }
 
+// Node returns the node name of this table.
+func (u *Units) Node() string { return u.opts.Node }
+
 // Get returns a unit by id.
 func (u *Units) Get(id core.UnitID) (View, bool) {
 	u.mu.RLock()

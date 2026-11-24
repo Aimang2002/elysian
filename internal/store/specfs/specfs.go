@@ -239,50 +239,32 @@ func (s *Store) Problems(context.Context) []core.SpecProblem {
 	return out
 }
 
-// Put implements core.SpecStore.
-func (s *Store) Put(_ context.Context, u core.Unit) error {
+// Check implements core.SpecStore.
+func (s *Store) Check(_ context.Context, u core.Unit) error {
+	s.loadMu.Lock()
+	defer s.loadMu.Unlock()
+	_, _, err := s.preparePut(withDefaults(u))
+	return err
+}
+
+func withDefaults(u core.Unit) core.Unit {
 	if u.APIVersion == "" {
 		u.APIVersion = core.APIVersion
 	}
 	if u.Kind == "" {
 		u.Kind = core.KindUnit
 	}
-	if err := structural(u).Err(); err != nil {
-		return err
-	}
+	return u
+}
+
+// Put implements core.SpecStore.
+func (s *Store) Put(_ context.Context, u core.Unit) error {
+	u = withDefaults(u)
 	s.loadMu.Lock()
 	defer s.loadMu.Unlock()
-
-	s.mu.RLock()
-	file, idx := s.locateLocked(u.Metadata.Name)
-	var docs []core.Unit
-	if file != "" {
-		if p := s.files[file].problem; p != nil {
-			s.mu.RUnlock()
-			return core.Errorf(core.CodeConflict, "file %s currently fails to load; fix it before changing unit %q", file, u.Metadata.Name)
-		}
-		docs = append(docs, s.files[file].units...)
-		if docs[idx].Spec.Provider != u.Spec.Provider {
-			s.mu.RUnlock()
-			return core.Errorf(core.CodeInvalidArgument, "unit %q: provider cannot change (%s -> %s); delete and recreate it", u.Metadata.Name, docs[idx].Spec.Provider, u.Spec.Provider)
-		}
-		docs[idx] = u
-	} else {
-		file = u.Metadata.Name + ".yaml"
-		if _, err := os.Stat(filepath.Join(s.opts.Dir, file)); err == nil {
-			s.mu.RUnlock()
-			return core.Errorf(core.CodeConflict, "file %s already exists but does not define unit %q", file, u.Metadata.Name)
-		}
-		docs = []core.Unit{u}
-	}
-	set := s.allLocked()
-	s.mu.RUnlock()
-
-	set = replaceUnit(set, u)
-	if s.opts.Validator != nil {
-		if err := s.opts.Validator.ValidateUnit(u, set); err != nil {
-			return err
-		}
+	file, docs, err := s.preparePut(u)
+	if err != nil {
+		return err
 	}
 	if err := s.writeFile(file, docs); err != nil {
 		return err
@@ -295,31 +277,87 @@ func (s *Store) Put(_ context.Context, u core.Unit) error {
 	return nil
 }
 
-// Delete implements core.SpecStore.
-func (s *Store) Delete(_ context.Context, name string) error {
+// preparePut validates u and returns the file and documents to write.
+// Callers hold loadMu.
+func (s *Store) preparePut(u core.Unit) (string, []core.Unit, error) {
+	if err := structural(u).Err(); err != nil {
+		return "", nil, err
+	}
+
+	s.mu.RLock()
+	file, idx := s.locateLocked(u.Metadata.Name)
+	var docs []core.Unit
+	if file != "" {
+		if p := s.files[file].problem; p != nil {
+			s.mu.RUnlock()
+			return "", nil, core.Errorf(core.CodeConflict, "file %s currently fails to load; fix it before changing unit %q", file, u.Metadata.Name)
+		}
+		docs = append(docs, s.files[file].units...)
+		if docs[idx].Spec.Provider != u.Spec.Provider {
+			s.mu.RUnlock()
+			return "", nil, core.Errorf(core.CodeInvalidArgument, "unit %q: provider cannot change (%s -> %s); delete and recreate it", u.Metadata.Name, docs[idx].Spec.Provider, u.Spec.Provider)
+		}
+		docs[idx] = u
+	} else {
+		file = u.Metadata.Name + ".yaml"
+		if _, err := os.Stat(filepath.Join(s.opts.Dir, file)); err == nil {
+			s.mu.RUnlock()
+			return "", nil, core.Errorf(core.CodeConflict, "file %s already exists but does not define unit %q", file, u.Metadata.Name)
+		}
+		docs = []core.Unit{u}
+	}
+	set := s.allLocked()
+	s.mu.RUnlock()
+
+	set = replaceUnit(set, u)
+	if s.opts.Validator != nil {
+		if err := s.opts.Validator.ValidateUnit(u, set); err != nil {
+			return "", nil, err
+		}
+	}
+	return file, docs, nil
+}
+
+// CheckDelete implements core.SpecStore.
+func (s *Store) CheckDelete(_ context.Context, name string) error {
 	s.loadMu.Lock()
 	defer s.loadMu.Unlock()
+	_, _, _, err := s.prepareDelete(name)
+	return err
+}
+
+func (s *Store) prepareDelete(name string) (string, int, []core.Unit, error) {
 	s.mu.RLock()
 	file, idx := s.locateLocked(name)
 	if file == "" {
 		s.mu.RUnlock()
-		return core.Errorf(core.CodeNotFound, "unit %q not found", name)
+		return "", 0, nil, core.Errorf(core.CodeNotFound, "unit %q not found", name)
 	}
 	if p := s.files[file].problem; p != nil {
 		s.mu.RUnlock()
-		return core.Errorf(core.CodeConflict, "file %s currently fails to load; fix it before deleting unit %q", file, name)
+		return "", 0, nil, core.Errorf(core.CodeConflict, "file %s currently fails to load; fix it before deleting unit %q", file, name)
 	}
 	docs := append([]core.Unit(nil), s.files[file].units...)
 	set := s.allLocked()
 	s.mu.RUnlock()
-
 	for _, other := range set {
 		for _, d := range other.Spec.DependsOn {
 			if core.DependencyName(d) == name && other.Metadata.Name != name {
-				return core.Errorf(core.CodeConflict, "unit %q is a dependency of %q", name, other.Metadata.Name).
+				return "", 0, nil, core.Errorf(core.CodeConflict, "unit %q is a dependency of %q", name, other.Metadata.Name).
 					WithHint("remove it from depends_on of the dependent units first")
 			}
 		}
+	}
+	return file, idx, docs, nil
+}
+
+// Delete implements core.SpecStore.
+func (s *Store) Delete(_ context.Context, name string) error {
+	s.loadMu.Lock()
+	defer s.loadMu.Unlock()
+	file, idx, docs, err := s.prepareDelete(name)
+	if err != nil {
+		return err
 	}
 	docs = append(docs[:idx], docs[idx+1:]...)
 	path := filepath.Join(s.opts.Dir, file)

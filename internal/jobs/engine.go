@@ -37,9 +37,11 @@ type Options struct {
 	Providers *core.Registry[core.Provider]
 	Policy    core.Policy
 	Store     Store
-	Bus       *events.Bus
-	Clock     core.Clock
-	Logger    *slog.Logger
+	// Specs enables the unit.apply and unit.delete actions.
+	Specs  core.SpecStore
+	Bus    *events.Bus
+	Clock  core.Clock
+	Logger *slog.Logger
 	// StepTimeout bounds one step (default 2m).
 	StepTimeout time.Duration
 	// IdempotencyTTL is how long keys are remembered (default 24h).
@@ -86,6 +88,10 @@ func New(opts Options) *Engine {
 	e.executors[core.ActionStart] = e.execStart
 	e.executors[core.ActionStop] = e.execStop
 	e.executors[core.ActionRestart] = e.execRestart
+	if opts.Specs != nil {
+		e.executors[core.ActionApply] = e.execApply
+		e.executors[core.ActionDelete] = e.execDelete
+	}
 	return e
 }
 
@@ -175,12 +181,55 @@ func (e *Engine) Submit(ctx context.Context, req core.JobRequest) (*core.Job, er
 	if !known {
 		return nil, core.Errorf(core.CodeInvalidArgument, "unknown action %q", req.Action)
 	}
+	if req.Spec != nil && req.Action != core.ActionApply {
+		return nil, core.NewError(core.CodeInvalidArgument, "a spec payload is only valid for unit.apply")
+	}
+	if req.Action == core.ActionApply {
+		if req.Spec == nil {
+			return nil, core.NewError(core.CodeInvalidArgument, "unit.apply needs a spec")
+		}
+		spec := *req.Spec
+		if spec.APIVersion == "" {
+			spec.APIVersion = core.APIVersion
+		}
+		if spec.Kind == "" {
+			spec.Kind = core.KindUnit
+		}
+		if err := e.opts.Specs.Check(ctx, spec); err != nil {
+			return nil, err
+		}
+		id := spec.ID(e.opts.Units.Node())
+		for _, t := range req.Targets {
+			if t != id {
+				return nil, core.Errorf(core.CodeInvalidArgument, "target %s does not match the spec (%s)", t, id)
+			}
+		}
+		req.Spec = &spec
+		req.Targets = []core.UnitID{id}
+	}
+	if req.Action == core.ActionDelete {
+		for _, t := range req.Targets {
+			if err := e.opts.Specs.CheckDelete(ctx, t.Name); err != nil {
+				return nil, err
+			}
+		}
+	}
 	if len(req.Targets) == 0 {
 		return nil, core.NewError(core.CodeInvalidArgument, "no targets")
 	}
 	views := make(map[string]registry.View, len(req.Targets))
 	targets := make([]core.UnitID, 0, len(req.Targets))
 	for _, id := range req.Targets {
+		if req.Action == core.ActionApply {
+			v, ok := e.opts.Units.Get(id)
+			if !ok {
+				v = registry.View{ID: id}
+			}
+			v.Unit = *req.Spec
+			views[id.Name] = v
+			targets = append(targets, id)
+			continue
+		}
 		v, err := e.opts.Units.Lookup(id)
 		if err != nil {
 			return nil, err
@@ -212,7 +261,7 @@ func (e *Engine) Submit(ctx context.Context, req core.JobRequest) (*core.Job, er
 	job := &core.Job{
 		ID: newID(), Action: req.Action, Targets: targets, Principal: principal, Reason: req.Reason,
 		DryRun: req.DryRun, IdempotencyKey: req.IdempotencyKey, RequestID: req.RequestID,
-		Decision: &decision, Plan: plan, CreatedAt: e.opts.Clock.Now(),
+		Decision: &decision, Plan: plan, CreatedAt: e.opts.Clock.Now(), Spec: req.Spec,
 	}
 	for li, layer := range plan.Layers {
 		for _, s := range layer {
@@ -433,7 +482,7 @@ func (e *Engine) run(j *core.Job) {
 				j.Steps[idx].State = core.StepRunning
 				j.Steps[idx].StartedAt = e.opts.Clock.Now()
 				mu.Unlock()
-				err := e.runStep(ctx, step)
+				err := e.runStep(ctx, j, step)
 				mu.Lock()
 				j.Steps[idx].FinishedAt = e.opts.Clock.Now()
 				if err != nil {
@@ -483,7 +532,7 @@ func stepIndex(j *core.Job, id core.UnitID, layer int) int {
 	return -1
 }
 
-func (e *Engine) runStep(ctx context.Context, step core.PlanStep) error {
+func (e *Engine) runStep(ctx context.Context, j *core.Job, step core.PlanStep) error {
 	ctx, cancel := context.WithTimeout(ctx, e.opts.StepTimeout)
 	defer cancel()
 	for _, d := range step.WaitFor {
@@ -491,9 +540,14 @@ func (e *Engine) runStep(ctx context.Context, step core.PlanStep) error {
 			return err
 		}
 	}
-	v, err := e.opts.Units.Lookup(step.Unit)
-	if err != nil {
-		return err
+	var v registry.View
+	if j.Action == core.ActionApply && j.Spec != nil {
+		v = registry.View{ID: step.Unit, Unit: *j.Spec}
+	} else {
+		var err error
+		if v, err = e.opts.Units.Lookup(step.Unit); err != nil {
+			return err
+		}
 	}
 	e.mu.Lock()
 	exec := e.executors[step.Action]
@@ -593,6 +647,27 @@ func (e *Engine) execRestart(ctx context.Context, v registry.View, _ core.PlanSt
 	}
 	e.refresh(ctx, p, v)
 	return err
+}
+
+// execApply writes the spec of an apply job. The reconciler picks the
+// change up; a running unit keeps running and uses the new spec at its next
+// start.
+func (e *Engine) execApply(ctx context.Context, v registry.View, _ core.PlanStep) error {
+	return e.opts.Specs.Put(ctx, v.Unit)
+}
+
+// execDelete stops the unit (whole process tree) and then removes its spec.
+func (e *Engine) execDelete(ctx context.Context, v registry.View, _ core.PlanStep) error {
+	if p, ok := e.opts.Providers.Get(v.Unit.Spec.Provider); ok {
+		if err := e.opts.Units.SetIntent(ctx, v.ID, core.IntentStopped, actor(ctx)); err != nil {
+			return err
+		}
+		if err := p.Stop(ctx, v.Ref(), core.StopOptions{}); err != nil {
+			return fmt.Errorf("stop before delete: %w", err)
+		}
+		e.refresh(ctx, p, v)
+	}
+	return e.opts.Specs.Delete(ctx, v.ID.Name)
 }
 
 // Close stops accepting jobs and waits up to timeout for running jobs;

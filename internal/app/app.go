@@ -194,7 +194,7 @@ func New(ctx context.Context, cfg config.Config, opts Options) (_ *App, err erro
 	}, intents)
 	a.Health = probe.NewScheduler(a.Probes, a.Units, a.Units.InstanceState, opts.Logger)
 	a.Jobs = jobs.New(jobs.Options{
-		Units: a.Units, Providers: a.Providers, Policy: a.Policy, Store: a.State, Bus: a.Bus, Clock: opts.Clock,
+		Units: a.Units, Providers: a.Providers, Policy: a.Policy, Store: a.State, Specs: a.Specs, Bus: a.Bus, Clock: opts.Clock,
 		Logger: opts.Logger, StepTimeout: cfg.Jobs.StepTimeout.D(), IdempotencyTTL: cfg.Jobs.IdempotencyTTL.D(),
 		HealthyWaitTimeout: cfg.Jobs.HealthyWaitTimeout.D(),
 	})

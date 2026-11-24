@@ -11,6 +11,7 @@ import (
 	"github.com/Aimang2002/operations/internal/events"
 	"github.com/Aimang2002/operations/internal/policy"
 	"github.com/Aimang2002/operations/internal/registry"
+	"github.com/Aimang2002/operations/internal/store/specfs"
 	"github.com/Aimang2002/operations/internal/store/sqlite"
 )
 
@@ -72,6 +73,7 @@ type fixture struct {
 	mem    *memProvider
 	units  *registry.Units
 	store  *sqlite.Store
+	specs  *specfs.Store
 	engine *Engine
 }
 
@@ -87,10 +89,14 @@ func setup(t *testing.T) *fixture {
 	_ = providers.Register("mem", mem)
 	bus := events.NewBus(core.SystemClock{}, 0, nil)
 	units := registry.NewUnits(registry.Options{Node: "local", Providers: providers, Bus: bus, Intents: store, Clock: core.SystemClock{}}, nil)
-	engine := New(Options{Units: units, Providers: providers, Policy: policy.Builtin{}, Store: store, Bus: bus, Clock: core.SystemClock{},
+	specs, err := specfs.Open(specfs.Options{Dir: filepath.Join(t.TempDir(), "units.d")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	engine := New(Options{Units: units, Providers: providers, Policy: policy.Builtin{}, Store: store, Specs: specs, Bus: bus, Clock: core.SystemClock{},
 		StepTimeout: 5 * time.Second, HealthyWaitTimeout: 2 * time.Second})
 	t.Cleanup(func() { engine.Close(5 * time.Second) })
-	return &fixture{t: t, mem: mem, units: units, store: store, engine: engine}
+	return &fixture{t: t, mem: mem, units: units, store: store, specs: specs, engine: engine}
 }
 
 func (f *fixture) add(name string, deps ...string) core.UnitID {
@@ -312,20 +318,73 @@ func TestRecoverMarksInterruptedJobs(t *testing.T) {
 	}
 }
 
+func TestApplyAndDelete(t *testing.T) {
+	f := setup(t)
+	spec := core.Unit{Metadata: core.Metadata{Name: "new"}, Spec: core.Spec{Provider: "mem", Protected: true}}
+	dry, err := f.engine.Submit(asAdmin(), core.JobRequest{Action: core.ActionApply, Spec: &spec, DryRun: true})
+	if err != nil || dry.State != core.JobPlanned || dry.Targets[0].String() != "local/mem/new" || dry.Plan.Risk != core.RiskR3 {
+		t.Fatalf("dry apply %+v %v", dry, err)
+	}
+	if _, err := f.specs.Get(context.Background(), "new"); !core.IsCode(err, core.CodeNotFound) {
+		t.Fatal("dry run wrote the spec")
+	}
+	j, err := f.engine.Submit(asAdmin(), core.JobRequest{Action: core.ActionApply, Spec: &spec, Reason: "create"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if j = f.wait(j.ID); j.State != core.JobSucceeded || j.Spec == nil {
+		t.Fatalf("apply %+v", j)
+	}
+	if u, err := f.specs.Get(context.Background(), "new"); err != nil || !u.Spec.Protected {
+		t.Fatalf("spec not written: %+v %v", u, err)
+	}
+	bad := core.Unit{Metadata: core.Metadata{Name: "Bad Name"}, Spec: core.Spec{Provider: "mem"}}
+	if _, err := f.engine.Submit(asAdmin(), core.JobRequest{Action: core.ActionApply, Spec: &bad}); !core.IsCode(err, core.CodeValidationFailed) {
+		t.Fatalf("invalid spec: %v", err)
+	}
+	// An operator token cannot create units (R3).
+	op := core.Principal{Kind: core.PrincipalToken, ID: "op", Scopes: []core.Scope{core.ScopeOperate}}
+	if _, err := f.engine.Submit(core.WithPrincipal(context.Background(), op), core.JobRequest{Action: core.ActionApply, Spec: &spec}); !core.IsCode(err, core.CodePolicyDenied) {
+		t.Fatalf("operate scope apply: %v", err)
+	}
+
+	// Delete stops first, then removes the spec.
+	id, _ := f.units.Upsert(spec)
+	sj, _ := f.engine.Submit(asAdmin(), core.JobRequest{Action: core.ActionStart, Targets: []core.UnitID{id}})
+	f.wait(sj.ID)
+	dj, err := f.engine.Submit(asAdmin(), core.JobRequest{Action: core.ActionDelete, Targets: []core.UnitID{id}, Reason: "cleanup"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if dj = f.wait(dj.ID); dj.State != core.JobSucceeded {
+		t.Fatalf("delete %+v", dj)
+	}
+	calls := f.mem.callList()
+	if calls[len(calls)-1] != "stop new" {
+		t.Fatalf("not stopped before delete: %v", calls)
+	}
+	if _, err := f.specs.Get(context.Background(), "new"); !core.IsCode(err, core.CodeNotFound) {
+		t.Fatal("spec not removed")
+	}
+	if _, err := f.engine.Submit(asAdmin(), core.JobRequest{Action: core.ActionDelete, Targets: []core.UnitID{id}}); !core.IsCode(err, core.CodeNotFound) {
+		t.Fatalf("delete of a missing spec: %v", err)
+	}
+}
+
 func TestRegisterExecutor(t *testing.T) {
 	f := setup(t)
 	id := f.add("svc")
 	var got core.UnitID
-	if err := f.engine.RegisterExecutor(core.ActionApply, func(_ context.Context, v registry.View, _ core.PlanStep) error {
+	if err := f.engine.RegisterExecutor("unit.custom", func(_ context.Context, v registry.View, _ core.PlanStep) error {
 		got = v.ID
 		return nil
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.engine.RegisterExecutor(core.ActionStart, nil); !core.IsCode(err, core.CodeAlreadyExists) {
+	if err := f.engine.RegisterExecutor(core.ActionApply, nil); !core.IsCode(err, core.CodeAlreadyExists) {
 		t.Fatalf("duplicate executor: %v", err)
 	}
-	j, err := f.engine.Submit(asAdmin(), core.JobRequest{Action: core.ActionApply, Targets: []core.UnitID{id}})
+	j, err := f.engine.Submit(asAdmin(), core.JobRequest{Action: "unit.custom", Targets: []core.UnitID{id}})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -54,6 +54,11 @@ type SpecStore interface {
 	Put(ctx context.Context, u Unit) error
 	// Delete removes a unit.
 	Delete(ctx context.Context, name string) error
+	// Check runs the validation Put would run, without writing.
+	Check(ctx context.Context, u Unit) error
+	// CheckDelete reports whether Delete would be refused (unknown unit,
+	// dependents, broken file), without changing anything.
+	CheckDelete(ctx context.Context, name string) error
 	// Problems lists sources that currently fail to load.
 	Problems(ctx context.Context) []SpecProblem
 	// Watch delivers changes until ctx is done.
