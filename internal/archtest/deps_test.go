@@ -95,7 +95,7 @@ var appLayer = []string{
 // implLayer lists extension-point implementation packages.
 var implLayer = []string{
 	"internal/provider", "internal/probe", "internal/logs", "internal/notify",
-	"internal/store", "internal/auth",
+	"internal/store", "internal/auth", "internal/procfs", "internal/config",
 }
 
 func TestCoreImportsNothingInternal(t *testing.T) {
