@@ -25,8 +25,5 @@ export const usePreferencesStore = defineStore('preferences', () => {
       // storage unavailable
     }
   })
-  function cycleTheme(): void {
-    theme.value = theme.value === 'system' ? 'light' : theme.value === 'light' ? 'dark' : 'system'
-  }
-  return { theme, cycleTheme }
+  return { theme }
 })

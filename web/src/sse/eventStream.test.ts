@@ -115,6 +115,31 @@ describe('EventStream', () => {
     expect(statuses.at(-1)).toBe('idle')
   })
 
+  it('uses its defaults when optional fields are passed as undefined', () => {
+    vi.stubGlobal('EventSource', FakeEventSource)
+    try {
+      const statuses: StreamStatus[] = []
+      const s = new EventStream({
+        url: '/x',
+        factory: undefined,
+        backoff: undefined,
+        timers: undefined,
+        onEvent: () => {},
+        onReset: () => {},
+        onStatus: (st) => statuses.push(st),
+      })
+      s.start()
+      FakeEventSource.last().open()
+      expect(statuses).toEqual(['connecting', 'live'])
+      FakeEventSource.last().fail()
+      vi.advanceTimersByTime(1000)
+      expect(FakeEventSource.instances).toHaveLength(2)
+      s.stop()
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('skips malformed data', () => {
     const { s, events } = setup()
     s.start()

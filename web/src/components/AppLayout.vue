@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { NButton, NDropdown, NIcon } from 'naive-ui'
+import { NButton, NDropdown, NIcon, type DropdownOption } from 'naive-ui'
 import {
+  Checkmark,
   ContrastOutline,
   GridOutline,
   ListOutline,
@@ -10,12 +11,12 @@ import {
   SunnyOutline,
   TimeOutline,
 } from '@vicons/ionicons5'
-import { computed } from 'vue'
+import { computed, h } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { RouterLink, RouterView, useRouter } from 'vue-router'
+import { RouterLink, RouterView, useRoute, useRouter } from 'vue-router'
 
 import ConnectionIndicator from '@/components/ConnectionIndicator.vue'
-import { usePreferencesStore } from '@/stores/preferences'
+import { usePreferencesStore, type ThemeChoice } from '@/stores/preferences'
 import { useSessionStore } from '@/stores/session'
 import { useUnitsStore } from '@/stores/units'
 
@@ -24,18 +25,39 @@ const prefs = usePreferencesStore()
 const session = useSessionStore()
 const units = useUnitsStore()
 const router = useRouter()
+const route = useRoute()
 
+// `routes` lists the route names belonging to each entry (a unit detail
+// page belongs to "units"). Matching by name avoids the parent-route
+// problem where "/" would count as active on every page.
 const nav = [
-  { name: 'overview', icon: GridOutline },
-  { name: 'units', icon: ListOutline },
-  { name: 'jobs', icon: TimeOutline },
-  { name: 'settings', icon: SettingsOutline },
+  { name: 'overview', icon: GridOutline, routes: ['overview'] },
+  { name: 'units', icon: ListOutline, routes: ['units', 'unit'] },
+  { name: 'jobs', icon: TimeOutline, routes: ['jobs'] },
+  { name: 'settings', icon: SettingsOutline, routes: ['settings'] },
 ] as const
 
-const themeIcon = computed(() =>
-  prefs.theme === 'light' ? SunnyOutline : prefs.theme === 'dark' ? MoonOutline : ContrastOutline,
+const activeNav = computed(
+  () => nav.find((n) => (n.routes as readonly string[]).includes(String(route.name ?? '')))?.name ?? null,
+)
+
+const themeIcons: Record<ThemeChoice, typeof SunnyOutline> = {
+  system: ContrastOutline,
+  light: SunnyOutline,
+  dark: MoonOutline,
+}
+const themeOptions = computed<DropdownOption[]>(() =>
+  (['system', 'light', 'dark'] as const).map((key) => ({
+    key,
+    label: t(`theme.${key}`),
+    icon: () => h(NIcon, { component: prefs.theme === key ? Checkmark : themeIcons[key] }),
+  })),
 )
 const userOptions = computed(() => [{ key: 'logout', label: t('auth.logout') }])
+
+function onTheme(key: ThemeChoice): void {
+  prefs.theme = key
+}
 
 async function onUser(key: string): Promise<void> {
   if (key === 'logout') {
@@ -56,7 +78,11 @@ async function onUser(key: string): Promise<void> {
           :key="n.name"
           :to="{ name: n.name }"
           class="nav-item"
-          active-class="active"
+          :class="{ active: activeNav === n.name }"
+          active-class=""
+          exact-active-class=""
+          :aria-current="activeNav === n.name ? 'page' : undefined"
+          :data-nav="n.name"
         >
           <NIcon :component="n.icon" :size="18" aria-hidden="true" />
           <span class="nav-label">{{ t(`nav.${n.name}`) }}</span>
@@ -64,15 +90,17 @@ async function onUser(key: string): Promise<void> {
       </nav>
       <div class="tools">
         <ConnectionIndicator />
-        <NButton
-          quaternary
-          circle
-          size="small"
-          :title="t('theme.toggle', { mode: t(`theme.${prefs.theme}`) })"
-          @click="prefs.cycleTheme()"
-        >
-          <template #icon><NIcon :component="themeIcon" /></template>
-        </NButton>
+        <NDropdown :options="themeOptions" trigger="click" @select="onTheme">
+          <NButton
+            quaternary
+            circle
+            size="small"
+            :title="t('theme.toggle', { mode: t(`theme.${prefs.theme}`) })"
+            data-theme-toggle
+          >
+            <template #icon><NIcon :component="themeIcons[prefs.theme]" /></template>
+          </NButton>
+        </NDropdown>
         <NDropdown :options="userOptions" trigger="click" @select="onUser">
           <NButton
             quaternary

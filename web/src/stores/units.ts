@@ -203,7 +203,7 @@ export const useUnitsStore = defineStore('units', () => {
     if (deps.refreshDelay !== undefined) refreshDelay = deps.refreshDelay
     const s = new EventStream({
       url: buildUrl('/events/stream'),
-      factory: deps.factory,
+      ...(deps.factory ? { factory: deps.factory } : {}),
       onEvent: applyEvent,
       onStatus: (st) => (connection.value = st),
       onReset: () => void resync(),

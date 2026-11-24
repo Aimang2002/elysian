@@ -3,7 +3,7 @@
 // healthy units stay quiet.
 import { NAlert, NButton, NIcon, useMessage } from 'naive-ui'
 import { CheckmarkCircle } from '@vicons/ionicons5'
-import { computed, ref } from 'vue'
+import { computed, onBeforeUnmount, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { RouterLink } from 'vue-router'
 
@@ -31,18 +31,31 @@ const startable = computed(() =>
   ),
 )
 
+// The boot line must never mislead: counts only when the boot session
+// tracked units (units registered after the boot are not part of it);
+// otherwise just when the machine booted and how long it has been up.
+const now = ref(Date.now())
+const clock = setInterval(() => (now.value = Date.now()), 30_000)
+onBeforeUnmount(() => clearInterval(clock))
+
 const bootText = computed(() => {
   const b = store.boot
   if (!b) return ''
   const units = b.units ?? []
+  if (units.length === 0) {
+    const up = (now.value - new Date(b.started_at).getTime()) / 1000
+    return t('overview.bootUptime', { duration: formatDuration(up) })
+  }
   const ready = units.filter((u) => u.outcome === 'ready').length
   const failed = units.filter((u) => u.outcome === 'failed').length
   const pending = units.filter((u) => u.outcome === 'pending').length
   if (b.settled_at) {
     const secs = (new Date(b.settled_at).getTime() - new Date(b.started_at).getTime()) / 1000
-    return t('overview.bootSettled', { ready, failed, duration: formatDuration(secs) })
+    return failed > 0
+      ? t('overview.bootSettledFailed', { ready, failed, duration: formatDuration(secs) })
+      : t('overview.bootSettled', { ready, duration: formatDuration(secs) })
   }
-  return t('overview.bootPending', { pending })
+  return t('overview.bootPending', { ready, pending })
 })
 
 async function startAll(): Promise<void> {
@@ -116,13 +129,14 @@ async function startAll(): Promise<void> {
         <div class="section-head">
           <h2>{{ t('overview.attention') }}</h2>
           <NButton
-            v-if="startable.length > 1"
+            v-if="startable.length > 0"
+            data-start-all
             type="primary"
             size="small"
             :loading="starting"
             @click="startAll"
           >
-            {{ t('action.startProblems') }}
+            {{ t('action.startProblems', { count: startable.length }) }}
           </NButton>
         </div>
         <p v-if="store.problems.length === 0" class="calm">

@@ -150,6 +150,22 @@ describe('units store', () => {
     expect(s.connection).toBe('idle')
   })
 
+  it('opens the real EventSource when no factory is injected (production wiring)', async () => {
+    vi.stubGlobal('EventSource', FakeEventSource)
+    try {
+      const s = useUnitsStore()
+      await s.load()
+      s.connect()
+      expect(FakeEventSource.instances).toHaveLength(1)
+      expect(FakeEventSource.last().url).toBe('/api/v1/events/stream')
+      FakeEventSource.last().open()
+      expect(s.connection).toBe('live')
+      s.disconnect()
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('keeps the previous state and exposes the error when a load fails', async () => {
     const s = useUnitsStore()
     await s.load()

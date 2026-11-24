@@ -172,7 +172,11 @@ npm 镜像配置在用户级 `~/.npmrc`，仓库里不提交 `.npmrc`。
 
 - 服务器状态只放在 Pinia 仓库里（`src/stores/`），组件不自己缓存。
 - `units` 仓库是 Unit 状态的唯一来源：首次拉取 `/units`，之后由 `src/sse/eventStream.ts` 订阅 `/events/stream` 增量更新（先按事件载荷立即修正，再合并重新拉取该 Unit）。断线后按退避重连并用 `last_event_id` 补发；收到 `stream.reset` 或重连成功时整体重新同步。连接不是"实时"时页头显示断开，页面变暗并提示数据可能过期。
-- `jobs`、`timeline`、`logs`、`tokens`、`session` 各管一类数据；`preferences` 只存本机偏好（主题）。
+- `jobs`、`timeline`、`logs`、`tokens`、`session` 各管一类数据；`preferences` 只存本机偏好（主题：跟随系统 / 浅色 / 深色，页头的主题菜单里三选一）。
+
+### 测试
+
+`pnpm test`（vitest）：API 封装、事件流、Unit 仓库和工具函数的单元测试，加上 `src/app.smoke.test.ts`——在 happy-dom 里挂载真实的应用外壳（真实的路由、仓库、i18n、Naive UI，只替换 `fetch` 和 `EventSource`），启动过程中出现任何错误即失败，并检查事件流确实打开、导航高亮、总览上的批量启动和开机信息、深色主题。注入假依赖的单元测试测不到生产环境的组装方式，所以每个仓库至少要有一个不注入依赖、走生产组装路径的测试。
 
 ### 新增一个页面
 

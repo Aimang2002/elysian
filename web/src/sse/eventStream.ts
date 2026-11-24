@@ -69,11 +69,13 @@ export class EventStream {
   lastEventId = 0
 
   constructor(opts: EventStreamOptions) {
+    // Fill each optional field individually: an explicit `undefined`
+    // passed by a caller must not replace a default.
     this.opts = {
-      factory: (url) => new EventSource(url) as unknown as EventSourceLike,
-      backoff: [1000, 2000, 5000, 10000],
-      timers: defaultTimers,
       ...opts,
+      factory: opts.factory ?? ((url) => new EventSource(url) as unknown as EventSourceLike),
+      backoff: opts.backoff && opts.backoff.length > 0 ? opts.backoff : [1000, 2000, 5000, 10000],
+      timers: opts.timers ?? defaultTimers,
     }
   }
 
