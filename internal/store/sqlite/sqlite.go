@@ -420,6 +420,10 @@ func (s *Store) ListAudit(ctx context.Context, q core.AuditQuery) ([]core.AuditE
 		where = append(where, "id < ?")
 		args = append(args, q.BeforeID)
 	}
+	if q.JobID != "" {
+		where = append(where, "job_id = ?")
+		args = append(args, q.JobID)
+	}
 	sqlq := `SELECT id, time, principal_kind, principal_id, principal_name, action, targets, reason, decision, result, job_id, request_id, details FROM audit`
 	if len(where) > 0 {
 		sqlq += " WHERE " + strings.Join(where, " AND ")

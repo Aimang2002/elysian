@@ -222,7 +222,7 @@ func New(ctx context.Context, cfg config.Config, opts Options) (_ *App, err erro
 		Interval: cfg.Stats.Interval.D(), Keep: cfg.Stats.Keep})
 	a.API, err = api.New(api.Deps{
 		Config: cfg, Clock: opts.Clock, Logger: opts.Logger, Version: version.Version,
-		Units: a.Units, Jobs: a.Jobs, Specs: a.Specs, State: a.State, Bus: a.Bus, Providers: a.Providers,
+		Units: a.Units, Jobs: a.Jobs, Specs: a.Specs, State: a.State, Bus: a.Bus, Providers: a.Providers, Probes: a.Probes,
 		Policy: a.Policy, Auth: a.Auth, Stats: a.Stats, Ready: a.ready, Static: webui.Handler(),
 	})
 	if err != nil {

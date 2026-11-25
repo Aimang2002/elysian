@@ -142,6 +142,7 @@ type AuditEntry struct {
 type AuditQuery struct {
 	PrincipalID string
 	Unit        UnitID
+	JobID       string
 	BeforeID    int64
 	Limit       int
 }

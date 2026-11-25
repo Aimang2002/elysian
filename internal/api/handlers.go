@@ -248,6 +248,7 @@ func (s *Server) listProviders(w http.ResponseWriter, _ *http.Request) error {
 		Capabilities      core.CapabilitySet `json:"capabilities"`
 		AutoRepairDefault bool               `json:"auto_repair_default"`
 		Schema            core.JSONSchema    `json:"schema"`
+		Templates         []core.Template    `json:"templates"`
 	}
 	items := []info{}
 	for _, name := range s.d.Providers.Names() {
@@ -258,6 +259,10 @@ func (s *Server) listProviders(w http.ResponseWriter, _ *http.Request) error {
 		}
 		if d, ok := p.(core.Defaulter); ok {
 			it.AutoRepairDefault = d.Defaults().AutoRepair
+		}
+		it.Templates = []core.Template{}
+		if tp, ok := p.(core.Templater); ok {
+			it.Templates = tp.Templates()
 		}
 		items = append(items, it)
 	}
@@ -397,7 +402,15 @@ func (s *Server) updateUnit(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	return s.submit(w, r, core.JobRequest{Action: core.ActionApply, Spec: &u, Targets: []core.UnitID{v.ID}, Reason: reason, DryRun: boolParam(r, "dry_run")}, nil)
+	req := core.JobRequest{Action: core.ActionApply, Spec: &u, Targets: []core.UnitID{v.ID}, Reason: reason,
+		DryRun: boolParam(r, "dry_run"), RestartAfter: boolParam(r, "restart"), Confirm: r.URL.Query().Get("confirm")}
+	var confirm []string
+	if req.RestartAfter {
+		// Restarting a protected unit needs the same confirmation as the
+		// restart action.
+		confirm = protectedNames([]registry.View{v})
+	}
+	return s.submit(w, r, req, confirm)
 }
 
 func (s *Server) deleteUnit(w http.ResponseWriter, r *http.Request) error {
@@ -414,9 +427,11 @@ func (s *Server) deleteUnit(w http.ResponseWriter, r *http.Request) error {
 }
 
 type actionRequest struct {
-	Reason  string `json:"reason"`
-	Confirm string `json:"confirm"`
-	DryRun  bool   `json:"dry_run"`
+	Reason      string `json:"reason"`
+	Confirm     string `json:"confirm"`
+	DryRun      bool   `json:"dry_run"`
+	EnableBoot  bool   `json:"enable_boot"`
+	DisableBoot bool   `json:"disable_boot"`
 }
 
 func (s *Server) unitAction(action core.Action) handlerFunc {
@@ -435,8 +450,20 @@ func (s *Server) unitAction(action core.Action) handlerFunc {
 		}
 		req := core.JobRequest{Action: action, Targets: []core.UnitID{v.ID}, Reason: reason,
 			DryRun: body.DryRun || boolParam(r, "dry_run"), Confirm: body.Confirm}
+		switch {
+		case body.EnableBoot && body.DisableBoot:
+			return core.NewError(core.CodeInvalidArgument, "enable_boot and disable_boot exclude each other")
+		case body.EnableBoot && action == core.ActionStart:
+			on := true
+			req.SetEnabled = &on
+		case body.DisableBoot && action == core.ActionStop:
+			off := false
+			req.SetEnabled = &off
+		case body.EnableBoot || body.DisableBoot:
+			return core.NewError(core.CodeInvalidArgument, "enable_boot goes with start, disable_boot with stop")
+		}
 		var confirm []string
-		if action != core.ActionStart {
+		if action == core.ActionStop || action == core.ActionRestart {
 			confirm = protectedNames([]registry.View{v})
 		}
 		return s.submit(w, r, req, confirm)
@@ -712,7 +739,7 @@ func (s *Server) listAudit(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	items, err := s.d.State.ListAudit(r.Context(), core.AuditQuery{PrincipalID: r.URL.Query().Get("principal"), Unit: unit, BeforeID: before, Limit: limit})
+	items, err := s.d.State.ListAudit(r.Context(), core.AuditQuery{PrincipalID: r.URL.Query().Get("principal"), Unit: unit, JobID: r.URL.Query().Get("job_id"), BeforeID: before, Limit: limit})
 	if err != nil {
 		return err
 	}

@@ -87,6 +87,14 @@ func tcpConfig(h core.HealthSpec) (string, int, *core.ValidationError) {
 	return host, port, v
 }
 
+// Fields implements core.ProbeFields.
+func (TCP) Fields() map[string]any {
+	return map[string]any{
+		"host": map[string]any{"type": "string", "title": "主机", "default": "127.0.0.1", "x-ops-order": 20},
+		"port": map[string]any{"type": "integer", "minimum": 1, "maximum": 65535, "title": "端口", "x-ops-order": 21},
+	}
+}
+
 // Validate implements core.ProbeFactory.
 func (TCP) Validate(h core.HealthSpec) error {
 	_, _, v := tcpConfig(h)
@@ -162,6 +170,15 @@ func parseHTTP(h core.HealthSpec) (httpConfig, *core.ValidationError) {
 		c.contains = s
 	}
 	return c, v
+}
+
+// Fields implements core.ProbeFields.
+func (HTTP) Fields() map[string]any {
+	return map[string]any{
+		"url":           map[string]any{"type": "string", "title": "地址", "x-ops-placeholder": "http://127.0.0.1:8080/health", "x-ops-order": 20},
+		"expect_status": map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "title": "期望的状态码", "description": "留空为任何 2xx/3xx。", "x-ops-widget": "tags", "x-ops-order": 21},
+		"body_contains": map[string]any{"type": "string", "title": "响应应包含", "x-ops-order": 22},
+	}
 }
 
 // Validate implements core.ProbeFactory.
@@ -252,6 +269,14 @@ func parseCmd(h core.HealthSpec) ([]string, string, *core.ValidationError) {
 		v.Add("cwd", "must be an absolute path")
 	}
 	return argv, cwd, v
+}
+
+// Fields implements core.ProbeFields.
+func (Cmd) Fields() map[string]any {
+	return map[string]any{
+		"command": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "title": "检查命令", "description": "退出码为 0 即健康。", "x-ops-widget": "args", "x-ops-order": 20},
+		"cwd":     map[string]any{"type": "string", "title": "工作目录", "x-ops-order": 21},
+	}
 }
 
 // Validate implements core.ProbeFactory.

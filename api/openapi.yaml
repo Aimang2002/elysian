@@ -296,6 +296,7 @@ paths:
       x-ops-risk: R3
       parameters:
         - {name: restart, in: query, description: Restart the unit after saving if it is running., schema: {type: boolean, default: false}}
+        - {name: confirm, in: query, description: "With restart=true on a protected unit: the unit name.", schema: {type: string}}
         - {$ref: "#/components/parameters/DryRun"}
         - {$ref: "#/components/parameters/IdempotencyKey"}
         - {$ref: "#/components/parameters/Reason"}
@@ -418,7 +419,6 @@ paths:
       - {$ref: "#/components/parameters/Name"}
     post:
       operationId: enableUnit
-      x-ops-planned: true
       tags: [actions]
       summary: Turn on start-on-boot
       description: Sets spec.enabled to true (written to the unit's file). Does not start or stop the process; use the start action for that.
@@ -443,7 +443,6 @@ paths:
       - {$ref: "#/components/parameters/Name"}
     post:
       operationId: disableUnit
-      x-ops-planned: true
       tags: [actions]
       summary: Turn off start-on-boot
       description: Sets spec.enabled to false. Does not stop a running process; a stopped, disabled unit shows as ok instead of held.
@@ -464,7 +463,6 @@ paths:
   /schemas/unit:
     get:
       operationId: getUnitSchema
-      x-ops-planned: true
       tags: [meta]
       summary: JSON Schema of the generic unit fields
       description: |
@@ -761,7 +759,6 @@ paths:
   /audit/jobs:
     get:
       operationId: listAuditByJob
-      x-ops-planned: true
       tags: [records]
       summary: Read the audit log grouped by job
       description: |

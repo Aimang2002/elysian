@@ -1463,6 +1463,8 @@ export interface operations {
             query?: {
                 /** @description Restart the unit after saving if it is running. */
                 restart?: boolean;
+                /** @description With restart=true on a protected unit: the unit name. */
+                confirm?: string;
                 /** @description Only plan; nothing is executed or stored. The job comes back with state `planned`, the ordered plan and the policy decision. */
                 dry_run?: components["parameters"]["DryRun"];
                 /** @description Why the change is made; recorded in the job and the audit log. */

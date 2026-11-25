@@ -47,9 +47,11 @@ type Deps struct {
 	State     core.StateStore
 	Bus       *events.Bus
 	Providers *core.Registry[core.Provider]
-	Policy    core.Policy
-	Auth      *auth.Service
-	Stats     *stats.Sampler
+	// Probes supplies the probe types and fields for the unit schema.
+	Probes *core.Registry[core.ProbeFactory]
+	Policy core.Policy
+	Auth   *auth.Service
+	Stats  *stats.Sampler
 	// Ready is closed when the unit table is loaded; until then API
 	// requests get 503.
 	Ready <-chan struct{}
@@ -137,6 +139,10 @@ func (s *Server) routeTable() []*route {
 		{method: "POST", path: unitPath + "/actions/start", action: string(core.ActionStart), risk: r1, mutating: true, h: s.unitAction(core.ActionStart)},
 		{method: "POST", path: unitPath + "/actions/stop", action: string(core.ActionStop), risk: r2, mutating: true, h: s.unitAction(core.ActionStop)},
 		{method: "POST", path: unitPath + "/actions/restart", action: string(core.ActionRestart), risk: r1, mutating: true, h: s.unitAction(core.ActionRestart)},
+		{method: "POST", path: unitPath + "/actions/enable", action: string(core.ActionEnable), risk: r2, mutating: true, h: s.unitAction(core.ActionEnable)},
+		{method: "POST", path: unitPath + "/actions/disable", action: string(core.ActionDisable), risk: r2, mutating: true, h: s.unitAction(core.ActionDisable)},
+		{method: "GET", path: "/schemas/unit", action: "schemas.unit", risk: r0, h: s.unitSchema},
+		{method: "GET", path: "/audit/jobs", action: "audit.jobs", risk: r0, h: s.listAuditByJob},
 		{method: "POST", path: "/actions/batch", action: "unit.batch", risk: r2, mutating: true, h: s.batch},
 		{method: "GET", path: unitPath + "/logs", action: "units.logs", risk: r0, h: s.unitLogs},
 		{method: "GET", path: unitPath + "/events", action: "units.events", risk: r0, h: s.unitEvents},
