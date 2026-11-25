@@ -70,6 +70,17 @@ func TestBootStartsEnabledUnitsInDependencyOrder(t *testing.T) {
 	if db.Outcome != "ready" || db.StartedAt.IsZero() || web.ReadyAt.Before(api.StartedAt) || api.StartedAt.Before(db.StartedAt) {
 		t.Fatalf("order db %+v api %+v web %+v", db, api, web)
 	}
+	// Every unit the boot job started has its start time; the one it
+	// skipped says why instead.
+	for _, u := range b.Units {
+		started := u.Unit.Name != "needsbroken"
+		if started && (u.StartedAt.IsZero() || u.SkipCode != "") {
+			t.Fatalf("%s: started by the boot job but %+v", u.Unit.Name, u)
+		}
+		if !started && (!u.StartedAt.IsZero() || u.SkipCode != core.SkipDependencyFailed) {
+			t.Fatalf("%s: skipped but %+v", u.Unit.Name, u)
+		}
+	}
 	if bootUnit(b, "off").Unit.Name != "" {
 		t.Fatal("disabled unit was tracked")
 	}

@@ -579,6 +579,7 @@ func (e *Engine) run(j *core.Job) {
 				j.Steps[idx].SkipCode = core.SkipDependencyFailed
 				j.Steps[idx].SkipParams = map[string]string{"unit": bad}
 				skipped := j.Steps[idx]
+				e.persist(cloneJob(j))
 				mu.Unlock()
 				e.publishStep(j, skipped)
 				continue
@@ -591,6 +592,10 @@ func (e *Engine) run(j *core.Job) {
 				j.Steps[idx].State = core.StepRunning
 				j.Steps[idx].StartedAt = e.opts.Clock.Now()
 				running := j.Steps[idx]
+				// Every step change is persisted (in order, under mu) before
+				// it is announced, so a reader of the job record never knows
+				// less than an event subscriber.
+				e.persist(cloneJob(j))
 				mu.Unlock()
 				e.publishStep(j, running)
 				err := e.runStep(ctx, j, step)
@@ -603,6 +608,7 @@ func (e *Engine) run(j *core.Job) {
 					j.Steps[idx].State = core.StepSucceeded
 				}
 				finished := j.Steps[idx]
+				e.persist(cloneJob(j))
 				mu.Unlock()
 				e.publishStep(j, finished)
 			}(step, idx)

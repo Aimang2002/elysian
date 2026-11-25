@@ -350,7 +350,8 @@ func (t *Tracker) track(ctx context.Context, session core.BootSession, units *re
 		}
 		return n
 	}
-	check := func(id core.UnitID) {
+	var check func(id core.UnitID)
+	check = func(id core.UnitID) {
 		u, tracked := byUnit[id]
 		if !tracked || u.Outcome != OutcomePending {
 			return
@@ -364,32 +365,60 @@ func (t *Tracker) track(ctx context.Context, session core.BootSession, units *re
 			update(u)
 		}
 	}
-	// apply records what a boot.start step means for its unit.
+	// apply records what a boot.start step says about its unit. Start
+	// times and skip codes are facts recorded whatever the outcome (a unit
+	// may be seen ready before its step event arrives); reasons only
+	// matter while the unit is not ready.
 	apply := func(id core.UnitID, state core.StepState, errMsg, skipCode, dep string, at time.Time) {
 		u, tracked := byUnit[id]
-		if !tracked || u.Outcome != OutcomePending {
+		if !tracked {
 			return
 		}
+		changed := false
 		switch state {
-		case core.StepRunning, core.StepSucceeded:
-			if !u.StartedAt.IsZero() {
-				return
+		case core.StepRunning, core.StepSucceeded, core.StepFailed:
+			if u.StartedAt.IsZero() && !at.IsZero() {
+				u.StartedAt, changed = at, true
 			}
-			u.StartedAt = at
-		case core.StepFailed:
-			if u.StartedAt.IsZero() {
-				u.StartedAt = at
+			if u.SkipCode != "" {
+				u.SkipCode, changed = "", true
 			}
-			u.ReasonCode, u.ReasonParams = core.BootStartFailed, map[string]string{"error": errMsg}
+			if state == core.StepFailed && u.Outcome == OutcomePending {
+				u.ReasonCode, u.ReasonParams, changed = core.BootStartFailed, map[string]string{"error": errMsg}, true
+			}
 		case core.StepSkipped:
-			if skipCode != core.SkipDependencyFailed {
-				return
+			if u.StartedAt.IsZero() && u.SkipCode == "" && skipCode != "" {
+				u.SkipCode, changed = skipCode, true
 			}
-			u.ReasonCode, u.ReasonParams = core.BootDependencyFailed, map[string]string{"unit": dep}
-		default:
-			return
+			if skipCode == core.SkipDependencyFailed && u.Outcome == OutcomePending {
+				u.ReasonCode, u.ReasonParams, changed = core.BootDependencyFailed, map[string]string{"unit": dep}, true
+			}
 		}
-		update(u)
+		if changed {
+			update(u)
+		}
+	}
+	// fromJobs applies the persisted step records of the session's jobs:
+	// the engine persists every step change before announcing it, so the
+	// record is complete whenever this runs, whatever events were missed.
+	fromJobs := func() {
+		for _, id := range session.JobIDs {
+			j, err := jobs.Get(ctx, id)
+			if err != nil {
+				continue
+			}
+			for _, s := range j.Steps {
+				apply(s.Unit, s.State, s.Error, s.SkipCode, s.SkipParams["unit"], s.StartedAt)
+			}
+		}
+	}
+	readyCheck := check
+	check = func(id core.UnitID) {
+		before := byUnit[id].Outcome
+		readyCheck(id)
+		if u := byUnit[id]; before == OutcomePending && u.Outcome == OutcomeReady && u.StartedAt.IsZero() {
+			fromJobs()
+		}
 	}
 	step := func(ev core.Event) {
 		if !ownJob(ev.JobID) {
@@ -408,19 +437,31 @@ func (t *Tracker) track(ctx context.Context, session core.BootSession, units *re
 		}
 		apply(ev.Unit, core.StepState(state), msg, code, dep, t.opts.Clock.Now())
 	}
-	// Steps that ran before this subscription existed are read from the
-	// jobs themselves.
-	for _, id := range session.JobIDs {
-		if j, err := jobs.Get(ctx, id); err == nil {
-			for _, s := range j.Steps {
-				at := s.StartedAt
-				if at.IsZero() {
-					at = t.opts.Clock.Now()
+	// finish waits briefly for the session's jobs to end, applies their
+	// final records and marks tracked units no boot job started.
+	finish := func() {
+		deadline := time.Now().Add(10 * time.Second)
+		for _, id := range session.JobIDs {
+			for time.Now().Before(deadline) {
+				if j, err := jobs.Get(ctx, id); err != nil || j.State.Terminal() {
+					break
 				}
-				apply(s.Unit, s.State, s.Error, s.SkipCode, s.SkipParams["unit"], at)
+				select {
+				case <-ctx.Done():
+					return
+				case <-time.After(50 * time.Millisecond):
+				}
+			}
+		}
+		fromJobs()
+		for _, u := range byUnit {
+			if u.StartedAt.IsZero() && u.SkipCode == "" {
+				u.SkipCode = core.BootNotInJob
+				update(u)
 			}
 		}
 	}
+	fromJobs()
 	for id := range byUnit {
 		check(id)
 	}
@@ -457,7 +498,9 @@ func (t *Tracker) track(ctx context.Context, session core.BootSession, units *re
 			}
 		}
 	}
+	// The session settles now; finish only completes the records.
 	session.SettledAt = t.opts.Clock.Now()
+	finish()
 	sum := core.BootSummary{Total: len(byUnit), DurationSeconds: session.SettledAt.Sub(session.StartedAt).Seconds()}
 	for _, u := range byUnit {
 		if u.Outcome == OutcomeReady {

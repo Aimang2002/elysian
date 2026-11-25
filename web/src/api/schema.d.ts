@@ -1131,6 +1131,8 @@ export interface components {
             reason_params?: {
                 [key: string]: string;
             };
+            /** @description Set when no boot.start job started the unit (then started_at is empty): the step's skip code (already_running, already_stopped, unsupported, dependency_failed, interrupted), or not_in_job when a resumed session found it already up. */
+            skip_code?: string;
         };
         BootSummary: {
             total: number;

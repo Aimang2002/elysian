@@ -63,7 +63,7 @@
 ### 新建、编辑与预检（M1）
 
 - 表单由两份 JSON Schema 驱动：通用字段 `GET /schemas/unit`，Provider 专属字段 `GET /providers` 的 `schema`；新建时的起步模板也在 `GET /providers` 的 `templates` 里。Schema 里的界面提示用 `x-ops-*` 注解表达（词汇见 [开发指南](../guides/development.md)），前端不按 Provider 类型写逻辑。
-- 预检：`POST /units` 或 `PUT /units/{id}` 带 `dry_run=true`。错误使请求失败（`422 validation_failed`，`details.fields` 每项带 `field`、稳定的 `code` 与 `params`、英文 `message`，未知字段还带 `suggestion`）；成功时返回计划中的 Job，其中 `preflight.warnings`（不阻止保存）和 `preflight.effects`（保存后会发生什么）。警告只对有权新建服务的主体计算，避免借预检探测文件系统。
+- 预检：`POST /units` 或 `PUT /units/{id}` 带 `dry_run=true`。错误使请求失败（`422 validation_failed`，一次列出全部问题——名称、未知字段、缺少的必填项等不分先后阶段；`details.fields` 每项带 `field`、稳定的 `code` 与 `params`、英文 `message`，未知字段还带 `suggestion`。手改文件的配置错误同样一次列全）；成功时返回计划中的 Job，其中 `preflight.warnings`（不阻止保存）和 `preflight.effects`（保存后会发生什么）。警告只对有权新建服务的主体计算，避免借预检探测文件系统。
 - "保存并重启"：`PUT /units/{id}?restart=true`。哪些字段要重启才生效由 Provider 决定；运行中的服务有这类未生效的修改时，状态里 `restart_required` 为真。
 - 开机自启：`POST .../actions/enable` / `.../actions/disable` 只改 `spec.enabled`；启动时带 `enable_boot: true`、停止时带 `disable_boot: true` 可一并修改，这时整个操作至少是 R2。
 - 新建、修改、删除的 Job 里保存 `spec_before` 和 `spec`，审计记录的 `details` 里也有变更前后的完整配置。
@@ -73,7 +73,7 @@
 
 - **分组**是 `groups.d/<name>.yaml` 里的声明式对象（`kind: Group`，`metadata.title`、`spec.order`、`spec.description`）。`PUT /groups/{name}` 写定义、`DELETE /groups/{name}` 删定义，都不改任何服务。`GET /groups` 的顺序：已定义的按 `order`、再按名称；随后是服务引用了但没有定义的（`defined: false`，按名称）；最后是未分组（名称为空）。手改 `groups.d/` 下的文件在下次读取时生效（不推送事件）；通过接口修改时推送 `groups.changed`。
 - **批量操作**：`POST /actions/batch` 的演练（`dry_run=true`）就是预览——界面只展示服务器给出的计划，不在浏览器里重算：`plan.layers` 是执行顺序，演练时已标为 `skipped` 的步骤带 `skip_code`（`already_running`、`already_stopped`、`unsupported`），`plan.confirm_required` 是需要逐个输入名称确认的受保护服务（停止和重启需要；启动不需要，与单个服务一致）。执行时某个服务失败，与它无依赖关系的继续；在所选范围内依赖它（含间接依赖）的步骤标为 `skipped`，`skip_code: dependency_failed`，`skip_params.unit` 指出是哪个依赖。结束时 Job 带 `summary`（成功、失败、跳过的步骤数），有失败时 Job 为 `failed`。
-- **开机**：检测到新的一次开机后，所有 `enabled` 的服务由一个 `boot.start` Job（系统主体 `system:boot`，`reason_code: boot`）按依赖顺序分层拉起。开机会话（`GET /boots`、`GET /boots/{id}`）记录每个服务的启动时间、就绪时间或未就绪原因（`reason_code`：`start_failed`、`dependency_failed`、`not_ready`）；"就绪"＝进程在运行，配置了健康检查的还要健康。全部就绪或超过 `boot.settle_timeout` 时会话结束，`summary` 在那一刻写入并不再重算；管理器在开机过程中重启时，会话接着跟踪，只给还没拉起的服务补一个 `boot.start` Job（记在 `job_ids`）。进行中时会话带 `progress`。
+- **开机**：检测到新的一次开机后，所有 `enabled` 的服务由一个 `boot.start` Job（系统主体 `system:boot`，`reason_code: boot`）按依赖顺序分层拉起。开机会话（`GET /boots`、`GET /boots/{id}`）记录每个服务的启动时间、就绪时间或未就绪原因（`reason_code`：`start_failed`、`dependency_failed`、`not_ready`）；没有被开机任务拉起的服务没有 `started_at`，而有 `skip_code` 说明原因（如 `already_running`、`dependency_failed`、`not_in_job`）。启动时间取自任务的持久化步骤记录（引擎在宣布每一步变化之前先落库），不依赖是否收到事件；"就绪"＝进程在运行，配置了健康检查的还要健康。全部就绪或超过 `boot.settle_timeout` 时会话结束，`summary` 在那一刻写入并不再重算；管理器在开机过程中重启时，会话接着跟踪，只给还没拉起的服务补一个 `boot.start` Job（记在 `job_ids`）。进行中时会话带 `progress`。
 - **模拟开机**只在开发实例上可用：`POST /dev/simulate-boot` 要求管理器以 `ops serve --dev` 启动，否则返回 `unsupported`（501）。它像一次重启一样先停掉所有运行中的服务，再开一个新会话（`simulated: true`）并提交 `boot.start`。生产实例的 systemd 单元不带 `--dev`，这个接口在那里永远不可用。
 
 ## 错误码

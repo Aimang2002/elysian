@@ -484,8 +484,8 @@ func (s *Store) SaveBoot(ctx context.Context, b core.BootSession) error {
 // SaveBootUnit implements core.BootStore.
 func (s *Store) SaveBootUnit(ctx context.Context, bootID string, u core.BootUnit) error {
 	var reason any
-	if u.ReasonCode != "" {
-		b, _ := json.Marshal(bootReason{Code: u.ReasonCode, Params: u.ReasonParams})
+	if u.ReasonCode != "" || u.SkipCode != "" {
+		b, _ := json.Marshal(bootReason{Code: u.ReasonCode, Params: u.ReasonParams, Skip: u.SkipCode})
 		reason = string(b)
 	}
 	_, err := s.db.ExecContext(ctx, `INSERT INTO boot_units(boot_id, unit, ready_at, outcome, started_at, reason) VALUES (?,?,?,?,?,?)
@@ -518,7 +518,7 @@ func (s *Store) bootUnits(ctx context.Context, bootID string) ([]core.BootUnit, 
 		if reason.Valid && reason.String != "" {
 			var r bootReason
 			if json.Unmarshal([]byte(reason.String), &r) == nil {
-				u.ReasonCode, u.ReasonParams = r.Code, r.Params
+				u.ReasonCode, u.ReasonParams, u.SkipCode = r.Code, r.Params, r.Skip
 			}
 		}
 		out = append(out, u)
@@ -535,8 +535,9 @@ type bootExtra struct {
 
 // bootReason is the JSON in boot_units.reason.
 type bootReason struct {
-	Code   string            `json:"code"`
+	Code   string            `json:"code,omitempty"`
 	Params map[string]string `json:"params,omitempty"`
+	Skip   string            `json:"skip,omitempty"`
 }
 
 func (s *Store) scanBoots(ctx context.Context, query string, args ...any) ([]core.BootSession, error) {

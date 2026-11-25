@@ -1293,6 +1293,12 @@ components:
             Why a unit is not ready: start_failed (params.error), dependency_failed (params.unit),
             not_ready (still not ready at the settle timeout; params.phase, params.health).
         reason_params: {type: object, additionalProperties: {type: string}}
+        skip_code:
+          type: string
+          description: >-
+            Set when no boot.start job started the unit (then started_at is empty): the step's
+            skip code (already_running, already_stopped, unsupported, dependency_failed,
+            interrupted), or not_in_job when a resumed session found it already up.
     BootSummary:
       type: object
       required: [total, ready, not_ready, duration_seconds]

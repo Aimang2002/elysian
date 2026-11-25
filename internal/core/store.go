@@ -165,6 +165,9 @@ type BootUnit struct {
 	// BootDependencyFailed, BootNotReady); ReasonParams carry its values.
 	ReasonCode   string            `json:"reason_code,omitempty"`
 	ReasonParams map[string]string `json:"reason_params,omitempty"`
+	// SkipCode says why the boot job did not start the unit (the step's
+	// skip code, or BootNotInJob); empty when it did.
+	SkipCode string `json:"skip_code,omitempty"`
 }
 
 // Stable reasons a unit is not ready after a boot.
@@ -172,6 +175,9 @@ const (
 	BootStartFailed      = "start_failed"      // error
 	BootDependencyFailed = "dependency_failed" // unit
 	BootNotReady         = "not_ready"         // phase, health
+	// BootNotInJob: the unit was already up when a resumed session
+	// submitted its boot.start, so no boot job started it.
+	BootNotInJob = "not_in_job"
 )
 
 // BootSummary is the conclusion of a settled boot session. It is written
