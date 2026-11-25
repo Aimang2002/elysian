@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Aimang2002/operations/internal/core"
 )
@@ -143,5 +144,53 @@ func TestSimulatedBootRefusedOutsideDevMode(t *testing.T) {
 	}
 	if r := admin.do("GET", "/boots/nope", nil, nil); r.status != 404 {
 		t.Fatalf("missing boot %d", r.status)
+	}
+}
+
+func fieldCodes(r resp) map[string]string {
+	out := map[string]string{}
+	details, _ := r.body["error"].(map[string]any)["details"].(map[string]any)
+	fields, _ := details["fields"].([]any)
+	for _, f := range fields {
+		m := f.(map[string]any)
+		code, _ := m["code"].(string)
+		out[m["field"].(string)] = code
+	}
+	return out
+}
+
+func TestPreflightReportsEveryError(t *testing.T) {
+	e := newEnv(t, nil)
+	admin := e.client(e.token(core.ScopeAdmin, core.TokenKindToken))
+	yamlBody := "apiVersion: ops/v1\nkind: Unit\nmetadata: {name: Bad_Name}\nspec:\n  provider: process\n  enabeld: true\n  process: {comand: [/bin/true]}\n"
+	jsonBody := map[string]any{"apiVersion": "ops/v1", "kind": "Unit", "metadata": map[string]any{"name": "Bad_Name"},
+		"spec": map[string]any{"provider": "process", "enabeld": true, "process": map[string]any{"comand": []string{"/bin/true"}}}}
+	for name, body := range map[string]any{"yaml": yamlBody, "json": jsonBody} {
+		r := admin.do("POST", "/units?dry_run=true", body, nil)
+		got := fieldCodes(r)
+		want := map[string]string{"metadata.name": "invalid_name", "spec.enabeld": "unknown_field",
+			"spec.process.comand": "unknown_field", "spec.process.command": "required"}
+		for f, c := range want {
+			if got[f] != c {
+				t.Errorf("%s: field %s: got %q want %q (all: %v; %s)", name, f, got[f], c, got, r.raw)
+			}
+		}
+	}
+	// The same document edited by hand lists the same problems.
+	if err := os.WriteFile(filepath.Join(e.home, "units.d", "bad.yaml"), []byte(yamlBody), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		ov := admin.do("GET", "/overview", nil, nil)
+		raw := string(ov.raw)
+		if strings.Contains(raw, `"field":"spec.process.command"`) && strings.Contains(raw, `"field":"spec.process.comand"`) &&
+			strings.Contains(raw, `"field":"metadata.name"`) && strings.Contains(raw, `"field":"spec.enabeld"`) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("hand-edited file does not list every problem: %s", raw)
+		}
+		time.Sleep(100 * time.Millisecond)
 	}
 }

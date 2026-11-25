@@ -280,7 +280,24 @@ func (s *Store) Put(_ context.Context, u core.Unit) error {
 // preparePut validates u and returns the file and documents to write.
 // Callers hold loadMu.
 func (s *Store) preparePut(u core.Unit) (string, []core.Unit, error) {
-	if err := structural(u).Err(); err != nil {
+	// Every field error is reported at once: structural problems (name,
+	// kind) do not hide the provider's (unknown or missing fields).
+	sv := structural(u)
+	if s.opts.Validator != nil && u.Spec.Provider != "" {
+		s.mu.RLock()
+		set := replaceUnit(s.allLocked(), u)
+		s.mu.RUnlock()
+		if err := s.opts.Validator.ValidateUnit(u, set); err != nil {
+			var ve *core.ValidationError
+			switch {
+			case errors.As(err, &ve):
+				sv.Fields = append(sv.Fields, ve.Fields...)
+			case len(sv.Fields) == 0:
+				return "", nil, err
+			}
+		}
+	}
+	if err := sv.Err(); err != nil {
 		return "", nil, err
 	}
 
@@ -306,15 +323,7 @@ func (s *Store) preparePut(u core.Unit) (string, []core.Unit, error) {
 		}
 		docs = []core.Unit{u}
 	}
-	set := s.allLocked()
 	s.mu.RUnlock()
-
-	set = replaceUnit(set, u)
-	if s.opts.Validator != nil {
-		if err := s.opts.Validator.ValidateUnit(u, set); err != nil {
-			return "", nil, err
-		}
-	}
 	return file, docs, nil
 }
 
@@ -429,6 +438,10 @@ type parsed struct {
 	units []core.Unit
 	nodes []*yaml.Node // document content nodes, parallel to units
 	errs  []core.FieldError
+	// partial are the documents that decoded despite errors, so the
+	// provider's checks can still report everything else at once.
+	partial      []core.Unit
+	partialNodes []*yaml.Node
 }
 
 // reloadLocked rereads the directory, validates, swaps in the result and
@@ -486,6 +499,24 @@ func (s *Store) reloadLocked() ([]core.SpecChange, error) {
 		}
 		if !changed {
 			break
+		}
+	}
+
+	// Files that failed to parse still get the provider's checks on the
+	// documents that decoded, so a hand edit sees all its problems at once.
+	finalSet, _ := s.candidateSet(names, results, accepted, old)
+	for _, name := range names {
+		r := results[name]
+		if len(r.errs) == 0 || s.opts.Validator == nil {
+			continue
+		}
+		for i, u := range r.partial {
+			err := s.opts.Validator.ValidateUnit(u, replaceUnit(append([]core.Unit(nil), finalSet...), u))
+			var located []core.FieldError
+			for _, fe := range MergeFieldErrors(nil, err) {
+				located = append(located, locate(name, r.partialNodes[i], fe))
+			}
+			semantic[name] = MergeFieldErrors(semantic[name], &core.ValidationError{Fields: dedupe(r.errs, located)})
 		}
 	}
 
@@ -700,7 +731,11 @@ func parseFile(name string, data []byte) *parsed {
 		if root.Kind == yaml.ScalarNode && root.Tag == "!!null" {
 			continue
 		}
-		u, errs := decodeUnit(name, root)
+		u, errs, decoded := decodeUnit(name, root)
+		if decoded {
+			p.partial = append(p.partial, u)
+			p.partialNodes = append(p.partialNodes, root)
+		}
 		if len(errs) > 0 {
 			p.errs = append(p.errs, errs...)
 			continue
@@ -714,7 +749,7 @@ func parseFile(name string, data []byte) *parsed {
 	return p
 }
 
-func decodeUnit(file string, root *yaml.Node) (core.Unit, []core.FieldError) {
+func decodeUnit(file string, root *yaml.Node) (core.Unit, []core.FieldError, bool) {
 	var errs []core.FieldError
 	add := func(n *yaml.Node, field, msg string) {
 		fe := core.FieldError{File: file, Field: field, Message: msg}
@@ -725,7 +760,7 @@ func decodeUnit(file string, root *yaml.Node) (core.Unit, []core.FieldError) {
 	}
 	if root.Kind != yaml.MappingNode {
 		add(root, "", "a unit document must be a mapping")
-		return core.Unit{}, errs
+		return core.Unit{}, errs, false
 	}
 	checkKeys(file, root, "", topKeys, &errs)
 	if meta := child(root, "metadata"); meta != nil && meta.Kind == yaml.MappingNode {
@@ -745,9 +780,8 @@ func decodeUnit(file string, root *yaml.Node) (core.Unit, []core.FieldError) {
 			}
 		}
 	}
-	if len(errs) > 0 {
-		return core.Unit{}, errs
-	}
+	// Unknown keys and bad durations do not stop decoding: the remaining
+	// checks still run, so every problem is reported at once.
 	var u core.Unit
 	if err := root.Decode(&u); err != nil {
 		var te *yaml.TypeError
@@ -763,12 +797,43 @@ func decodeUnit(file string, root *yaml.Node) (core.Unit, []core.FieldError) {
 		} else {
 			add(root, "", err.Error())
 		}
-		return core.Unit{}, errs
+		return core.Unit{}, errs, false
 	}
 	for _, fe := range structural(u).Fields {
 		errs = append(errs, locate(file, root, fe))
 	}
-	return u, errs
+	return u, errs, true
+}
+
+// ParseRequest parses one unit document (an API request body). When the
+// document decodes but has errors, the unit is returned too, so callers
+// can add the provider's errors (see MergeFieldErrors).
+func ParseRequest(name string, data []byte) (core.Unit, bool, []core.FieldError) {
+	p := parseFile(name, data)
+	if len(p.partial) == 1 && len(p.units) <= 1 {
+		return p.partial[0], true, p.errs
+	}
+	return core.Unit{}, false, p.errs
+}
+
+// MergeFieldErrors appends the errors of extra whose field is not reported
+// in base yet.
+func MergeFieldErrors(base []core.FieldError, extra error) []core.FieldError {
+	var ve *core.ValidationError
+	if !errors.As(extra, &ve) {
+		return base
+	}
+	seen := map[string]bool{}
+	for _, f := range base {
+		seen[f.Field] = true
+	}
+	for _, f := range ve.Fields {
+		if !seen[f.Field] {
+			seen[f.Field] = true
+			base = append(base, f)
+		}
+	}
+	return base
 }
 
 func checkKeys(file string, m *yaml.Node, prefix string, allowed map[string]bool, errs *[]core.FieldError) {
@@ -873,4 +938,19 @@ func structural(u core.Unit) *core.ValidationError {
 		v.AddC("spec.provider", core.FieldRequired, nil, "required")
 	}
 	return v
+}
+
+// dedupe drops from extra the fields already reported in base.
+func dedupe(base, extra []core.FieldError) []core.FieldError {
+	seen := map[string]bool{}
+	for _, f := range base {
+		seen[f.Field] = true
+	}
+	var out []core.FieldError
+	for _, f := range extra {
+		if !seen[f.Field] {
+			out = append(out, f)
+		}
+	}
+	return out
 }

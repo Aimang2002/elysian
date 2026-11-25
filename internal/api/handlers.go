@@ -424,21 +424,25 @@ func (s *Server) getUnit(w http.ResponseWriter, r *http.Request) error {
 }
 
 // readUnitBody parses a unit document from JSON or YAML.
-func readUnitBody(r *http.Request) (core.Unit, error) {
+func readUnitBody(r *http.Request, check func(core.Unit) error) (core.Unit, error) {
 	switch mediaType(r) {
 	case "application/yaml", "application/x-yaml", "text/yaml":
 		data, err := io.ReadAll(r.Body)
 		if err != nil {
 			return core.Unit{}, err
 		}
-		units, errs := specfs.ParseDocuments("request", data)
+		u, decoded, errs := specfs.ParseRequest("request", data)
 		if len(errs) > 0 {
+			// Report the provider's errors together with the parse errors.
+			if decoded && check != nil {
+				errs = specfs.MergeFieldErrors(errs, check(u))
+			}
 			return core.Unit{}, (&core.ValidationError{Fields: errs}).AsError()
 		}
-		if len(units) != 1 {
+		if !decoded {
 			return core.Unit{}, core.NewError(core.CodeInvalidArgument, "the body must contain exactly one unit document")
 		}
-		return units[0], nil
+		return u, nil
 	default:
 		var u core.Unit
 		if err := decodeJSON(r, &u, false); err != nil {
@@ -460,7 +464,7 @@ func reasonParam(r *http.Request, body string) (string, error) {
 }
 
 func (s *Server) createUnit(w http.ResponseWriter, r *http.Request) error {
-	u, err := readUnitBody(r)
+	u, err := readUnitBody(r, func(u core.Unit) error { return s.d.Specs.Check(r.Context(), u) })
 	if err != nil {
 		return err
 	}
@@ -479,7 +483,7 @@ func (s *Server) updateUnit(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	u, err := readUnitBody(r)
+	u, err := readUnitBody(r, func(u core.Unit) error { return s.d.Specs.Check(r.Context(), u) })
 	if err != nil {
 		return err
 	}
