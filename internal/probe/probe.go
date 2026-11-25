@@ -40,6 +40,7 @@ func unknownKeys(v *core.ValidationError, cfg map[string]any, allowed ...string)
 	for _, a := range allowed {
 		ok[a] = true
 	}
+	known := append(append([]string(nil), allowed...), core.GenericHealthKeys()...)
 	keys := make([]string, 0, len(cfg))
 	for k := range cfg {
 		keys = append(keys, k)
@@ -47,7 +48,7 @@ func unknownKeys(v *core.ValidationError, cfg map[string]any, allowed ...string)
 	sort.Strings(keys)
 	for _, k := range keys {
 		if !ok[k] {
-			v.Add(k, "unknown field")
+			v.AddUnknown(k, k, known)
 		}
 	}
 }

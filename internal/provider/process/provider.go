@@ -58,13 +58,16 @@ type Provider struct {
 }
 
 var (
-	_ core.Provider  = (*Provider)(nil)
-	_ core.Watcher   = (*Provider)(nil)
-	_ core.Adopter   = (*Provider)(nil)
-	_ core.Forgetter = (*Provider)(nil)
-	_ core.Logger    = (*Provider)(nil)
-	_ core.Statser   = (*Provider)(nil)
-	_ core.Defaulter = (*Provider)(nil)
+	_ core.Provider            = (*Provider)(nil)
+	_ core.Watcher             = (*Provider)(nil)
+	_ core.Adopter             = (*Provider)(nil)
+	_ core.Forgetter           = (*Provider)(nil)
+	_ core.Logger              = (*Provider)(nil)
+	_ core.Statser             = (*Provider)(nil)
+	_ core.Defaulter           = (*Provider)(nil)
+	_ core.Templater           = (*Provider)(nil)
+	_ core.Preflighter         = (*Provider)(nil)
+	_ core.ConfigFingerprinter = (*Provider)(nil)
 )
 
 // New creates the provider.
@@ -166,6 +169,8 @@ func (p *Provider) ensure(ctx context.Context, ref core.Ref) (*unit, Spec, error
 	p.mu.Unlock()
 	if !ok {
 		u.adopt(ctx, spec)
+	} else {
+		u.setSpec(spec)
 	}
 	return u, spec, nil
 }

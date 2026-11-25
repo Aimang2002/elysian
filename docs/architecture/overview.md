@@ -184,6 +184,7 @@ spec:
     interval: 15s
     timeout: 3s
     failures: 3
+    start_period: 180s        # 启动宽限期：期间检查失败不计数，健康显示为 starting
     on_unhealthy: restart     # none | restart | notify
   depends_on: []
 ```
@@ -220,10 +221,12 @@ spec:
 | `enabled` | 开机后是否应运行 |
 | `protected` | 受保护服务，停止/重启需要二次确认（见 13.3） |
 | `depends_on` | 依赖的 Unit 及条件（`started` / `healthy`），决定批量启动顺序 |
-| `health` | 健康检查；与 Provider 无关，任何 Unit 都能配 |
+| `health` | 健康检查；与 Provider 无关，任何 Unit 都能配。`start_period` 是启动宽限期：实例启动后这段时间内检查失败不计入失败次数，健康显示为 `starting`，第一次通过即结束宽限期 |
 | `notify` | 该 Unit 的通知规则（覆盖全局规则） |
 | `links` | 相关链接（Web 界面地址等），在详情页显示为快捷入口 |
 | `auto_repair` | 可选；`drifted` 时是否由调和器自动修复。缺省取 Provider 的默认值（进程类开启，对接类关闭，见 7.1） |
+
+修改何时生效由 Provider 决定：Provider 通过 `ConfigFingerprinter` 给出"进程相关配置"的指纹，启动时记入运行态；保存后的指纹与运行中实例的不同，状态里就有 `restart_required`，需要重启才生效，其余修改立即生效。process Provider 把整个 `process` 段落算作进程相关配置。
 
 Unit 名称（`metadata.name`）在同一节点内唯一，与 Provider 无关；`units.d/` 下一个文件可以包含多个以 `---` 分隔的 Unit。
 

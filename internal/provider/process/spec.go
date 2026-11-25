@@ -91,6 +91,9 @@ type decoder struct {
 	path string
 	v    *core.ValidationError
 	used map[string]bool
+	// known adds names valid at this level that this decoder does not
+	// read itself (for unknown-field suggestions).
+	known []string
 }
 
 func newDecoder(m map[string]any, path string, v *core.ValidationError) *decoder {
@@ -270,8 +273,13 @@ func (d *decoder) finish() {
 		}
 	}
 	sort.Strings(keys)
+	known := append([]string(nil), d.known...)
+	for k := range d.used {
+		known = append(known, k)
+	}
+	sort.Strings(known)
 	for _, k := range keys {
-		d.v.Add(d.field(k), "unknown field")
+		d.v.AddUnknown(d.field(k), k, known)
 	}
 }
 
@@ -301,6 +309,7 @@ func ParseSize(s string) (int64, error) {
 func decodeSpec(raw core.RawSpec) (Spec, *core.ValidationError) {
 	v := &core.ValidationError{}
 	top := newDecoder(raw.Config, "", v)
+	top.known = core.GenericSpecKeys()
 	if _, ok := raw.Config["process"]; !ok {
 		v.Add("process", "required: the process section describes the command to run")
 	}

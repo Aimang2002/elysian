@@ -54,6 +54,7 @@ func checkKeys(cfg map[string]any, allowed ...string) *core.ValidationError {
 	for _, a := range allowed {
 		ok[a] = true
 	}
+	known := append([]string{"type"}, allowed...)
 	keys := make([]string, 0, len(cfg))
 	for k := range cfg {
 		keys = append(keys, k)
@@ -61,7 +62,7 @@ func checkKeys(cfg map[string]any, allowed ...string) *core.ValidationError {
 	sort.Strings(keys)
 	for _, k := range keys {
 		if !ok[k] {
-			v.Add(k, "unknown field")
+			v.AddUnknown(k, k, known)
 		}
 	}
 	return v

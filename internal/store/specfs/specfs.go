@@ -665,7 +665,7 @@ var lineRe = regexp.MustCompile(`line (\d+): (.*)$`)
 var (
 	topKeys    = map[string]bool{"apiVersion": true, "kind": true, "metadata": true, "spec": true}
 	metaKeys   = map[string]bool{"name": true, "title": true, "group": true, "tags": true}
-	healthDurs = []string{"interval", "timeout"}
+	healthDurs = []string{"interval", "timeout", "start_period"}
 )
 
 // ParseDocuments parses YAML unit documents with the same structural
@@ -727,9 +727,9 @@ func decodeUnit(file string, root *yaml.Node) (core.Unit, []core.FieldError) {
 		add(root, "", "a unit document must be a mapping")
 		return core.Unit{}, errs
 	}
-	checkKeys(root, "", topKeys, add)
+	checkKeys(file, root, "", topKeys, &errs)
 	if meta := child(root, "metadata"); meta != nil && meta.Kind == yaml.MappingNode {
-		checkKeys(meta, "metadata", metaKeys, add)
+		checkKeys(file, meta, "metadata", metaKeys, &errs)
 	}
 	spec := child(root, "spec")
 	if spec != nil && spec.Kind == yaml.MappingNode {
@@ -771,11 +771,20 @@ func decodeUnit(file string, root *yaml.Node) (core.Unit, []core.FieldError) {
 	return u, errs
 }
 
-func checkKeys(m *yaml.Node, prefix string, allowed map[string]bool, add func(*yaml.Node, string, string)) {
+func checkKeys(file string, m *yaml.Node, prefix string, allowed map[string]bool, errs *[]core.FieldError) {
+	known := make([]string, 0, len(allowed))
+	for k := range allowed {
+		known = append(known, k)
+	}
+	sort.Strings(known)
 	for i := 0; i+1 < len(m.Content); i += 2 {
 		k := m.Content[i]
 		if !allowed[k.Value] {
-			add(k, core.JoinField(prefix, k.Value), "unknown field")
+			var v core.ValidationError
+			v.AddUnknown(core.JoinField(prefix, k.Value), k.Value, known)
+			fe := v.Fields[0]
+			fe.File, fe.Line = file, k.Line
+			*errs = append(*errs, fe)
 		}
 	}
 }

@@ -212,7 +212,7 @@ func New(ctx context.Context, cfg config.Config, opts Options) (_ *App, err erro
 	a.Units = registry.NewUnits(registry.Options{
 		Node: cfg.Node, Providers: a.Providers, Bus: a.Bus, Intents: a.State, Clock: opts.Clock, Logger: opts.Logger,
 	}, intents)
-	a.Health = probe.NewScheduler(a.Probes, a.Units, a.Units.InstanceState, opts.Logger)
+	a.Health = probe.NewScheduler(a.Probes, a.Units, a.Units.InstanceState, opts.Clock, opts.Logger)
 	a.Jobs = jobs.New(jobs.Options{
 		Units: a.Units, Providers: a.Providers, Policy: a.Policy, Store: a.State, Specs: a.Specs, Bus: a.Bus, Clock: opts.Clock,
 		Logger: opts.Logger, StepTimeout: cfg.Jobs.StepTimeout.D(), IdempotencyTTL: cfg.Jobs.IdempotencyTTL.D(),

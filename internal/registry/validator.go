@@ -53,6 +53,9 @@ func (v *Validator) ValidateUnit(u core.Unit, set []core.Unit) error {
 		if h.Timeout != 0 && h.Timeout.D() < 10*time.Millisecond {
 			ve.Add("spec.health.timeout", "must be at least 10ms")
 		}
+		if h.StartPeriod < 0 {
+			ve.Add("spec.health.start_period", "must not be negative")
+		}
 		if h.Failures < 0 {
 			ve.Add("spec.health.failures", "must not be negative")
 		}

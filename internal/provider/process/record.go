@@ -28,6 +28,9 @@ type stateRecord struct {
 	Completed     bool           `json:"completed,omitempty"`
 	Message       string         `json:"message,omitempty"`
 	UpdatedAt     time.Time      `json:"updated_at"`
+	// Fingerprint of the process-affecting spec the instance was started
+	// with; empty in records written by older versions.
+	Fingerprint string `json:"fingerprint,omitempty"`
 }
 
 func (p *Provider) recordPath(name string) string {
