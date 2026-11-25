@@ -565,8 +565,8 @@ func (e *Engine) run(j *core.Job) {
 	for li, layer := range j.Plan.Layers {
 		var wg sync.WaitGroup
 		for _, step := range layer {
-			idx := stepIndex(j, step.Unit, li)
 			mu.Lock()
+			idx := stepIndex(j, step.Unit, li)
 			if j.Steps[idx].State == core.StepSkipped {
 				mu.Unlock()
 				continue
@@ -640,9 +640,11 @@ func (e *Engine) run(j *core.Job) {
 	} else {
 		j.State = core.JobSucceeded
 	}
+	// The audit record is written before the terminal state becomes
+	// visible, so whoever sees the job finished also finds its audit.
+	e.audit(j, string(j.State))
 	e.persist(j)
 	e.publish(j, core.EventJobFinished)
-	e.audit(j, string(j.State))
 	e.log.Info("job finished", "job", j.ID, "state", j.State, "succeeded", sum.Succeeded, "failed", sum.Failed, "skipped", sum.Skipped)
 }
 

@@ -12,7 +12,16 @@ import (
 
 func (h *harness) apply(u core.Unit, restart bool) *core.Job {
 	h.t.Helper()
-	j, err := h.app.Jobs.Submit(core.WithPrincipal(context.Background(), admin), core.JobRequest{Action: core.ActionApply, Spec: &u, RestartAfter: restart, Reason: "edit"})
+	var j *core.Job
+	var err error
+	for retry := 0; retry < 100; retry++ {
+		// The reconciler's own repair job may still hold the unit.
+		j, err = h.app.Jobs.Submit(core.WithPrincipal(context.Background(), admin), core.JobRequest{Action: core.ActionApply, Spec: &u, RestartAfter: restart, Reason: "edit"})
+		if !core.IsCode(err, core.CodeUnitBusy) {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
 	if err != nil {
 		h.t.Fatal(err)
 	}

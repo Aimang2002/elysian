@@ -171,8 +171,15 @@ func TestAuditGroupedByJob(t *testing.T) {
 	if len(one.body["items"].([]any)) != 3 {
 		t.Fatalf("job filter %s", one.raw)
 	}
-	entry := one.body["items"].([]any)[0].(map[string]any)
-	if entry["details"].(map[string]any)["spec_after"] == nil {
+	// The HTTP request record and the job records may be stored in either
+	// order; look at the job's final record.
+	var entry map[string]any
+	for _, it := range one.body["items"].([]any) {
+		if m := it.(map[string]any); m["result"] == "succeeded" {
+			entry = m
+		}
+	}
+	if entry == nil || entry["details"].(map[string]any)["spec_after"] == nil {
 		t.Fatalf("apply audit lacks spec_after: %v", entry)
 	}
 }
