@@ -4,7 +4,8 @@ import { computed, h, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 
-import type { Sync, UnitView } from '@/api/types'
+import type { BatchAction, Sync, UnitView } from '@/api/types'
+import BatchDialog from '@/components/BatchDialog.vue'
 import StateView from '@/components/StateView.vue'
 import StatusLine from '@/components/StatusLine.vue'
 import SyncBadge from '@/components/SyncBadge.vue'
@@ -47,7 +48,16 @@ const rows = computed(() => {
   )
 })
 
+// Multi-select and batch operations (wide layout).
+const checked = ref<string[]>([])
+const batchAction = ref<BatchAction | null>(null)
+watch(rows, (list) => {
+  const ids = new Set(list.map((u) => u.id))
+  checked.value = checked.value.filter((id) => ids.has(id))
+})
+
 const columns = computed<DataTableColumns<UnitView>>(() => [
+  { type: 'selection' },
   {
     title: t('units.name'),
     key: 'name',
@@ -135,6 +145,17 @@ const columns = computed<DataTableColumns<UnitView>>(() => [
       :empty-text="store.counts.total === 0 ? t('overview.noUnits') : t('units.noMatch')"
       @retry="store.resync()"
     >
+      <div v-if="!narrow && checked.length" class="batchbar" data-batch-bar>
+        <span>{{ t('batch.selected', { count: checked.length }) }}</span>
+        <NButton size="small" data-batch-start @click="batchAction = 'start'">{{
+          t('action.start')
+        }}</NButton>
+        <NButton size="small" data-batch-stop @click="batchAction = 'stop'">{{ t('action.stop') }}</NButton>
+        <NButton size="small" data-batch-restart @click="batchAction = 'restart'">{{
+          t('action.restart')
+        }}</NButton>
+        <NButton size="small" quaternary @click="checked = []">{{ t('batch.clear') }}</NButton>
+      </div>
       <div v-if="narrow" class="rows" :class="{ stale: store.stale }">
         <UnitRow v-for="u in rows" :key="u.id" :unit="u" actions />
       </div>
@@ -145,9 +166,18 @@ const columns = computed<DataTableColumns<UnitView>>(() => [
         :data="rows"
         :row-key="(u: UnitView) => u.id"
         size="small"
-        :scroll-x="980"
+        :scroll-x="1010"
+        :checked-row-keys="checked"
+        @update:checked-row-keys="(keys: Array<string | number>) => (checked = keys.map(String))"
       />
     </StateView>
+    <BatchDialog
+      v-if="batchAction"
+      :show="batchAction !== null"
+      :action="batchAction"
+      :targets="{ ids: checked }"
+      @update:show="(v: boolean) => !v && (batchAction = null)"
+    />
   </div>
 </template>
 
@@ -162,6 +192,17 @@ const columns = computed<DataTableColumns<UnitView>>(() => [
 }
 .stale {
   opacity: 0.6;
+}
+.batchbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: var(--ops-surface);
+  border: 1px solid var(--ops-border);
 }
 :deep(.cell-tags) {
   display: inline-flex;

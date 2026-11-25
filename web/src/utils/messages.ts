@@ -1,6 +1,6 @@
 // User-visible wording for server-generated messages. The server sends a
 // stable code plus params; the English message is only a fallback.
-import type { FieldError, Job } from '@/api/types'
+import type { FieldError, Job, JobStep } from '@/api/types'
 
 type T = (key: string, values?: Record<string, unknown>) => string
 type Te = (key: string) => boolean
@@ -37,4 +37,20 @@ export function jobErrorText(j: Pick<Job, 'error'>, t: T, te: Te): string {
   if (!e) return ''
   const key = `errors.${e.code ?? 'internal'}`
   return te(key) ? t(key) : (e.message ?? key)
+}
+
+/** Why a job step was skipped, in the user's language. */
+export function skipText(
+  s: Pick<JobStep, 'skip_code' | 'skip_params'>,
+  t: T,
+  te: Te,
+  unitName: (id: string) => string = (x) => x,
+): string {
+  const code = s.skip_code
+  if (!code) return ''
+  const p: Record<string, string> = { ...(s.skip_params ?? {}) }
+  if (p.unit) p.unit = unitName(p.unit)
+  if (p.capability)
+    p.capability = te(`capability.${p.capability}`) ? t(`capability.${p.capability}`) : p.capability
+  return te(`batch.skip.${code}`) ? t(`batch.skip.${code}`, p) : code
 }

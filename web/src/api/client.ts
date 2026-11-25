@@ -2,7 +2,11 @@
 // that the UI uses).
 import { request } from './http'
 import type {
+  BatchAction,
+  BatchTargets,
   BootSession,
+  Group,
+  GroupDoc,
   Job,
   LogLine,
   Me,
@@ -79,11 +83,25 @@ export const api = {
       query: { reason: o.reason, dry_run: o.dryRun },
       confirm: 'query',
     }),
-  batch: (action: UnitAction, ids: string[], o: ChangeOptions = {}) =>
+  /**
+   * A batch operation. With dryRun the planned job is the preview; confirm
+   * lists the protected units the user typed (comma-separated by the API).
+   */
+  batch: (action: BatchAction, targets: BatchTargets, o: ChangeOptions & { confirm?: string[] } = {}) =>
     request<Job>('POST', '/actions/batch', {
-      body: { action, targets: { ids }, reason: o.reason, dry_run: o.dryRun },
+      body: {
+        action,
+        targets,
+        reason: o.reason,
+        dry_run: o.dryRun,
+        ...(o.confirm?.length ? { confirm: o.confirm.join(',') } : {}),
+      },
       confirm: 'body',
     }),
+  listGroups: () => request<{ items: Group[] }>('GET', '/groups'),
+  putGroup: (name: string, doc: GroupDoc) =>
+    request<GroupDoc>('PUT', `/groups/${encodeURIComponent(name)}`, { body: doc }),
+  deleteGroup: (name: string) => request<void>('DELETE', `/groups/${encodeURIComponent(name)}`),
   unitEvents: (id: string, cursor?: string, limit = 50) =>
     request<Page<OpsEvent>>('GET', `${unitPath(id)}/events`, { query: { cursor, limit } }),
   unitLogs: (id: string, tail = 200) =>
@@ -94,7 +112,10 @@ export const api = {
   overview: () => request<Overview>('GET', '/overview'),
   listJobs: (cursor?: string, limit = 50) => request<Page<Job>>('GET', '/jobs', { query: { cursor, limit } }),
   getJob: (id: string) => request<Job>('GET', `/jobs/${encodeURIComponent(id)}`),
-  listBoots: () => request<Page<BootSession>>('GET', '/boots', { query: { limit: 10 } }),
+  listBoots: (cursor?: string, limit = 20) =>
+    request<Page<BootSession>>('GET', '/boots', { query: { cursor, limit } }),
+  getBoot: (id: string) => request<BootSession>('GET', `/boots/${encodeURIComponent(id)}`),
+  simulateBoot: () => request<BootSession>('POST', '/dev/simulate-boot'),
 
   listTokens: () => request<{ items: Token[] }>('GET', '/tokens'),
   createToken: (req: TokenCreateRequest) => request<TokenCreated>('POST', '/tokens', { body: req }),

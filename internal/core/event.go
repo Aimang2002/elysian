@@ -24,6 +24,14 @@ const (
 	EventAuthFailed        EventType = "auth.failed"
 )
 
+// EventTypes lists every event type; SSE clients must subscribe to each
+// (a test checks the frontend's list).
+var EventTypes = []EventType{
+	EventUnitPhaseChanged, EventUnitHealthChanged, EventUnitSyncChanged, EventUnitSpecChanged,
+	EventSpecInvalid, EventSpecProblems, EventJobStarted, EventJobFinished, EventJobUpdated,
+	EventGroupsChanged, EventBootUpdated, EventBootStarted, EventBootSettled, EventAuthLogin, EventAuthFailed,
+}
+
 // EventVersion is the payload version of all event types defined here.
 const EventVersion = 1
 

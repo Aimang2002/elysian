@@ -5,7 +5,7 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { RouterLink } from 'vue-router'
 
-import { jobErrorText, jobReason } from '@/utils/messages'
+import { jobErrorText, jobReason, skipText } from '@/utils/messages'
 
 import type { JobState, JobStep } from '@/api/types'
 import StateView from '@/components/StateView.vue'
@@ -89,6 +89,9 @@ watch(() => props.id, load)
               <span data-job-reason>{{ jobReason(job, t, te) }}</span>
             </NDescriptionsItem>
             <NDescriptionsItem :label="t('jobs.created')">{{ formatTime(job.created_at) }}</NDescriptionsItem>
+            <NDescriptionsItem v-if="job.summary" :label="t('jobs.result')">
+              <span data-job-summary>{{ t('jobs.summary', job.summary) }}</span>
+            </NDescriptionsItem>
             <NDescriptionsItem v-if="job.finished_at" :label="t('jobs.finished')">{{
               formatTime(job.finished_at)
             }}</NDescriptionsItem>
@@ -111,6 +114,9 @@ watch(() => props.id, load)
             <span>{{ actionLabel(s.action) }}</span>
             <RouterLink :to="unitRoute(s.unit)" class="mono">{{ s.unit }}</RouterLink>
             <span v-if="s.started_at" class="tone-muted time">{{ formatTime(s.started_at) }}</span>
+            <span v-if="s.state === 'skipped' && s.skip_code" class="tone-muted" data-skip-reason>{{
+              skipText(s, t, te)
+            }}</span>
             <div v-if="s.error" class="tone-danger err">{{ s.error }}</div>
           </div>
         </NCard>

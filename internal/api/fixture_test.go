@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/Aimang2002/operations/internal/core"
@@ -37,5 +38,19 @@ func TestFrontendSchemaFixture(t *testing.T) {
 	cur, err := os.ReadFile(schemaFixture)
 	if err != nil || !bytes.Equal(cur, buf.Bytes()) {
 		t.Fatalf("%s is stale: run make web-fixtures", schemaFixture)
+	}
+}
+
+// TestFrontendSubscribesToEveryEvent: an EventSource only delivers the
+// named events it listens to, so the frontend's list must name them all.
+func TestFrontendSubscribesToEveryEvent(t *testing.T) {
+	src, err := os.ReadFile("../../web/src/sse/eventStream.ts")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, typ := range core.EventTypes {
+		if !strings.Contains(string(src), "'"+string(typ)+"'") {
+			t.Errorf("web/src/sse/eventStream.ts EVENT_TYPES lacks %q", typ)
+		}
 	}
 }

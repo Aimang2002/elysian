@@ -5,7 +5,16 @@ import { computed, ref, shallowRef } from 'vue'
 
 import { api } from '@/api/client'
 import { buildUrl } from '@/api/http'
-import type { BootSession, OpsEvent, SpecProblem, Sync, UnitAction, UnitView } from '@/api/types'
+import type {
+  BootSession,
+  Group,
+  OpsEvent,
+  Overview,
+  SpecProblem,
+  Sync,
+  UnitAction,
+  UnitView,
+} from '@/api/types'
 import { EventStream, type EventSourceFactory, type StreamStatus } from '@/sse/eventStream'
 
 export type EventListener = (ev: OpsEvent) => void
@@ -27,6 +36,10 @@ export const useUnitsStore = defineStore('units', () => {
   const connection = ref<StreamStatus>('idle')
   const boot = ref<BootSession | null>(null)
   const specProblems = ref<SpecProblem[]>([])
+  /** Groups as the server orders them (definitions, titles). */
+  const serverGroups = ref<Group[]>([])
+  /** The manager runs with `ops serve --dev`. */
+  const devMode = ref(false)
   const lastSync = ref<number | null>(null)
   const stream = shallowRef<EventStream | null>(null)
   const listeners = new Set<EventListener>()
@@ -60,19 +73,36 @@ export const useUnitsStore = defineStore('units', () => {
     list.value.filter((u) => u.status.sync === 'drifted' || u.status.sync === 'converging'),
   )
 
+  /**
+   * Groups in the server's order (defined by order, then undefined names,
+   * then ungrouped) with the live units of each. A group a unit joined
+   * since the last fetch is shown before "ungrouped" until the next one.
+   */
   const groups = computed(() => {
     const by = new Map<string, UnitView[]>()
     for (const u of list.value) {
       const g = u.unit.metadata.group ?? ''
       by.set(g, [...(by.get(g) ?? []), u])
     }
-    return [...by.entries()]
-      .map(([name, items]) => ({
-        name,
-        units: items,
-        abnormal: items.filter((u) => u.status.sync === 'drifted').length,
+    const out = serverGroups.value.map((g) => ({
+      name: g.name,
+      title: g.title ?? '',
+      description: g.description ?? '',
+      defined: g.defined,
+      units: by.get(g.name) ?? [],
+    }))
+    const known = new Set(out.map((g) => g.name))
+    for (const [name, units] of by) {
+      if (!known.has(name)) out.push({ name, title: '', description: '', defined: false, units })
+    }
+    const rank = (g: { name: string }) => (g.name === '' ? 1 : 0)
+    return out
+      .filter((g) => g.defined || g.units.length > 0)
+      .sort((a, b) => rank(a) - rank(b))
+      .map((g) => ({
+        ...g,
+        abnormal: g.units.filter((u) => u.status.sync === 'drifted' || u.status.sync === 'converging').length,
       }))
-      .sort((a, b) => (b.abnormal > 0 ? 1 : 0) - (a.abnormal > 0 ? 1 : 0) || a.name.localeCompare(b.name))
   })
 
   /** True when the state shown may be outdated. */
@@ -93,6 +123,23 @@ export const useUnitsStore = defineStore('units', () => {
     units.value = next
   }
 
+  function applyOverview(ov: Overview): void {
+    boot.value = ov.boot ?? null
+    specProblems.value = ov.spec_problems
+    serverGroups.value = ov.groups
+    devMode.value = ov.dev_mode === true
+  }
+
+  let overviewTimer: ReturnType<typeof setTimeout> | null = null
+  /** Refetches the overview soon (coalesces bursts of events). */
+  function scheduleOverview(): void {
+    if (overviewTimer) clearTimeout(overviewTimer)
+    overviewTimer = setTimeout(() => {
+      overviewTimer = null
+      void refreshOverview()
+    }, 150)
+  }
+
   async function load(): Promise<void> {
     loading.value = true
     try {
@@ -100,8 +147,7 @@ export const useUnitsStore = defineStore('units', () => {
       const next: Record<string, UnitView> = {}
       for (const u of all) next[u.id] = u
       units.value = next
-      boot.value = ov.boot ?? null
-      specProblems.value = ov.spec_problems
+      applyOverview(ov)
       loaded.value = true
       lastSync.value = Date.now()
       error.value = null
@@ -115,9 +161,7 @@ export const useUnitsStore = defineStore('units', () => {
 
   async function refreshOverview(): Promise<void> {
     try {
-      const ov = await api.overview()
-      boot.value = ov.boot ?? null
-      specProblems.value = ov.spec_problems
+      applyOverview(await api.overview())
     } catch {
       // The next resync retries.
     }
@@ -159,6 +203,8 @@ export const useUnitsStore = defineStore('units', () => {
         if (!id) break
         if (data.change === 'removed') remove(id)
         else scheduleRefresh(id)
+        // Group membership may have changed.
+        scheduleOverview()
         break
       case 'unit.phase_changed':
       case 'unit.health_changed':
@@ -182,8 +228,10 @@ export const useUnitsStore = defineStore('units', () => {
         break
       case 'spec.invalid':
       case 'boot.started':
+      case 'boot.updated':
       case 'boot.settled':
-        void refreshOverview()
+      case 'groups.changed':
+        scheduleOverview()
         break
     }
     for (const l of listeners) l(ev)
@@ -236,6 +284,8 @@ export const useUnitsStore = defineStore('units', () => {
     loaded.value = false
     boot.value = null
     specProblems.value = []
+    serverGroups.value = []
+    devMode.value = false
   }
 
   async function act(id: string, action: UnitAction, opts: { reason?: string; setBoot?: boolean } = {}) {
@@ -251,6 +301,8 @@ export const useUnitsStore = defineStore('units', () => {
     error,
     connection,
     boot,
+    devMode,
+    refreshOverview,
     specProblems,
     lastSync,
     list,

@@ -9,6 +9,7 @@ import {
   PersonCircleOutline,
   SettingsOutline,
   SunnyOutline,
+  PowerOutline,
   TimeOutline,
 } from '@vicons/ionicons5'
 import { computed, h } from 'vue'
@@ -34,6 +35,7 @@ const nav = [
   { name: 'overview', icon: GridOutline, routes: ['overview'] },
   { name: 'units', icon: ListOutline, routes: ['units', 'unit', 'unit-new', 'unit-edit'] },
   { name: 'jobs', icon: TimeOutline, routes: ['jobs', 'job'] },
+  { name: 'boots', icon: PowerOutline, routes: ['boots', 'boot'] },
   { name: 'settings', icon: SettingsOutline, routes: ['settings'] },
 ] as const
 

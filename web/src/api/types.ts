@@ -35,6 +35,19 @@ export type Preflight = S['Preflight']
 export type PreflightIssue = S['PreflightIssue']
 export type PreflightEffect = S['PreflightEffect']
 export type JobStep = S['JobStep']
+export type Group = S['Group']
+export type GroupDoc = S['GroupDoc']
+export type BootUnit = S['BootUnit']
+export type BootSummary = S['BootSummary']
+
+/** What a batch operation acts on (the union of the selectors). */
+export interface BatchTargets {
+  ids?: string[]
+  group?: string
+  tag?: string
+  all?: boolean
+}
+export type BatchAction = 'start' | 'stop' | 'restart'
 
 export type UnitAction = 'start' | 'stop' | 'restart' | 'enable' | 'disable'
 
