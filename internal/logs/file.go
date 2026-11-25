@@ -211,6 +211,10 @@ func (st *fileStream) fill() (bool, error) {
 		}
 	}
 	n, err := st.readMore()
+	if errors.Is(err, errTruncated) {
+		st.restartAfterTruncate()
+		return true, nil
+	}
 	if err != nil {
 		return false, err
 	}
@@ -225,8 +229,19 @@ func (st *fileStream) fill() (bool, error) {
 	return st.checkRotation()
 }
 
-// readMore reads from the current file position.
+// errTruncated reports that the file was truncated (and possibly
+// rewritten) under the reader.
+var errTruncated = errors.New("log truncated")
+
+// readMore reads from the current offset. When following, each read also
+// re-reads the last consumed bytes in the same pread and checks they are
+// unchanged: a copy-truncate rotation followed by new writes past our
+// offset between the truncation check and the read would otherwise make
+// us continue in the middle of a new line.
 func (st *fileStream) readMore() (int, error) {
+	if st.follow {
+		return st.readMoreChecked()
+	}
 	buf := make([]byte, 32*1024)
 	total := 0
 	for {
@@ -247,6 +262,36 @@ func (st *fileStream) readMore() (int, error) {
 			st.consume(buf[:n])
 		}
 		if err == io.EOF || n == 0 {
+			return total, nil
+		}
+		if err != nil {
+			return total, fmt.Errorf("read log %s: %w", st.path, err)
+		}
+		if total >= 256*1024 {
+			return total, nil
+		}
+	}
+}
+
+func (st *fileStream) readMoreChecked() (int, error) {
+	total := 0
+	for {
+		n := int64(len(st.sig))
+		if n > st.off {
+			n = st.off
+		}
+		buf := make([]byte, int(n)+32*1024)
+		m, err := st.f.ReadAt(buf, st.off-n)
+		if int64(m) < n || !bytes.Equal(buf[:n], st.sig[int64(len(st.sig))-n:]) {
+			return total, errTruncated
+		}
+		data := buf[n:m]
+		if len(data) > 0 {
+			st.off += int64(len(data))
+			total += len(data)
+			st.consume(data)
+		}
+		if err == io.EOF || len(data) == 0 {
 			return total, nil
 		}
 		if err != nil {
