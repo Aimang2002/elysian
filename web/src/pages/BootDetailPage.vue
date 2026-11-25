@@ -50,6 +50,11 @@ function bar(u: BootUnit): { left: string; width: string } | null {
   const to = r ?? span.value
   return { left: `${(from / span.value) * 100}%`, width: `${Math.max(((to - from) / span.value) * 100, 1)}%` }
 }
+function started(u: BootUnit): string {
+  if (u.started_at || !u.skip_code) return off(u.started_at)
+  const key = `bootRec.notStarted.${u.skip_code}`
+  return te(key) ? t(key) : u.skip_code
+}
 function off(at?: string): string {
   const b = boot.value
   const s = b ? offsetSeconds(b, at) : null
@@ -128,7 +133,7 @@ onBeforeUnmount(() => stop?.())
               }}</NTag>
               <RouterLink :to="unitRoute(u.unit)" class="name">{{ unitName(u.unit) }}</RouterLink>
               <span class="tone-muted times">{{
-                t('bootRec.times', { started: off(u.started_at), ready: off(u.ready_at) })
+                t('bootRec.times', { started: started(u), ready: off(u.ready_at) })
               }}</span>
             </div>
             <div class="track" aria-hidden="true">

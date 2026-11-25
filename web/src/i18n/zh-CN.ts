@@ -348,6 +348,14 @@ export default {
     jobs: '开机任务',
     jobsLabel: '开机任务：',
     times: '拉起 {started} · 就绪 {ready}',
+    notStarted: {
+      already_running: '未拉起（已在运行）',
+      already_stopped: '未拉起（已停止）',
+      unsupported: '未拉起（不支持启动）',
+      dependency_failed: '未拉起（依赖没有起来）',
+      interrupted: '未拉起（管理器重启中断）',
+      not_in_job: '未拉起（开机任务提交时已在运行）',
+    },
     simulate: '模拟一次开机',
     simulateConfirm:
       '这会先停止所有正在运行的服务，再像开机一样按依赖顺序拉起所有开机自启的服务。只在开发实例上可用。继续？',

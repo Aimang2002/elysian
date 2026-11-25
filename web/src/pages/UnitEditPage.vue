@@ -274,9 +274,14 @@ watch(
         <NAlert v-if="yamlError" type="error" class="block" :show-icon="true" data-yaml-error>{{
           yamlError
         }}</NAlert>
-        <NAlert v-if="submitError" type="error" class="block" :show-icon="true" data-submit-error>{{
-          submitError
-        }}</NAlert>
+        <NAlert
+          v-if="submitError && !(mode === 'yaml' && yamlErrorList.length)"
+          type="error"
+          class="block"
+          :show-icon="true"
+          data-submit-error
+          >{{ submitError }}</NAlert
+        >
         <NAlert
           v-if="mode === 'yaml' && yamlErrorList.length"
           type="error"
@@ -284,7 +289,7 @@ watch(
           :show-icon="true"
           data-yaml-errors
         >
-          <div>{{ t('edit.yamlErrors') }}</div>
+          <div>{{ t('edit.fixErrors') }}</div>
           <ul class="errlist">
             <li v-for="(e, i) in yamlErrorList" :key="i" :data-yaml-error-field="e.field">
               <span v-if="e.line" class="tone-muted">{{ t('edit.yamlErrorLine', { line: e.line }) }}</span>

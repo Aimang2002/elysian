@@ -78,7 +78,7 @@ const boots = {
     started_at: hourAgo(),
     detected_at: hourAgo(),
     settled_at: new Date().toISOString(),
-    summary: { total: 2, ready: 1, not_ready: 1, duration_seconds: 75 },
+    summary: { total: 3, ready: 2, not_ready: 1, duration_seconds: 75 },
     job_ids: ['jb'],
     units: [
       { unit: 'local/process/web', outcome: 'ready', started_at: hourAgo(), ready_at: hourAgo() },
@@ -88,6 +88,12 @@ const boots = {
         started_at: hourAgo(),
         reason_code: 'start_failed',
         reason_params: { error: 'spawn failed' },
+      },
+      {
+        unit: 'local/process/demo-was-up',
+        outcome: 'ready',
+        ready_at: hourAgo(),
+        skip_code: 'already_running',
       },
     ],
   }),
@@ -101,6 +107,7 @@ const boots = {
   }),
 }
 let overviewBoot: () => Record<string, unknown> = boots.quiet
+let devMode = true
 const batchSteps = (dry: boolean, action: string) => {
   if (action === 'stop')
     return [
@@ -291,7 +298,7 @@ async function fakeFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
         },
       ],
       spec_problems: specProblems,
-      dev_mode: true,
+      dev_mode: devMode,
       boot: overviewBoot(),
     })
   if (path === '/api/v1/actions/batch') {
@@ -523,6 +530,23 @@ describe('app shell', () => {
     expect(requests.some((r) => r.method === 'POST' && r.url === '/api/v1/dev/simulate-boot')).toBe(true)
   })
 
+  it('never renders the simulated-boot control when the server is not in dev mode', async () => {
+    devMode = false
+    const src = FakeEventSource.instances.find((s) => s.url.startsWith('/api/v1/events/stream'))!
+    src.emit('boot.updated', {
+      id: 91,
+      type: 'boot.updated',
+      version: 1,
+      time: new Date().toISOString(),
+      data: { boot_id: 'b1' },
+    })
+    await new Promise((r) => setTimeout(r, 200))
+    await settle()
+    expect(root.querySelector('[data-boot-summary]')).not.toBeNull()
+    expect(root.querySelector('[data-simulate-boot]')).toBeNull()
+    expect(document.querySelector('[data-simulate-dialog]')).toBeNull()
+  })
+
   it('highlights exactly the navigation entry of the current page', async () => {
     const { router } = await import('@/router')
     expect(navActive()).toEqual(['overview'])
@@ -666,6 +690,9 @@ describe('app shell', () => {
     )
     // The server's English text never reaches the page.
     expect(root.textContent).not.toContain('unknown field')
+    // One alert, not a summary banner plus the list.
+    expect(root.querySelector('[data-submit-error]')).toBeNull()
+    expect(list!.textContent).toContain('有字段不正确')
   })
 
   it("shows system job reasons in the user's language", async () => {
@@ -682,6 +709,8 @@ describe('app shell', () => {
     await settle()
     expect(root.querySelector('[data-restart-required]')).not.toBeNull()
     expect(root.querySelector('[data-links] a')?.getAttribute('href')).toBe('http://127.0.0.1:8080/')
+    // Links are shown once (quick buttons), not again in the facts table.
+    expect(root.querySelectorAll('a[href="http://127.0.0.1:8080/"]')).toHaveLength(1)
     root.querySelector<HTMLElement>('[data-boot-toggle]')!.click()
     await settle()
     expect(
@@ -786,7 +815,12 @@ describe('app shell', () => {
     await router.push('/boots/b1')
     await settle()
     const rows = [...root.querySelectorAll('[data-boot-unit]')]
-    expect(rows.map((r) => r.getAttribute('data-outcome'))).toEqual(['failed', 'ready'])
+    expect(rows.map((r) => r.getAttribute('data-outcome'))).toEqual(['failed', 'ready', 'ready'])
+    // A unit the boot job did not start says why instead of a bare dash.
+    expect(root.querySelector('[data-boot-unit="local/process/demo-was-up"]')!.textContent).toContain(
+      '未拉起（已在运行）',
+    )
+    expect(root.querySelector('[data-boot-unit="local/process/web"]')!.textContent).not.toContain('拉起 —')
     expect(rows[0]!.querySelector('[data-boot-reason]')!.textContent).toContain('启动失败：spawn failed')
     expect(root.querySelector('[data-boot-verdict]')!.getAttribute('data-boot-verdict')).toBe('bad')
   })

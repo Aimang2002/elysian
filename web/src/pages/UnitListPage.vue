@@ -21,6 +21,10 @@ const route = useRoute()
 const router = useRouter()
 const { t } = useI18n()
 const narrow = useNarrow()
+// Below 1200px the pid and restart columns give way, so the actions stay
+// fully visible at 1024px without sideways scrolling.
+const compact = useNarrow('(max-width: 1199px)')
+const wide = computed(() => !compact.value)
 
 const syncs: Sync[] = ['drifted', 'converging', 'held', 'ok']
 const sync = ref<Sync | null>(syncs.includes(route.query.sync as Sync) ? (route.query.sync as Sync) : null)
@@ -100,9 +104,30 @@ const columns = computed<DataTableColumns<UnitView>>(() => [
     ellipsis: { tooltip: true },
     render: (u) => u.unit.metadata.group || '',
   },
-  { title: t('units.pid'), key: 'pid', width: 80, render: (u) => (u.status.pid ? String(u.status.pid) : '') },
-  { title: t('units.restarts'), key: 'restarts', width: 80, render: (u) => String(u.status.restarts) },
-  { title: '', key: 'actions', width: 200, render: (u) => h(UnitActions, { unit: u }) },
+  ...(wide.value
+    ? [
+        {
+          title: t('units.pid'),
+          key: 'pid',
+          width: 80,
+          render: (u: UnitView) => (u.status.pid ? String(u.status.pid) : ''),
+        },
+        {
+          title: t('units.restarts'),
+          key: 'restarts',
+          width: 80,
+          render: (u: UnitView) => String(u.status.restarts),
+        },
+      ]
+    : []),
+  // Pinned right so the buttons stay visible even when the table scrolls.
+  {
+    title: '',
+    key: 'actions',
+    width: 220,
+    fixed: 'right' as const,
+    render: (u: UnitView) => h(UnitActions, { unit: u }),
+  },
 ])
 </script>
 
@@ -166,7 +191,7 @@ const columns = computed<DataTableColumns<UnitView>>(() => [
         :data="rows"
         :row-key="(u: UnitView) => u.id"
         size="small"
-        :scroll-x="1010"
+        :scroll-x="wide ? 1080 : 900"
         :checked-row-keys="checked"
         @update:checked-row-keys="(keys: Array<string | number>) => (checked = keys.map(String))"
       />
