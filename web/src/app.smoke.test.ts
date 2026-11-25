@@ -362,6 +362,18 @@ describe('app shell', () => {
     expect(JSON.parse(stop[0]!.body!)).toMatchObject({ disable_boot: true })
   })
 
+  it('duplicates a unit with an empty name and the same settings', async () => {
+    const { router } = await import('@/router')
+    await router.push('/units/new?from=local/process/down')
+    await settle()
+    expect(root.querySelectorAll('[data-template]')).toHaveLength(0)
+    expect(root.querySelector<HTMLInputElement>('[data-field="metadata.name"] input')!.value).toBe('')
+    expect(root.querySelector<HTMLInputElement>('[data-field="metadata.name"] input')!.disabled).toBe(false)
+    expect(
+      root.querySelector<HTMLInputElement>('[data-field="spec.process.command"] [data-arg="0"] input')!.value,
+    ).toBe('/bin/true')
+  })
+
   it('shows a job with its steps', async () => {
     const { router } = await import('@/router')
     await router.push('/jobs/j1')
