@@ -135,6 +135,8 @@ type FieldError struct {
 	Line    int    `json:"line,omitempty"`
 	Field   string `json:"field,omitempty"`
 	Message string `json:"message"`
+	// Suggestion is the closest known field name for an unknown field.
+	Suggestion string `json:"suggestion,omitempty"`
 }
 
 // String formats the error as file:line: field: message.
@@ -164,6 +166,17 @@ type ValidationError struct {
 // Add appends a field error.
 func (v *ValidationError) Add(field, format string, args ...any) {
 	v.Fields = append(v.Fields, FieldError{Field: field, Message: fmt.Sprintf(format, args...)})
+}
+
+// AddUnknown records an unknown field, with the closest of the known
+// names as a suggestion when one is close enough.
+func (v *ValidationError) AddUnknown(field, name string, known []string) {
+	fe := FieldError{Field: field, Message: "unknown field"}
+	if s := SuggestField(name, known); s != "" {
+		fe.Suggestion = s
+		fe.Message = fmt.Sprintf("unknown field (did you mean %q?)", s)
+	}
+	v.Fields = append(v.Fields, fe)
 }
 
 // Merge appends the errors of other, prefixing their field paths.

@@ -101,7 +101,7 @@ local/systemd-user/bticket-monitor
 | 维度 | 取值 | 含义 |
 |---|---|---|
 | `phase`（运行阶段） | `unknown` `stopped` `starting` `running` `stopping` `backoff` `exited` `failed` | 进程/容器此刻的生命周期位置 |
-| `health`（健康） | `disabled` `unknown` `healthy` `unhealthy` | 探活结果 |
+| `health`（健康） | `disabled` `unknown` `starting` `healthy` `unhealthy` | 探活结果；`starting` 表示检查未通过但仍在健康检查的启动宽限期（`start_period`）内 |
 | `intent`（当前意图） | `running` `stopped` | 用户此刻希望它怎样 |
 
 由此派生出首页用的 `sync`：
@@ -258,6 +258,9 @@ type Adopter    interface { Adopt(ctx, ref Ref) (Observation, error) }       // 
 type Forgetter  interface { Forget(ctx, id UnitID) }                         // Unit 被删除后释放监督状态（不停止任何东西）
 type Defaulter  interface { Defaults() ProviderDefaults }                   // 通用字段的 Provider 级默认值（如 auto_repair）
 type CapabilityLimiter interface { DeniedCapabilities(ref Ref) []Capability } // 按 Unit 收回能力（如只读的系统级单元）
+type Templater  interface { Templates() []Template }                        // 新建表单的起步模板
+type Preflighter interface { Preflight(ctx, spec RawSpec) []PreflightIssue } // 保存前检查文件、目录等，只产生警告
+type ConfigFingerprinter interface { Fingerprint(spec RawSpec) (string, error) } // 进程相关配置的指纹，决定哪些修改需要重启才生效
 ```
 
 所有扩展点接口（Provider 及可选接口、Probe、LogSource、SpecStore/StateStore、AuthProvider、Policy、Notifier、AlertEvaluator、Responder）都定义在 `internal/core`，实现包只依赖 `core`。注册表是 `core.Registry[T]` 的实例，由组装层（`internal/app`）创建并登记实现，不使用包级全局注册。process Provider 内部的 `Runner` 与 `Runtime` 两个扩展点只对 process 有意义，接口与注册表放在 `internal/provider/process` 下。

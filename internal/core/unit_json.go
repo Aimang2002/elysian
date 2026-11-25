@@ -10,7 +10,7 @@ import (
 var specKnown = map[string]bool{"provider": true, "enabled": true, "protected": true, "auto_repair": true,
 	"depends_on": true, "health": true, "notify": true, "links": true}
 
-var healthKnown = map[string]bool{"type": true, "interval": true, "timeout": true, "failures": true, "on_unhealthy": true}
+var healthKnown = map[string]bool{"type": true, "interval": true, "timeout": true, "failures": true, "start_period": true, "on_unhealthy": true}
 
 // UnmarshalJSON is the inverse of MarshalJSON: keys that are not generic
 // spec fields are kept in Config, with JSON numbers normalized to int when

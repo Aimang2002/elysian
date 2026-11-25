@@ -15,6 +15,7 @@ const (
 	EventSpecProblems      EventType = "spec.problems_changed"
 	EventJobStarted        EventType = "job.started"
 	EventJobFinished       EventType = "job.finished"
+	EventJobUpdated        EventType = "job.updated"
 	EventBootStarted       EventType = "boot.started"
 	EventBootSettled       EventType = "boot.settled"
 	EventAuthLogin         EventType = "auth.login"

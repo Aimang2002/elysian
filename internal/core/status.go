@@ -22,8 +22,11 @@ type Health string
 
 // Health values.
 const (
-	HealthDisabled  Health = "disabled"
-	HealthUnknown   Health = "unknown"
+	HealthDisabled Health = "disabled"
+	HealthUnknown  Health = "unknown"
+	// HealthStarting: checks fail but the instance is still inside the
+	// health check's start_period, so failures do not count yet.
+	HealthStarting  Health = "starting"
 	HealthHealthy   Health = "healthy"
 	HealthUnhealthy Health = "unhealthy"
 )
@@ -94,6 +97,10 @@ type Observation struct {
 	Completed  bool      `json:"completed,omitempty"`
 	Message    string    `json:"message,omitempty"`
 	ObservedAt time.Time `json:"observed_at"`
+	// RunFingerprint identifies the process-affecting configuration the
+	// running instance was started with (see ConfigFingerprinter); empty
+	// when unknown or not applicable.
+	RunFingerprint string `json:"-"`
 }
 
 // Status is the observed state of a unit combined with health, intent and
@@ -104,6 +111,9 @@ type Status struct {
 	HealthMessage string `json:"health_message,omitempty"`
 	Intent        Intent `json:"intent"`
 	Sync          Sync   `json:"sync"`
+	// RestartRequired: the instance runs with an older process-affecting
+	// configuration than the saved spec.
+	RestartRequired bool `json:"restart_required"`
 }
 
 // SyncInput is everything ComputeSync looks at.
@@ -135,7 +145,7 @@ func ComputeSync(in SyncInput) Sync {
 			switch in.Health {
 			case HealthUnhealthy:
 				return SyncDrifted
-			case HealthUnknown:
+			case HealthUnknown, HealthStarting:
 				return SyncConverging
 			default:
 				return SyncOK

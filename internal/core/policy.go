@@ -55,7 +55,7 @@ func ActionRisk(a Action, targets int) Risk {
 	switch a {
 	case ActionStart, ActionRestart:
 		r = RiskR1
-	case ActionStop:
+	case ActionStop, ActionEnable, ActionDisable:
 		r = RiskR2
 	case ActionApply, ActionDelete:
 		r = RiskR3

@@ -17,6 +17,8 @@ const (
 	ActionRestart Action = "unit.restart"
 	ActionApply   Action = "unit.apply"
 	ActionDelete  Action = "unit.delete"
+	ActionEnable  Action = "unit.enable"
+	ActionDisable Action = "unit.disable"
 )
 
 // JobState is the lifecycle state of a job.
@@ -74,6 +76,11 @@ type JobRequest struct {
 	// Spec is the unit document for ActionApply; the target is derived
 	// from it and the unit may not exist yet.
 	Spec *Unit `json:"spec,omitempty"`
+	// RestartAfter makes an apply job restart the unit after saving when
+	// it is running ("save and restart").
+	RestartAfter bool `json:"restart_after,omitempty"`
+	// SetEnabled makes a start or stop job also set spec.enabled.
+	SetEnabled *bool `json:"set_enabled,omitempty"`
 }
 
 // PlanStep is one unit action inside a plan.
@@ -124,10 +131,15 @@ type Job struct {
 	Steps          []JobStep `json:"steps,omitempty"`
 	Error          *Error    `json:"error,omitempty"`
 	// Spec is the document an apply job writes.
-	Spec       *Unit     `json:"spec,omitempty"`
-	CreatedAt  time.Time `json:"created_at"`
-	StartedAt  time.Time `json:"started_at,omitzero"`
-	FinishedAt time.Time `json:"finished_at,omitzero"`
+	Spec *Unit `json:"spec,omitempty"`
+	// SpecBefore is the unit document before an apply or delete job.
+	SpecBefore   *Unit      `json:"spec_before,omitempty"`
+	RestartAfter bool       `json:"restart_after,omitempty"`
+	SetEnabled   *bool      `json:"set_enabled,omitempty"`
+	Preflight    *Preflight `json:"preflight,omitempty"`
+	CreatedAt    time.Time  `json:"created_at"`
+	StartedAt    time.Time  `json:"started_at,omitzero"`
+	FinishedAt   time.Time  `json:"finished_at,omitzero"`
 }
 
 // JobSubmitter submits jobs. The job engine implements it; responders,

@@ -280,3 +280,21 @@ func TestUnitJSONRoundTrip(t *testing.T) {
 		t.Fatalf("round trip: %s %v", b, err)
 	}
 }
+
+func TestSuggestField(t *testing.T) {
+	known := []string{"command", "cwd", "env", "env_file", "runtime", "restart", "stop", "logs", "type", "runner"}
+	cases := map[string]string{"comand": "command", "Command": "command", "cmd": "cwd", "envfile": "env_file", "restrat": "restart", "zzzzzz": "", "ev": "env"}
+	for in, want := range cases {
+		if got := SuggestField(in, known); got != want {
+			t.Errorf("SuggestField(%q) = %q, want %q", in, got, want)
+		}
+	}
+	var v ValidationError
+	v.AddUnknown("spec.process.comand", "comand", known)
+	if v.Fields[0].Suggestion != "command" || !strings.Contains(v.Fields[0].Message, `did you mean "command"`) {
+		t.Fatalf("%+v", v.Fields[0])
+	}
+	if ComputeSync(SyncInput{Intent: IntentRunning, Phase: PhaseRunning, Health: HealthStarting}) != SyncConverging {
+		t.Fatal("starting health must be converging")
+	}
+}
