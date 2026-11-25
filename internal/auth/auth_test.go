@@ -64,6 +64,10 @@ func TestPasswordHash(t *testing.T) {
 	if _, err := VerifyPassword("x", "$bcrypt$..."); err == nil {
 		t.Fatal("bad format accepted")
 	}
+	// The minimum is 8 characters: 7 is rejected, exactly 8 is accepted.
+	if CheckPasswordPolicy("1234567") == nil || CheckPasswordPolicy("12345678") != nil {
+		t.Fatal("password minimum length must be exactly 8 characters")
+	}
 	if CheckPasswordPolicy("short") == nil || CheckPasswordPolicy("long enough pw") != nil {
 		t.Fatal("policy")
 	}

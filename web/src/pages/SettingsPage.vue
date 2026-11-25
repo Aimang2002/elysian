@@ -170,7 +170,7 @@ const pwBusy = ref(false)
 
 async function changePassword(): Promise<void> {
   pwError.value = ''
-  if (pw.value.next.length < 10) return void (pwError.value = t('settings.passwordTooShort'))
+  if (pw.value.next.length < 8) return void (pwError.value = t('settings.passwordTooShort'))
   if (pw.value.next !== pw.value.repeat) return void (pwError.value = t('settings.passwordMismatch'))
   pwBusy.value = true
   try {

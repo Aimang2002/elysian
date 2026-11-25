@@ -240,7 +240,7 @@ export default {
     newPassword: '新密码',
     repeatPassword: '再次输入新密码',
     passwordMismatch: '两次输入的新密码不一致',
-    passwordTooShort: '新密码至少 10 个字符',
+    passwordTooShort: '新密码至少 8 个字符',
     passwordChanged: '密码已修改，其他会话已退出',
     passwordUserOnly: '只有登录的用户可以在这里修改密码。',
   },

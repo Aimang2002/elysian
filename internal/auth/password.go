@@ -35,7 +35,7 @@ var DefaultParams = Params{Memory: 19 * 1024, Time: 2, Threads: 1, KeyLen: 32, S
 
 // Password length limits.
 const (
-	MinPasswordLen = 10
+	MinPasswordLen = 8
 	MaxPasswordLen = 1024
 )
 
