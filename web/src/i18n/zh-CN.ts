@@ -344,6 +344,8 @@ export default {
       start_failed: '启动失败：{error}',
       dependency_failed: '依赖的 {unit} 没有起来，已跳过',
       not_ready: '到时仍未就绪（阶段 {phase}，健康 {health}）',
+      still_starting: '到时仍在启动：健康检查还没有通过（{health}）',
+      unstable: '没有持续运行满稳定时间（阶段 {phase}，已自动重启 {restarts} 次）',
     },
     jobs: '开机任务',
     jobsLabel: '开机任务：',

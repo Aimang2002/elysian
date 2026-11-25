@@ -42,6 +42,9 @@ type Options struct {
 	Logger  *slog.Logger
 	// SettleTimeout ends a session even if some units never became ready.
 	SettleTimeout time.Duration
+	// StablePeriod is how long a unit without a health check must keep
+	// running to count as ready (default 10s).
+	StablePeriod time.Duration
 	// BootID returns the kernel boot id.
 	BootID func() (string, error)
 	// BootTime returns when the machine booted.
@@ -82,6 +85,9 @@ func New(opts Options) *Tracker {
 	}
 	if opts.SettleTimeout <= 0 {
 		opts.SettleTimeout = 5 * time.Minute
+	}
+	if opts.StablePeriod < 0 {
+		opts.StablePeriod = 0
 	}
 	return &Tracker{opts: opts, log: opts.Logger.With("component", "boot"), simulate: make(chan simRequest)}
 }
@@ -160,7 +166,7 @@ func (t *Tracker) Begin(ctx context.Context, session *core.BootSession, units *r
 		// the plan). A resumed session only starts what is not up yet.
 		// A resumed session also leaves alone units someone stopped by
 		// hand after the boot began (their intent is now stopped).
-		if v, ok := units.Get(id); ok && (fresh || (!ready(v) && v.Status.Intent == core.IntentRunning)) {
+		if v, ok := units.Get(id); ok && (fresh || (!up(v) && v.Status.Intent == core.IntentRunning)) {
 			targets = append(targets, id)
 		}
 	}
@@ -188,9 +194,10 @@ func (t *Tracker) Begin(ctx context.Context, session *core.BootSession, units *r
 	t.log.Info("boot.start submitted", "boot_id", session.ID, "job", j.ID, "units", len(targets))
 }
 
-// ready is the boot definition of ready: the process runs and, when a
-// health check is configured, it is healthy (a completed oneshot counts).
-func ready(v registry.View) bool {
+// up reports whether a unit looks up (used to decide which units a resumed
+// session still has to start; readiness for the record is judged by
+// readiness).
+func up(v registry.View) bool {
 	st := v.Status
 	if st.Phase == core.PhaseExited && st.Completed {
 		return true
@@ -355,6 +362,26 @@ func (t *Tracker) track(ctx context.Context, session core.BootSession, units *re
 		}
 		return n
 	}
+	// stepOf is the latest known state of each unit's boot.start step; a
+	// unit with no entry is not part of any boot job.
+	stepOf := map[core.UnitID]core.StepState{}
+	recheck := make(chan core.UnitID, 256)
+	var timers []core.Timer
+	defer func() {
+		for _, tm := range timers {
+			tm.Stop()
+		}
+	}()
+	// sinceOf is when this boot's start step for the unit began; zero when
+	// no boot job started it. Readiness only counts state after it.
+	sinceOf := func(id core.UnitID) time.Time {
+		st, inJob := stepOf[id]
+		if !inJob || st == core.StepSkipped {
+			return time.Time{}
+		}
+		return byUnit[id].StartedAt
+	}
+	var fromJobs func()
 	var check func(id core.UnitID)
 	check = func(id core.UnitID) {
 		u, tracked := byUnit[id]
@@ -365,9 +392,30 @@ func (t *Tracker) track(ctx context.Context, session core.BootSession, units *re
 		if !ok {
 			return
 		}
-		if ready(v) {
+		st, inJob := stepOf[id]
+		if inJob && st != core.StepSkipped && u.StartedAt.IsZero() {
+			fromJobs() // the record knows more than the events seen so far
+			u, st = byUnit[id], stepOf[id]
+			if u.Outcome != OutcomePending {
+				return
+			}
+		}
+		if inJob && (st == core.StepPending || (st != core.StepSkipped && u.StartedAt.IsZero())) {
+			return // this boot has not started it yet
+		}
+		ok, wait := readiness(v.Status, v.Unit.Spec.Health != nil, sinceOf(id), t.opts.Clock.Now(), t.opts.StablePeriod)
+		if ok {
 			u.Outcome, u.ReadyAt, u.ReasonCode, u.ReasonParams = OutcomeReady, t.opts.Clock.Now(), "", nil
 			update(u)
+			return
+		}
+		if wait > 0 {
+			timers = append(timers, t.opts.Clock.AfterFunc(wait, func() {
+				select {
+				case recheck <- id:
+				default:
+				}
+			}))
 		}
 	}
 	// apply records what a boot.start step says about its unit. Start
@@ -378,6 +426,9 @@ func (t *Tracker) track(ctx context.Context, session core.BootSession, units *re
 		u, tracked := byUnit[id]
 		if !tracked {
 			return
+		}
+		if prev, seen := stepOf[id]; !seen || state != core.StepPending || prev == core.StepSkipped {
+			stepOf[id] = state
 		}
 		changed := false
 		switch state {
@@ -406,7 +457,7 @@ func (t *Tracker) track(ctx context.Context, session core.BootSession, units *re
 	// fromJobs applies the persisted step records of the session's jobs:
 	// the engine persists every step change before announcing it, so the
 	// record is complete whenever this runs, whatever events were missed.
-	fromJobs := func() {
+	fromJobs = func() {
 		for _, id := range session.JobIDs {
 			j, err := jobs.Get(sctx, id)
 			if err != nil {
@@ -415,14 +466,6 @@ func (t *Tracker) track(ctx context.Context, session core.BootSession, units *re
 			for _, s := range j.Steps {
 				apply(s.Unit, s.State, s.Error, s.SkipCode, s.SkipParams["unit"], s.StartedAt)
 			}
-		}
-	}
-	readyCheck := check
-	check = func(id core.UnitID) {
-		before := byUnit[id].Outcome
-		readyCheck(id)
-		if u := byUnit[id]; before == OutcomePending && u.Outcome == OutcomeReady && u.StartedAt.IsZero() {
-			fromJobs()
 		}
 	}
 	step := func(ev core.Event) {
@@ -440,7 +483,10 @@ func (t *Tracker) track(ctx context.Context, session core.BootSession, units *re
 		if p, ok := raw["skip_params"].(map[string]string); ok {
 			dep = p["unit"]
 		}
-		apply(ev.Unit, core.StepState(state), msg, code, dep, t.opts.Clock.Now())
+		// The step's recorded start, never the time the event arrived: an
+		// instance started right after the step must not look older.
+		at, _ := raw["started_at"].(time.Time)
+		apply(ev.Unit, core.StepState(state), msg, code, dep, at)
 	}
 	// finish waits briefly for the session's jobs to end, applies their
 	// final records and marks tracked units no boot job started.
@@ -487,6 +533,8 @@ func (t *Tracker) track(ctx context.Context, session core.BootSession, units *re
 				step(ev)
 			}
 			check(ev.Unit)
+		case id := <-recheck:
+			check(id)
 		case <-timeout.C:
 			for id, u := range byUnit {
 				if u.Outcome != OutcomePending {
@@ -496,7 +544,7 @@ func (t *Tracker) track(ctx context.Context, session core.BootSession, units *re
 				if u.ReasonCode == "" {
 					u.ReasonCode = core.BootNotReady
 					if v, ok := units.Get(id); ok {
-						u.ReasonParams = map[string]string{"phase": string(v.Status.Phase), "health": string(v.Status.Health)}
+						u.ReasonCode, u.ReasonParams = notReadyReason(v.Status, v.Unit.Spec.Health != nil, sinceOf(id))
 					}
 				}
 				update(u)

@@ -94,9 +94,12 @@ type Observation struct {
 	NextRestartAt time.Time `json:"next_restart_at,omitzero"`
 	// Completed is true when the unit ran to successful completion and is
 	// not expected to keep running (oneshot semantics).
-	Completed  bool      `json:"completed,omitempty"`
-	Message    string    `json:"message,omitempty"`
-	ObservedAt time.Time `json:"observed_at"`
+	Completed bool `json:"completed,omitempty"`
+	// RunsToCompletion is true for units expected to exit when done
+	// (oneshot): they are ready only once completed, not while running.
+	RunsToCompletion bool      `json:"runs_to_completion,omitempty"`
+	Message          string    `json:"message,omitempty"`
+	ObservedAt       time.Time `json:"observed_at"`
 	// RunFingerprint identifies the process-affecting configuration the
 	// running instance was started with (see ConfigFingerprinter); empty
 	// when unknown or not applicable.

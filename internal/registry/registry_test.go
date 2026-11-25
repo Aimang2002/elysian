@@ -182,3 +182,24 @@ func TestUnitsStateAndEvents(t *testing.T) {
 		t.Fatal("lookup by name / list")
 	}
 }
+
+func TestNewInstanceStartsWithUnknownHealth(t *testing.T) {
+	bus := events.NewBus(core.SystemClock{}, 0, nil)
+	us := NewUnits(Options{Node: "local", Providers: providers(), Bus: bus, Intents: &memIntents{m: map[core.UnitID]core.Intent{}}, Clock: core.SystemClock{}}, nil)
+	u := unit("svc")
+	u.Spec.Health = &core.HealthSpec{Type: "tcp", Config: map[string]any{"port": 1}}
+	id, _ := us.Upsert(u)
+	t0 := time.Now()
+	us.Observe(core.Observation{ID: id, Phase: core.PhaseRunning, PID: 42, StartedAt: t0})
+	us.SetHealth(id, core.HealthHealthy, "")
+	// The same instance observed again keeps its health.
+	us.Observe(core.Observation{ID: id, Phase: core.PhaseRunning, PID: 42, StartedAt: t0})
+	if v, _ := us.Get(id); v.Status.Health != core.HealthHealthy {
+		t.Fatalf("same instance lost its health: %s", v.Status.Health)
+	}
+	// A restarted instance does not inherit the old result.
+	us.Observe(core.Observation{ID: id, Phase: core.PhaseRunning, PID: 43, StartedAt: t0.Add(time.Second)})
+	if v, _ := us.Get(id); v.Status.Health != core.HealthUnknown || v.Status.Sync != core.SyncConverging {
+		t.Fatalf("new instance: health %s sync %s", v.Status.Health, v.Status.Sync)
+	}
+}

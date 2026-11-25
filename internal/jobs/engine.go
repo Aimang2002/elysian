@@ -528,6 +528,9 @@ func (e *Engine) audit(j *core.Job, result string) {
 // publishStep announces a step's state change (job.updated).
 func (e *Engine) publishStep(j *core.Job, s core.JobStep) {
 	step := map[string]any{"unit": s.Unit, "action": string(s.Action), "state": string(s.State), "layer": s.Layer}
+	if !s.StartedAt.IsZero() {
+		step["started_at"] = s.StartedAt
+	}
 	if s.Error != "" {
 		step["error"] = s.Error
 	}

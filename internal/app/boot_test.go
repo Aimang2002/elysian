@@ -208,3 +208,53 @@ func TestResumedBootLeavesManuallyStoppedUnitsAlone(t *testing.T) {
 		t.Fatalf("manual stop lost: %+v", v.Status)
 	}
 }
+
+func TestBootReadinessOnlyCountsThisBoot(t *testing.T) {
+	home := t.TempDir()
+	t.Cleanup(func() { killLeftovers(t, home) })
+	marker := filepath.Join(home, "slow-ready")
+	_ = os.WriteFile(marker, nil, 0o644) // healthy during the first boot
+	slowHealth := fmt.Sprintf("  health:\n    type: cmd\n    command: [%s, %s]\n    interval: 100ms\n    failures: 1\n    start_period: 30s\n", fixture(t, "check-file.sh"), marker)
+	writeUnit(t, home, "slow", processUnit(t, true, slowHealth))
+	writeUnit(t, home, "once", fmt.Sprintf("spec:\n  provider: process\n  enabled: true\n  process: {type: oneshot, command: [/bin/sh, %s], env: {FIXTURE_EXIT_AFTER: \"3\", FIXTURE_INTERVAL: \"0.2\"}}\n", fixture(t, "service.sh")))
+	writeUnit(t, home, "crashy", fmt.Sprintf("spec:\n  provider: process\n  enabled: true\n  process:\n    command: [/bin/sh, %s]\n    env: {FIXTURE_EXIT_AFTER: \"1\", FIXTURE_EXIT_CODE: \"1\", FIXTURE_INTERVAL: \"0.05\"}\n    restart: {policy: on-failure, delay: 100ms, max_delay: 100ms}\n", fixture(t, "service.sh")))
+	h := startFull(t, home, "boot-1", time.Second, 5*time.Second, true)
+	h.waitSettled("boot-1")
+
+	// In the simulated boot the previous run's state must not count: the
+	// oneshot's old exit, slow's old "healthy".
+	_ = os.Remove(marker)
+	s, err := h.app.Boot.Simulate(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(1500 * time.Millisecond)
+	_ = os.WriteFile(marker, nil, 0o644) // slow becomes healthy only now
+	readyFrom := time.Now()
+	b := h.waitSettled(s.ID)
+
+	once, slow, crashy := bootUnit(b, "once"), bootUnit(b, "slow"), bootUnit(b, "crashy")
+	v, _ := h.app.Units.Get(h.id("once"))
+	if once.Outcome != "ready" || once.StartedAt.IsZero() || v.Status.Exit == nil ||
+		v.Status.Exit.At.Before(once.StartedAt) || once.ReadyAt.Before(v.Status.Exit.At) {
+		t.Fatalf("oneshot not judged on this boot's run: %+v exit %+v", once, v.Status.Exit)
+	}
+	if slow.Outcome != "ready" || slow.ReadyAt.Before(readyFrom) {
+		t.Fatalf("health-checked unit ready before it was healthy: %+v (healthy from %v)", slow, readyFrom)
+	}
+	if crashy.Outcome != "failed" || crashy.ReasonCode != core.BootUnstable {
+		t.Fatalf("crash-looping unit: %+v", crashy)
+	}
+}
+
+func TestBootReportsStillStarting(t *testing.T) {
+	home := t.TempDir()
+	t.Cleanup(func() { killLeftovers(t, home) })
+	health := fmt.Sprintf("  health:\n    type: cmd\n    command: [%s, %s]\n    interval: 100ms\n    failures: 1\n    start_period: 1m\n", fixture(t, "check-file.sh"), filepath.Join(home, "never"))
+	writeUnit(t, home, "model", processUnit(t, true, health))
+	h := startFull(t, home, "boot-1", time.Second, 2*time.Second, false)
+	b := h.waitSettled("boot-1")
+	if u := bootUnit(b, "model"); u.Outcome != "failed" || u.ReasonCode != core.BootStillStarting || b.Summary.Ready != 0 {
+		t.Fatalf("unit inside its start_period at the timeout: %+v summary %+v", u, b.Summary)
+	}
+}

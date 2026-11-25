@@ -209,7 +209,7 @@ func New(ctx context.Context, cfg config.Config, opts Options) (_ *App, err erro
 
 	a.Boot = boot.New(boot.Options{
 		Store: a.State, Intents: a.State, Bus: a.Bus, Clock: opts.Clock, Logger: opts.Logger,
-		SettleTimeout: cfg.Boot.SettleTimeout.D(), BootID: opts.BootID, BootTime: opts.BootTime,
+		SettleTimeout: cfg.Boot.SettleTimeout.D(), StablePeriod: cfg.Boot.StablePeriod.D(), BootID: opts.BootID, BootTime: opts.BootTime,
 	})
 	a.BootSession, a.NewBoot, err = a.Boot.Detect(ctx)
 	if err != nil {

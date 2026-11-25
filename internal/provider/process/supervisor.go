@@ -59,6 +59,7 @@ func (u *unit) snapshotLocked() core.Observation {
 	o := core.Observation{
 		ID: u.id, Phase: u.phase, Restarts: u.restarts, NextRestartAt: u.nextRestart,
 		Completed: u.completed, Message: u.message, ObservedAt: u.p.opts.Clock.Now(),
+		RunsToCompletion: u.spec.Type == TypeOneshot,
 	}
 	if u.exit != nil {
 		e := *u.exit

@@ -258,6 +258,15 @@ func (u *Units) Observe(obs core.Observation) {
 		obs.ObservedAt = u.opts.Clock.Now()
 	}
 	e.status.Observation = obs
+	// A new process instance starts with unknown health: the previous
+	// instance's result says nothing about it.
+	var healthReset *core.Health
+	if e.unit.Spec.Health != nil && (prev.PID != obs.PID || !prev.StartedAt.Equal(obs.StartedAt)) &&
+		obs.PID != 0 && e.status.Health != core.HealthUnknown {
+		from := e.status.Health
+		healthReset = &from
+		e.status.Health, e.status.HealthMessage = core.HealthUnknown, ""
+	}
 	e.status.RestartRequired = e.restartRequired()
 	fromSync := e.status.Sync
 	e.status.Sync = u.syncOf(e)
@@ -286,6 +295,10 @@ func (u *Units) Observe(obs core.Observation) {
 		u.publish(core.Event{Type: core.EventUnitPhaseChanged, Unit: obs.ID, Data: data})
 		u.log.Info("unit phase", "unit", obs.ID, "from", prev.Phase, "to", obs.Phase, "pid", obs.PID,
 			"adopted", obs.Adopted, "restarts", obs.Restarts, "message", obs.Message)
+	}
+	if healthReset != nil {
+		u.publish(core.Event{Type: core.EventUnitHealthChanged, Unit: obs.ID, Data: map[string]any{
+			"from": string(*healthReset), "to": string(core.HealthUnknown), "message": "new instance"}})
 	}
 	if fromSync != toSync {
 		u.publishSync(obs.ID, fromSync, toSync)

@@ -78,7 +78,7 @@ const boots = {
     started_at: hourAgo(),
     detected_at: hourAgo(),
     settled_at: new Date().toISOString(),
-    summary: { total: 3, ready: 2, not_ready: 1, duration_seconds: 75 },
+    summary: { total: 4, ready: 2, not_ready: 2, duration_seconds: 75 },
     job_ids: ['jb'],
     units: [
       { unit: 'local/process/web', outcome: 'ready', started_at: hourAgo(), ready_at: hourAgo() },
@@ -94,6 +94,13 @@ const boots = {
         outcome: 'ready',
         ready_at: hourAgo(),
         skip_code: 'already_running',
+      },
+      {
+        unit: 'local/process/model',
+        outcome: 'failed',
+        started_at: hourAgo(),
+        reason_code: 'still_starting',
+        reason_params: { health: 'starting' },
       },
     ],
   }),
@@ -518,7 +525,7 @@ describe('app shell', () => {
     expect(line.textContent).toContain('开机后 2 个服务全部就绪，用时')
     line = await kick(boots.bad)
     expect(line.getAttribute('data-boot-kind')).toBe('bad')
-    expect(line.textContent).toContain('开机后有 1 个服务未就绪')
+    expect(line.textContent).toContain('开机后有 2 个服务未就绪')
     expect(line.querySelector('a')!.getAttribute('href')).toBe('/boots/b1')
     root.querySelector<HTMLButtonElement>('[data-simulate-boot]')!.click()
     await settle()
@@ -811,11 +818,14 @@ describe('app shell', () => {
     await router.push('/boots')
     await settle()
     expect(root.querySelector('[data-boot-link="b1"]')).not.toBeNull()
-    expect(root.textContent).toContain('开机后有 1 个服务未就绪')
+    expect(root.textContent).toContain('开机后有 2 个服务未就绪')
     await router.push('/boots/b1')
     await settle()
     const rows = [...root.querySelectorAll('[data-boot-unit]')]
-    expect(rows.map((r) => r.getAttribute('data-outcome'))).toEqual(['failed', 'ready', 'ready'])
+    expect(rows.map((r) => r.getAttribute('data-outcome'))).toEqual(['failed', 'failed', 'ready', 'ready'])
+    expect(root.querySelector('[data-boot-unit="local/process/model"]')!.textContent).toContain(
+      '到时仍在启动：健康检查还没有通过（启动中）',
+    )
     // A unit the boot job did not start says why instead of a bare dash.
     expect(root.querySelector('[data-boot-unit="local/process/demo-was-up"]')!.textContent).toContain(
       '未拉起（已在运行）',

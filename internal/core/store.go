@@ -175,6 +175,8 @@ const (
 	BootStartFailed      = "start_failed"      // error
 	BootDependencyFailed = "dependency_failed" // unit
 	BootNotReady         = "not_ready"         // phase, health
+	BootStillStarting    = "still_starting"    // health
+	BootUnstable         = "unstable"          // phase, restarts
 	// BootNotInJob: the unit was already up when a resumed session
 	// submitted its boot.start, so no boot job started it.
 	BootNotInJob = "not_in_job"

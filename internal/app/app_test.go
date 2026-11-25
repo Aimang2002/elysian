@@ -71,6 +71,7 @@ func startFull(t *testing.T, home, bootID string, resync, settle time.Duration, 
 	cfg := config.Default(home)
 	cfg.Reconcile.Interval = core.Duration(resync)
 	cfg.Boot.SettleTimeout = core.Duration(settle)
+	cfg.Boot.StablePeriod = core.Duration(300 * time.Millisecond)
 	cfg.Logs.RotateCheck = core.Duration(100 * time.Millisecond)
 	ctx, cancel := context.WithCancel(context.Background())
 	a, err := New(ctx, cfg, Options{
