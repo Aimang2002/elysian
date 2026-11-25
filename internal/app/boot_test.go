@@ -178,3 +178,33 @@ func TestSimulatedBootOnlyInDevMode(t *testing.T) {
 		t.Fatalf("latest boot %s", latest.ID)
 	}
 }
+
+func TestResumedBootLeavesManuallyStoppedUnitsAlone(t *testing.T) {
+	home := t.TempDir()
+	t.Cleanup(func() { killLeftovers(t, home) })
+	marker := filepath.Join(home, "never")
+	health := fmt.Sprintf("  health:\n    type: cmd\n    command: [%s, %s]\n    interval: 200ms\n", fixture(t, "check-file.sh"), marker)
+	writeUnit(t, home, "slow", processUnit(t, true, health))
+	writeUnit(t, home, "paused", processUnit(t, true, health))
+	h := startFull(t, home, "boot-1", time.Second, time.Minute, false)
+	h.waitStatus("paused", "running", func(s core.Status) bool { return s.Phase == core.PhaseRunning })
+	// Someone stops a unit by hand while the boot is still in progress.
+	h.submit(core.ActionStop, "pause", "paused")
+	h.stop()
+
+	h2 := startFull(t, home, "boot-1", time.Second, time.Minute, false)
+	b, _ := h2.app.State.GetBoot(context.Background(), "boot-1")
+	if len(b.JobIDs) != 2 {
+		t.Fatalf("jobs %v", b.JobIDs)
+	}
+	j, _ := h2.app.Jobs.Get(context.Background(), b.JobIDs[1])
+	for _, s := range j.Steps {
+		if s.Unit.Name == "paused" {
+			t.Fatalf("the resumed boot.start targets a unit stopped by hand: %+v", j.Steps)
+		}
+	}
+	time.Sleep(time.Second)
+	if v, _ := h2.app.Units.Get(h2.id("paused")); v.Status.Phase == core.PhaseRunning || v.Status.Intent != core.IntentStopped {
+		t.Fatalf("manual stop lost: %+v", v.Status)
+	}
+}

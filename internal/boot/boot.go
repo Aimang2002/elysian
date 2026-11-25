@@ -158,7 +158,9 @@ func (t *Tracker) Begin(ctx context.Context, session *core.BootSession, units *r
 		// A fresh session starts every enabled unit, as after a real boot
 		// (a completed oneshot runs again; running units are skipped by
 		// the plan). A resumed session only starts what is not up yet.
-		if v, ok := units.Get(id); ok && (fresh || !ready(v)) {
+		// A resumed session also leaves alone units someone stopped by
+		// hand after the boot began (their intent is now stopped).
+		if v, ok := units.Get(id); ok && (fresh || (!ready(v) && v.Status.Intent == core.IntentRunning)) {
 			targets = append(targets, id)
 		}
 	}
@@ -309,6 +311,9 @@ func (t *Tracker) track(ctx context.Context, session core.BootSession, units *re
 		sub = t.subscribe()
 	}
 	defer sub.Close()
+	// Records are written even while the manager shuts down, so a
+	// conclusion or a start time is never half-saved.
+	sctx := context.WithoutCancel(ctx)
 
 	byUnit := map[core.UnitID]core.BootUnit{}
 	if s, err := t.opts.Store.GetBoot(ctx, session.ID); err == nil {
@@ -337,7 +342,7 @@ func (t *Tracker) track(ctx context.Context, session core.BootSession, units *re
 	}
 	update := func(u core.BootUnit) {
 		byUnit[u.Unit] = u
-		t.save(ctx, session.ID, u)
+		t.save(sctx, session.ID, u)
 		t.opts.Bus.Publish(core.Event{Type: core.EventBootUpdated, Unit: u.Unit, Data: map[string]any{
 			"boot_id": session.ID, "ready": readyCount(), "total": len(byUnit), "unit": u.Unit, "outcome": u.Outcome}})
 	}
@@ -403,7 +408,7 @@ func (t *Tracker) track(ctx context.Context, session core.BootSession, units *re
 	// record is complete whenever this runs, whatever events were missed.
 	fromJobs := func() {
 		for _, id := range session.JobIDs {
-			j, err := jobs.Get(ctx, id)
+			j, err := jobs.Get(sctx, id)
 			if err != nil {
 				continue
 			}
@@ -443,7 +448,7 @@ func (t *Tracker) track(ctx context.Context, session core.BootSession, units *re
 		deadline := time.Now().Add(10 * time.Second)
 		for _, id := range session.JobIDs {
 			for time.Now().Before(deadline) {
-				if j, err := jobs.Get(ctx, id); err != nil || j.State.Terminal() {
+				if j, err := jobs.Get(sctx, id); err != nil || j.State.Terminal() {
 					break
 				}
 				select {
@@ -500,7 +505,6 @@ func (t *Tracker) track(ctx context.Context, session core.BootSession, units *re
 	}
 	// The session settles now; finish only completes the records.
 	session.SettledAt = t.opts.Clock.Now()
-	finish()
 	sum := core.BootSummary{Total: len(byUnit), DurationSeconds: session.SettledAt.Sub(session.StartedAt).Seconds()}
 	for _, u := range byUnit {
 		if u.Outcome == OutcomeReady {
@@ -510,10 +514,13 @@ func (t *Tracker) track(ctx context.Context, session core.BootSession, units *re
 		}
 	}
 	session.Summary = &sum
-	if err := t.opts.Store.SaveBoot(ctx, session); err != nil {
+	// The conclusion is saved first; finish then only completes start
+	// times and skip codes from the job records.
+	if err := t.opts.Store.SaveBoot(sctx, session); err != nil {
 		t.log.Error("save boot session", "err", err)
 		return
 	}
+	finish()
 	t.opts.Bus.Publish(core.Event{Type: core.EventBootSettled, Data: map[string]any{
 		"boot_id": session.ID, "total": sum.Total, "ready": sum.Ready, "not_ready": sum.NotReady, "failed": sum.NotReady,
 		"duration_seconds": sum.DurationSeconds,
