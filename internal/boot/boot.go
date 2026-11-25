@@ -12,6 +12,7 @@ import (
 	"encoding/hex"
 	"log/slog"
 	"sort"
+	"sync"
 	"time"
 
 	"github.com/Aimang2002/operations/internal/core"
@@ -52,6 +53,16 @@ type Tracker struct {
 	opts     Options
 	log      *slog.Logger
 	simulate chan simRequest
+
+	mu sync.Mutex
+	// early is the subscription Begin opens before submitting boot.start,
+	// so track sees every step event; track takes it over.
+	early *events.Subscription
+}
+
+func (t *Tracker) subscribe() *events.Subscription {
+	return t.opts.Bus.Subscribe("boot", 1024, events.TypeFilter(core.EventUnitSyncChanged, core.EventUnitPhaseChanged,
+		core.EventUnitHealthChanged, core.EventUnitSpecChanged, core.EventJobUpdated))
 }
 
 type simRequest struct {
@@ -152,6 +163,11 @@ func (t *Tracker) Begin(ctx context.Context, session *core.BootSession, units *r
 		return
 	}
 	sort.Slice(targets, func(i, j int) bool { return targets[i].String() < targets[j].String() })
+	t.mu.Lock()
+	if t.early == nil {
+		t.early = t.subscribe()
+	}
+	t.mu.Unlock()
 	pctx := core.WithPrincipal(ctx, core.SystemPrincipal("boot"))
 	j, err := jobs.Submit(pctx, core.JobRequest{Action: core.ActionBootStart, Targets: targets, SkipSatisfied: true,
 		Reason: "boot: start the enabled units", ReasonCode: core.ReasonBoot, ReasonParams: map[string]string{"session": session.ID}})
@@ -273,10 +289,21 @@ func waitJob(ctx context.Context, jobs Jobs, id string, limit time.Duration) err
 // are refused.
 func (t *Tracker) track(ctx context.Context, session core.BootSession, units *registry.Units, jobs Jobs) {
 	if !session.SettledAt.IsZero() {
+		t.mu.Lock()
+		if t.early != nil {
+			t.early.Close()
+			t.early = nil
+		}
+		t.mu.Unlock()
 		return
 	}
-	sub := t.opts.Bus.Subscribe("boot", 1024, events.TypeFilter(core.EventUnitSyncChanged, core.EventUnitPhaseChanged,
-		core.EventUnitHealthChanged, core.EventUnitSpecChanged, core.EventJobUpdated))
+	t.mu.Lock()
+	sub := t.early
+	t.early = nil
+	t.mu.Unlock()
+	if sub == nil {
+		sub = t.subscribe()
+	}
 	defer sub.Close()
 
 	byUnit := map[core.UnitID]core.BootUnit{}
