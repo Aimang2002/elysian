@@ -31,6 +31,8 @@ tags:
   - name: jobs
   - name: meta
   - name: records
+  - name: groups
+  - name: dev
 paths:
   /healthz:
     get:
@@ -489,8 +491,18 @@ paths:
       description: |
         Runs one action on a set of units selected by ids, group, tag or all. Start and
         restart run in depends_on order (dependencies first, layer by layer, units of a layer
-        in parallel); stop runs in reverse order. A dry run returns the ordered plan. When
-        protected units are included, `confirm` must list their names separated by commas.
+        in parallel); stop runs in reverse order. A dry run returns the ordered plan, which is
+        what clients show as the preview: `plan.layers` in execution order, steps already
+        `skipped` at planning time with their `skip_code` (already_running, already_stopped,
+        unsupported), and `plan.confirm_required` for protected units. When protected units
+        are included in a stop or restart, `confirm` must list their names separated by
+        commas (a start needs no confirmation, as for a single unit).
+
+        Execution: a unit whose step fails does not stop the others. Steps of units that
+        depend (directly or transitively, inside the selection) on a failed or skipped unit
+        are skipped with `skip_code: dependency_failed` and `skip_params.unit`. When the job
+        ends, `summary` counts succeeded, failed and skipped steps; the job is `failed` when
+        any step failed.
       x-ops-risk: R2
       parameters:
         - {$ref: "#/components/parameters/DryRun"}
@@ -658,9 +670,13 @@ paths:
   /groups:
     get:
       operationId: listGroups
-      tags: [meta]
+      tags: [groups]
       summary: List groups
-      description: Groups taken from the units' metadata.group, with unit counts per sync state. Units without a group are reported under the empty name.
+      description: |
+        Defined groups (from `groups.d/*.yaml`) ordered by `order` then name, then groups that
+        units reference but nobody defined (by name, `defined: false`), then units without a
+        group under the empty name. Each group carries unit counts per sync state. Defined
+        groups without units are listed too.
       x-ops-risk: R0
       responses:
         "200":
@@ -673,6 +689,47 @@ paths:
                 properties:
                   items: {type: array, items: {$ref: "#/components/schemas/Group"}}
         "401": {$ref: "#/components/responses/Error"}
+  /groups/{name}:
+    put:
+      operationId: putGroup
+      x-ops-planned: true
+      tags: [groups]
+      summary: Create or replace a group definition
+      description: |
+        Writes `groups.d/<name>.yaml`. The name in the path is authoritative; `metadata.name`
+        may be omitted or must match. Never touches any unit. Publishes `groups.changed`.
+      x-ops-risk: R2
+      parameters:
+        - {name: name, in: path, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/GroupDoc"}
+      responses:
+        "200":
+          description: The stored definition.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/GroupDoc"}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "422": {$ref: "#/components/responses/Error"}
+    delete:
+      operationId: deleteGroup
+      x-ops-planned: true
+      tags: [groups]
+      summary: Delete a group definition
+      description: Removes `groups.d/<name>.yaml` only; units that reference the name keep it and the group is then listed as undefined. Publishes `groups.changed`.
+      x-ops-risk: R2
+      parameters:
+        - {name: name, in: path, required: true, schema: {type: string}}
+      responses:
+        "204": {description: Deleted.}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
   /providers:
     get:
       operationId: listProviders
@@ -714,7 +771,7 @@ paths:
       operationId: listBoots
       tags: [records]
       summary: List boot sessions
-      description: One record per machine boot, newest first, with when each enabled unit became ready (or failed to) and when the boot settled.
+      description: One record per machine boot, newest first, with when each enabled unit became ready (or failed to) and when the boot settled. Settled sessions carry the `summary` fixed at settling time; it is never recomputed.
       x-ops-risk: R0
       parameters:
         - {$ref: "#/components/parameters/Limit"}
@@ -731,6 +788,46 @@ paths:
                   items: {type: array, items: {$ref: "#/components/schemas/BootSession"}}
                   next_cursor: {type: string}
         "401": {$ref: "#/components/responses/Error"}
+  /boots/{boot_id}:
+    get:
+      operationId: getBoot
+      x-ops-planned: true
+      tags: [records]
+      summary: Get one boot session
+      description: The session with every tracked unit (start time, ready time or failure reason) and the ids of its `boot.start` jobs.
+      x-ops-risk: R0
+      parameters:
+        - {name: boot_id, in: path, required: true, schema: {type: string}}
+      responses:
+        "200":
+          description: The boot session.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/BootSession"}
+        "401": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+  /dev/simulate-boot:
+    post:
+      operationId: simulateBoot
+      x-ops-planned: true
+      tags: [dev]
+      summary: Simulate a new boot (development instances only)
+      description: |
+        Refused with `unsupported` unless the manager was started with `ops serve --dev`.
+        Behaves like a reboot: stops every running unit (one stop job), starts a new boot
+        session with a generated id (`simulated: true`) and submits its `boot.start` job.
+        Returns the new session. Never available on a production instance.
+      x-ops-risk: R3
+      responses:
+        "202":
+          description: The new boot session.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/BootSession"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}
+        "501": {$ref: "#/components/responses/Error"}
   /audit:
     get:
       operationId: listAudit
@@ -1018,6 +1115,13 @@ components:
         layer: {type: integer}
         state: {type: string, enum: [pending, running, succeeded, failed, skipped]}
         error: {type: string}
+        skip_code:
+          type: string
+          description: >-
+            Why a step was skipped: already_running, already_stopped (decided when planning a
+            batch), unsupported (params.capability), dependency_failed (params.unit: the failed
+            or skipped dependency), interrupted (the manager restarted during the job).
+        skip_params: {type: object, additionalProperties: {type: string}}
         started_at: {type: string, format: date-time}
         finished_at: {type: string, format: date-time}
     Job:
@@ -1025,7 +1129,15 @@ components:
       required: [id, action, targets, principal, state, created_at]
       properties:
         id: {type: string}
-        action: {type: string, enum: [unit.start, unit.stop, unit.restart, unit.apply, unit.delete, unit.enable, unit.disable]}
+        action: {type: string, enum: [unit.start, unit.stop, unit.restart, unit.apply, unit.delete, unit.enable, unit.disable, boot.start]}
+        summary:
+          type: object
+          description: Step counts, set when the job ends.
+          required: [succeeded, failed, skipped]
+          properties:
+            succeeded: {type: integer}
+            failed: {type: integer}
+            skipped: {type: integer}
         targets: {type: array, items: {type: string}}
         principal: {$ref: "#/components/schemas/Principal"}
         reason: {type: string, description: Free text from the requester, or the English text of a system reason.}
@@ -1142,18 +1254,53 @@ components:
         held: {type: integer}
     Group:
       type: object
-      required: [name, counts, units]
+      required: [name, counts, units, defined]
       properties:
-        name: {type: string}
+        name: {type: string, description: Empty for units without a group.}
+        defined: {type: boolean, description: A definition exists in groups.d.}
+        title: {type: string}
+        description: {type: string}
+        order: {type: integer}
         counts: {$ref: "#/components/schemas/SyncCounts"}
         units: {type: array, items: {type: string}, description: Unit ids, abnormal (drifted, converging) first.}
+    GroupDoc:
+      type: object
+      required: [metadata]
+      properties:
+        apiVersion: {type: string, enum: [ops/v1]}
+        kind: {type: string, enum: [Group]}
+        metadata:
+          type: object
+          properties:
+            name: {type: string}
+            title: {type: string}
+        spec:
+          type: object
+          properties:
+            order: {type: integer, description: Smaller first; groups with the same order sort by name.}
+            description: {type: string}
     BootUnit:
       type: object
       required: [unit, outcome]
       properties:
         unit: {type: string}
+        started_at: {type: string, format: date-time, description: When its boot.start step started it.}
         ready_at: {type: string, format: date-time}
         outcome: {type: string, enum: [pending, ready, failed]}
+        reason_code:
+          type: string
+          description: >-
+            Why a unit is not ready: start_failed (params.error), dependency_failed (params.unit),
+            not_ready (still not ready at the settle timeout; params.phase, params.health).
+        reason_params: {type: object, additionalProperties: {type: string}}
+    BootSummary:
+      type: object
+      required: [total, ready, not_ready, duration_seconds]
+      properties:
+        total: {type: integer}
+        ready: {type: integer}
+        not_ready: {type: integer}
+        duration_seconds: {type: number, description: From the boot (started_at) to settling.}
     BootSession:
       type: object
       required: [id, started_at, detected_at]
@@ -1162,6 +1309,15 @@ components:
         started_at: {type: string, format: date-time}
         detected_at: {type: string, format: date-time}
         settled_at: {type: string, format: date-time}
+        simulated: {type: boolean, description: Created by POST /dev/simulate-boot.}
+        job_ids: {type: array, items: {type: string}, description: The boot.start jobs of this session (a second one only when the manager restarted mid-boot).}
+        summary: {$ref: "#/components/schemas/BootSummary"}
+        progress:
+          type: object
+          description: Live counts while the session is not settled.
+          properties:
+            ready: {type: integer}
+            total: {type: integer}
         units: {type: array, items: {$ref: "#/components/schemas/BootUnit"}}
     SpecProblem:
       type: object

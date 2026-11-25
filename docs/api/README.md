@@ -69,6 +69,13 @@
 - 新建、修改、删除的 Job 里保存 `spec_before` 和 `spec`，审计记录的 `details` 里也有变更前后的完整配置。
 - `GET /audit/jobs` 按 Job 归并审计记录；`GET /audit?job_id=` 取一个 Job 的全部记录。
 
+### 分组、批量操作与开机（M1）
+
+- **分组**是 `groups.d/<name>.yaml` 里的声明式对象（`kind: Group`，`metadata.title`、`spec.order`、`spec.description`）。`PUT /groups/{name}` 写定义、`DELETE /groups/{name}` 删定义，都不改任何服务。`GET /groups` 的顺序：已定义的按 `order`、再按名称；随后是服务引用了但没有定义的（`defined: false`，按名称）；最后是未分组（名称为空）。手改 `groups.d/` 下的文件在下次读取时生效（不推送事件）；通过接口修改时推送 `groups.changed`。
+- **批量操作**：`POST /actions/batch` 的演练（`dry_run=true`）就是预览——界面只展示服务器给出的计划，不在浏览器里重算：`plan.layers` 是执行顺序，演练时已标为 `skipped` 的步骤带 `skip_code`（`already_running`、`already_stopped`、`unsupported`），`plan.confirm_required` 是需要逐个输入名称确认的受保护服务（停止和重启需要；启动不需要，与单个服务一致）。执行时某个服务失败，与它无依赖关系的继续；在所选范围内依赖它（含间接依赖）的步骤标为 `skipped`，`skip_code: dependency_failed`，`skip_params.unit` 指出是哪个依赖。结束时 Job 带 `summary`（成功、失败、跳过的步骤数），有失败时 Job 为 `failed`。
+- **开机**：检测到新的一次开机后，所有 `enabled` 的服务由一个 `boot.start` Job（系统主体 `system:boot`，`reason_code: boot`）按依赖顺序分层拉起。开机会话（`GET /boots`、`GET /boots/{id}`）记录每个服务的启动时间、就绪时间或未就绪原因（`reason_code`：`start_failed`、`dependency_failed`、`not_ready`）；"就绪"＝进程在运行，配置了健康检查的还要健康。全部就绪或超过 `boot.settle_timeout` 时会话结束，`summary` 在那一刻写入并不再重算；管理器在开机过程中重启时，会话接着跟踪，只给还没拉起的服务补一个 `boot.start` Job（记在 `job_ids`）。进行中时会话带 `progress`。
+- **模拟开机**只在开发实例上可用：`POST /dev/simulate-boot` 要求管理器以 `ops serve --dev` 启动，否则返回 `unsupported`（501）。它像一次重启一样先停掉所有运行中的服务，再开一个新会话（`simulated: true`）并提交 `boot.start`。生产实例的 systemd 单元不带 `--dev`，这个接口在那里永远不可用。
+
 ## 错误码
 
 | `code` | HTTP | 含义 |
@@ -120,8 +127,10 @@
 | `spec.problems_changed` | `problems`：当前全部无法加载的文件（同 `GET /overview` 的 `spec_problems`，可能为空）；`count` |
 | `job.started` / `job.finished` | `action`、`state`、`targets`，失败时 `error` |
 | `job.updated` | 某个步骤的状态变化：`action`、`state`、`step`（`unit`、`state`、`error`）；界面据此实时显示步骤进度 |
-| `boot.started` | `boot_id`、`started_at` |
-| `boot.settled` | `boot_id`、`ready`、`failed`、`duration_seconds` |
+| `boot.started` | `boot_id`、`started_at`、`simulated` |
+| `boot.updated` | 开机过程中某个服务的结果变化：`boot_id`、`ready`、`total`、`unit`、`outcome` |
+| `boot.settled` | `boot_id`、`total`、`ready`、`not_ready`、`failed`（同 `not_ready`，兼容 M0）、`duration_seconds` |
+| `groups.changed` | `name`、`change`：`put` / `delete` |
 | `auth.login` | `username`、`source` |
 | `auth.failed` | `username`、`source`、`locked`（是否因此被锁定） |
 | `stream.reset` | 只出现在 SSE 流里，不落库：`reason` |
@@ -137,6 +146,8 @@
 | `POST .../actions/stop`、`POST /actions/batch` | R2 | | ✓ | ✓ |
 | `POST .../actions/enable`、`.../actions/disable`；启停时带 `enable_boot` / `disable_boot` | R2 | | ✓ | ✓ |
 | `POST /units`、`PUT /units/{id}`、`DELETE /units/{id}` | R3 | | | ✓ |
+| `PUT /groups/{name}`、`DELETE /groups/{name}` | R2 | | ✓ | ✓ |
+| `POST /dev/simulate-boot`（仅 `--dev`） | R3 | | | ✓ |
 | `GET/POST /tokens`、`DELETE /tokens/{id}` | forbidden | | | ✓（agent 不可） |
 | `GET /schemas/unit`、`GET /audit/jobs` | R0 | ✓ | ✓ | ✓ |
 | `POST /auth/login`、`POST /auth/logout`、`GET /auth/me`、`GET /healthz` | R0 | 不需要作用域 |  |  |
