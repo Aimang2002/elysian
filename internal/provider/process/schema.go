@@ -30,7 +30,7 @@ const schema = `{
         "type": {
           "type": "string", "enum": ["daemon", "oneshot"], "default": "daemon",
           "title": "类型", "description": "daemon 持续运行；oneshot 运行一次，正常退出即完成。",
-          "x-ops-enum-labels": {"daemon": "常驻", "oneshot": "一次性"}, "x-ops-order": 30
+          "x-ops-enum-labels": {"daemon": "常驻", "oneshot": "一次性"}, "x-ops-order": 30, "x-ops-advanced": true
         },
         "runtime": {
           "type": "object", "title": "运行环境", "x-ops-order": 40,
@@ -45,7 +45,7 @@ const schema = `{
           "type": "object", "additionalProperties": {"type": "string"},
           "title": "环境变量", "x-ops-widget": "kv", "x-ops-notice": "plaintext-secrets", "x-ops-order": 50
         },
-        "env_file": {"type": "string", "title": "环境变量文件", "description": "KEY=VALUE 格式；相对于工作目录。", "x-ops-order": 60},
+        "env_file": {"type": "string", "title": "环境变量文件", "description": "KEY=VALUE 格式；相对于工作目录。", "x-ops-order": 60, "x-ops-advanced": true},
         "restart": {
           "type": "object", "title": "崩溃后重启", "x-ops-order": 70, "x-ops-advanced": true,
           "additionalProperties": false,

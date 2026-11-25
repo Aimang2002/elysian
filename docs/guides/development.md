@@ -127,7 +127,7 @@ OPS_HOME=$PWD/.dev ./bin/ops logs -f some-unit
 2. **Probe**：实现 `core.ProbeFactory`（`Type`、`Validate`、`New`），在 `probe.NewRegistry` 或 `app.New` 里注册。`Validate` 只检查类型专属的键，字段路径相对 `spec.health`。
 3. **Runtime 预设**：实现 `runtime.Runtime`，只改写命令和环境变量，在 `runtime.NewRegistry` 里注册。
 4. **Notifier / AlertEvaluator / Responder / AuthProvider**：M0 只有接口和 `app.New` 里的空注册表；实现时新建 `internal/notify`、`internal/alert`、`internal/auth` 下的包，在 `app.New` 里注册。Responder 只能通过 `core.JobSubmitter` 发起变更。
-5. **模板与表单**：Provider 实现 `core.Templater` 返回新建时可选的模板（`Template.Spec` 是完整的 `spec`，含 `provider`），实现 `core.Preflighter` 给出演练时的警告与影响（只在策略允许后才调用，不得为未授权的主体探测文件系统），实现 `core.ConfigFingerprinter` 让"需重启才生效"在管理器重启后依然正确（指纹在进程启动时写入运行记录）。哪些字段影响进程由 Provider 决定，在 Schema 上标 `x-ops-effect: restart`。
+5. **模板与表单**：Provider 实现 `core.Templater` 返回新建时可选的模板（`Template.Unit` 是预填的文档，只能放有意义的值——结构、运行环境类型——不能放 `/path/to` 之类的假值；示例值放进 `Template.Placeholders`，按字段路径给出，列表项用下标，如 `spec.process.command.0`，界面显示为输入框的占位提示），实现 `core.Preflighter` 给出演练时的警告与影响（只在策略允许后才调用，不得为未授权的主体探测文件系统），实现 `core.ConfigFingerprinter` 让"需重启才生效"在管理器重启后依然正确（指纹在进程启动时写入运行记录）。哪些字段影响进程由 Provider 决定，在 Schema 上标 `x-ops-effect: restart`。
 6. **新的 Job 动作**（如 WP2 的 `unit.apply`）：`App.Jobs.RegisterExecutor(action, fn)`，并在 `core.ActionRisk` 里给出风险等级。
 
 ## 如何调试被托管的进程
@@ -184,7 +184,7 @@ npm 镜像配置在用户级 `~/.npmrc`，仓库里不提交 `.npmrc`。
 
 1. 在 `src/pages/` 新建 `XxxPage.vue`，用 `StateView` 处理加载中、空、出错三种状态。
 2. 在 `src/router.ts` 的子路由里登记；需要导航入口时在 `src/components/AppLayout.vue` 的 `nav` 里加一项。
-3. 所有文字放进 `src/i18n/zh-CN.ts`，模板里用 `t()`；eslint 的 `vue/no-bare-strings-in-template` 会拦住写死的文字。
+3. 所有文字放进 `src/i18n/zh-CN.ts`，模板里用 `t()`；eslint 的 `vue/no-bare-strings-in-template` 会拦住写死的文字。服务器返回的文字（字段错误、Job 原因、错误信息）不直接显示，按代码和参数翻译（`src/utils/messages.ts`、`src/utils/errors.ts`，代码表见 `docs/api/README.md`），服务器的英文 `message` 只作兜底。
 4. 需要的服务器数据放进一个 Pinia 仓库。
 
 ### Schema 注解（`x-ops-*`）

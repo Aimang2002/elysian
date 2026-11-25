@@ -1028,7 +1028,14 @@ components:
         action: {type: string, enum: [unit.start, unit.stop, unit.restart, unit.apply, unit.delete, unit.enable, unit.disable]}
         targets: {type: array, items: {type: string}}
         principal: {$ref: "#/components/schemas/Principal"}
-        reason: {type: string}
+        reason: {type: string, description: Free text from the requester, or the English text of a system reason.}
+        reason_code:
+          type: string
+          description: >-
+            Set when the system created the job; clients localise it with `reason_params`.
+            auto_repair (intent is running but the unit is stopped), unhealthy (message: the
+            health check output; on_unhealthy restart), boot (session).
+        reason_params: {type: object, additionalProperties: {type: string}}
         state: {$ref: "#/components/schemas/JobState"}
         dry_run: {type: boolean}
         idempotency_key: {type: string}
@@ -1191,7 +1198,16 @@ components:
         id: {type: string}
         title: {type: string}
         description: {type: string}
-        unit: {type: object, additionalProperties: true}
+        unit:
+          type: object
+          additionalProperties: true
+          description: Pre-filled values. Only meaningful values (structure, runtime type); never dummy paths or commands.
+        placeholders:
+          type: object
+          additionalProperties: {type: string}
+          description: >-
+            Example values shown as input hints, keyed by dotted field path (for example
+            spec.process.cwd). For list fields the key may address an item (spec.process.command.0).
     FieldError:
       type: object
       required: [message]
@@ -1199,8 +1215,18 @@ components:
         file: {type: string}
         line: {type: integer}
         field: {type: string, description: "Dotted path from the document root, for example spec.process.command."}
-        message: {type: string}
-        suggestion: {type: string, description: For unknown fields, the closest known field name.}
+        message: {type: string, description: English fallback text. Clients show their own wording for `code`.}
+        code:
+          type: string
+          description: >-
+            Stable field error code; clients localise it with `params`. unknown_field (suggestion),
+            required (example), type (expected: string, string_list, map, scalar, integer, boolean,
+            duration, size, mapping; value), one_of (values), absolute_path, empty, invalid_name (value),
+            min (min), range (min, max), not_less (other), unknown_ref (kind: unit, runner, runtime,
+            provider, probe, group; value; known), self_dependency, const (value), duplicate (value),
+            invalid (value; the message is the only detail).
+        params: {type: object, additionalProperties: {type: string}}
+        suggestion: {type: string, description: For unknown fields, the closest known field name (also in params.suggestion).}
     PreflightIssue:
       type: object
       required: [code, message]

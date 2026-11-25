@@ -89,7 +89,7 @@ func (PythonVenv) Name() string { return "python-venv" }
 func (PythonVenv) Validate(cfg map[string]any) error {
 	v := checkKeys(cfg, "path")
 	if p, ok := str(cfg, "path"); !ok || p == "" {
-		v.Add("path", "required: the virtual environment directory")
+		v.AddC("path", core.FieldRequired, nil, "required: the virtual environment directory")
 	}
 	return v.Err()
 }
@@ -124,7 +124,7 @@ func (ShellLogin) Validate(cfg map[string]any) error {
 	v := checkKeys(cfg, "shell")
 	if s, ok := cfg["shell"]; ok {
 		if p, isStr := s.(string); !isStr || !filepath.IsAbs(p) {
-			v.Add("shell", "must be an absolute path")
+			v.AddC("shell", core.FieldAbsolutePath, nil, "must be an absolute path")
 		}
 	}
 	return v.Err()

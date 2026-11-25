@@ -298,3 +298,16 @@ func TestSuggestField(t *testing.T) {
 		t.Fatal("starting health must be converging")
 	}
 }
+
+func TestFieldErrorCodes(t *testing.T) {
+	v := &ValidationError{}
+	v.AddUnknown("spec.process.comand", "comand", []string{"command", "cwd"})
+	v.AddC("spec.process.logs.keep", FieldRange, P("min", "0", "max", "100"), "must be between 0 and 100")
+	f := v.Fields
+	if f[0].Code != FieldUnknown || f[0].Params["suggestion"] != "command" {
+		t.Fatalf("unknown field: %+v", f[0])
+	}
+	if f[1].Code != FieldRange || f[1].Params["max"] != "100" || f[1].Message == "" {
+		t.Fatalf("range: %+v", f[1])
+	}
+}

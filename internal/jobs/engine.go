@@ -284,6 +284,7 @@ func (e *Engine) Submit(ctx context.Context, req core.JobRequest) (*core.Job, er
 
 	job := &core.Job{
 		ID: newID(), Action: req.Action, Targets: targets, Principal: principal, Reason: req.Reason,
+		ReasonCode: req.ReasonCode, ReasonParams: req.ReasonParams,
 		DryRun: req.DryRun, IdempotencyKey: req.IdempotencyKey, RequestID: req.RequestID,
 		Decision: &decision, Plan: plan, CreatedAt: e.opts.Clock.Now(), Spec: req.Spec,
 		RestartAfter: req.RestartAfter, SetEnabled: req.SetEnabled,

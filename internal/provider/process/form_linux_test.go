@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/Aimang2002/operations/internal/core"
@@ -122,10 +124,22 @@ func TestTemplatesAreValid(t *testing.T) {
 		t.Fatalf("templates %d", len(tpls))
 	}
 	for _, tpl := range tpls {
-		spec := tpl.Unit["spec"].(map[string]any)
-		cfg := map[string]any{"process": spec["process"]}
-		if err := p.Validate(core.RawSpec{Config: cfg}); err != nil {
-			t.Errorf("template %s: %v", tpl.ID, err)
+		// A template pre-fills no dummy values: on its own it is
+		// incomplete, and filling in its placeholders makes it valid.
+		raw, _ := json.Marshal(tpl.Unit["spec"].(map[string]any)["process"])
+		var proc map[string]any
+		_ = json.Unmarshal(raw, &proc)
+		if err := p.Validate(core.RawSpec{Config: map[string]any{"process": proc}}); err == nil {
+			t.Errorf("template %s: valid without the user's input; it pre-fills dummy values", tpl.ID)
+		}
+		for path, hint := range tpl.Placeholders {
+			if strings.Contains(hint, "/path/to") {
+				t.Errorf("template %s: placeholder %s looks like a dummy path", tpl.ID, path)
+			}
+			fillPlaceholder(proc, strings.Split(strings.TrimPrefix(path, "spec.process."), "."), hint)
+		}
+		if err := p.Validate(core.RawSpec{Config: map[string]any{"process": proc}}); err != nil {
+			t.Errorf("template %s with placeholders filled in: %v", tpl.ID, err)
 		}
 	}
 	if !json.Valid(p.Schema()) {
@@ -154,4 +168,28 @@ func TestUnknownFieldSuggestion(t *testing.T) {
 	if !asValidation(err, &ve) || ve.Fields[0].Suggestion != "enabled" {
 		t.Fatalf("spec-level suggestion: %v", err)
 	}
+}
+
+// fillPlaceholder sets path (keys and list indexes) in a decoded JSON tree.
+func fillPlaceholder(m map[string]any, path []string, v string) {
+	k := path[0]
+	if len(path) == 1 {
+		m[k] = v
+		return
+	}
+	if i, err := strconv.Atoi(path[1]); err == nil {
+		list, _ := m[k].([]any)
+		for len(list) <= i {
+			list = append(list, "")
+		}
+		list[i] = v
+		m[k] = list
+		return
+	}
+	sub, _ := m[k].(map[string]any)
+	if sub == nil {
+		sub = map[string]any{}
+	}
+	m[k] = sub
+	fillPlaceholder(sub, path[1:], v)
 }

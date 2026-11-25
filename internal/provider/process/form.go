@@ -47,23 +47,39 @@ func (p *Provider) Templates() []core.Template {
 		{
 			ID: "executable", Title: "可执行文件或脚本",
 			Description: "直接运行一个二进制程序或带解释器声明的脚本；工作目录通常是它所在的目录。",
-			Unit:        unit(map[string]any{"command": []any{"/path/to/program"}, "cwd": "/path/to"}),
+			Unit:        unit(map[string]any{"command": []any{}}),
+			Placeholders: map[string]string{
+				"spec.process.command.0": "/home/me/app/server",
+				"spec.process.command.1": "--port=8080",
+				"spec.process.cwd":       "/home/me/app",
+			},
 		},
 		{
 			ID: "python-venv", Title: "Python 程序（虚拟环境）",
 			Description: "在项目的虚拟环境里运行 Python 脚本；python 从虚拟环境的 bin 目录解析。",
+			// "python" is meaningful: the runtime resolves it inside the venv.
 			Unit: unit(map[string]any{
-				"command": []any{"python", "main.py"}, "cwd": "/path/to/project",
-				"runtime": map[string]any{"type": "python-venv", "path": "venv"},
+				"command": []any{"python"},
+				"runtime": map[string]any{"type": "python-venv"},
 			}),
+			Placeholders: map[string]string{
+				"spec.process.command.1":    "main.py",
+				"spec.process.cwd":          "/home/me/project",
+				"spec.process.runtime.path": "venv",
+			},
 		},
 		{
 			ID: "shell-login", Title: "Shell 命令行",
 			Description: "经登录 shell 运行，能用到 ~/.profile 里的环境（例如 nvm 提供的 node、npm）。",
 			Unit: unit(map[string]any{
-				"command": []any{"npm", "start"}, "cwd": "/path/to/project",
+				"command": []any{},
 				"runtime": map[string]any{"type": "shell-login"},
 			}),
+			Placeholders: map[string]string{
+				"spec.process.command.0": "npm",
+				"spec.process.command.1": "start",
+				"spec.process.cwd":       "/home/me/project",
+			},
 		},
 	}
 }

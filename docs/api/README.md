@@ -63,7 +63,7 @@
 ### 新建、编辑与预检（M1）
 
 - 表单由两份 JSON Schema 驱动：通用字段 `GET /schemas/unit`，Provider 专属字段 `GET /providers` 的 `schema`；新建时的起步模板也在 `GET /providers` 的 `templates` 里。Schema 里的界面提示用 `x-ops-*` 注解表达（词汇见 [开发指南](../guides/development.md)），前端不按 Provider 类型写逻辑。
-- 预检：`POST /units` 或 `PUT /units/{id}` 带 `dry_run=true`。错误使请求失败（`422 validation_failed`，`details.fields` 每项带 `field`、`message`，未知字段还带 `suggestion`）；成功时返回计划中的 Job，其中 `preflight.warnings`（不阻止保存）和 `preflight.effects`（保存后会发生什么）。警告只对有权新建服务的主体计算，避免借预检探测文件系统。
+- 预检：`POST /units` 或 `PUT /units/{id}` 带 `dry_run=true`。错误使请求失败（`422 validation_failed`，`details.fields` 每项带 `field`、稳定的 `code` 与 `params`、英文 `message`，未知字段还带 `suggestion`）；成功时返回计划中的 Job，其中 `preflight.warnings`（不阻止保存）和 `preflight.effects`（保存后会发生什么）。警告只对有权新建服务的主体计算，避免借预检探测文件系统。
 - "保存并重启"：`PUT /units/{id}?restart=true`。哪些字段要重启才生效由 Provider 决定；运行中的服务有这类未生效的修改时，状态里 `restart_required` 为真。
 - 开机自启：`POST .../actions/enable` / `.../actions/disable` 只改 `spec.enabled`；启动时带 `enable_boot: true`、停止时带 `disable_boot: true` 可一并修改，这时整个操作至少是 R2。
 - 新建、修改、删除的 Job 里保存 `spec_before` 和 `spec`，审计记录的 `details` 里也有变更前后的完整配置。
@@ -97,6 +97,14 @@
 | `internal` | 500 | 内部错误 |
 
 每个错误都带 `hint`，说明下一步可以怎么做。
+
+### 字段错误码与系统原因码
+
+界面上显示的文字一律由客户端按稳定的代码加参数生成，服务器的 `message` 只是英文兜底，不直接展示给用户。
+
+- **字段错误** `details.fields[].code`（参数在 `params`）：`unknown_field`（`suggestion`）、`required`（`example`）、`type`（`expected`：string、string_list、map、scalar、integer、boolean、duration、size、mapping；`value`）、`one_of`（`values`）、`absolute_path`、`empty`、`invalid_name`（`value`）、`min`（`min`）、`range`（`min`、`max`）、`not_less`（`other`）、`unknown_ref`（`kind`：unit、runner、runtime、provider、probe、group；`value`；`known`）、`self_dependency`、`const`（`value`）、`duplicate`（`value`）、`invalid`（只有 `message` 可用）。
+- **系统创建的 Job** 带 `reason_code`（参数在 `reason_params`）：`auto_repair`（应运行但已停止）、`unhealthy`（`message`：健康检查输出）、`boot`（`session`）。人发起的 Job 只有自由文本 `reason`。
+- 新增代码时同时更新 `api/openapi.yaml`、本节和前端的 `zh-CN` 文案（`fieldError.*`、`jobs.reasonCode.*`）。
 
 ## 事件类型与载荷
 

@@ -859,16 +859,18 @@ func locate(file string, root *yaml.Node, fe core.FieldError) core.FieldError {
 func structural(u core.Unit) *core.ValidationError {
 	v := &core.ValidationError{}
 	if u.APIVersion != core.APIVersion {
-		v.Add("apiVersion", "must be %q", core.APIVersion)
+		v.AddC("apiVersion", core.FieldConst, core.P("value", core.APIVersion), "must be %q", core.APIVersion)
 	}
 	if u.Kind != core.KindUnit {
-		v.Add("kind", "must be %q", core.KindUnit)
+		v.AddC("kind", core.FieldConst, core.P("value", core.KindUnit), "must be %q", core.KindUnit)
 	}
-	if err := core.ValidateUnitName(u.Metadata.Name); err != nil {
-		v.Add("metadata.name", "%s", core.AsError(err).Message)
+	if u.Metadata.Name == "" {
+		v.AddC("metadata.name", core.FieldRequired, nil, "required")
+	} else if err := core.ValidateUnitName(u.Metadata.Name); err != nil {
+		v.AddC("metadata.name", core.FieldInvalidName, core.P("value", u.Metadata.Name), "%s", core.AsError(err).Message)
 	}
 	if u.Spec.Provider == "" {
-		v.Add("spec.provider", "required")
+		v.AddC("spec.provider", core.FieldRequired, nil, "required")
 	}
 	return v
 }

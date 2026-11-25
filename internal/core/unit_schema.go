@@ -18,7 +18,7 @@ const UnitSchema = `{
           "description": "小写字母、数字、点、下划线或连字符；创建后不可修改。", "x-ops-immutable": true, "x-ops-order": 10},
         "title": {"type": "string", "title": "显示名", "x-ops-order": 20},
         "group": {"type": "string", "title": "分组", "x-ops-widget": "group-ref", "x-ops-order": 30},
-        "tags": {"type": "array", "items": {"type": "string"}, "title": "标签", "x-ops-widget": "tags", "x-ops-order": 40}
+        "tags": {"type": "array", "items": {"type": "string"}, "title": "标签", "x-ops-widget": "tags", "x-ops-order": 40, "x-ops-advanced": true}
       }
     },
     "spec": {
@@ -27,7 +27,7 @@ const UnitSchema = `{
         "provider": {"type": "string", "title": "来源", "x-ops-immutable": true, "x-ops-hidden": true},
         "enabled": {"type": "boolean", "title": "开机自启", "description": "开机后是否自动运行；不影响现在是否在运行。", "default": false, "x-ops-order": 10},
         "protected": {"type": "boolean", "title": "受保护", "description": "停止、重启、删除时需要输入名称确认。", "default": false, "x-ops-order": 20},
-        "auto_repair": {"type": "boolean", "title": "自动修复", "description": "应运行却停止时自动拉起；留空使用来源的默认值。", "x-ops-widget": "tri-state", "x-ops-order": 30},
+        "auto_repair": {"type": "boolean", "title": "自动修复", "description": "应运行却停止时自动拉起；留空使用来源的默认值。", "x-ops-widget": "tri-state", "x-ops-order": 30, "x-ops-advanced": true},
         "depends_on": {
           "type": "array", "title": "依赖", "x-ops-order": 40,
           "items": {"type": "object", "required": ["unit"], "properties": {
@@ -49,7 +49,7 @@ const UnitSchema = `{
           }
         },
         "links": {
-          "type": "array", "title": "相关链接", "x-ops-order": 60,
+          "type": "array", "title": "相关链接", "x-ops-order": 60, "x-ops-advanced": true,
           "items": {"type": "object", "required": ["url"], "properties": {
             "title": {"type": "string", "title": "名称"},
             "url": {"type": "string", "title": "地址"}

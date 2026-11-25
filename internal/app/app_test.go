@@ -202,6 +202,17 @@ func TestEnabledUnitStartsAndManualStopIsHeld(t *testing.T) {
 	if len(repairs) == 0 || !strings.Contains(repairs[len(repairs)-1].Reason, "auto-repair") {
 		t.Fatalf("auto-repair not audited: %+v", repairs)
 	}
+	// The repair job carries a stable reason code the UI can localise.
+	jobs, _ := h.app.State.ListJobs(context.Background(), core.JobQuery{})
+	coded := false
+	for _, j := range jobs {
+		if j.Principal.ID == "reconciler" && j.ReasonCode == core.ReasonAutoRepair {
+			coded = true
+		}
+	}
+	if !coded {
+		t.Fatal("no reconciler job with reason_code auto_repair")
+	}
 }
 
 func TestAppliedEnabledUnitIsStarted(t *testing.T) {

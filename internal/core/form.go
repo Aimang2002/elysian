@@ -5,10 +5,16 @@ import "context"
 // Template is a starting point for a new unit offered by a provider. Unit
 // is a partial unit document (generic data as decoded from JSON/YAML).
 type Template struct {
-	ID          string         `json:"id"`
-	Title       string         `json:"title"`
-	Description string         `json:"description,omitempty"`
-	Unit        map[string]any `json:"unit"`
+	ID          string `json:"id"`
+	Title       string `json:"title"`
+	Description string `json:"description,omitempty"`
+	// Unit pre-fills the form. Only meaningful values belong here
+	// (structure, runtime type), never dummy paths or commands.
+	Unit map[string]any `json:"unit"`
+	// Placeholders are example values shown as input hints, keyed by
+	// dotted field path; a list item is addressed by index
+	// ("spec.process.command.0").
+	Placeholders map[string]string `json:"placeholders,omitempty"`
 }
 
 // Templater is implemented by providers that offer templates for the

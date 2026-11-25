@@ -58,13 +58,28 @@ const (
 	StepSkipped   StepState = "skipped"
 )
 
+// JobReason is a stable code for reasons the system itself gives a job.
+// Codes are part of the API contract: never rename or reuse one.
+type JobReason string
+
+// Stable job reason codes and their params.
+const (
+	ReasonAutoRepair JobReason = "auto_repair" // intent is running but the unit is stopped
+	ReasonUnhealthy  JobReason = "unhealthy"   // message: the health check output
+	ReasonBoot       JobReason = "boot"        // session: boot session id
+)
+
 // JobRequest is what a client asks the job engine to do. The principal is
 // taken from the context, never from the request.
 type JobRequest struct {
 	Action  Action   `json:"action"`
 	Targets []UnitID `json:"targets"`
 	Reason  string   `json:"reason,omitempty"`
-	DryRun  bool     `json:"dry_run,omitempty"`
+	// ReasonCode and ReasonParams describe a system-generated reason in a
+	// stable form (see the JobReason constants); Reason is the English text.
+	ReasonCode   JobReason         `json:"reason_code,omitempty"`
+	ReasonParams map[string]string `json:"reason_params,omitempty"`
+	DryRun       bool              `json:"dry_run,omitempty"`
 	// IdempotencyKey makes resubmission safe: the same principal and key
 	// return the original job instead of executing again.
 	IdempotencyKey string `json:"idempotency_key,omitempty"`
@@ -117,19 +132,22 @@ type JobStep struct {
 // Job is one asynchronous change operation. Job records double as the audit
 // trail of changes.
 type Job struct {
-	ID             string    `json:"id"`
-	Action         Action    `json:"action"`
-	Targets        []UnitID  `json:"targets"`
-	Principal      Principal `json:"principal"`
-	Reason         string    `json:"reason,omitempty"`
-	State          JobState  `json:"state"`
-	DryRun         bool      `json:"dry_run,omitempty"`
-	IdempotencyKey string    `json:"idempotency_key,omitempty"`
-	RequestID      string    `json:"request_id,omitempty"`
-	Decision       *Decision `json:"decision,omitempty"`
-	Plan           *Plan     `json:"plan,omitempty"`
-	Steps          []JobStep `json:"steps,omitempty"`
-	Error          *Error    `json:"error,omitempty"`
+	ID         string    `json:"id"`
+	Action     Action    `json:"action"`
+	Targets    []UnitID  `json:"targets"`
+	Principal  Principal `json:"principal"`
+	Reason     string    `json:"reason,omitempty"`
+	ReasonCode JobReason `json:"reason_code,omitempty"`
+	// ReasonParams are the values for ReasonCode.
+	ReasonParams   map[string]string `json:"reason_params,omitempty"`
+	State          JobState          `json:"state"`
+	DryRun         bool              `json:"dry_run,omitempty"`
+	IdempotencyKey string            `json:"idempotency_key,omitempty"`
+	RequestID      string            `json:"request_id,omitempty"`
+	Decision       *Decision         `json:"decision,omitempty"`
+	Plan           *Plan             `json:"plan,omitempty"`
+	Steps          []JobStep         `json:"steps,omitempty"`
+	Error          *Error            `json:"error,omitempty"`
 	// Spec is the document an apply job writes.
 	Spec *Unit `json:"spec,omitempty"`
 	// SpecBefore is the unit document before an apply or delete job.
