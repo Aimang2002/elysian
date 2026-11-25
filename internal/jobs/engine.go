@@ -9,6 +9,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"log/slog"
 	"sort"
@@ -91,6 +92,8 @@ func New(opts Options) *Engine {
 	if opts.Specs != nil {
 		e.executors[core.ActionApply] = e.execApply
 		e.executors[core.ActionDelete] = e.execDelete
+		e.executors[core.ActionEnable] = e.execSetBoot(true)
+		e.executors[core.ActionDisable] = e.execSetBoot(false)
 	}
 	return e
 }
@@ -161,7 +164,18 @@ func requestHash(req core.JobRequest) string {
 		ids[i] = t.String()
 	}
 	sort.Strings(ids)
-	sum := sha256.Sum256([]byte(string(req.Action) + "\n" + strings.Join(ids, ",")))
+	extra := ""
+	if req.Spec != nil {
+		b, _ := json.Marshal(req.Spec)
+		extra += "\n" + string(b)
+	}
+	if req.SetEnabled != nil {
+		extra += fmt.Sprintf("\nenabled=%v", *req.SetEnabled)
+	}
+	if req.RestartAfter {
+		extra += "\nrestart"
+	}
+	sum := sha256.Sum256([]byte(string(req.Action) + "\n" + strings.Join(ids, ",") + extra))
 	return hex.EncodeToString(sum[:])
 }
 
@@ -207,6 +221,12 @@ func (e *Engine) Submit(ctx context.Context, req core.JobRequest) (*core.Job, er
 		req.Spec = &spec
 		req.Targets = []core.UnitID{id}
 	}
+	if req.SetEnabled != nil && req.Action != core.ActionStart && req.Action != core.ActionStop {
+		return nil, core.NewError(core.CodeInvalidArgument, "set_enabled is only valid for start and stop")
+	}
+	if req.RestartAfter && req.Action != core.ActionApply {
+		return nil, core.NewError(core.CodeInvalidArgument, "restart_after is only valid for unit.apply")
+	}
 	if req.Action == core.ActionDelete {
 		for _, t := range req.Targets {
 			if err := e.opts.Specs.CheckDelete(ctx, t.Name); err != nil {
@@ -250,6 +270,10 @@ func (e *Engine) Submit(ctx context.Context, req core.JobRequest) (*core.Job, er
 		ptargets = append(ptargets, core.PolicyTarget{ID: id, Protected: v.Unit.Spec.Protected, Group: v.Unit.Metadata.Group, Tags: v.Unit.Metadata.Tags})
 	}
 	risk := core.ActionRisk(req.Action, len(targets))
+	if req.SetEnabled != nil && risk < core.RiskR2 {
+		// Changing start-on-boot is R2; the combined job takes the higher level.
+		risk = core.RiskR2
+	}
 	decision, err := e.opts.Policy.Decide(ctx, core.PolicyRequest{Principal: principal, Action: req.Action, Risk: risk, Targets: ptargets, Reason: req.Reason, DryRun: req.DryRun})
 	if err != nil {
 		// Fail closed.
@@ -262,6 +286,17 @@ func (e *Engine) Submit(ctx context.Context, req core.JobRequest) (*core.Job, er
 		ID: newID(), Action: req.Action, Targets: targets, Principal: principal, Reason: req.Reason,
 		DryRun: req.DryRun, IdempotencyKey: req.IdempotencyKey, RequestID: req.RequestID,
 		Decision: &decision, Plan: plan, CreatedAt: e.opts.Clock.Now(), Spec: req.Spec,
+		RestartAfter: req.RestartAfter, SetEnabled: req.SetEnabled,
+	}
+	if req.Action == core.ActionApply || req.Action == core.ActionDelete {
+		if before, err := e.opts.Specs.Get(ctx, targets[0].Name); err == nil {
+			job.SpecBefore = &before
+		}
+	}
+	// The preflight looks at the file system; only principals allowed to
+	// make the change may see its answers.
+	if decision.Effect == core.EffectAllow {
+		job.Preflight = e.preflight(ctx, req, job, views)
 	}
 	for li, layer := range plan.Layers {
 		for _, s := range layer {
@@ -442,9 +477,33 @@ func (e *Engine) audit(j *core.Job, result string) {
 		}
 		entry.Details["error"] = j.Error.Message
 	}
+	if j.Action == core.ActionApply || j.Action == core.ActionDelete {
+		if entry.Details == nil {
+			entry.Details = map[string]any{}
+		}
+		// The complete configuration before and after the change.
+		entry.Details["spec_before"] = j.SpecBefore
+		entry.Details["spec_after"] = j.Spec
+	}
+	if j.SetEnabled != nil {
+		if entry.Details == nil {
+			entry.Details = map[string]any{}
+		}
+		entry.Details["set_enabled"] = *j.SetEnabled
+	}
 	if err := e.opts.Store.AppendAudit(ctx, entry); err != nil {
 		e.log.Error("append audit", "job", j.ID, "err", err)
 	}
+}
+
+// publishStep announces a step's state change (job.updated).
+func (e *Engine) publishStep(j *core.Job, s core.JobStep) {
+	step := map[string]any{"unit": s.Unit, "action": string(s.Action), "state": string(s.State), "layer": s.Layer}
+	if s.Error != "" {
+		step["error"] = s.Error
+	}
+	e.opts.Bus.Publish(core.Event{Type: core.EventJobUpdated, JobID: j.ID, Unit: s.Unit, Actor: j.Principal.String(),
+		Data: map[string]any{"action": string(j.Action), "state": string(core.JobRunning), "step": step}})
 }
 
 func (e *Engine) publish(j *core.Job, t core.EventType) {
@@ -459,7 +518,7 @@ func (e *Engine) publish(j *core.Job, t core.EventType) {
 func (e *Engine) run(j *core.Job) {
 	defer e.wg.Done()
 	defer e.release(j.ID, j.Targets)
-	ctx := core.WithPrincipal(e.ctx, j.Principal)
+	ctx := context.WithValue(core.WithPrincipal(e.ctx, j.Principal), jobKey{}, j)
 	var mu sync.Mutex
 	j.State = core.JobRunning
 	j.StartedAt = e.opts.Clock.Now()
@@ -481,7 +540,9 @@ func (e *Engine) run(j *core.Job) {
 				mu.Lock()
 				j.Steps[idx].State = core.StepRunning
 				j.Steps[idx].StartedAt = e.opts.Clock.Now()
+				running := j.Steps[idx]
 				mu.Unlock()
+				e.publishStep(j, running)
 				err := e.runStep(ctx, j, step)
 				mu.Lock()
 				j.Steps[idx].FinishedAt = e.opts.Clock.Now()
@@ -492,7 +553,9 @@ func (e *Engine) run(j *core.Job) {
 				} else {
 					j.Steps[idx].State = core.StepSucceeded
 				}
+				finished := j.Steps[idx]
 				mu.Unlock()
+				e.publishStep(j, finished)
 			}(step, idx)
 		}
 		wg.Wait()
@@ -616,7 +679,19 @@ func (e *Engine) execStart(ctx context.Context, v registry.View, _ core.PlanStep
 	}
 	err = p.Start(ctx, v.Ref(), core.StartOptions{})
 	e.refresh(ctx, p, v)
+	if err == nil {
+		err = e.applySetEnabled(ctx, v.ID)
+	}
 	return err
+}
+
+// applySetEnabled applies a start/stop job's set_enabled, if any.
+func (e *Engine) applySetEnabled(ctx context.Context, id core.UnitID) error {
+	j := jobFrom(ctx)
+	if j == nil || j.SetEnabled == nil {
+		return nil
+	}
+	return e.setEnabled(ctx, id, *j.SetEnabled)
 }
 
 func (e *Engine) execStop(ctx context.Context, v registry.View, _ core.PlanStep) error {
@@ -629,6 +704,9 @@ func (e *Engine) execStop(ctx context.Context, v registry.View, _ core.PlanStep)
 	}
 	err = p.Stop(ctx, v.Ref(), core.StopOptions{})
 	e.refresh(ctx, p, v)
+	if err == nil {
+		err = e.applySetEnabled(ctx, v.ID)
+	}
 	return err
 }
 
@@ -653,7 +731,57 @@ func (e *Engine) execRestart(ctx context.Context, v registry.View, _ core.PlanSt
 // change up; a running unit keeps running and uses the new spec at its next
 // start.
 func (e *Engine) execApply(ctx context.Context, v registry.View, _ core.PlanStep) error {
-	return e.opts.Specs.Put(ctx, v.Unit)
+	if err := e.opts.Specs.Put(ctx, v.Unit); err != nil {
+		return err
+	}
+	j := jobFrom(ctx)
+	if j == nil || !j.RestartAfter {
+		return nil
+	}
+	// "Save and restart": restart a running unit with the saved spec.
+	cur, ok := e.opts.Units.Get(v.ID)
+	if !ok || !cur.Status.Phase.Active() {
+		return nil
+	}
+	p, err := e.provider(v)
+	if err != nil {
+		return err
+	}
+	if err := p.Stop(ctx, v.Ref(), core.StopOptions{}); err != nil {
+		return fmt.Errorf("restart after save: %w", err)
+	}
+	err = p.Start(ctx, v.Ref(), core.StartOptions{})
+	e.refresh(ctx, p, v)
+	return err
+}
+
+// execSetBoot changes spec.enabled only; the process is not touched.
+func (e *Engine) execSetBoot(on bool) StepFunc {
+	return func(ctx context.Context, v registry.View, _ core.PlanStep) error {
+		return e.setEnabled(ctx, v.ID, on)
+	}
+}
+
+func (e *Engine) setEnabled(ctx context.Context, id core.UnitID, on bool) error {
+	if e.opts.Specs == nil {
+		return core.NewError(core.CodeUnsupported, "no spec store")
+	}
+	u, err := e.opts.Specs.Get(ctx, id.Name)
+	if err != nil {
+		return err
+	}
+	if u.Spec.Enabled == on {
+		return nil
+	}
+	u.Spec.Enabled = on
+	return e.opts.Specs.Put(ctx, u)
+}
+
+type jobKey struct{}
+
+func jobFrom(ctx context.Context) *core.Job {
+	j, _ := ctx.Value(jobKey{}).(*core.Job)
+	return j
 }
 
 // execDelete stops the unit (whole process tree) and then removes its spec.
