@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { NButton, NDataTable, NTag, type DataTableColumns } from 'naive-ui'
-import { computed, h, onBeforeUnmount, onMounted } from 'vue'
+import { computed, h, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { RouterLink } from 'vue-router'
 
 import type { Job, JobState } from '@/api/types'
 import StateView from '@/components/StateView.vue'
@@ -50,7 +51,15 @@ const columns = computed<DataTableColumns<Job>>(() => [
         j.error ? h('div', { class: 'tone-danger err' }, j.error.message) : null,
       ]),
   },
-  { title: t('jobs.created'), key: 'created_at', width: 170, render: (j) => formatTime(j.created_at) },
+  {
+    title: t('jobs.created'),
+    key: 'created_at',
+    width: 170,
+    render: (j) =>
+      h(RouterLink, { to: { name: 'job', params: { id: j.id } }, 'data-job-link': j.id }, () =>
+        formatTime(j.created_at),
+      ),
+  },
   { title: t('jobs.action'), key: 'action', width: 100, render: (j) => actionLabel(j.action) },
   { title: t('jobs.targets'), key: 'targets', render: (j) => j.targets.map(unitName).join(', ') },
   {
@@ -71,11 +80,7 @@ const columns = computed<DataTableColumns<Job>>(() => [
   { title: t('jobs.reason'), key: 'reason', render: (j) => j.reason ?? '' },
 ])
 
-onMounted(() => {
-  void store.load()
-  store.watchLive()
-})
-onBeforeUnmount(() => store.unwatch())
+onMounted(() => void store.load())
 </script>
 
 <template>

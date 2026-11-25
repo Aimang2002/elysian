@@ -13,7 +13,10 @@ import type {
   Token,
   TokenCreated,
   TokenCreateRequest,
+  JsonSchema,
+  ProviderInfo,
   UnitAction,
+  UnitDoc,
   UnitView,
 } from './types'
 
@@ -25,6 +28,11 @@ export function unitPath(id: string): string {
 export interface ChangeOptions {
   reason?: string
   dryRun?: boolean
+}
+
+export interface ActionOptions extends ChangeOptions {
+  /** start: also turn on start-on-boot; stop: also turn it off. */
+  setBoot?: boolean
 }
 
 export const api = {
@@ -46,11 +54,26 @@ export const api = {
     return all
   },
   getUnit: (id: string) => request<UnitView>('GET', unitPath(id)),
-  unitAction: (id: string, action: UnitAction, o: ChangeOptions = {}) =>
+  unitAction: (id: string, action: UnitAction, o: ActionOptions = {}) =>
     request<Job>('POST', `${unitPath(id)}/actions/${action}`, {
-      body: { reason: o.reason, dry_run: o.dryRun },
+      body: {
+        reason: o.reason,
+        dry_run: o.dryRun,
+        ...(o.setBoot && action === 'start' ? { enable_boot: true } : {}),
+        ...(o.setBoot && action === 'stop' ? { disable_boot: true } : {}),
+      },
       confirm: 'body',
     }),
+  createUnit: (doc: UnitDoc, o: ChangeOptions = {}) =>
+    request<Job>('POST', '/units', { body: doc, query: { dry_run: o.dryRun, reason: o.reason } }),
+  updateUnit: (id: string, doc: UnitDoc, o: ChangeOptions & { restart?: boolean } = {}) =>
+    request<Job>('PUT', unitPath(id), {
+      body: doc,
+      query: { dry_run: o.dryRun, reason: o.reason, restart: o.restart },
+      confirm: 'query',
+    }),
+  unitSchema: () => request<{ schema: JsonSchema }>('GET', '/schemas/unit'),
+  providers: () => request<{ items: ProviderInfo[] }>('GET', '/providers'),
   deleteUnit: (id: string, o: ChangeOptions = {}) =>
     request<Job>('DELETE', unitPath(id), {
       query: { reason: o.reason, dry_run: o.dryRun },

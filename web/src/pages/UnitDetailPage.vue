@@ -1,7 +1,14 @@
 <script setup lang="ts">
-import { NAlert, NCard, NTabPane, NTabs, NTag } from 'naive-ui'
-import { computed, watch } from 'vue'
+import { NAlert, NButton, NCard, NIcon, NModal, NSpace, NTabPane, NTabs, NTag, useMessage } from 'naive-ui'
+import { OpenOutline } from '@vicons/ionicons5'
+import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { RouterLink, useRouter } from 'vue-router'
+
+import { api } from '@/api/client'
+import { ApiError } from '@/api/http'
+import BootToggle from '@/components/BootToggle.vue'
+import { errorMessage } from '@/utils/errors'
 
 import EventTimeline from '@/components/EventTimeline.vue'
 import LogViewer from '@/components/LogViewer.vue'
@@ -15,7 +22,42 @@ import { useUnitsStore } from '@/stores/units'
 
 const props = defineProps<{ node: string; provider: string; name: string }>()
 const store = useUnitsStore()
-const { t } = useI18n()
+const router = useRouter()
+const message = useMessage()
+const { t, te } = useI18n()
+const askDelete = ref(false)
+const deleting = ref(false)
+const restarting = ref(false)
+
+async function remove(): Promise<void> {
+  if (!unit.value) return
+  deleting.value = true
+  try {
+    await api.deleteUnit(unit.value.id)
+    message.success(t('edit.deleted', { unit: unit.value.unit.metadata.name }))
+    askDelete.value = false
+    await router.push({ name: 'units' })
+  } catch (e) {
+    if (e instanceof ApiError && e.code === 'confirmation_cancelled') message.info(t('action.cancelled'))
+    else message.error(errorMessage(e, t, te))
+  } finally {
+    deleting.value = false
+  }
+}
+
+async function restartNow(): Promise<void> {
+  if (!unit.value) return
+  restarting.value = true
+  try {
+    await store.act(unit.value.id, 'restart')
+    message.success(t('action.restarted', { unit: unit.value.unit.metadata.name }))
+  } catch (e) {
+    if (e instanceof ApiError && e.code === 'confirmation_cancelled') message.info(t('action.cancelled'))
+    else message.error(errorMessage(e, t, te))
+  } finally {
+    restarting.value = false
+  }
+}
 const id = computed(() => `${props.node}/${props.provider}/${props.name}`)
 const unit = computed(() => store.units[id.value])
 const panel = computed(() => (unit.value ? panelFor(unit.value.unit.spec.provider) : null))
@@ -55,10 +97,81 @@ watch(
               <SyncBadge :sync="unit.status.sync" size="large" />
               <StatusLine :status="unit.status" />
               <NTag v-if="unit.status.adopted" size="small" :bordered="false">{{ t('units.adopted') }}</NTag>
+              <BootToggle :unit="unit" label />
+            </div>
+            <div v-if="unit.unit.spec.links?.length" class="links" data-links>
+              <a
+                v-for="l in unit.unit.spec.links"
+                :key="l.url"
+                :href="l.url"
+                target="_blank"
+                rel="noopener noreferrer"
+                class="link"
+              >
+                <NIcon :component="OpenOutline" :size="14" aria-hidden="true" />
+                {{ l.title || l.url }}
+              </a>
             </div>
           </div>
-          <UnitActions :unit="unit" size="medium" />
+          <div class="head-actions">
+            <UnitActions :unit="unit" size="medium" />
+            <NSpace :size="6">
+              <RouterLink
+                v-if="unit.capabilities.includes('edit')"
+                :to="{ name: 'unit-edit', params: { node, provider, name } }"
+              >
+                <NButton size="small" secondary data-edit>{{ t('edit.edit') }}</NButton>
+              </RouterLink>
+              <RouterLink
+                v-if="unit.capabilities.includes('edit')"
+                :to="{ name: 'unit-new', query: { from: unit.id } }"
+              >
+                <NButton size="small" secondary data-duplicate>{{ t('edit.duplicate') }}</NButton>
+              </RouterLink>
+              <NButton
+                v-if="unit.capabilities.includes('delete')"
+                size="small"
+                type="error"
+                secondary
+                data-delete
+                @click="askDelete = true"
+              >
+                {{ t('edit.delete') }}
+              </NButton>
+            </NSpace>
+          </div>
         </header>
+        <NAlert
+          v-if="unit.status.restart_required"
+          type="warning"
+          class="block"
+          :show-icon="true"
+          data-restart-required
+        >
+          <div class="restart">
+            <span>{{ t('restart.required') }}</span>
+            <NButton size="small" type="primary" :loading="restarting" data-restart-now @click="restartNow">{{
+              t('restart.now')
+            }}</NButton>
+          </div>
+        </NAlert>
+        <NModal
+          :show="askDelete"
+          preset="card"
+          :title="t('edit.deleteTitle')"
+          style="max-width: 440px"
+          @close="askDelete = false"
+        >
+          <p>{{ t('edit.deleteText') }}</p>
+          <template #footer>
+            <NSpace justify="end">
+              <NButton @click="askDelete = false">{{ t('common.cancel') }}</NButton>
+              <NButton type="error" :loading="deleting" data-delete-confirm @click="remove">{{
+                t('edit.delete')
+              }}</NButton>
+            </NSpace>
+          </template>
+        </NModal>
         <div class="grid">
           <NCard size="small" class="facts">
             <component :is="panel" :unit="unit" />
@@ -112,6 +225,31 @@ h1 {
 .status {
   display: flex;
   align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.head-actions {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+}
+.links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 8px;
+}
+.link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 13px;
+}
+.restart {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
   gap: 12px;
   flex-wrap: wrap;
 }

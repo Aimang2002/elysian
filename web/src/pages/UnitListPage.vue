@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { NAlert, NDataTable, NInput, NSelect, NSpace, NTag, type DataTableColumns } from 'naive-ui'
+import { NAlert, NButton, NDataTable, NInput, NSelect, NSpace, NTag, type DataTableColumns } from 'naive-ui'
 import { computed, h, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
@@ -8,6 +8,7 @@ import type { Sync, UnitView } from '@/api/types'
 import StateView from '@/components/StateView.vue'
 import StatusLine from '@/components/StatusLine.vue'
 import SyncBadge from '@/components/SyncBadge.vue'
+import BootToggle from '@/components/BootToggle.vue'
 import UnitActions from '@/components/UnitActions.vue'
 import UnitRow from '@/components/UnitRow.vue'
 import { useNarrow } from '@/composables/useNarrow'
@@ -60,7 +61,20 @@ const columns = computed<DataTableColumns<UnitView>>(() => [
           : null,
       ]),
   },
-  { title: t('units.status'), key: 'sync', width: 130, render: (u) => h(SyncBadge, { sync: u.status.sync }) },
+  {
+    title: t('units.status'),
+    key: 'sync',
+    width: 150,
+    render: (u) => [
+      h(SyncBadge, { sync: u.status.sync }),
+      u.status.restart_required
+        ? h(NTag, { size: 'tiny', type: 'warning', bordered: false, style: 'margin-left:4px' }, () =>
+            t('restart.badge'),
+          )
+        : null,
+    ],
+  },
+  { title: t('boot.enabled'), key: 'enabled', width: 90, render: (u) => h(BootToggle, { unit: u }) },
   { title: t('units.phase'), key: 'phase', render: (u) => h(StatusLine, { status: u.status }) },
   { title: t('units.group'), key: 'group', width: 120, render: (u) => u.unit.metadata.group || '' },
   { title: t('units.pid'), key: 'pid', width: 90, render: (u) => (u.status.pid ? String(u.status.pid) : '') },
@@ -74,22 +88,32 @@ const columns = computed<DataTableColumns<UnitView>>(() => [
     <NAlert v-if="store.outage" type="warning" class="block" :show-icon="true">{{
       t('conn.staleBanner')
     }}</NAlert>
-    <NSpace class="block" :size="8">
-      <NSelect
-        v-model:value="sync"
-        :options="syncOptions"
-        clearable
-        :placeholder="t('units.filterSync')"
-        style="width: 150px"
-      />
-      <NSelect
-        v-model:value="group"
-        :options="groupOptions"
-        clearable
-        :placeholder="t('units.filterGroup')"
-        style="width: 150px"
-      />
-      <NInput v-model:value="q" clearable :placeholder="t('units.searchPlaceholder')" style="width: 220px" />
+    <NSpace class="block" :size="8" justify="space-between">
+      <NSpace :size="8">
+        <NSelect
+          v-model:value="sync"
+          :options="syncOptions"
+          clearable
+          :placeholder="t('units.filterSync')"
+          style="width: 150px"
+        />
+        <NSelect
+          v-model:value="group"
+          :options="groupOptions"
+          clearable
+          :placeholder="t('units.filterGroup')"
+          style="width: 150px"
+        />
+        <NInput
+          v-model:value="q"
+          clearable
+          :placeholder="t('units.searchPlaceholder')"
+          style="width: 220px"
+        />
+      </NSpace>
+      <RouterLink :to="{ name: 'unit-new' }">
+        <NButton type="primary" size="small" data-new-unit>{{ t('edit.newUnit') }}</NButton>
+      </RouterLink>
     </NSpace>
     <StateView
       :loading="!store.loaded && store.loading"

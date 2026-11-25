@@ -18,6 +18,13 @@ export const router = createRouter({
       children: [
         { path: '', name: 'overview', component: () => import('@/pages/OverviewPage.vue') },
         { path: 'units', name: 'units', component: () => import('@/pages/UnitListPage.vue') },
+        { path: 'units/new', name: 'unit-new', component: () => import('@/pages/UnitEditPage.vue') },
+        {
+          path: 'units/:node/:provider/:name/edit',
+          name: 'unit-edit',
+          component: () => import('@/pages/UnitEditPage.vue'),
+          props: true,
+        },
         {
           path: 'units/:node/:provider/:name',
           name: 'unit',
@@ -25,6 +32,7 @@ export const router = createRouter({
           props: true,
         },
         { path: 'jobs', name: 'jobs', component: () => import('@/pages/JobsPage.vue') },
+        { path: 'jobs/:id', name: 'job', component: () => import('@/pages/JobDetailPage.vue'), props: true },
         { path: 'settings', name: 'settings', component: () => import('@/pages/SettingsPage.vue') },
         { path: ':rest(.*)*', name: 'notfound', component: () => import('@/pages/NotFoundPage.vue') },
       ],

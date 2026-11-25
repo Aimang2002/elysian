@@ -32,8 +32,8 @@ const route = useRoute()
 // problem where "/" would count as active on every page.
 const nav = [
   { name: 'overview', icon: GridOutline, routes: ['overview'] },
-  { name: 'units', icon: ListOutline, routes: ['units', 'unit'] },
-  { name: 'jobs', icon: TimeOutline, routes: ['jobs'] },
+  { name: 'units', icon: ListOutline, routes: ['units', 'unit', 'unit-new', 'unit-edit'] },
+  { name: 'jobs', icon: TimeOutline, routes: ['jobs', 'job'] },
   { name: 'settings', icon: SettingsOutline, routes: ['settings'] },
 ] as const
 

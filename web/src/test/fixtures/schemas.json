@@ -1,0 +1,595 @@
+{
+  "providers": [
+    {
+      "auto_repair_default": true,
+      "capabilities": [
+        "delete",
+        "edit",
+        "logs",
+        "restart",
+        "start",
+        "stats",
+        "stop"
+      ],
+      "kind": "process",
+      "schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "process": {
+            "additionalProperties": false,
+            "properties": {
+              "command": {
+                "description": "第一个是可执行文件（绝对路径、相对于工作目录的路径，或在 PATH 里的名字），其余是参数，每格一个。",
+                "items": {
+                  "type": "string"
+                },
+                "minItems": 1,
+                "title": "命令",
+                "type": "array",
+                "x-ops-order": 10,
+                "x-ops-widget": "args"
+              },
+              "cwd": {
+                "description": "绝对路径；留空为管理器用户的主目录。",
+                "title": "工作目录",
+                "type": "string",
+                "x-ops-order": 20
+              },
+              "env": {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "title": "环境变量",
+                "type": "object",
+                "x-ops-notice": "plaintext-secrets",
+                "x-ops-order": 50,
+                "x-ops-widget": "kv"
+              },
+              "env_file": {
+                "description": "KEY=VALUE 格式；相对于工作目录。",
+                "title": "环境变量文件",
+                "type": "string",
+                "x-ops-order": 60
+              },
+              "logs": {
+                "additionalProperties": false,
+                "properties": {
+                  "keep": {
+                    "default": 5,
+                    "maximum": 100,
+                    "minimum": 0,
+                    "title": "保留份数",
+                    "type": "integer"
+                  },
+                  "max_size": {
+                    "default": "20MB",
+                    "title": "单个文件上限",
+                    "type": "string"
+                  }
+                },
+                "title": "日志",
+                "type": "object",
+                "x-ops-advanced": true,
+                "x-ops-order": 90
+              },
+              "restart": {
+                "additionalProperties": false,
+                "properties": {
+                  "delay": {
+                    "default": "1s",
+                    "title": "首次等待",
+                    "type": "string",
+                    "x-ops-widget": "duration"
+                  },
+                  "max_delay": {
+                    "default": "60s",
+                    "title": "最长等待",
+                    "type": "string",
+                    "x-ops-widget": "duration"
+                  },
+                  "policy": {
+                    "enum": [
+                      "always",
+                      "on-failure",
+                      "never"
+                    ],
+                    "title": "策略",
+                    "type": "string",
+                    "x-ops-enum-labels": {
+                      "always": "总是",
+                      "never": "从不",
+                      "on-failure": "失败时"
+                    }
+                  },
+                  "stable_after": {
+                    "default": "60s",
+                    "title": "稳定运行多久后重置等待",
+                    "type": "string",
+                    "x-ops-widget": "duration"
+                  }
+                },
+                "title": "崩溃后重启",
+                "type": "object",
+                "x-ops-advanced": true,
+                "x-ops-order": 70
+              },
+              "runner": {
+                "default": "native",
+                "enum": [
+                  "native"
+                ],
+                "title": "托管方式",
+                "type": "string",
+                "x-ops-advanced": true,
+                "x-ops-order": 100
+              },
+              "runtime": {
+                "properties": {
+                  "path": {
+                    "description": "相对于工作目录或绝对路径。",
+                    "title": "虚拟环境目录",
+                    "type": "string",
+                    "x-ops-when": {
+                      "type": [
+                        "python-venv"
+                      ]
+                    }
+                  },
+                  "shell": {
+                    "default": "/bin/bash",
+                    "title": "Shell",
+                    "type": "string",
+                    "x-ops-when": {
+                      "type": [
+                        "shell-login"
+                      ]
+                    }
+                  },
+                  "type": {
+                    "enum": [
+                      "python-venv",
+                      "shell-login"
+                    ],
+                    "title": "预设",
+                    "type": "string",
+                    "x-ops-enum-labels": {
+                      "python-venv": "Python 虚拟环境",
+                      "shell-login": "登录 Shell"
+                    }
+                  }
+                },
+                "title": "运行环境",
+                "type": "object",
+                "x-ops-order": 40
+              },
+              "stop": {
+                "additionalProperties": false,
+                "properties": {
+                  "kill_tree": {
+                    "default": true,
+                    "title": "结束整个进程树",
+                    "type": "boolean"
+                  },
+                  "signal": {
+                    "default": "TERM",
+                    "enum": [
+                      "TERM",
+                      "INT",
+                      "QUIT",
+                      "HUP",
+                      "KILL",
+                      "USR1",
+                      "USR2"
+                    ],
+                    "title": "信号",
+                    "type": "string"
+                  },
+                  "timeout": {
+                    "default": "10s",
+                    "title": "等待多久后强制结束",
+                    "type": "string",
+                    "x-ops-widget": "duration"
+                  }
+                },
+                "title": "停止方式",
+                "type": "object",
+                "x-ops-advanced": true,
+                "x-ops-order": 80
+              },
+              "type": {
+                "default": "daemon",
+                "description": "daemon 持续运行；oneshot 运行一次，正常退出即完成。",
+                "enum": [
+                  "daemon",
+                  "oneshot"
+                ],
+                "title": "类型",
+                "type": "string",
+                "x-ops-enum-labels": {
+                  "daemon": "常驻",
+                  "oneshot": "一次性"
+                },
+                "x-ops-order": 30
+              }
+            },
+            "required": [
+              "command"
+            ],
+            "title": "进程",
+            "type": "object",
+            "x-ops-effect": "restart"
+          }
+        },
+        "required": [
+          "process"
+        ],
+        "title": "进程",
+        "type": "object"
+      },
+      "templates": [
+        {
+          "description": "直接运行一个二进制程序或带解释器声明的脚本；工作目录通常是它所在的目录。",
+          "id": "executable",
+          "title": "可执行文件或脚本",
+          "unit": {
+            "apiVersion": "ops/v1",
+            "kind": "Unit",
+            "metadata": {
+              "name": ""
+            },
+            "spec": {
+              "enabled": false,
+              "process": {
+                "command": [
+                  "/path/to/program"
+                ],
+                "cwd": "/path/to"
+              },
+              "provider": "process"
+            }
+          }
+        },
+        {
+          "description": "在项目的虚拟环境里运行 Python 脚本；python 从虚拟环境的 bin 目录解析。",
+          "id": "python-venv",
+          "title": "Python 程序（虚拟环境）",
+          "unit": {
+            "apiVersion": "ops/v1",
+            "kind": "Unit",
+            "metadata": {
+              "name": ""
+            },
+            "spec": {
+              "enabled": false,
+              "process": {
+                "command": [
+                  "python",
+                  "main.py"
+                ],
+                "cwd": "/path/to/project",
+                "runtime": {
+                  "path": "venv",
+                  "type": "python-venv"
+                }
+              },
+              "provider": "process"
+            }
+          }
+        },
+        {
+          "description": "经登录 shell 运行，能用到 ~/.profile 里的环境（例如 nvm 提供的 node、npm）。",
+          "id": "shell-login",
+          "title": "Shell 命令行",
+          "unit": {
+            "apiVersion": "ops/v1",
+            "kind": "Unit",
+            "metadata": {
+              "name": ""
+            },
+            "spec": {
+              "enabled": false,
+              "process": {
+                "command": [
+                  "npm",
+                  "start"
+                ],
+                "cwd": "/path/to/project",
+                "runtime": {
+                  "type": "shell-login"
+                }
+              },
+              "provider": "process"
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "unit_schema": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "properties": {
+      "metadata": {
+        "properties": {
+          "group": {
+            "title": "分组",
+            "type": "string",
+            "x-ops-order": 30,
+            "x-ops-widget": "group-ref"
+          },
+          "name": {
+            "description": "小写字母、数字、点、下划线或连字符；创建后不可修改。",
+            "pattern": "^[a-z0-9][a-z0-9._-]{0,62}$",
+            "title": "名称",
+            "type": "string",
+            "x-ops-immutable": true,
+            "x-ops-order": 10
+          },
+          "tags": {
+            "items": {
+              "type": "string"
+            },
+            "title": "标签",
+            "type": "array",
+            "x-ops-order": 40,
+            "x-ops-widget": "tags"
+          },
+          "title": {
+            "title": "显示名",
+            "type": "string",
+            "x-ops-order": 20
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "基本信息",
+        "type": "object",
+        "x-ops-order": 10
+      },
+      "spec": {
+        "properties": {
+          "auto_repair": {
+            "description": "应运行却停止时自动拉起；留空使用来源的默认值。",
+            "title": "自动修复",
+            "type": "boolean",
+            "x-ops-order": 30,
+            "x-ops-widget": "tri-state"
+          },
+          "depends_on": {
+            "items": {
+              "properties": {
+                "condition": {
+                  "default": "started",
+                  "enum": [
+                    "started",
+                    "healthy"
+                  ],
+                  "title": "条件",
+                  "type": "string",
+                  "x-ops-enum-labels": {
+                    "healthy": "已健康",
+                    "started": "已启动"
+                  }
+                },
+                "unit": {
+                  "title": "服务",
+                  "type": "string",
+                  "x-ops-widget": "unit-ref"
+                }
+              },
+              "required": [
+                "unit"
+              ],
+              "type": "object"
+            },
+            "title": "依赖",
+            "type": "array",
+            "x-ops-order": 40
+          },
+          "enabled": {
+            "default": false,
+            "description": "开机后是否自动运行；不影响现在是否在运行。",
+            "title": "开机自启",
+            "type": "boolean",
+            "x-ops-order": 10
+          },
+          "health": {
+            "properties": {
+              "body_contains": {
+                "title": "响应应包含",
+                "type": "string",
+                "x-ops-order": 22,
+                "x-ops-when": {
+                  "type": [
+                    "http"
+                  ]
+                }
+              },
+              "command": {
+                "description": "退出码为 0 即健康。",
+                "items": {
+                  "type": "string"
+                },
+                "title": "检查命令",
+                "type": "array",
+                "x-ops-order": 20,
+                "x-ops-when": {
+                  "type": [
+                    "cmd"
+                  ]
+                },
+                "x-ops-widget": "args"
+              },
+              "cwd": {
+                "title": "工作目录",
+                "type": "string",
+                "x-ops-order": 21,
+                "x-ops-when": {
+                  "type": [
+                    "cmd"
+                  ]
+                }
+              },
+              "expect_status": {
+                "description": "留空为任何 2xx/3xx。",
+                "items": {
+                  "type": "integer"
+                },
+                "title": "期望的状态码",
+                "type": "array",
+                "x-ops-order": 21,
+                "x-ops-when": {
+                  "type": [
+                    "http"
+                  ]
+                },
+                "x-ops-widget": "tags"
+              },
+              "failures": {
+                "default": 3,
+                "minimum": 1,
+                "title": "连续失败几次判为不健康",
+                "type": "integer",
+                "x-ops-order": 70
+              },
+              "host": {
+                "default": "127.0.0.1",
+                "title": "主机",
+                "type": "string",
+                "x-ops-order": 20,
+                "x-ops-when": {
+                  "type": [
+                    "tcp"
+                  ]
+                }
+              },
+              "interval": {
+                "default": "15s",
+                "title": "间隔",
+                "type": "string",
+                "x-ops-order": 50,
+                "x-ops-widget": "duration"
+              },
+              "on_unhealthy": {
+                "default": "none",
+                "enum": [
+                  "none",
+                  "restart",
+                  "notify"
+                ],
+                "title": "不健康时",
+                "type": "string",
+                "x-ops-enum-labels": {
+                  "none": "只显示",
+                  "notify": "通知",
+                  "restart": "重启"
+                },
+                "x-ops-order": 90
+              },
+              "port": {
+                "maximum": 65535,
+                "minimum": 1,
+                "title": "端口",
+                "type": "integer",
+                "x-ops-order": 21,
+                "x-ops-when": {
+                  "type": [
+                    "tcp"
+                  ]
+                }
+              },
+              "start_period": {
+                "description": "启动后这段时间内检查失败不计数，显示为启动中。",
+                "title": "启动宽限期",
+                "type": "string",
+                "x-ops-order": 80,
+                "x-ops-widget": "duration"
+              },
+              "timeout": {
+                "default": "3s",
+                "title": "超时",
+                "type": "string",
+                "x-ops-order": 60,
+                "x-ops-widget": "duration"
+              },
+              "type": {
+                "enum": [
+                  "cmd",
+                  "http",
+                  "tcp"
+                ],
+                "title": "方式",
+                "type": "string",
+                "x-ops-order": 10,
+                "x-ops-probes": true
+              },
+              "url": {
+                "title": "地址",
+                "type": "string",
+                "x-ops-order": 20,
+                "x-ops-placeholder": "http://127.0.0.1:8080/health",
+                "x-ops-when": {
+                  "type": [
+                    "http"
+                  ]
+                }
+              }
+            },
+            "required": [
+              "type"
+            ],
+            "title": "健康检查",
+            "type": "object",
+            "x-ops-optional-section": true,
+            "x-ops-order": 50
+          },
+          "links": {
+            "items": {
+              "properties": {
+                "title": {
+                  "title": "名称",
+                  "type": "string"
+                },
+                "url": {
+                  "title": "地址",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "url"
+              ],
+              "type": "object"
+            },
+            "title": "相关链接",
+            "type": "array",
+            "x-ops-order": 60
+          },
+          "protected": {
+            "default": false,
+            "description": "停止、重启、删除时需要输入名称确认。",
+            "title": "受保护",
+            "type": "boolean",
+            "x-ops-order": 20
+          },
+          "provider": {
+            "title": "来源",
+            "type": "string",
+            "x-ops-hidden": true,
+            "x-ops-immutable": true
+          }
+        },
+        "title": "运行设置",
+        "type": "object",
+        "x-ops-effect": "immediate",
+        "x-ops-order": 20
+      }
+    },
+    "required": [
+      "metadata",
+      "spec"
+    ],
+    "title": "服务",
+    "type": "object"
+  }
+}

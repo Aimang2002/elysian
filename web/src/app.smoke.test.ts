@@ -11,6 +11,7 @@ import { createApp, nextTick, type App as VueApp } from 'vue'
 
 import type { UnitView } from '@/api/types'
 import { FakeEventSource, jsonResponse } from '@/test/fakes'
+import fixture from '@/test/fixtures/schemas.json'
 
 function unit(name: string, sync: UnitView['status']['sync'], phase: UnitView['status']['phase']): UnitView {
   return {
@@ -30,6 +31,24 @@ function unit(name: string, sync: UnitView['status']['sync'], phase: UnitView['s
 }
 
 const units = [unit('down', 'drifted', 'stopped'), unit('web', 'ok', 'running')]
+// The "down" unit carries a field no form knows (it must survive edits);
+// "web" runs with an older config and has links.
+units[0]!.unit.spec = {
+  ...units[0]!.unit.spec,
+  notify: { channel: 'qq' },
+  process: { command: ['/bin/true'] },
+} as UnitView['unit']['spec']
+units[1]!.status.restart_required = true
+units[1]!.unit.spec.links = [{ title: 'Web UI', url: 'http://127.0.0.1:8080/' }]
+const job = (state: string, extra: Record<string, unknown> = {}) => ({
+  id: 'j1',
+  action: 'unit.apply',
+  targets: ['local/process/newsvc'],
+  principal: { kind: 'user', id: 'u1', name: 'admin' },
+  state,
+  created_at: new Date().toISOString(),
+  ...extra,
+})
 const specProblems = [
   { file: 'broken.yaml', errors: [{ file: 'broken.yaml', line: 3, field: 'metadata', message: 'bad' }] },
 ]
@@ -45,8 +64,61 @@ async function fakeFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
       principal: { kind: 'user', id: 'u1', name: 'admin', role: 'admin' },
       csrf_token: 'c',
     })
+  const dry = url.includes('dry_run=true')
+  if (path === '/api/v1/schemas/unit') return jsonResponse(200, { schema: fixture.unit_schema })
+  if (path === '/api/v1/providers') return jsonResponse(200, { items: fixture.providers })
+  if (path === '/api/v1/units' && method === 'POST') {
+    const body = JSON.parse(String(init?.body ?? '{}')) as { metadata?: { name?: string } }
+    if (body.metadata?.name === 'bad')
+      return jsonResponse(422, {
+        error: {
+          code: 'validation_failed',
+          message: 'invalid',
+          details: { fields: [{ field: 'metadata.name', message: 'invalid unit name' }] },
+        },
+      })
+    if (dry)
+      return jsonResponse(
+        202,
+        job('planned', {
+          preflight: {
+            warnings: [
+              {
+                code: 'executable_missing',
+                field: 'spec.process.command.0',
+                message: 'x',
+                params: { path: '/path/to/program' },
+              },
+            ],
+            effects: [{ code: 'create_stopped', message: 'x' }],
+          },
+        }),
+      )
+    return jsonResponse(202, job('queued'))
+  }
   if (path === '/api/v1/units') return jsonResponse(200, { items: units })
+  if (path === '/api/v1/units/local/process/down' && method === 'PUT')
+    return jsonResponse(
+      202,
+      dry
+        ? job('planned', {
+            preflight: { warnings: [], effects: [{ code: 'restart_required', message: 'x' }] },
+          })
+        : job('queued'),
+    )
+  if (path?.includes('/actions/')) return jsonResponse(202, job('queued', { action: 'unit.stop' }))
+  if (path === '/api/v1/units/local/process/web') return jsonResponse(200, units[1])
   if (path?.startsWith('/api/v1/units/')) return jsonResponse(200, units[0])
+  if (path === '/api/v1/jobs/j1')
+    return jsonResponse(
+      200,
+      job('running', {
+        steps: [
+          { unit: 'local/process/a', action: 'unit.start', layer: 0, state: 'succeeded' },
+          { unit: 'local/process/b', action: 'unit.start', layer: 1, state: 'running' },
+        ],
+      }),
+    )
   if (path === '/api/v1/overview')
     return jsonResponse(200, {
       counts: { total: 2, ok: 1, converging: 0, drifted: 1, held: 0 },
@@ -109,6 +181,17 @@ afterAll(() => {
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
 })
+
+function typeInto(input: HTMLInputElement, value: string): void {
+  input.value = value
+  input.dispatchEvent(new Event('input', { bubbles: true }))
+}
+
+function clickText(selector: string, text: string): void {
+  const el = [...root.querySelectorAll<HTMLElement>(selector)].find((e) => e.textContent?.trim() === text)
+  if (!el) throw new Error(`no ${selector} with text ${text}`)
+  el.click()
+}
 
 function navActive(): string[] {
   return [...root.querySelectorAll('[data-nav].active')].map((el) => el.getAttribute('data-nav') ?? '')
@@ -182,6 +265,112 @@ describe('app shell', () => {
   })
 
   it('reported no errors during the whole run', () => {
+    expect(errors).toEqual([])
+  })
+
+  it('creates a unit from a template with a preflight', async () => {
+    const { router } = await import('@/router')
+    await router.push('/units/new')
+    await settle()
+    expect(root.querySelectorAll('[data-template]')).toHaveLength(3)
+    root.querySelector<HTMLElement>('[data-template="executable"]')!.click()
+    await settle()
+    typeInto(root.querySelector<HTMLInputElement>('[data-field="metadata.name"] input')!, 'newsvc')
+    await settle()
+    root.querySelector<HTMLButtonElement>('[data-save]')!.click()
+    await settle()
+    const dialog = document.querySelector('[data-preflight]')
+    expect(dialog?.textContent).toContain('保持停止状态')
+    expect(dialog?.querySelector('[data-warning="executable_missing"]')).not.toBeNull()
+    document.querySelector<HTMLButtonElement>('[data-confirm-save]')!.click()
+    await settle()
+    const post = requests.filter(
+      (r) => r.method === 'POST' && r.url.startsWith('/api/v1/units') && !r.url.includes('dry_run=true'),
+    )
+    expect(post).toHaveLength(1)
+    expect(JSON.parse(post[0]!.body!).metadata.name).toBe('newsvc')
+    expect(router.currentRoute.value.name).toBe('unit')
+  })
+
+  it('shows field errors from the preflight under the field', async () => {
+    const { router } = await import('@/router')
+    await router.push('/units/new?fresh=1')
+    await settle()
+    root.querySelector<HTMLElement>('[data-template="shell-login"]')!.click()
+    await settle()
+    typeInto(root.querySelector<HTMLInputElement>('[data-field="metadata.name"] input')!, 'bad')
+    await settle()
+    root.querySelector<HTMLButtonElement>('[data-save]')!.click()
+    await settle()
+    expect(root.querySelector('[data-field="metadata.name"]')!.textContent).toContain('invalid unit name')
+  })
+
+  it('edits through YAML and keeps fields the form does not know', async () => {
+    const { router } = await import('@/router')
+    await router.push('/units/local/process/down/edit')
+    await settle()
+    expect(root.querySelector<HTMLInputElement>('[data-field="metadata.name"] input')!.disabled).toBe(true)
+    expect([...root.querySelectorAll('.n-tabs-tab__label')].map((e) => e.textContent)).toEqual([
+      '表单',
+      'YAML',
+    ])
+    clickText('.n-tabs-tab', 'YAML')
+    await settle()
+    const editor = root.querySelector<HTMLTextAreaElement>('[data-yaml-editor] textarea')!
+    expect(editor.value).toContain('notify')
+    editor.value = editor.value.replace('/bin/true', '/bin/false')
+    editor.dispatchEvent(new Event('input', { bubbles: true }))
+    await settle()
+    clickText('.n-tabs-tab', '表单')
+    await settle()
+    expect(
+      root.querySelector<HTMLInputElement>('[data-field="spec.process.command"] [data-arg="0"] input')!.value,
+    ).toBe('/bin/false')
+    root.querySelector<HTMLButtonElement>('[data-save]')!.click()
+    await settle()
+    expect(document.querySelector('[data-confirm-save-restart]')).not.toBeNull()
+    document.querySelector<HTMLButtonElement>('[data-confirm-save-restart]')!.click()
+    await settle()
+    const put = requests.filter((r) => r.method === 'PUT' && !r.url.includes('dry_run=true'))
+    expect(put).toHaveLength(1)
+    expect(put[0]!.url).toContain('restart=true')
+    const body = JSON.parse(put[0]!.body!)
+    expect(body.spec.notify).toEqual({ channel: 'qq' })
+    expect(body.spec.process.command).toEqual(['/bin/false'])
+  })
+
+  it('shows restart-required, links, the boot switch and the stop dialog on the detail page', async () => {
+    const { router } = await import('@/router')
+    await router.push('/units/local/process/web')
+    await settle()
+    expect(root.querySelector('[data-restart-required]')).not.toBeNull()
+    expect(root.querySelector('[data-links] a')?.getAttribute('href')).toBe('http://127.0.0.1:8080/')
+    root.querySelector<HTMLElement>('[data-boot-toggle]')!.click()
+    await settle()
+    expect(
+      requests.some((r) => r.method === 'POST' && r.url.endsWith('/units/local/process/web/actions/disable')),
+    ).toBe(true)
+    root.querySelector<HTMLButtonElement>('.head-actions [data-action="stop"]')!.click()
+    await settle()
+    expect(document.querySelector('[data-action-dialog]')).not.toBeNull()
+    document.querySelector<HTMLElement>('[data-also-boot]')!.click()
+    await settle()
+    document.querySelector<HTMLButtonElement>('[data-action-confirm]')!.click()
+    await settle()
+    const stop = requests.filter((r) => r.url.endsWith('/actions/stop'))
+    expect(stop).toHaveLength(1)
+    expect(JSON.parse(stop[0]!.body!)).toMatchObject({ disable_boot: true })
+  })
+
+  it('shows a job with its steps', async () => {
+    const { router } = await import('@/router')
+    await router.push('/jobs/j1')
+    await settle()
+    expect(root.querySelectorAll('[data-step]')).toHaveLength(2)
+    expect(navActive()).toEqual(['jobs'])
+  })
+
+  it('reported no errors after the M1 pages', () => {
     expect(errors).toEqual([])
   })
 })

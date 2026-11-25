@@ -238,8 +238,8 @@ export const useUnitsStore = defineStore('units', () => {
     specProblems.value = []
   }
 
-  async function act(id: string, action: UnitAction, reason?: string) {
-    const job = await api.unitAction(id, action, { reason })
+  async function act(id: string, action: UnitAction, opts: { reason?: string; setBoot?: boolean } = {}) {
+    const job = await api.unitAction(id, action, opts)
     scheduleRefresh(id)
     return job
   }

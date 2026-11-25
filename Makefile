@@ -9,7 +9,7 @@ TESTFLAGS ?= -race -timeout 600s
 OPS_HOME  ?= $(CURDIR)/.dev
 GO_DIRS   := cmd internal
 
-.PHONY: all build build-go test lint fmt-check vet depcheck web web-gen web-check check dev clean
+.PHONY: all build build-go test lint fmt-check vet depcheck web web-gen web-fixtures web-check check dev clean
 
 all: build
 
@@ -50,6 +50,10 @@ web:
 ## web-gen: regenerate web/src/api/schema.d.ts from api/openapi.yaml
 web-gen:
 	$(WEB_ENV) pnpm run gen
+
+## web-fixtures: regenerate the schema fixture the frontend tests render
+web-fixtures:
+	OPS_UPDATE_FIXTURES=1 $(GO) test -count=1 -run TestFrontendSchemaFixture ./internal/api
 
 ## web-check: generated types up to date, vue-tsc, eslint + prettier, vitest
 web-check:
