@@ -62,10 +62,10 @@ web-check:
 ## check: everything CI would run
 check: lint build depcheck test web-check
 
-## dev: run a development instance with OPS_HOME=.dev on 127.0.0.1:7790
+## dev: run a development instance with OPS_HOME=.dev on 127.0.0.1:7790 (with --dev)
 dev: build
 	@mkdir -p $(OPS_HOME)
-	OPS_HOME=$(OPS_HOME) ./bin/ops serve
+	OPS_HOME=$(OPS_HOME) ./bin/ops serve --dev
 
 ## install: copy bin/ops into DEST (required, no default; refuses the old manager's directory);
 ##          keeps DEST/ops.prev for rollback; starts and stops nothing. Example:

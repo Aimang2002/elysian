@@ -31,7 +31,8 @@
 | `make web-check` | 生成的类型是否最新、`vue-tsc` 类型检查、eslint + prettier、vitest |
 | `make web-fixtures` | 重新生成 `web/src/test/fixtures/schemas.json`（后端实际返回的通用 Schema 与 Provider 信息，前端测试用）；改了 Schema 或模板后运行，`TestFrontendSchemaFixture` 会在它过期时失败 |
 | `make check` | 提交前必须通过：lint、build（含前端）、depcheck、test、web-check。需要不走缓存时用 `make check TESTFLAGS="-race -count=1"` |
-| `make dev` | 编译并以 `OPS_HOME=.dev` 在 `127.0.0.1:7790` 前台运行开发实例（Ctrl-C 退出，被托管的进程不会随之退出） |
+| `make dev` | 编译并以 `OPS_HOME=.dev` 在 `127.0.0.1:7790` 前台运行开发实例，带 `--dev`（Ctrl-C 退出，被托管的进程不会随之退出） |
+| `make install DEST=<目录>` | 把 `bin/ops` 装进运行目录：没有默认目录，拒绝含 `manager.py` 的目录，保留 `ops.prev`，不启停任何东西（见部署指南） |
 | `make clean` | 目前只打印构建产物位置；需要手动删除 `bin/ops`（删除命令待所有者补上） |
 
 只跑一部分测试：`go test -race ./internal/provider/process/`；跳过端到端测试：`go test -short ./...`。
@@ -59,6 +60,15 @@ OPS_HOME=$PWD/.dev ./bin/ops logs -f some-unit
 ```
 
 用 curl 调试接口：`curl -H "Authorization: Bearer $(cat .dev/cli-token)" http://127.0.0.1:7790/api/v1/units`。事件流：`curl -N -H "Authorization: Bearer ..." http://127.0.0.1:7790/api/v1/events/stream`。
+
+### 模拟一次开机
+
+开机拉起（`boot.start`）和开机记录不需要真的重启服务器来验证：
+
+- **测试里**：`app.Options.BootID` 注入开机标识，换一个值就是新的一次开机（见 `internal/app/boot_test.go`）。
+- **开发实例上**：管理器以 `ops serve --dev` 启动（`make dev` 已带）时，总览页的开机摘要旁有"模拟一次开机"，等价于 `POST /api/v1/dev/simulate-boot`。它先用一个停止任务停掉所有正在运行的服务，再开一个新的开机会话（`simulated: true`），提交 `boot.start` 按依赖顺序拉起所有开机自启的服务；之后在"开机记录"页看每个服务的拉起与就绪时间。
+- `--dev` 只是命令行开关，没有对应的配置项或环境变量；没有它时接口返回 `unsupported`，按钮也不显示。生产实例的 systemd 单元不带它。
+- 开发实例的 `.dev/config.yaml` 可以把 `boot.settle_timeout` 调短（例如 `60s`），这样有服务起不来时不必等默认的 5 分钟才看到结论。
 
 ### 接口开发
 
@@ -217,10 +227,13 @@ npm 镜像配置在用户级 `~/.npmrc`，仓库里不提交 `.npmrc`。
 ```bash
 make build
 sed "s#@REPO@#$PWD#g" testdata/demo/units.yaml.in > .dev/demo-units.yaml
+mkdir -p -m 700 .dev/groups.d && cp testdata/demo/groups.d/*.yaml .dev/groups.d/
 touch .dev/demo-healthy
-OPS_HOME=$PWD/.dev OPS_LISTEN=127.0.0.1:7790 ./bin/ops serve &   # 记下 $!
+OPS_HOME=$PWD/.dev OPS_LISTEN=127.0.0.1:7790 ./bin/ops serve --dev &   # 记下 $!
 OPS_HOME=$PWD/.dev ./bin/ops apply -f .dev/demo-units.yaml
 sleep 5 && OPS_HOME=$PWD/.dev ./bin/ops stop demo-paused --reason demo
 ```
+
+演示数据还包括分组（`testdata/demo/groups.d/`，复制到 `.dev/groups.d/`）和用于批量、开机的服务：`demo-db` → `demo-api` → `demo-front` 依赖链、永远起不来的 `demo-broken` 及依赖它的 `demo-needs-broken`（`auto_repair: false`，所以开机记录和批量结果里看得到"已跳过"）、受保护的 `demo-guarded`。
 
 得到：`demo-web` 正常（带两个 `links`）、`demo-slow` 约 20 秒后才就绪（`start_period: 40s`，期间显示"启动中"，重启可再看一次）、`demo-crashy` 反复崩溃（进行中/等待重试）、`demo-paused` 手动暂停、`demo-once` 一次性任务已完成、`demo-unhealthy` 健康检查失败（应开未开）、`demo-down` 应开未开（`auto_repair: false`，可用"全部启动"）。结束时用 `ops delete` 删除这些 Unit（会先停止进程），再按记下的 pid 结束管理器。

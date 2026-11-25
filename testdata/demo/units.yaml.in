@@ -72,3 +72,59 @@ spec:
     command: [/bin/sh, @REPO@/testdata/fixtures/service.sh]
     env: {FIXTURE_INTERVAL: "1", FIXTURE_READY_AFTER: "20", FIXTURE_READY_FILE: "@REPO@/.dev/demo-slow-ready"}
     stop: {timeout: 2s}
+---
+apiVersion: ops/v1
+kind: Unit
+metadata: {name: demo-db, title: "演示：数据库（依赖链第 1 层）", group: core}
+spec:
+  provider: process
+  enabled: true
+  process: {command: [/bin/sh, @REPO@/testdata/fixtures/service.sh], env: {FIXTURE_INTERVAL: "2"}, stop: {timeout: 2s}}
+---
+apiVersion: ops/v1
+kind: Unit
+metadata: {name: demo-api, title: "演示：接口（依赖 demo-db）", group: core}
+spec:
+  provider: process
+  enabled: true
+  depends_on: [demo-db]
+  process: {command: [/bin/sh, @REPO@/testdata/fixtures/service.sh], env: {FIXTURE_INTERVAL: "2"}, stop: {timeout: 2s}}
+---
+apiVersion: ops/v1
+kind: Unit
+metadata: {name: demo-front, title: "演示：前端（依赖 demo-api）", group: core}
+spec:
+  provider: process
+  enabled: true
+  depends_on: [demo-api]
+  process: {command: [/bin/sh, @REPO@/testdata/fixtures/service.sh], env: {FIXTURE_INTERVAL: "2"}, stop: {timeout: 2s}}
+---
+apiVersion: ops/v1
+kind: Unit
+metadata: {name: demo-broken, title: "演示：永远起不来", group: core}
+spec:
+  provider: process
+  enabled: true
+  # The program does not exist, so every start fails; no auto-repair so
+  # boot records and batch results show it as it is.
+  auto_repair: false
+  process: {command: [@REPO@/testdata/fixtures/does-not-exist], stop: {timeout: 2s}}
+---
+apiVersion: ops/v1
+kind: Unit
+metadata: {name: demo-needs-broken, title: "演示：依赖起不来的服务（未分组）"}
+spec:
+  provider: process
+  enabled: true
+  auto_repair: false
+  depends_on: [demo-broken]
+  process: {command: [/bin/sh, @REPO@/testdata/fixtures/service.sh], env: {FIXTURE_INTERVAL: "2"}, stop: {timeout: 2s}}
+---
+apiVersion: ops/v1
+kind: Unit
+metadata: {name: demo-guarded, title: "演示：受保护（引用未定义的分组）", group: legacy}
+spec:
+  provider: process
+  enabled: true
+  protected: true
+  process: {command: [/bin/sh, @REPO@/testdata/fixtures/service.sh], env: {FIXTURE_INTERVAL: "2"}, stop: {timeout: 2s}}
