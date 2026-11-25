@@ -17,6 +17,11 @@ const (
 	ActionRestart Action = "unit.restart"
 	ActionApply   Action = "unit.apply"
 	ActionDelete  Action = "unit.delete"
+	ActionEnable  Action = "unit.enable"
+	ActionDisable Action = "unit.disable"
+	// ActionBootStart starts the enabled units of a new boot as one batch
+	// (its steps are unit.start).
+	ActionBootStart Action = "boot.start"
 )
 
 // JobState is the lifecycle state of a job.
@@ -56,13 +61,48 @@ const (
 	StepSkipped   StepState = "skipped"
 )
 
+// JobReason is a stable code for reasons the system itself gives a job.
+// Codes are part of the API contract: never rename or reuse one.
+type JobReason string
+
+// Stable job reason codes and their params.
+const (
+	ReasonAutoRepair JobReason = "auto_repair" // intent is running but the unit is stopped
+	ReasonUnhealthy  JobReason = "unhealthy"   // message: the health check output
+	ReasonBoot       JobReason = "boot"        // session: boot session id
+)
+
+// Stable skip codes of job steps.
+const (
+	SkipAlreadyRunning   = "already_running"
+	SkipAlreadyStopped   = "already_stopped"
+	SkipUnsupported      = "unsupported"       // capability
+	SkipDependencyFailed = "dependency_failed" // unit
+	SkipInterrupted      = "interrupted"
+)
+
+// JobSummary counts a finished job's steps.
+type JobSummary struct {
+	Succeeded int `json:"succeeded"`
+	Failed    int `json:"failed"`
+	Skipped   int `json:"skipped"`
+}
+
 // JobRequest is what a client asks the job engine to do. The principal is
 // taken from the context, never from the request.
 type JobRequest struct {
 	Action  Action   `json:"action"`
 	Targets []UnitID `json:"targets"`
 	Reason  string   `json:"reason,omitempty"`
-	DryRun  bool     `json:"dry_run,omitempty"`
+	// ReasonCode and ReasonParams describe a system-generated reason in a
+	// stable form (see the JobReason constants); Reason is the English text.
+	ReasonCode   JobReason         `json:"reason_code,omitempty"`
+	ReasonParams map[string]string `json:"reason_params,omitempty"`
+	DryRun       bool              `json:"dry_run,omitempty"`
+	// SkipSatisfied marks, when planning, the steps whose unit is already
+	// in the requested state (or cannot do the action) as skipped. Batch
+	// operations and boot.start set it; single-unit actions do not.
+	SkipSatisfied bool `json:"-"`
 	// IdempotencyKey makes resubmission safe: the same principal and key
 	// return the original job instead of executing again.
 	IdempotencyKey string `json:"idempotency_key,omitempty"`
@@ -74,6 +114,11 @@ type JobRequest struct {
 	// Spec is the unit document for ActionApply; the target is derived
 	// from it and the unit may not exist yet.
 	Spec *Unit `json:"spec,omitempty"`
+	// RestartAfter makes an apply job restart the unit after saving when
+	// it is running ("save and restart").
+	RestartAfter bool `json:"restart_after,omitempty"`
+	// SetEnabled makes a start or stop job also set spec.enabled.
+	SetEnabled *bool `json:"set_enabled,omitempty"`
 }
 
 // PlanStep is one unit action inside a plan.
@@ -83,6 +128,9 @@ type PlanStep struct {
 	// WaitFor lists units of earlier layers this step waits on, with the
 	// condition to wait for.
 	WaitFor []Dependency `json:"wait_for,omitempty"`
+	// BlockedBy lists units of the job whose failure skips this step: its
+	// dependencies when starting, its dependents when stopping.
+	BlockedBy []string `json:"blocked_by,omitempty"`
 }
 
 // Plan is the ordered execution plan of a job: layers run one after the
@@ -98,36 +146,50 @@ type Plan struct {
 
 // JobStep records the execution of one plan step.
 type JobStep struct {
-	Unit       UnitID    `json:"unit"`
-	Action     Action    `json:"action"`
-	Layer      int       `json:"layer"`
-	State      StepState `json:"state"`
-	Error      string    `json:"error,omitempty"`
-	StartedAt  time.Time `json:"started_at,omitzero"`
-	FinishedAt time.Time `json:"finished_at,omitzero"`
+	Unit   UnitID    `json:"unit"`
+	Action Action    `json:"action"`
+	Layer  int       `json:"layer"`
+	State  StepState `json:"state"`
+	Error  string    `json:"error,omitempty"`
+	// SkipCode says why a skipped step did not run (see the SkipX
+	// constants); SkipParams carry its values.
+	SkipCode   string            `json:"skip_code,omitempty"`
+	SkipParams map[string]string `json:"skip_params,omitempty"`
+	StartedAt  time.Time         `json:"started_at,omitzero"`
+	FinishedAt time.Time         `json:"finished_at,omitzero"`
 }
 
 // Job is one asynchronous change operation. Job records double as the audit
 // trail of changes.
 type Job struct {
-	ID             string    `json:"id"`
-	Action         Action    `json:"action"`
-	Targets        []UnitID  `json:"targets"`
-	Principal      Principal `json:"principal"`
-	Reason         string    `json:"reason,omitempty"`
-	State          JobState  `json:"state"`
-	DryRun         bool      `json:"dry_run,omitempty"`
-	IdempotencyKey string    `json:"idempotency_key,omitempty"`
-	RequestID      string    `json:"request_id,omitempty"`
-	Decision       *Decision `json:"decision,omitempty"`
-	Plan           *Plan     `json:"plan,omitempty"`
-	Steps          []JobStep `json:"steps,omitempty"`
-	Error          *Error    `json:"error,omitempty"`
+	ID         string    `json:"id"`
+	Action     Action    `json:"action"`
+	Targets    []UnitID  `json:"targets"`
+	Principal  Principal `json:"principal"`
+	Reason     string    `json:"reason,omitempty"`
+	ReasonCode JobReason `json:"reason_code,omitempty"`
+	// ReasonParams are the values for ReasonCode.
+	ReasonParams   map[string]string `json:"reason_params,omitempty"`
+	State          JobState          `json:"state"`
+	DryRun         bool              `json:"dry_run,omitempty"`
+	IdempotencyKey string            `json:"idempotency_key,omitempty"`
+	RequestID      string            `json:"request_id,omitempty"`
+	Decision       *Decision         `json:"decision,omitempty"`
+	Plan           *Plan             `json:"plan,omitempty"`
+	Steps          []JobStep         `json:"steps,omitempty"`
+	// Summary counts the steps once the job has ended.
+	Summary *JobSummary `json:"summary,omitempty"`
+	Error   *Error      `json:"error,omitempty"`
 	// Spec is the document an apply job writes.
-	Spec       *Unit     `json:"spec,omitempty"`
-	CreatedAt  time.Time `json:"created_at"`
-	StartedAt  time.Time `json:"started_at,omitzero"`
-	FinishedAt time.Time `json:"finished_at,omitzero"`
+	Spec *Unit `json:"spec,omitempty"`
+	// SpecBefore is the unit document before an apply or delete job.
+	SpecBefore   *Unit      `json:"spec_before,omitempty"`
+	RestartAfter bool       `json:"restart_after,omitempty"`
+	SetEnabled   *bool      `json:"set_enabled,omitempty"`
+	Preflight    *Preflight `json:"preflight,omitempty"`
+	CreatedAt    time.Time  `json:"created_at"`
+	StartedAt    time.Time  `json:"started_at,omitzero"`
+	FinishedAt   time.Time  `json:"finished_at,omitzero"`
 }
 
 // JobSubmitter submits jobs. The job engine implements it; responders,

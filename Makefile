@@ -9,7 +9,7 @@ TESTFLAGS ?= -race -timeout 600s
 OPS_HOME  ?= $(CURDIR)/.dev
 GO_DIRS   := cmd internal
 
-.PHONY: all build build-go test lint fmt-check vet depcheck web web-gen web-check check dev clean
+.PHONY: all build build-go test lint fmt-check vet depcheck web web-gen web-fixtures web-check check dev install clean
 
 all: build
 
@@ -51,6 +51,10 @@ web:
 web-gen:
 	$(WEB_ENV) pnpm run gen
 
+## web-fixtures: regenerate the schema fixture the frontend tests render
+web-fixtures:
+	OPS_UPDATE_FIXTURES=1 $(GO) test -count=1 -run TestFrontendSchemaFixture ./internal/api
+
 ## web-check: generated types up to date, vue-tsc, eslint + prettier, vitest
 web-check:
 	$(WEB_ENV) pnpm install --frozen-lockfile && pnpm run gen:check && pnpm run typecheck && pnpm run lint && pnpm run test
@@ -58,10 +62,16 @@ web-check:
 ## check: everything CI would run
 check: lint build depcheck test web-check
 
-## dev: run a development instance with OPS_HOME=.dev on 127.0.0.1:7790
+## dev: run a development instance with OPS_HOME=.dev on 127.0.0.1:7790 (with --dev)
 dev: build
 	@mkdir -p $(OPS_HOME)
-	OPS_HOME=$(OPS_HOME) ./bin/ops serve
+	OPS_HOME=$(OPS_HOME) ./bin/ops serve --dev
+
+## install: copy bin/ops into DEST (required, no default; refuses the old manager's directory);
+##          keeps DEST/ops.prev for rollback; starts and stops nothing. Example:
+##          make install DEST=$$HOME/Operations.v2
+install:
+	@deploy/install.sh bin/ops "$(DEST)"
 
 ## clean: remove build outputs
 clean:

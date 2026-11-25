@@ -1,0 +1,8 @@
+apiVersion: ops/v1
+kind: Group
+metadata:
+  name: demo
+  title: 状态演示
+spec:
+  order: 20
+  description: 正常、崩溃、暂停、不健康、启动较慢

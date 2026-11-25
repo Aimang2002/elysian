@@ -29,8 +29,10 @@
 | `make web` | 安装前端依赖（`pnpm install --frozen-lockfile`）并构建到 `internal/webui/dist` |
 | `make web-gen` | 从 `api/openapi.yaml` 重新生成 `web/src/api/schema.d.ts` |
 | `make web-check` | 生成的类型是否最新、`vue-tsc` 类型检查、eslint + prettier、vitest |
+| `make web-fixtures` | 重新生成 `web/src/test/fixtures/schemas.json`（后端实际返回的通用 Schema 与 Provider 信息，前端测试用）；改了 Schema 或模板后运行，`TestFrontendSchemaFixture` 会在它过期时失败 |
 | `make check` | 提交前必须通过：lint、build（含前端）、depcheck、test、web-check。需要不走缓存时用 `make check TESTFLAGS="-race -count=1"` |
-| `make dev` | 编译并以 `OPS_HOME=.dev` 在 `127.0.0.1:7790` 前台运行开发实例（Ctrl-C 退出，被托管的进程不会随之退出） |
+| `make dev` | 编译并以 `OPS_HOME=.dev` 在 `127.0.0.1:7790` 前台运行开发实例，带 `--dev`（Ctrl-C 退出，被托管的进程不会随之退出） |
+| `make install DEST=<目录>` | 把 `bin/ops` 装进运行目录：没有默认目录，拒绝含 `manager.py` 的目录，保留 `ops.prev`，不启停任何东西（见部署指南） |
 | `make clean` | 目前只打印构建产物位置；需要手动删除 `bin/ops`（删除命令待所有者补上） |
 
 只跑一部分测试：`go test -race ./internal/provider/process/`；跳过端到端测试：`go test -short ./...`。
@@ -58,6 +60,15 @@ OPS_HOME=$PWD/.dev ./bin/ops logs -f some-unit
 ```
 
 用 curl 调试接口：`curl -H "Authorization: Bearer $(cat .dev/cli-token)" http://127.0.0.1:7790/api/v1/units`。事件流：`curl -N -H "Authorization: Bearer ..." http://127.0.0.1:7790/api/v1/events/stream`。
+
+### 模拟一次开机
+
+开机拉起（`boot.start`）和开机记录不需要真的重启服务器来验证：
+
+- **测试里**：`app.Options.BootID` 注入开机标识，换一个值就是新的一次开机（见 `internal/app/boot_test.go`）。
+- **开发实例上**：管理器以 `ops serve --dev` 启动（`make dev` 已带）时，总览页的开机摘要旁有"模拟一次开机"，等价于 `POST /api/v1/dev/simulate-boot`。它先用一个停止任务停掉所有正在运行的服务，再开一个新的开机会话（`simulated: true`），提交 `boot.start` 按依赖顺序拉起所有开机自启的服务；之后在"开机记录"页看每个服务的拉起与就绪时间。
+- `--dev` 只是命令行开关，没有对应的配置项或环境变量；没有它时接口返回 `unsupported`，按钮也不显示。生产实例的 systemd 单元不带它。
+- 开发实例的 `.dev/config.yaml` 可以把 `boot.settle_timeout` 调短（例如 `60s`），这样有服务起不来时不必等默认的 5 分钟才看到结论。
 
 ### 接口开发
 
@@ -126,7 +137,8 @@ OPS_HOME=$PWD/.dev ./bin/ops logs -f some-unit
 2. **Probe**：实现 `core.ProbeFactory`（`Type`、`Validate`、`New`），在 `probe.NewRegistry` 或 `app.New` 里注册。`Validate` 只检查类型专属的键，字段路径相对 `spec.health`。
 3. **Runtime 预设**：实现 `runtime.Runtime`，只改写命令和环境变量，在 `runtime.NewRegistry` 里注册。
 4. **Notifier / AlertEvaluator / Responder / AuthProvider**：M0 只有接口和 `app.New` 里的空注册表；实现时新建 `internal/notify`、`internal/alert`、`internal/auth` 下的包，在 `app.New` 里注册。Responder 只能通过 `core.JobSubmitter` 发起变更。
-5. **新的 Job 动作**（如 WP2 的 `unit.apply`）：`App.Jobs.RegisterExecutor(action, fn)`，并在 `core.ActionRisk` 里给出风险等级。
+5. **模板与表单**：Provider 实现 `core.Templater` 返回新建时可选的模板（`Template.Unit` 是预填的文档，只能放有意义的值——结构、运行环境类型——不能放 `/path/to` 之类的假值；示例值放进 `Template.Placeholders`，按字段路径给出，列表项用下标，如 `spec.process.command.0`，界面显示为输入框的占位提示），实现 `core.Preflighter` 给出演练时的警告与影响（只在策略允许后才调用，不得为未授权的主体探测文件系统），实现 `core.ConfigFingerprinter` 让"需重启才生效"在管理器重启后依然正确（指纹在进程启动时写入运行记录）。哪些字段影响进程由 Provider 决定，在 Schema 上标 `x-ops-effect: restart`。
+6. **新的 Job 动作**（如 WP2 的 `unit.apply`）：`App.Jobs.RegisterExecutor(action, fn)`，并在 `core.ActionRisk` 里给出风险等级。
 
 ## 如何调试被托管的进程
 
@@ -176,14 +188,35 @@ npm 镜像配置在用户级 `~/.npmrc`，仓库里不提交 `.npmrc`。
 
 ### 测试
 
-`pnpm test`（vitest）：API 封装、事件流、Unit 仓库和工具函数的单元测试，加上 `src/app.smoke.test.ts`——在 happy-dom 里挂载真实的应用外壳（真实的路由、仓库、i18n、Naive UI，只替换 `fetch` 和 `EventSource`），启动过程中出现任何错误即失败，并检查事件流确实打开、导航高亮、总览上的批量启动和开机信息、深色主题。注入假依赖的单元测试测不到生产环境的组装方式，所以每个仓库至少要有一个不注入依赖、走生产组装路径的测试。
+`pnpm test`（vitest）：API 封装、事件流、Unit 仓库、表单（`src/form/`）和工具函数的单元测试，加上 `src/app.smoke.test.ts`——在 happy-dom 里挂载真实的应用外壳（真实的路由、仓库、i18n、Naive UI，只替换 `fetch` 和 `EventSource`），过程中出现任何错误即失败，并检查事件流确实打开、导航高亮、总览上的批量启动和开机信息、深色主题，以及新建（模板 → 表单 → 预检 → 保存）、字段错误、编辑（YAML 往返保留未知字段、保存并重启）、详情页（需重启提示、链接、开机自启开关、停止时顺带取消自启）和任务详情。注入假依赖的单元测试测不到生产环境的组装方式，所以每个仓库至少要有一个不注入依赖、走生产组装路径的测试。
 
 ### 新增一个页面
 
 1. 在 `src/pages/` 新建 `XxxPage.vue`，用 `StateView` 处理加载中、空、出错三种状态。
 2. 在 `src/router.ts` 的子路由里登记；需要导航入口时在 `src/components/AppLayout.vue` 的 `nav` 里加一项。
-3. 所有文字放进 `src/i18n/zh-CN.ts`，模板里用 `t()`；eslint 的 `vue/no-bare-strings-in-template` 会拦住写死的文字。
+3. 所有文字放进 `src/i18n/zh-CN.ts`，模板里用 `t()`；eslint 的 `vue/no-bare-strings-in-template` 会拦住写死的文字。服务器返回的文字（字段错误、Job 原因、错误信息）不直接显示，按代码和参数翻译（`src/utils/messages.ts`、`src/utils/errors.ts`，代码表见 `docs/api/README.md`），服务器的英文 `message` 只作兜底。
 4. 需要的服务器数据放进一个 Pinia 仓库。
+
+### Schema 注解（`x-ops-*`）
+
+表单完全由 Schema 生成（`src/form/`），界面差异只能通过以下注解表达，不得在前端按 Provider 类型分支。新增注解要先在这里登记。
+
+| 注解 | 取值 | 作用 |
+|---|---|---|
+| `x-ops-order` | 数字 | 同级字段的排列顺序（小的在前，未标的排最后） |
+| `x-ops-widget` | `args`、`kv`、`duration`、`unit-ref`、`group-ref`、`tags`、`tri-state` | 选用专门控件：命令参数列表、键值表、时长、引用其它 Unit / 分组、标签、"继承/是/否"三态 |
+| `x-ops-immutable` | `true` | 新建时可填，编辑时只读（如名称） |
+| `x-ops-hidden` | `true` | 表单不显示，YAML 里仍可编辑 |
+| `x-ops-advanced` | `true` | 收进"高级"折叠区 |
+| `x-ops-optional-section` | `true` | 可选的整段配置，默认不存在，点"添加"才出现，可整段移除 |
+| `x-ops-effect` | `restart`、`immediate` | 修改后需重启进程才生效 / 立即生效；字段旁显示提示 |
+| `x-ops-notice` | 如 `plaintext-secrets` | 字段旁的提醒（文字在 i18n 的 `form.notice.<值>`） |
+| `x-ops-placeholder` | 字符串 | 输入框占位文字 |
+| `x-ops-enum-labels` | `{值: 文字}` | 枚举选项的显示文字 |
+| `x-ops-when` | `{同级字段: [取值...]}` | 只有同级字段取这些值时才显示 |
+| `x-ops-probes` | `{类型: Schema}` | 健康检查各类型的专属字段（由 Probe 注册表提供，`type` 切换时换一组字段） |
+
+后端返回的 Schema 用 `make web-fixtures` 固化进前端测试夹具，前端测试因此测的是后端真实给出的注解。
 
 ### 新增一个详情面板
 
@@ -194,10 +227,13 @@ npm 镜像配置在用户级 `~/.npmrc`，仓库里不提交 `.npmrc`。
 ```bash
 make build
 sed "s#@REPO@#$PWD#g" testdata/demo/units.yaml.in > .dev/demo-units.yaml
+mkdir -p -m 700 .dev/groups.d && cp testdata/demo/groups.d/*.yaml .dev/groups.d/
 touch .dev/demo-healthy
-OPS_HOME=$PWD/.dev OPS_LISTEN=127.0.0.1:7790 ./bin/ops serve &   # 记下 $!
+OPS_HOME=$PWD/.dev OPS_LISTEN=127.0.0.1:7790 ./bin/ops serve --dev &   # 记下 $!
 OPS_HOME=$PWD/.dev ./bin/ops apply -f .dev/demo-units.yaml
 sleep 5 && OPS_HOME=$PWD/.dev ./bin/ops stop demo-paused --reason demo
 ```
 
-得到：`demo-web` 正常、`demo-crashy` 反复崩溃（进行中/等待重试）、`demo-paused` 手动暂停、`demo-once` 一次性任务已完成、`demo-unhealthy` 健康检查失败（应开未开）、`demo-down` 应开未开（`auto_repair: false`，可用"全部启动"）。结束时用 `ops delete` 删除这些 Unit（会先停止进程），再按记下的 pid 结束管理器。
+演示数据还包括分组（`testdata/demo/groups.d/`，复制到 `.dev/groups.d/`）和用于批量、开机的服务：`demo-db` → `demo-api` → `demo-front` 依赖链、永远起不来的 `demo-broken` 及依赖它的 `demo-needs-broken`（`auto_repair: false`，所以开机记录和批量结果里看得到"已跳过"）、受保护的 `demo-guarded`。
+
+得到：`demo-web` 正常（带两个 `links`）、`demo-slow` 约 20 秒后才就绪（`start_period: 40s`，期间显示"启动中"，重启可再看一次）、`demo-crashy` 反复崩溃（进行中/等待重试）、`demo-paused` 手动暂停、`demo-once` 一次性任务已完成、`demo-unhealthy` 健康检查失败（应开未开）、`demo-down` 应开未开（`auto_repair: false`，可用"全部启动"）。结束时用 `ops delete` 删除这些 Unit（会先停止进程），再按记下的 pid 结束管理器。

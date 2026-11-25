@@ -111,6 +111,9 @@ type BootConfig struct {
 	// SettleTimeout ends a boot session even if some enabled units never
 	// became ready.
 	SettleTimeout core.Duration `yaml:"settle_timeout"`
+	// StablePeriod is how long a unit without a health check must keep
+	// running before a boot counts it as ready.
+	StablePeriod core.Duration `yaml:"stable_period"`
 }
 
 // LogsConfig tunes managed log files.
@@ -132,7 +135,7 @@ func Default(home string) Config {
 			IdempotencyTTL:     core.Duration(24 * time.Hour),
 			HealthyWaitTimeout: core.Duration(2 * time.Minute),
 		},
-		Boot: BootConfig{SettleTimeout: core.Duration(5 * time.Minute)},
+		Boot: BootConfig{SettleTimeout: core.Duration(5 * time.Minute), StablePeriod: core.Duration(10 * time.Second)},
 		Logs: LogsConfig{RotateCheck: core.Duration(10 * time.Second)},
 		HTTP: HTTPConfig{
 			MaxBodyBytes: 1 << 20, RateLimit: 20, RateBurst: 60,
@@ -225,6 +228,9 @@ func (c Config) Validate() error {
 	if c.Boot.SettleTimeout.D() <= 0 {
 		v.Add("boot.settle_timeout", "must be positive")
 	}
+	if c.Boot.StablePeriod.D() < 0 {
+		v.Add("boot.stable_period", "must not be negative")
+	}
 	if c.Logs.RotateCheck.D() <= 0 {
 		v.Add("logs.rotate_check", "must be positive")
 	}
@@ -278,6 +284,9 @@ func (c Config) ProviderEnabled(kind string) bool {
 
 // UnitsDir is OPS_HOME/units.d.
 func (c Config) UnitsDir() string { return filepath.Join(c.Home, "units.d") }
+
+// GroupsDir is OPS_HOME/groups.d.
+func (c Config) GroupsDir() string { return filepath.Join(c.Home, "groups.d") }
 
 // DatabasePath is OPS_HOME/data/ops.db.
 func (c Config) DatabasePath() string { return filepath.Join(c.Home, "data", "ops.db") }

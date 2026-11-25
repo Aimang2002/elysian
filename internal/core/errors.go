@@ -135,6 +135,48 @@ type FieldError struct {
 	Line    int    `json:"line,omitempty"`
 	Field   string `json:"field,omitempty"`
 	Message string `json:"message"`
+	// Code is a stable FieldCode so clients can show their own wording;
+	// Params carry its values (for example "suggestion", "min", "values").
+	// Message stays the English fallback.
+	Code   FieldCode         `json:"code,omitempty"`
+	Params map[string]string `json:"params,omitempty"`
+	// Suggestion is the closest known field name for an unknown field.
+	Suggestion string `json:"suggestion,omitempty"`
+}
+
+// FieldCode is a stable, machine-readable kind of field error. Codes are
+// part of the API contract: never rename or reuse one.
+type FieldCode string
+
+// Stable field error codes and their params.
+const (
+	FieldUnknown        FieldCode = "unknown_field"   // suggestion (optional)
+	FieldRequired       FieldCode = "required"        // example (optional)
+	FieldType           FieldCode = "type"            // expected: string|string_list|map|scalar|integer|boolean|duration|size|mapping
+	FieldOneOf          FieldCode = "one_of"          // values: comma-separated
+	FieldAbsolutePath   FieldCode = "absolute_path"   //
+	FieldEmpty          FieldCode = "empty"           // must not be empty
+	FieldInvalidName    FieldCode = "invalid_name"    // value
+	FieldMin            FieldCode = "min"             // min
+	FieldRange          FieldCode = "range"           // min, max
+	FieldNotLess        FieldCode = "not_less"        // other (field name)
+	FieldUnknownRef     FieldCode = "unknown_ref"     // kind (unit|runner|runtime|provider|probe|group), value, known (optional)
+	FieldSelfDependency FieldCode = "self_dependency" //
+	FieldConst          FieldCode = "const"           // value
+	FieldInvalid        FieldCode = "invalid"         // value (optional); fallback for anything else
+	FieldDuplicate      FieldCode = "duplicate"       // value
+)
+
+// P builds a params map from key/value pairs.
+func P(kv ...string) map[string]string {
+	if len(kv) == 0 {
+		return nil
+	}
+	m := make(map[string]string, len(kv)/2)
+	for i := 0; i+1 < len(kv); i += 2 {
+		m[kv[i]] = kv[i+1]
+	}
+	return m
 }
 
 // String formats the error as file:line: field: message.
@@ -166,6 +208,24 @@ func (v *ValidationError) Add(field, format string, args ...any) {
 	v.Fields = append(v.Fields, FieldError{Field: field, Message: fmt.Sprintf(format, args...)})
 }
 
+// AddC appends a field error with a stable code and params; the
+// formatted message is the English fallback.
+func (v *ValidationError) AddC(field string, code FieldCode, params map[string]string, format string, args ...any) {
+	v.Fields = append(v.Fields, FieldError{Field: field, Code: code, Params: params, Message: fmt.Sprintf(format, args...)})
+}
+
+// AddUnknown records an unknown field, with the closest of the known
+// names as a suggestion when one is close enough.
+func (v *ValidationError) AddUnknown(field, name string, known []string) {
+	fe := FieldError{Field: field, Message: "unknown field", Code: FieldUnknown}
+	if s := SuggestField(name, known); s != "" {
+		fe.Suggestion = s
+		fe.Params = map[string]string{"suggestion": s}
+		fe.Message = fmt.Sprintf("unknown field (did you mean %q?)", s)
+	}
+	v.Fields = append(v.Fields, fe)
+}
+
 // Merge appends the errors of other, prefixing their field paths.
 func (v *ValidationError) Merge(prefix string, other error) {
 	if other == nil {
@@ -179,7 +239,7 @@ func (v *ValidationError) Merge(prefix string, other error) {
 		}
 		return
 	}
-	v.Fields = append(v.Fields, FieldError{Field: prefix, Message: other.Error()})
+	v.Fields = append(v.Fields, FieldError{Field: prefix, Code: FieldInvalid, Message: other.Error()})
 }
 
 // Err returns v as an error, or nil when there are no field errors.

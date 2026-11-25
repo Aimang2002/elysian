@@ -15,11 +15,22 @@ const (
 	EventSpecProblems      EventType = "spec.problems_changed"
 	EventJobStarted        EventType = "job.started"
 	EventJobFinished       EventType = "job.finished"
+	EventJobUpdated        EventType = "job.updated"
+	EventGroupsChanged     EventType = "groups.changed"
+	EventBootUpdated       EventType = "boot.updated"
 	EventBootStarted       EventType = "boot.started"
 	EventBootSettled       EventType = "boot.settled"
 	EventAuthLogin         EventType = "auth.login"
 	EventAuthFailed        EventType = "auth.failed"
 )
+
+// EventTypes lists every event type; SSE clients must subscribe to each
+// (a test checks the frontend's list).
+var EventTypes = []EventType{
+	EventUnitPhaseChanged, EventUnitHealthChanged, EventUnitSyncChanged, EventUnitSpecChanged,
+	EventSpecInvalid, EventSpecProblems, EventJobStarted, EventJobFinished, EventJobUpdated,
+	EventGroupsChanged, EventBootUpdated, EventBootStarted, EventBootSettled, EventAuthLogin, EventAuthFailed,
+}
 
 // EventVersion is the payload version of all event types defined here.
 const EventVersion = 1

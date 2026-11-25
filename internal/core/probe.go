@@ -26,6 +26,13 @@ type Probe interface {
 // Contract for implementers: Validate checks only h.Config (the type
 // specific keys) and returns a *ValidationError with paths relative to
 // "spec.health"; New must not perform I/O.
+// ProbeFields is implemented by probe factories that describe their type
+// specific keys for the create/edit form: a JSON Schema "properties"
+// object (field name -> schema, x-ops-* annotations allowed).
+type ProbeFields interface {
+	Fields() map[string]any
+}
+
 type ProbeFactory interface {
 	Type() string
 	Validate(h HealthSpec) error

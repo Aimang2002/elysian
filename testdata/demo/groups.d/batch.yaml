@@ -1,0 +1,7 @@
+apiVersion: ops/v1
+kind: Group
+metadata:
+  name: batch
+  title: 一次性与应开未开
+spec:
+  order: 30

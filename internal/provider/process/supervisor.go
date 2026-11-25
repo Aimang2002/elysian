@@ -48,14 +48,18 @@ type unit struct {
 	released    bool
 	stopRotate  chan struct{}
 	recSeq      uint64
-	lastCPU     float64
-	lastCPUAt   time.Time
+	// runFP is the fingerprint of the spec the current instance was
+	// started with (see Fingerprint).
+	runFP     string
+	lastCPU   float64
+	lastCPUAt time.Time
 }
 
 func (u *unit) snapshotLocked() core.Observation {
 	o := core.Observation{
 		ID: u.id, Phase: u.phase, Restarts: u.restarts, NextRestartAt: u.nextRestart,
 		Completed: u.completed, Message: u.message, ObservedAt: u.p.opts.Clock.Now(),
+		RunsToCompletion: u.spec.Type == TypeOneshot,
 	}
 	if u.exit != nil {
 		e := *u.exit
@@ -65,6 +69,7 @@ func (u *unit) snapshotLocked() core.Observation {
 		o.PID = u.inst.Record().PID
 		o.StartedAt = u.startedAt
 		o.Adopted = u.inst.Adopted()
+		o.RunFingerprint = u.runFP
 	}
 	return o
 }
@@ -91,6 +96,7 @@ func (u *unit) recordLocked() (uint64, *stateRecord) {
 	if u.inst != nil {
 		rec := u.inst.Record()
 		r.Process = &rec
+		r.Fingerprint = u.runFP
 	}
 	return u.recSeq, r
 }
@@ -141,6 +147,7 @@ func (u *unit) spawnLocked(ctx context.Context, req runner.StartRequest) error {
 		return err
 	}
 	u.attachLocked(inst)
+	u.runFP = fingerprintOf(u.spec)
 	return nil
 }
 
@@ -437,6 +444,9 @@ func (u *unit) adopt(ctx context.Context, spec Spec) {
 		if err == nil {
 			u.attachLocked(inst)
 			u.startedAt = rec.Process.StartedAt
+			// Records written before fingerprints existed leave it empty:
+			// restart_required then stays unknown (false).
+			u.runFP = rec.Fingerprint
 			u.p.log.Info("re-adopted process", "unit", u.id, "pid", rec.Process.PID)
 			break
 		}
@@ -464,6 +474,14 @@ func (u *unit) adopt(ctx context.Context, spec Spec) {
 	seq, r := u.recordLocked()
 	u.mu.Unlock()
 	u.commit(seq, r)
+}
+
+// setSpec updates the spec used for future starts (crash restarts
+// included) without touching the running instance.
+func (u *unit) setSpec(spec Spec) {
+	u.mu.Lock()
+	u.spec = spec
+	u.mu.Unlock()
 }
 
 // release stops supervising without touching the process.

@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -58,13 +59,16 @@ type Provider struct {
 }
 
 var (
-	_ core.Provider  = (*Provider)(nil)
-	_ core.Watcher   = (*Provider)(nil)
-	_ core.Adopter   = (*Provider)(nil)
-	_ core.Forgetter = (*Provider)(nil)
-	_ core.Logger    = (*Provider)(nil)
-	_ core.Statser   = (*Provider)(nil)
-	_ core.Defaulter = (*Provider)(nil)
+	_ core.Provider            = (*Provider)(nil)
+	_ core.Watcher             = (*Provider)(nil)
+	_ core.Adopter             = (*Provider)(nil)
+	_ core.Forgetter           = (*Provider)(nil)
+	_ core.Logger              = (*Provider)(nil)
+	_ core.Statser             = (*Provider)(nil)
+	_ core.Defaulter           = (*Provider)(nil)
+	_ core.Templater           = (*Provider)(nil)
+	_ core.Preflighter         = (*Provider)(nil)
+	_ core.ConfigFingerprinter = (*Provider)(nil)
 )
 
 // New creates the provider.
@@ -127,13 +131,13 @@ func (p *Provider) Defaults() core.ProviderDefaults { return core.ProviderDefaul
 func (p *Provider) Validate(raw core.RawSpec) error {
 	s, v := decodeSpec(raw)
 	if _, err := p.opts.Runners.Lookup(s.Runner); err != nil && !hasField(v, "process.runner") {
-		v.Add("process.runner", "unknown runner %q (known: %v)", s.Runner, p.opts.Runners.Names())
+		v.AddC("process.runner", core.FieldUnknownRef, core.P("kind", "runner", "value", s.Runner, "known", strings.Join(p.opts.Runners.Names(), ", ")), "unknown runner %q (known: %v)", s.Runner, p.opts.Runners.Names())
 	}
 	if s.Runtime != nil {
 		if t, ok := s.Runtime["type"].(string); ok && t != "" {
 			rt, err := p.opts.Runtimes.Lookup(t)
 			if err != nil {
-				v.Add("process.runtime.type", "unknown runtime %q (known: %v)", t, p.opts.Runtimes.Names())
+				v.AddC("process.runtime.type", core.FieldUnknownRef, core.P("kind", "runtime", "value", t, "known", strings.Join(p.opts.Runtimes.Names(), ", ")), "unknown runtime %q (known: %v)", t, p.opts.Runtimes.Names())
 			} else {
 				v.Merge("process.runtime", rt.Validate(s.Runtime))
 			}
@@ -166,6 +170,8 @@ func (p *Provider) ensure(ctx context.Context, ref core.Ref) (*unit, Spec, error
 	p.mu.Unlock()
 	if !ok {
 		u.adopt(ctx, spec)
+	} else {
+		u.setSpec(spec)
 	}
 	return u, spec, nil
 }

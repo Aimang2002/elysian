@@ -420,6 +420,10 @@ func (s *Store) ListAudit(ctx context.Context, q core.AuditQuery) ([]core.AuditE
 		where = append(where, "id < ?")
 		args = append(args, q.BeforeID)
 	}
+	if q.JobID != "" {
+		where = append(where, "job_id = ?")
+		args = append(args, q.JobID)
+	}
 	sqlq := `SELECT id, time, principal_kind, principal_id, principal_name, action, targets, reason, decision, result, job_id, request_id, details FROM audit`
 	if len(where) > 0 {
 		sqlq += " WHERE " + strings.Join(where, " AND ")
@@ -462,8 +466,15 @@ func (s *Store) ListAudit(ctx context.Context, q core.AuditQuery) ([]core.AuditE
 
 // SaveBoot implements core.BootStore (insert or update; units untouched).
 func (s *Store) SaveBoot(ctx context.Context, b core.BootSession) error {
-	_, err := s.db.ExecContext(ctx, `INSERT INTO boots(id, started_at, detected_at, settled_at) VALUES (?,?,?,?)
-		ON CONFLICT(id) DO UPDATE SET settled_at=excluded.settled_at`, b.ID, ts(b.StartedAt), ts(b.DetectedAt), ts(b.SettledAt))
+	extra, err := json.Marshal(bootExtra{Simulated: b.Simulated, JobIDs: b.JobIDs, Summary: b.Summary})
+	if err != nil {
+		return err
+	}
+	// A settled session is final: its settled_at and summary never change.
+	_, err = s.db.ExecContext(ctx, `INSERT INTO boots(id, started_at, detected_at, settled_at, extra) VALUES (?,?,?,?,?)
+		ON CONFLICT(id) DO UPDATE SET settled_at=COALESCE(boots.settled_at, excluded.settled_at),
+		extra=CASE WHEN boots.settled_at IS NULL THEN excluded.extra ELSE boots.extra END`,
+		b.ID, ts(b.StartedAt), ts(b.DetectedAt), ts(b.SettledAt), string(extra))
 	if err != nil {
 		return fmt.Errorf("save boot %s: %w", b.ID, err)
 	}
@@ -472,8 +483,15 @@ func (s *Store) SaveBoot(ctx context.Context, b core.BootSession) error {
 
 // SaveBootUnit implements core.BootStore.
 func (s *Store) SaveBootUnit(ctx context.Context, bootID string, u core.BootUnit) error {
-	_, err := s.db.ExecContext(ctx, `INSERT INTO boot_units(boot_id, unit, ready_at, outcome) VALUES (?,?,?,?)
-		ON CONFLICT(boot_id, unit) DO UPDATE SET ready_at=excluded.ready_at, outcome=excluded.outcome`, bootID, u.Unit.String(), ts(u.ReadyAt), u.Outcome)
+	var reason any
+	if u.ReasonCode != "" || u.SkipCode != "" {
+		b, _ := json.Marshal(bootReason{Code: u.ReasonCode, Params: u.ReasonParams, Skip: u.SkipCode})
+		reason = string(b)
+	}
+	_, err := s.db.ExecContext(ctx, `INSERT INTO boot_units(boot_id, unit, ready_at, outcome, started_at, reason) VALUES (?,?,?,?,?,?)
+		ON CONFLICT(boot_id, unit) DO UPDATE SET ready_at=excluded.ready_at, outcome=excluded.outcome,
+		started_at=COALESCE(excluded.started_at, boot_units.started_at), reason=excluded.reason`,
+		bootID, u.Unit.String(), ts(u.ReadyAt), u.Outcome, ts(u.StartedAt), reason)
 	if err != nil {
 		return fmt.Errorf("save boot unit: %w", err)
 	}
@@ -481,7 +499,7 @@ func (s *Store) SaveBootUnit(ctx context.Context, bootID string, u core.BootUnit
 }
 
 func (s *Store) bootUnits(ctx context.Context, bootID string) ([]core.BootUnit, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT unit, ready_at, outcome FROM boot_units WHERE boot_id = ? ORDER BY ready_at, unit`, bootID)
+	rows, err := s.db.QueryContext(ctx, `SELECT unit, ready_at, outcome, started_at, reason FROM boot_units WHERE boot_id = ? ORDER BY ready_at, unit`, bootID)
 	if err != nil {
 		return nil, fmt.Errorf("boot units: %w", err)
 	}
@@ -489,16 +507,37 @@ func (s *Store) bootUnits(ctx context.Context, bootID string) ([]core.BootUnit, 
 	var out []core.BootUnit
 	for rows.Next() {
 		var unit string
-		var ready sql.NullString
+		var ready, started, reason sql.NullString
 		var u core.BootUnit
-		if err := rows.Scan(&unit, &ready, &u.Outcome); err != nil {
+		if err := rows.Scan(&unit, &ready, &u.Outcome, &started, &reason); err != nil {
 			return nil, fmt.Errorf("boot units: %w", err)
 		}
 		u.Unit, _ = core.ParseUnitID(unit)
 		u.ReadyAt = parseTS(ready)
+		u.StartedAt = parseTS(started)
+		if reason.Valid && reason.String != "" {
+			var r bootReason
+			if json.Unmarshal([]byte(reason.String), &r) == nil {
+				u.ReasonCode, u.ReasonParams, u.SkipCode = r.Code, r.Params, r.Skip
+			}
+		}
 		out = append(out, u)
 	}
 	return out, rows.Err()
+}
+
+// bootExtra is the JSON in boots.extra.
+type bootExtra struct {
+	Simulated bool              `json:"simulated,omitempty"`
+	JobIDs    []string          `json:"job_ids,omitempty"`
+	Summary   *core.BootSummary `json:"summary,omitempty"`
+}
+
+// bootReason is the JSON in boot_units.reason.
+type bootReason struct {
+	Code   string            `json:"code,omitempty"`
+	Params map[string]string `json:"params,omitempty"`
+	Skip   string            `json:"skip,omitempty"`
 }
 
 func (s *Store) scanBoots(ctx context.Context, query string, args ...any) ([]core.BootSession, error) {
@@ -509,12 +548,18 @@ func (s *Store) scanBoots(ctx context.Context, query string, args ...any) ([]cor
 	var out []core.BootSession
 	for rows.Next() {
 		var b core.BootSession
-		var st, det, set sql.NullString
-		if err := rows.Scan(&b.ID, &st, &det, &set); err != nil {
+		var st, det, set, extra sql.NullString
+		if err := rows.Scan(&b.ID, &st, &det, &set, &extra); err != nil {
 			rows.Close()
 			return nil, fmt.Errorf("list boots: %w", err)
 		}
 		b.StartedAt, b.DetectedAt, b.SettledAt = parseTS(st), parseTS(det), parseTS(set)
+		if extra.Valid && extra.String != "" {
+			var x bootExtra
+			if json.Unmarshal([]byte(extra.String), &x) == nil {
+				b.Simulated, b.JobIDs, b.Summary = x.Simulated, x.JobIDs, x.Summary
+			}
+		}
 		out = append(out, b)
 	}
 	if err := rows.Err(); err != nil {
@@ -534,7 +579,7 @@ func (s *Store) scanBoots(ctx context.Context, query string, args ...any) ([]cor
 
 // GetBoot implements core.BootStore.
 func (s *Store) GetBoot(ctx context.Context, id string) (*core.BootSession, error) {
-	bs, err := s.scanBoots(ctx, `SELECT id, started_at, detected_at, settled_at FROM boots WHERE id = ?`, id)
+	bs, err := s.scanBoots(ctx, `SELECT id, started_at, detected_at, settled_at, extra FROM boots WHERE id = ?`, id)
 	if err != nil {
 		return nil, err
 	}
@@ -547,7 +592,7 @@ func (s *Store) GetBoot(ctx context.Context, id string) (*core.BootSession, erro
 // LatestBoot implements core.BootStore; it returns nil, nil when there is
 // no boot recorded yet.
 func (s *Store) LatestBoot(ctx context.Context) (*core.BootSession, error) {
-	bs, err := s.scanBoots(ctx, `SELECT id, started_at, detected_at, settled_at FROM boots ORDER BY detected_at DESC LIMIT 1`)
+	bs, err := s.scanBoots(ctx, `SELECT id, started_at, detected_at, settled_at, extra FROM boots ORDER BY detected_at DESC LIMIT 1`)
 	if err != nil || len(bs) == 0 {
 		return nil, err
 	}
@@ -559,7 +604,7 @@ func (s *Store) ListBoots(ctx context.Context, limit int) ([]core.BootSession, e
 	if limit <= 0 || limit > 1000 {
 		limit = 50
 	}
-	return s.scanBoots(ctx, `SELECT id, started_at, detected_at, settled_at FROM boots ORDER BY detected_at DESC LIMIT ?`, limit)
+	return s.scanBoots(ctx, `SELECT id, started_at, detected_at, settled_at, extra FROM boots ORDER BY detected_at DESC LIMIT ?`, limit)
 }
 
 // --- intents ----------------------------------------------------------------

@@ -9,6 +9,7 @@ import {
   PersonCircleOutline,
   SettingsOutline,
   SunnyOutline,
+  PowerOutline,
   TimeOutline,
 } from '@vicons/ionicons5'
 import { computed, h } from 'vue'
@@ -32,8 +33,9 @@ const route = useRoute()
 // problem where "/" would count as active on every page.
 const nav = [
   { name: 'overview', icon: GridOutline, routes: ['overview'] },
-  { name: 'units', icon: ListOutline, routes: ['units', 'unit'] },
-  { name: 'jobs', icon: TimeOutline, routes: ['jobs'] },
+  { name: 'units', icon: ListOutline, routes: ['units', 'unit', 'unit-new', 'unit-edit'] },
+  { name: 'jobs', icon: TimeOutline, routes: ['jobs', 'job'] },
+  { name: 'boots', icon: PowerOutline, routes: ['boots', 'boot'] },
   { name: 'settings', icon: SettingsOutline, routes: ['settings'] },
 ] as const
 
@@ -124,6 +126,8 @@ async function onUser(key: string): Promise<void> {
   position: sticky;
   top: 0;
   z-index: 10;
+  height: var(--ops-header-h);
+  box-sizing: border-box;
   display: flex;
   align-items: center;
   gap: 16px;

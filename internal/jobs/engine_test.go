@@ -2,6 +2,7 @@ package jobs
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"sync"
 	"testing"
@@ -22,6 +23,7 @@ type memProvider struct {
 	calls  []string
 	gate   chan struct{} // when set, Start blocks until it is closed
 	starts int
+	fail   map[string]bool // units whose Start fails
 }
 
 func newMem() *memProvider { return &memProvider{phase: map[core.UnitID]core.Phase{}} }
@@ -51,6 +53,9 @@ func (m *memProvider) Start(_ context.Context, r core.Ref, _ core.StartOptions) 
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.calls = append(m.calls, "start "+r.ID.Name)
+	if m.fail[r.ID.Name] {
+		return errors.New("spawn failed")
+	}
 	m.phase[r.ID] = core.PhaseRunning
 	m.starts++
 	return nil
@@ -390,5 +395,109 @@ func TestRegisterExecutor(t *testing.T) {
 	}
 	if j = f.wait(j.ID); j.State != core.JobSucceeded || got != id {
 		t.Fatalf("custom executor: %+v %v", j, got)
+	}
+}
+
+func stepOf(j *core.Job, name string) core.JobStep {
+	for _, s := range j.Steps {
+		if s.Unit.Name == name {
+			return s
+		}
+	}
+	return core.JobStep{}
+}
+
+func TestBatchPartialFailureSkipsDependents(t *testing.T) {
+	f := setup(t)
+	f.mem.fail = map[string]bool{"db": true}
+	db := f.add("db")
+	api := f.add("api", "db")
+	web := f.add("web", "api")
+	solo := f.add("solo")
+	j, err := f.engine.Submit(asAdmin(), core.JobRequest{Action: core.ActionStart, Targets: []core.UnitID{web, api, db, solo}, SkipSatisfied: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	j = f.wait(j.ID)
+	if j.State != core.JobFailed || j.Summary == nil || *j.Summary != (core.JobSummary{Succeeded: 1, Failed: 1, Skipped: 2}) {
+		t.Fatalf("job %s summary %+v", j.State, j.Summary)
+	}
+	if s := stepOf(j, "db"); s.State != core.StepFailed || s.Error == "" {
+		t.Fatalf("db %+v", s)
+	}
+	if s := stepOf(j, "api"); s.State != core.StepSkipped || s.SkipCode != core.SkipDependencyFailed || s.SkipParams["unit"] != "db" {
+		t.Fatalf("api %+v", s)
+	}
+	if s := stepOf(j, "web"); s.State != core.StepSkipped || s.SkipParams["unit"] != "api" {
+		t.Fatalf("web (transitive) %+v", s)
+	}
+	if s := stepOf(j, "solo"); s.State != core.StepSucceeded {
+		t.Fatalf("independent unit did not continue: %+v", s)
+	}
+	for _, c := range f.mem.callList() {
+		if c == "start api" || c == "start web" {
+			t.Fatalf("dependent was started: %v", f.mem.callList())
+		}
+	}
+}
+
+func TestBatchPlanSkipsSatisfiedUnits(t *testing.T) {
+	f := setup(t)
+	a := f.add("a")
+	b := f.add("b")
+	j, _ := f.engine.Submit(asAdmin(), core.JobRequest{Action: core.ActionStart, Targets: []core.UnitID{a}})
+	f.wait(j.ID)
+	dry, err := f.engine.Submit(asAdmin(), core.JobRequest{Action: core.ActionStart, Targets: []core.UnitID{a, b}, SkipSatisfied: true, DryRun: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s := stepOf(dry, "a"); s.State != core.StepSkipped || s.SkipCode != core.SkipAlreadyRunning {
+		t.Fatalf("a %+v", s)
+	}
+	if s := stepOf(dry, "b"); s.State != core.StepPending {
+		t.Fatalf("b %+v", s)
+	}
+	// An unobserved unit (phase unknown) is never pre-skipped; once seen
+	// stopped, a stop of it is.
+	f.units.Observe(core.Observation{ID: b, Phase: core.PhaseStopped})
+	stop, _ := f.engine.Submit(asAdmin(), core.JobRequest{Action: core.ActionStop, Targets: []core.UnitID{a, b}, SkipSatisfied: true, DryRun: true})
+	if s := stepOf(stop, "b"); s.SkipCode != core.SkipAlreadyStopped {
+		t.Fatalf("stop b %+v", s)
+	}
+	// Without SkipSatisfied (single-unit actions) nothing is pre-skipped.
+	plain, _ := f.engine.Submit(asAdmin(), core.JobRequest{Action: core.ActionStart, Targets: []core.UnitID{a}, DryRun: true})
+	if s := stepOf(plain, "a"); s.State != core.StepPending {
+		t.Fatalf("plain %+v", s)
+	}
+}
+
+func TestStopSkipsDependencyOfFailedDependent(t *testing.T) {
+	f := setup(t)
+	db := f.add("db")
+	api := f.add("api", "db")
+	j, _ := f.engine.Submit(asAdmin(), core.JobRequest{Action: core.ActionStart, Targets: []core.UnitID{db, api}})
+	f.wait(j.ID)
+	dry, _ := f.engine.Submit(asAdmin(), core.JobRequest{Action: core.ActionStop, Targets: []core.UnitID{db, api}, DryRun: true})
+	if got := dry.Plan.Layers[1][0].BlockedBy; len(got) != 1 || got[0] != "api" {
+		t.Fatalf("stop blockers %+v", dry.Plan.Layers)
+	}
+}
+
+func TestBootStartIsABatchOfStarts(t *testing.T) {
+	f := setup(t)
+	db := f.add("db")
+	api := f.add("api", "db")
+	sys := core.WithPrincipal(context.Background(), core.SystemPrincipal("boot"))
+	j, err := f.engine.Submit(sys, core.JobRequest{Action: core.ActionBootStart, Targets: []core.UnitID{api, db}, SkipSatisfied: true,
+		ReasonCode: core.ReasonBoot, ReasonParams: map[string]string{"session": "b1"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	j = f.wait(j.ID)
+	if j.State != core.JobSucceeded || j.Action != core.ActionBootStart || len(j.Plan.Layers) != 2 || j.Steps[0].Action != core.ActionStart {
+		t.Fatalf("boot job %+v", j)
+	}
+	if calls := f.mem.callList(); len(calls) != 2 || calls[0] != "start db" {
+		t.Fatalf("order %v", calls)
 	}
 }

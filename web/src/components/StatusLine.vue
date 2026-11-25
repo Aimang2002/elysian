@@ -25,9 +25,16 @@ const health = computed(() => healthLook[props.status.health])
 <style scoped>
 .line {
   display: inline-flex;
-  gap: 10px;
+  flex-wrap: wrap;
+  column-gap: 10px;
+  row-gap: 2px;
   align-items: center;
   font-size: 13px;
+}
+/* Phase and health may stack as two lines in a narrow cell, but a word is
+   never broken. */
+.line > span {
+  white-space: nowrap;
 }
 .health {
   display: inline-flex;

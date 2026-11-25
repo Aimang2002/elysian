@@ -275,16 +275,16 @@ func (r *Reconciler) evaluate(ctx context.Context, id core.UnitID) {
 	r.mu.Unlock()
 
 	if restart {
-		r.submit(ctx, core.ActionRestart, id, "health check failed (on_unhealthy: restart): "+st.HealthMessage)
+		r.submit(ctx, core.ActionRestart, id, core.ReasonUnhealthy, core.P("message", st.HealthMessage), "health check failed (on_unhealthy: restart): "+st.HealthMessage)
 	}
 	if repair {
-		r.submit(ctx, core.ActionStart, id, "auto-repair: intent is running but the unit is stopped")
+		r.submit(ctx, core.ActionStart, id, core.ReasonAutoRepair, nil, "auto-repair: intent is running but the unit is stopped")
 	}
 }
 
-func (r *Reconciler) submit(ctx context.Context, action core.Action, id core.UnitID, reason string) {
+func (r *Reconciler) submit(ctx context.Context, action core.Action, id core.UnitID, code core.JobReason, params map[string]string, reason string) {
 	pctx := core.WithPrincipal(ctx, core.SystemPrincipal("reconciler"))
-	j, err := r.opts.Jobs.Submit(pctx, core.JobRequest{Action: action, Targets: []core.UnitID{id}, Reason: reason})
+	j, err := r.opts.Jobs.Submit(pctx, core.JobRequest{Action: action, Targets: []core.UnitID{id}, Reason: reason, ReasonCode: code, ReasonParams: params})
 	switch {
 	case core.IsCode(err, core.CodeUnitBusy):
 		// Another job holds the unit; forget this attempt and look again

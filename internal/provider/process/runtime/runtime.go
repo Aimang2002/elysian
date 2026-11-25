@@ -54,6 +54,7 @@ func checkKeys(cfg map[string]any, allowed ...string) *core.ValidationError {
 	for _, a := range allowed {
 		ok[a] = true
 	}
+	known := append([]string{"type"}, allowed...)
 	keys := make([]string, 0, len(cfg))
 	for k := range cfg {
 		keys = append(keys, k)
@@ -61,7 +62,7 @@ func checkKeys(cfg map[string]any, allowed ...string) *core.ValidationError {
 	sort.Strings(keys)
 	for _, k := range keys {
 		if !ok[k] {
-			v.Add(k, "unknown field")
+			v.AddUnknown(k, k, known)
 		}
 	}
 	return v
@@ -88,7 +89,7 @@ func (PythonVenv) Name() string { return "python-venv" }
 func (PythonVenv) Validate(cfg map[string]any) error {
 	v := checkKeys(cfg, "path")
 	if p, ok := str(cfg, "path"); !ok || p == "" {
-		v.Add("path", "required: the virtual environment directory")
+		v.AddC("path", core.FieldRequired, nil, "required: the virtual environment directory")
 	}
 	return v.Err()
 }
@@ -123,7 +124,7 @@ func (ShellLogin) Validate(cfg map[string]any) error {
 	v := checkKeys(cfg, "shell")
 	if s, ok := cfg["shell"]; ok {
 		if p, isStr := s.(string); !isStr || !filepath.IsAbs(p) {
-			v.Add("shell", "must be an absolute path")
+			v.AddC("shell", core.FieldAbsolutePath, nil, "must be an absolute path")
 		}
 	}
 	return v.Err()

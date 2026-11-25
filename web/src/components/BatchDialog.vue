@@ -1,0 +1,238 @@
+<script setup lang="ts">
+// Batch start/stop/restart: the preview is the server's dry-run plan
+// (order, skips, protected units to confirm), never recomputed here;
+// after confirming, the job's steps update live and end in a summary.
+import { NAlert, NButton, NInput, NModal, NSpace, NSpin, NTag } from 'naive-ui'
+import { computed, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
+import { RouterLink } from 'vue-router'
+
+import { api } from '@/api/client'
+import { ApiError } from '@/api/http'
+import type { BatchAction, BatchTargets, Job, JobStep } from '@/api/types'
+import { unitRoute } from '@/router'
+import { useJobsStore } from '@/stores/jobs'
+import { useUnitsStore } from '@/stores/units'
+import { errorMessage } from '@/utils/errors'
+import { skipText } from '@/utils/messages'
+
+const props = defineProps<{ show: boolean; action: BatchAction; targets: BatchTargets; title?: string }>()
+const emit = defineEmits<{ 'update:show': [v: boolean] }>()
+const { t, te } = useI18n()
+const units = useUnitsStore()
+const jobs = useJobsStore()
+
+const plan = ref<Job | null>(null)
+const loading = ref(false)
+const error = ref('')
+const confirms = ref<Record<string, string>>({})
+const jobId = ref<string | null>(null)
+const submitting = ref(false)
+
+const live = computed<Job | null>(() => (jobId.value ? (jobs.byId[jobId.value] ?? null) : null))
+const shown = computed(() => live.value ?? plan.value)
+const layers = computed(() => {
+  const out: JobStep[][] = []
+  for (const s of shown.value?.steps ?? []) (out[s.layer] ??= []).push(s)
+  return out.filter(Boolean)
+})
+const required = computed(() => plan.value?.plan?.confirm_required ?? [])
+const runnable = computed(() => (plan.value?.steps ?? []).filter((s) => s.state !== 'skipped').length)
+const confirmed = computed(() => required.value.every((n) => confirms.value[n]?.trim() === n))
+const finished = computed(() => {
+  const s = live.value?.state
+  return s === 'succeeded' || s === 'failed' || s === 'rejected' || s === 'canceled'
+})
+const failedSteps = computed(() => (live.value?.steps ?? []).filter((s) => s.state === 'failed'))
+
+function unitName(id: string): string {
+  const u = units.units[id]
+  return u?.unit.metadata.title || id.split('/').pop() || id
+}
+function stepState(s: JobStep): string {
+  if (!live.value && s.state === 'pending') return t('batch.willRun')
+  return t(`jobs.stepStates.${s.state}`)
+}
+const stepType: Record<JobStep['state'], 'default' | 'info' | 'success' | 'error' | 'warning'> = {
+  pending: 'default',
+  running: 'info',
+  succeeded: 'success',
+  failed: 'error',
+  skipped: 'warning',
+}
+
+async function preview(): Promise<void> {
+  plan.value = null
+  jobId.value = null
+  error.value = ''
+  confirms.value = {}
+  loading.value = true
+  try {
+    plan.value = await api.batch(props.action, props.targets, { dryRun: true })
+  } catch (e) {
+    error.value = errorMessage(e, t, te)
+  } finally {
+    loading.value = false
+  }
+}
+
+async function run(): Promise<void> {
+  submitting.value = true
+  error.value = ''
+  try {
+    const j = await api.batch(props.action, props.targets, { confirm: required.value })
+    jobId.value = j.id
+    jobs.byId = { ...jobs.byId, [j.id]: j }
+    await jobs.fetchJob(j.id).catch(() => {})
+  } catch (e) {
+    if (!(e instanceof ApiError && e.code === 'confirmation_cancelled')) error.value = errorMessage(e, t, te)
+  } finally {
+    submitting.value = false
+  }
+}
+
+watch(
+  () => props.show,
+  (open) => {
+    if (open) void preview()
+  },
+  { immediate: true },
+)
+</script>
+
+<template>
+  <NModal
+    :show="show"
+    preset="card"
+    :title="title ?? t(`batch.title.${action}`)"
+    style="max-width: 600px"
+    :mask-closable="!submitting"
+    @update:show="(v: boolean) => emit('update:show', v)"
+  >
+    <div data-batch-dialog :data-batch-phase="live ? (finished ? 'done' : 'running') : 'preview'">
+      <div v-if="loading" class="center"><NSpin size="small" /></div>
+      <NAlert v-if="error" type="error" :show-icon="true" class="block" data-batch-error>{{ error }}</NAlert>
+      <template v-if="shown">
+        <p v-if="!live" class="tone-muted intro">
+          {{ t('batch.previewIntro', { count: runnable, total: shown.steps?.length ?? 0 }) }}
+        </p>
+        <div v-for="(layer, i) in layers" :key="i" class="layer" :data-layer="i">
+          <div class="layer-head tone-muted">
+            {{ layers.length > 1 ? t('batch.layer', { n: i + 1 }) : t('batch.oneLayer') }}
+          </div>
+          <div v-for="s in layer" :key="s.unit" class="step" :data-batch-step="s.unit" :data-state="s.state">
+            <NTag size="small" :type="stepType[s.state]" :bordered="false">{{ stepState(s) }}</NTag>
+            <RouterLink :to="unitRoute(s.unit)" class="unit">{{ unitName(s.unit) }}</RouterLink>
+            <span v-if="s.state === 'skipped' && s.skip_code" class="tone-muted reason">{{
+              skipText(s, t, te, unitName)
+            }}</span>
+            <div v-if="s.error" class="tone-danger err">{{ s.error }}</div>
+          </div>
+        </div>
+
+        <div v-if="!live && required.length" class="protected" data-batch-protected>
+          <p>{{ t('batch.protectedIntro') }}</p>
+          <div v-for="n in required" :key="n" class="confirm-row">
+            <span class="mono">{{ n }}</span>
+            <NInput
+              v-model:value="confirms[n]"
+              size="small"
+              :placeholder="t('batch.typeName', { name: n })"
+              :data-confirm-input="n"
+            />
+          </div>
+        </div>
+
+        <div v-if="live && finished && live.summary" class="summary" data-batch-summary>
+          <strong>{{ t('batch.summary', live.summary) }}</strong>
+          <ul v-if="failedSteps.length" class="failed">
+            <li v-for="s in failedSteps" :key="s.unit">
+              <RouterLink :to="unitRoute(s.unit)">{{ unitName(s.unit) }}</RouterLink>
+            </li>
+          </ul>
+          <RouterLink :to="{ name: 'job', params: { id: live.id } }" data-batch-job-link>{{
+            t('batch.openJob')
+          }}</RouterLink>
+        </div>
+      </template>
+    </div>
+    <template #footer>
+      <NSpace justify="end">
+        <NButton @click="emit('update:show', false)">{{
+          live ? t('common.close') : t('common.cancel')
+        }}</NButton>
+        <NButton
+          v-if="!live"
+          type="primary"
+          :loading="submitting"
+          :disabled="!plan || runnable === 0 || !confirmed"
+          data-batch-run
+          @click="run"
+          >{{ t(`batch.run.${action}`, { count: runnable }) }}</NButton
+        >
+      </NSpace>
+    </template>
+  </NModal>
+</template>
+
+<style scoped>
+.center {
+  display: flex;
+  justify-content: center;
+  padding: 16px;
+}
+.block {
+  margin-bottom: 12px;
+}
+.intro {
+  margin: 0 0 10px;
+}
+.layer {
+  margin-bottom: 10px;
+}
+.layer-head {
+  font-size: 12px;
+  margin-bottom: 4px;
+}
+.step {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 0;
+}
+.reason {
+  font-size: 12.5px;
+}
+.err {
+  flex-basis: 100%;
+  font-size: 12px;
+  padding-left: 4px;
+}
+.protected {
+  margin-top: 12px;
+  padding: 10px;
+  border-radius: 8px;
+  background: var(--ops-warn-bg);
+}
+.protected p {
+  margin: 0 0 8px;
+}
+.confirm-row {
+  display: grid;
+  grid-template-columns: minmax(80px, auto) 1fr;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+.summary {
+  margin-top: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.failed {
+  margin: 0;
+  padding-left: 18px;
+}
+</style>

@@ -124,4 +124,11 @@ CREATE TABLE unit_intents (
 	updated_at TEXT NOT NULL
 );
 `,
+	// 2: M1 boot sessions (simulated flag, boot.start jobs, summary) and
+	// per-unit start time and reason.
+	`
+ALTER TABLE boots ADD COLUMN extra TEXT;
+ALTER TABLE boot_units ADD COLUMN started_at TEXT;
+ALTER TABLE boot_units ADD COLUMN reason TEXT;
+`,
 }

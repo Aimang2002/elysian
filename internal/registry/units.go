@@ -10,6 +10,7 @@ import (
 
 	"github.com/Aimang2002/operations/internal/core"
 	"github.com/Aimang2002/operations/internal/events"
+	"github.com/Aimang2002/operations/internal/probe"
 )
 
 // View is a consistent snapshot of one unit.
@@ -30,6 +31,15 @@ type entry struct {
 	status     core.Status
 	caps       core.CapabilitySet
 	autoRepair bool
+	// specFP is the provider's fingerprint of the process-affecting part
+	// of the saved spec ("" when the provider does not track it).
+	specFP string
+}
+
+// restartRequired: the running instance was started with a different
+// process-affecting configuration than the saved spec.
+func (e *entry) restartRequired() bool {
+	return e.status.Phase.Active() && e.specFP != "" && e.status.RunFingerprint != "" && e.status.RunFingerprint != e.specFP
 }
 
 // Options configures the unit table.
@@ -128,13 +138,17 @@ func (u *Units) Phase(id core.UnitID) core.Phase {
 }
 
 // InstanceState implements probe.StateFunc: the phase plus an identity of
-// the running instance (pid and start time).
-func (u *Units) InstanceState(id core.UnitID) (core.Phase, string) {
+// the running instance (pid and start time) and its start time.
+func (u *Units) InstanceState(id core.UnitID) probe.InstanceState {
 	v, ok := u.Get(id)
 	if !ok {
-		return core.PhaseUnknown, ""
+		return probe.InstanceState{Phase: core.PhaseUnknown}
 	}
-	return v.Status.Phase, strconv.Itoa(v.Status.PID) + "@" + strconv.FormatInt(v.Status.StartedAt.UnixNano(), 10)
+	return probe.InstanceState{
+		Phase:     v.Status.Phase,
+		Instance:  strconv.Itoa(v.Status.PID) + "@" + strconv.FormatInt(v.Status.StartedAt.UnixNano(), 10),
+		StartedAt: v.Status.StartedAt,
+	}
 }
 
 // Upsert adds or replaces a unit's spec. It reports whether the unit is new.
@@ -142,10 +156,14 @@ func (u *Units) Upsert(unit core.Unit) (core.UnitID, bool) {
 	id := unit.ID(u.opts.Node)
 	caps := core.NewCapabilitySet()
 	autoRepair := false
+	specFP := ""
 	if p, ok := u.opts.Providers.Get(unit.Spec.Provider); ok {
 		caps = core.UnitCapabilities(p, unit.Ref(u.opts.Node))
 		if d, ok := p.(core.Defaulter); ok {
 			autoRepair = d.Defaults().AutoRepair
+		}
+		if f, ok := p.(core.ConfigFingerprinter); ok {
+			specFP, _ = f.Fingerprint(unit.Raw(u.opts.Node))
 		}
 	}
 	if unit.Spec.AutoRepair != nil {
@@ -169,7 +187,8 @@ func (u *Units) Upsert(unit core.Unit) (core.UnitID, bool) {
 		u.mu.Unlock()
 		return id, false
 	}
-	e.unit, e.caps, e.autoRepair = unit, caps, autoRepair
+	e.unit, e.caps, e.autoRepair, e.specFP = unit, caps, autoRepair, specFP
+	e.status.RestartRequired = e.restartRequired()
 	switch {
 	case unit.Spec.Health == nil:
 		e.status.Health, e.status.HealthMessage = core.HealthDisabled, ""
@@ -239,6 +258,16 @@ func (u *Units) Observe(obs core.Observation) {
 		obs.ObservedAt = u.opts.Clock.Now()
 	}
 	e.status.Observation = obs
+	// A new process instance starts with unknown health: the previous
+	// instance's result says nothing about it.
+	var healthReset *core.Health
+	if e.unit.Spec.Health != nil && (prev.PID != obs.PID || !prev.StartedAt.Equal(obs.StartedAt)) &&
+		obs.PID != 0 && e.status.Health != core.HealthUnknown {
+		from := e.status.Health
+		healthReset = &from
+		e.status.Health, e.status.HealthMessage = core.HealthUnknown, ""
+	}
+	e.status.RestartRequired = e.restartRequired()
 	fromSync := e.status.Sync
 	e.status.Sync = u.syncOf(e)
 	toSync := e.status.Sync
@@ -266,6 +295,10 @@ func (u *Units) Observe(obs core.Observation) {
 		u.publish(core.Event{Type: core.EventUnitPhaseChanged, Unit: obs.ID, Data: data})
 		u.log.Info("unit phase", "unit", obs.ID, "from", prev.Phase, "to", obs.Phase, "pid", obs.PID,
 			"adopted", obs.Adopted, "restarts", obs.Restarts, "message", obs.Message)
+	}
+	if healthReset != nil {
+		u.publish(core.Event{Type: core.EventUnitHealthChanged, Unit: obs.ID, Data: map[string]any{
+			"from": string(*healthReset), "to": string(core.HealthUnknown), "message": "new instance"}})
 	}
 	if fromSync != toSync {
 		u.publishSync(obs.ID, fromSync, toSync)

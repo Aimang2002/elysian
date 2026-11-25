@@ -40,6 +40,7 @@ func unknownKeys(v *core.ValidationError, cfg map[string]any, allowed ...string)
 	for _, a := range allowed {
 		ok[a] = true
 	}
+	known := append(append([]string(nil), allowed...), core.GenericHealthKeys()...)
 	keys := make([]string, 0, len(cfg))
 	for k := range cfg {
 		keys = append(keys, k)
@@ -47,7 +48,7 @@ func unknownKeys(v *core.ValidationError, cfg map[string]any, allowed ...string)
 	sort.Strings(keys)
 	for _, k := range keys {
 		if !ok[k] {
-			v.Add(k, "unknown field")
+			v.AddUnknown(k, k, known)
 		}
 	}
 }
@@ -74,16 +75,24 @@ func tcpConfig(h core.HealthSpec) (string, int, *core.ValidationError) {
 	if x, ok := h.Config["host"]; ok {
 		s, isStr := x.(string)
 		if !isStr || s == "" {
-			v.Add("host", "must be a host name or address")
+			v.AddC("host", core.FieldInvalid, nil, "must be a host name or address")
 		} else {
 			host = s
 		}
 	}
 	port, ok := h.Config["port"].(int)
 	if !ok || port < 1 || port > 65535 {
-		v.Add("port", "required: a port between 1 and 65535")
+		v.AddC("port", core.FieldRange, core.P("min", "1", "max", "65535"), "required: a port between 1 and 65535")
 	}
 	return host, port, v
+}
+
+// Fields implements core.ProbeFields.
+func (TCP) Fields() map[string]any {
+	return map[string]any{
+		"host": map[string]any{"type": "string", "title": "主机", "default": "127.0.0.1", "x-ops-order": 20},
+		"port": map[string]any{"type": "integer", "minimum": 1, "maximum": 65535, "title": "端口", "x-ops-order": 21},
+	}
 }
 
 // Validate implements core.ProbeFactory.
@@ -136,18 +145,18 @@ func parseHTTP(h core.HealthSpec) (httpConfig, *core.ValidationError) {
 	var c httpConfig
 	s, _ := h.Config["url"].(string)
 	if u, err := url.Parse(s); s == "" || err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-		v.Add("url", "required: an http:// or https:// URL")
+		v.AddC("url", core.FieldRequired, core.P("example", "http://127.0.0.1:8080/health"), "required: an http:// or https:// URL")
 	}
 	c.url = s
 	if x, ok := h.Config["expect_status"]; ok {
 		list, isList := x.([]any)
 		if !isList || len(list) == 0 {
-			v.Add("expect_status", "must be a non-empty list of status codes")
+			v.AddC("expect_status", core.FieldEmpty, nil, "must be a non-empty list of status codes")
 		}
 		for i, item := range list {
 			code, isInt := item.(int)
 			if !isInt || code < 100 || code > 599 {
-				v.Add("expect_status."+strconv.Itoa(i), "must be an HTTP status code")
+				v.AddC("expect_status."+strconv.Itoa(i), core.FieldRange, core.P("min", "100", "max", "599"), "must be an HTTP status code")
 				continue
 			}
 			c.statuses = append(c.statuses, code)
@@ -156,11 +165,20 @@ func parseHTTP(h core.HealthSpec) (httpConfig, *core.ValidationError) {
 	if x, ok := h.Config["body_contains"]; ok {
 		s, isStr := x.(string)
 		if !isStr {
-			v.Add("body_contains", "must be a string")
+			v.AddC("body_contains", core.FieldType, core.P("expected", "string"), "must be a string")
 		}
 		c.contains = s
 	}
 	return c, v
+}
+
+// Fields implements core.ProbeFields.
+func (HTTP) Fields() map[string]any {
+	return map[string]any{
+		"url":           map[string]any{"type": "string", "title": "地址", "x-ops-placeholder": "http://127.0.0.1:8080/health", "x-ops-order": 20},
+		"expect_status": map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "title": "期望的状态码", "description": "留空为任何 2xx/3xx。", "x-ops-widget": "tags", "x-ops-order": 21},
+		"body_contains": map[string]any{"type": "string", "title": "响应应包含", "x-ops-order": 22},
+	}
 }
 
 // Validate implements core.ProbeFactory.
@@ -236,21 +254,29 @@ func parseCmd(h core.HealthSpec) ([]string, string, *core.ValidationError) {
 	var argv []string
 	list, ok := h.Config["command"].([]any)
 	if !ok || len(list) == 0 {
-		v.Add("command", "required: a non-empty list, for example [/usr/bin/test, -f, /tmp/ready]")
+		v.AddC("command", core.FieldRequired, nil, "required: a non-empty list, for example [/usr/bin/test, -f, /tmp/ready]")
 	}
 	for i, item := range list {
 		s, isStr := item.(string)
 		if !isStr {
-			v.Add("command."+strconv.Itoa(i), "must be a string")
+			v.AddC("command."+strconv.Itoa(i), core.FieldType, core.P("expected", "string"), "must be a string")
 			continue
 		}
 		argv = append(argv, s)
 	}
 	cwd, _ := h.Config["cwd"].(string)
 	if _, present := h.Config["cwd"]; present && !filepath.IsAbs(cwd) {
-		v.Add("cwd", "must be an absolute path")
+		v.AddC("cwd", core.FieldAbsolutePath, nil, "must be an absolute path")
 	}
 	return argv, cwd, v
+}
+
+// Fields implements core.ProbeFields.
+func (Cmd) Fields() map[string]any {
+	return map[string]any{
+		"command": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "title": "检查命令", "description": "退出码为 0 即健康。", "x-ops-widget": "args", "x-ops-order": 20},
+		"cwd":     map[string]any{"type": "string", "title": "工作目录", "x-ops-order": 21},
+	}
 }
 
 // Validate implements core.ProbeFactory.

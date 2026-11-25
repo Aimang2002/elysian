@@ -52,15 +52,5 @@ const exitText = computed(() => {
       s.health_message
     }}</NDescriptionsItem>
     <NDescriptionsItem v-if="s.message" :label="t('detail.facts.message')">{{ s.message }}</NDescriptionsItem>
-    <NDescriptionsItem v-if="unit.unit.spec.links?.length" :label="t('detail.facts.links')">
-      <a
-        v-for="l in unit.unit.spec.links"
-        :key="l.url"
-        :href="l.url"
-        target="_blank"
-        rel="noopener noreferrer"
-        >{{ l.title || l.url }}</a
-      >
-    </NDescriptionsItem>
   </NDescriptions>
 </template>

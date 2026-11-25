@@ -23,6 +23,10 @@ type LogLine struct {
 	// when it was read.
 	Time time.Time `json:"time"`
 	Text string    `json:"text"`
+	// Gap marks a place where lines may have been skipped: the source was
+	// rotated and the lines written before the rotation that had not been
+	// delivered yet could not be recovered. Text is empty.
+	Gap bool `json:"gap,omitempty"`
 }
 
 // LogStream yields log lines. Next blocks until a line is available; it

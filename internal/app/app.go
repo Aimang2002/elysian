@@ -40,6 +40,7 @@ import (
 	"github.com/Aimang2002/operations/internal/reconcile"
 	"github.com/Aimang2002/operations/internal/registry"
 	"github.com/Aimang2002/operations/internal/stats"
+	"github.com/Aimang2002/operations/internal/store/groupfs"
 	"github.com/Aimang2002/operations/internal/store/specfs"
 	"github.com/Aimang2002/operations/internal/store/sqlite"
 	"github.com/Aimang2002/operations/internal/version"
@@ -62,6 +63,9 @@ type Options struct {
 	DisableHTTP bool
 	// PasswordParams overrides the argon2id cost (tests use cheap ones).
 	PasswordParams auth.Params
+	// DevMode enables development-only endpoints (POST /dev/simulate-boot).
+	// Only `ops serve --dev` sets it; there is no config key for it.
+	DevMode bool
 }
 
 // App is the assembled manager. Fields are ready after New; background
@@ -74,6 +78,8 @@ type App struct {
 	Bus   *events.Bus
 	State *sqlite.Store
 	Specs *specfs.Store
+	// Groups stores group definitions (groups.d).
+	Groups *groupfs.Store
 
 	// Extension registries (overview section 16).
 	Providers       *core.Registry[core.Provider]
@@ -189,6 +195,10 @@ func New(ctx context.Context, cfg config.Config, opts Options) (_ *App, err erro
 	a.AlertEvaluators = core.NewRegistry[core.AlertEvaluator]("alert evaluator")
 	a.Responders = core.NewRegistry[core.Responder]("responder")
 
+	a.Groups, err = groupfs.Open(cfg.GroupsDir())
+	if err != nil {
+		return nil, err
+	}
 	a.Specs, err = specfs.Open(specfs.Options{
 		Dir: cfg.UnitsDir(), Validator: registry.NewValidator(cfg.Node, a.Providers, a.Probes),
 		Clock: opts.Clock, Logger: opts.Logger,
@@ -199,7 +209,7 @@ func New(ctx context.Context, cfg config.Config, opts Options) (_ *App, err erro
 
 	a.Boot = boot.New(boot.Options{
 		Store: a.State, Intents: a.State, Bus: a.Bus, Clock: opts.Clock, Logger: opts.Logger,
-		SettleTimeout: cfg.Boot.SettleTimeout.D(), BootID: opts.BootID, BootTime: opts.BootTime,
+		SettleTimeout: cfg.Boot.SettleTimeout.D(), StablePeriod: cfg.Boot.StablePeriod.D(), BootID: opts.BootID, BootTime: opts.BootTime,
 	})
 	a.BootSession, a.NewBoot, err = a.Boot.Detect(ctx)
 	if err != nil {
@@ -212,7 +222,7 @@ func New(ctx context.Context, cfg config.Config, opts Options) (_ *App, err erro
 	a.Units = registry.NewUnits(registry.Options{
 		Node: cfg.Node, Providers: a.Providers, Bus: a.Bus, Intents: a.State, Clock: opts.Clock, Logger: opts.Logger,
 	}, intents)
-	a.Health = probe.NewScheduler(a.Probes, a.Units, a.Units.InstanceState, opts.Logger)
+	a.Health = probe.NewScheduler(a.Probes, a.Units, a.Units.InstanceState, opts.Clock, opts.Logger)
 	a.Jobs = jobs.New(jobs.Options{
 		Units: a.Units, Providers: a.Providers, Policy: a.Policy, Store: a.State, Specs: a.Specs, Bus: a.Bus, Clock: opts.Clock,
 		Logger: opts.Logger, StepTimeout: cfg.Jobs.StepTimeout.D(), IdempotencyTTL: cfg.Jobs.IdempotencyTTL.D(),
@@ -222,8 +232,9 @@ func New(ctx context.Context, cfg config.Config, opts Options) (_ *App, err erro
 		Interval: cfg.Stats.Interval.D(), Keep: cfg.Stats.Keep})
 	a.API, err = api.New(api.Deps{
 		Config: cfg, Clock: opts.Clock, Logger: opts.Logger, Version: version.Version,
-		Units: a.Units, Jobs: a.Jobs, Specs: a.Specs, State: a.State, Bus: a.Bus, Providers: a.Providers,
+		Units: a.Units, Jobs: a.Jobs, Specs: a.Specs, Groups: a.Groups, State: a.State, Bus: a.Bus, Providers: a.Providers, Probes: a.Probes,
 		Policy: a.Policy, Auth: a.Auth, Stats: a.Stats, Ready: a.ready, Static: webui.Handler(),
+		Boot: a.Boot, DevMode: opts.DevMode,
 	})
 	if err != nil {
 		return nil, err
@@ -279,8 +290,11 @@ func (a *App) Run(ctx context.Context) error {
 		<-recDone
 		return err
 	}
+	// The boot.start job takes the enabled units before the reconciler
+	// starts repairing, so a boot starts them once, in dependency order.
+	a.Boot.Begin(ctx, &a.BootSession, a.Units, a.Jobs)
 	close(a.ready)
-	a.Log.Info("manager ready", "home", a.Config.Home, "units", len(a.Units.List()), "boot", a.BootSession.ID, "new_boot", a.NewBoot)
+	a.Log.Info("manager ready", "home", a.Config.Home, "units", len(a.Units.List()), "boot", a.BootSession.ID, "new_boot", a.NewBoot, "dev_mode", a.opts.DevMode)
 
 	if !a.opts.DisableHTTP {
 		if err := a.listen(ctx, &wg); err != nil {
@@ -310,7 +324,7 @@ func (a *App) Run(ctx context.Context) error {
 	}()
 	go func() {
 		defer wg.Done()
-		a.Boot.Run(ctx, a.BootSession, a.Units)
+		a.Boot.Serve(ctx, a.BootSession, a.Units, a.Jobs)
 	}()
 
 	<-ctx.Done()

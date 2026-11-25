@@ -68,11 +68,11 @@
 | **Spec** | Unit 的声明式定义（期望），存为文件。 |
 | **Status** | Unit 的观测结果（实际），由 Provider 上报，只在内存和事件里。 |
 | **Capability** | Unit 支持的操作集合，决定前端显示哪些按钮。 |
-| **Group / Tag** | 分组用于批量操作和首页布局；标签用于筛选。 |
+| **Group / Tag** | 分组用于批量操作和首页布局，是声明式对象（`groups.d/*.yaml`，见 5.4）：标题、说明、排序；Unit 用 `metadata.group` 按名称引用，引用未定义的名称同样有效（排在已定义的之后），删除分组不改任何 Unit。标签用于筛选。 |
 | **Probe** | 健康检查方式：tcp、http、cmd……与 Provider 无关。 |
 | **Job** | 一次变更操作（启动、停止、整组拉起……），异步执行、可查进度。 |
 | **Event** | 状态变化或操作记录，经事件总线分发给推送、通知、审计。 |
-| **Boot Session** | 一次开机的记录：哪些 Unit 起来了、用了多久、哪些失败。 |
+| **Boot Session** | 一次开机的记录：每个 `enabled` 的 Unit 何时被拉起、何时就绪或为何没有就绪，以及会话结束时写定的结论（就绪数、未就绪数、总用时，见 7.4）。 |
 
 ### 3.1 Unit 标识
 
@@ -101,7 +101,7 @@ local/systemd-user/bticket-monitor
 | 维度 | 取值 | 含义 |
 |---|---|---|
 | `phase`（运行阶段） | `unknown` `stopped` `starting` `running` `stopping` `backoff` `exited` `failed` | 进程/容器此刻的生命周期位置 |
-| `health`（健康） | `disabled` `unknown` `healthy` `unhealthy` | 探活结果 |
+| `health`（健康） | `disabled` `unknown` `starting` `healthy` `unhealthy` | 探活结果；`starting` 表示检查未通过但仍在健康检查的启动宽限期（`start_period`）内 |
 | `intent`（当前意图） | `running` `stopped` | 用户此刻希望它怎样 |
 
 由此派生出首页用的 `sync`：
@@ -184,6 +184,7 @@ spec:
     interval: 15s
     timeout: 3s
     failures: 3
+    start_period: 180s        # 启动宽限期：期间检查失败不计数，健康显示为 starting
     on_unhealthy: restart     # none | restart | notify
   depends_on: []
 ```
@@ -220,12 +221,31 @@ spec:
 | `enabled` | 开机后是否应运行 |
 | `protected` | 受保护服务，停止/重启需要二次确认（见 13.3） |
 | `depends_on` | 依赖的 Unit 及条件（`started` / `healthy`），决定批量启动顺序 |
-| `health` | 健康检查；与 Provider 无关，任何 Unit 都能配 |
+| `health` | 健康检查；与 Provider 无关，任何 Unit 都能配。`start_period` 是启动宽限期：实例启动后这段时间内检查失败不计入失败次数，健康显示为 `starting`，第一次通过即结束宽限期 |
 | `notify` | 该 Unit 的通知规则（覆盖全局规则） |
 | `links` | 相关链接（Web 界面地址等），在详情页显示为快捷入口 |
 | `auto_repair` | 可选；`drifted` 时是否由调和器自动修复。缺省取 Provider 的默认值（进程类开启，对接类关闭，见 7.1） |
 
+修改何时生效由 Provider 决定：Provider 通过 `ConfigFingerprinter` 给出"进程相关配置"的指纹，启动时记入运行态；保存后的指纹与运行中实例的不同，状态里就有 `restart_required`，需要重启才生效，其余修改立即生效。process Provider 把整个 `process` 段落算作进程相关配置。
+
 Unit 名称（`metadata.name`）在同一节点内唯一，与 Provider 无关；`units.d/` 下一个文件可以包含多个以 `---` 分隔的 Unit。
+
+### 5.4 分组（`kind: Group`）
+
+每个分组一个文件 `groups.d/<name>.yaml`，文件名与 `metadata.name` 一致：
+
+```yaml
+apiVersion: ops/v1
+kind: Group
+metadata:
+  name: bot
+  title: 机器人
+spec:
+  order: 10            # 小的在前；相同时按名称
+  description: QQ 机器人及其依赖
+```
+
+排列顺序：已定义的分组按 `order`、名称；然后是 Unit 引用了但没有定义的名称；最后是"未分组"。手改文件在下次读取时生效；有错误的文件和 Unit 的 Spec 错误一样出现在总览的配置错误里，不影响其它分组。
 
 ---
 
@@ -258,6 +278,9 @@ type Adopter    interface { Adopt(ctx, ref Ref) (Observation, error) }       // 
 type Forgetter  interface { Forget(ctx, id UnitID) }                         // Unit 被删除后释放监督状态（不停止任何东西）
 type Defaulter  interface { Defaults() ProviderDefaults }                   // 通用字段的 Provider 级默认值（如 auto_repair）
 type CapabilityLimiter interface { DeniedCapabilities(ref Ref) []Capability } // 按 Unit 收回能力（如只读的系统级单元）
+type Templater  interface { Templates() []Template }                        // 新建表单的起步模板
+type Preflighter interface { Preflight(ctx, spec RawSpec) []PreflightIssue } // 保存前检查文件、目录等，只产生警告
+type ConfigFingerprinter interface { Fingerprint(spec RawSpec) (string, error) } // 进程相关配置的指纹，决定哪些修改需要重启才生效
 ```
 
 所有扩展点接口（Provider 及可选接口、Probe、LogSource、SpecStore/StateStore、AuthProvider、Policy、Notifier、AlertEvaluator、Responder）都定义在 `internal/core`，实现包只依赖 `core`。注册表是 `core.Registry[T]` 的实例，由组装层（`internal/app`）创建并登记实现，不使用包级全局注册。process Provider 内部的 `Runner` 与 `Runtime` 两个扩展点只对 process 有意义，接口与注册表放在 `internal/provider/process` 下。
@@ -338,12 +361,23 @@ Provider 在启动时向注册表登记。核心对 Provider 的调用都带超�
 
 - 有唯一 ID、发起者（用户 / 令牌 / 系统）、目标、步骤、进度、结果。
 - 同一个 Unit 同一时刻只允许一个 Job，后来的排队或被拒绝，避免"启动中又点停止"的竞态。
-- 批量操作是一个父 Job 加若干子步骤，前端可以显示整体进度。
+- 批量操作是一个 Job，每个 Unit 一个步骤，前端显示每一步的进度。演练得到的计划就是界面上的预览：执行顺序、计划时就能确定的跳过（启动时已在运行、停止时已停止、不支持该操作）、需要确认的受保护服务。
+- 部分失败：某一步失败时，与它无依赖关系的步骤继续；在本次范围内依赖它（含间接依赖，停止时是被依赖的一方）的步骤标为"已跳过"并写明是哪个依赖。结束时 Job 带汇总（成功、失败、跳过各多少）。
 - Job 记录落库，同时就是审计日志的来源。
 
 ### 7.3 依赖编排
 
-`depends_on` 构成有向无环图。批量启动时按拓扑顺序、分层并行；`condition: healthy` 会等依赖健康后才启动下一层。停止时反向。保存 Spec 时检查环。
+`depends_on` 构成有向无环图。批量启动时按拓扑顺序、分层并行；`condition: healthy` 会等依赖健康后才启动下一层。停止时反向。保存 Spec 时检查环。只对本次 Job 范围内的依赖排序；范围外的依赖既不启动也不等待（跨范围编排在 M3）。
+
+### 7.4 开机
+
+1. 管理器启动时用内核的 boot id 判断是否是新的一次开机。是：清空保存的意图（回到各 Spec 的 `enabled`），新建开机会话。
+2. 单元表加载完、调和器开始修复之前，提交一个 `boot.start` Job（系统主体 `system:boot`），目标是所有 `enabled` 的 Unit，按 7.3 分层启动、按 7.2 处理部分失败。它先占住这些 Unit，所以开机拉起不会和自动修复抢。
+3. 会话跟踪这些 Unit：步骤开始的时间、就绪时间，或未就绪的原因（启动失败、依赖失败、仍在启动、不稳定、到时仍未就绪）。就绪只看本次拉起之后的状态（实例启动时间、一次性任务的退出时间晚于步骤开始）；配置了健康检查的要求 `healthy`（`starting`、`unknown` 不算，新实例的健康状态从 `unknown` 开始）；没有健康检查的要求连续运行满 `boot.stable_period`（默认 10 秒）。
+4. 全部就绪或超过 `boot.settle_timeout`（默认 5 分钟）时会话结束，结论写入数据库并发布 `boot.settled`；此后结论只读，管理器重启不会重算。
+5. 管理器在开机过程中重启（同一个 boot id）：会话接着跟踪；被中断的 `boot.start` 标为中断，只给还没起来的 Unit 补提交一个 `boot.start`。
+
+开发实例可以模拟一次新的开机（`ops serve --dev` 才有，见开发指南）。已知限制：`boot.start` 结束后，调和器仍会按 `auto_repair` 修复失败或被跳过的 Unit，它不看依赖关系（M3 处理）。
 
 ---
 
@@ -394,7 +428,7 @@ Notifier 接口 `Send(ctx, Message)`，只负责"把一条消息送到某个渠�
 
 - **LogSource** 接口统一三种来源：文件、Docker、journald。能力包括取尾部 N 行、按时间范围取、实时跟随。
 - 实时日志用 SSE 推给前端；前端用虚拟滚动，支持暂停、搜索、ANSI 颜色。
-- 自有进程的日志由本系统轮转（大小和份数可配）。因为进程直接写日志文件（不经过管理器的管道），轮转用"复制后截断"（进程以 `O_APPEND` 打开文件，截断后接着写在新的文件末尾）；复制与截断之间写入的极少量内容可能丢失。实时跟随能识别截断和改名两种轮转，并从 `.1` 副本补回尚未读到的内容。
+- 自有进程的日志由本系统轮转（大小和份数可配）。因为进程直接写日志文件（不经过管理器的管道），轮转用"复制后截断"（进程以 `O_APPEND` 打开文件，截断后接着写在新的文件末尾）；复制与截断之间写入的极少量内容可能丢失。实时跟随能识别截断和改名两种轮转：截断按内容判断（读取位置之前的一小段指纹不再吻合即视为已轮转，文件长回原来的长度也认得出；一次读取还要再读一遍确认，防止读到新旧拼接的内容），从 `.1` 副本补回尚未读到的内容（副本必须能证明是接着读的那份内容），然后从新文件开头继续。永远不输出半行；补不回来时不猜测，输出一个"此处可能有日志被跳过"的标记（API 里是 `gap`），界面据此提示。
 - 资源统计（CPU、内存）采样进内存环形缓冲，保留最近若干小时，供详情页画小图；长期存储不做，预留 `/metrics` 给 Prometheus。
 
 ---
@@ -404,6 +438,7 @@ Notifier 接口 `Send(ctx, Message)`，只负责"把一条消息送到某个渠�
 | 数据 | 位置 | 理由 |
 |---|---|---|
 | Unit Spec | `units.d/*.yaml` | 可手改、可进 Git、可整目录备份迁移 |
+| 分组定义 | `groups.d/*.yaml` | 同上；与 Unit 分开，删分组不动 Unit |
 | 全局配置 | `config.yaml` | 监听地址、Provider 开关、通知渠道 |
 | 密钥 | `secrets.yaml`（权限 600） | 与 Spec 分离；Spec 里用 `secret://名字` 引用，API 永不返回明文 |
 | 事件、Job、审计、会话、开机记录、忽略列表、Unit 的当前意图 | `data/ops.db`（SQLite） | 需要查询和保留策略；意图在新的一次开机时清空，回到 Spec 的 `enabled` |
@@ -508,18 +543,20 @@ Vue 3 + TypeScript + Vite + Pinia + Vue Router + Naive UI。构建产物内嵌�
 
 | 页面 | 内容 |
 |---|---|
-| **总览** | 顶部一行汇总（正常 / 应开未开 / 手动暂停 / 进行中）；本次开机摘要；按分组的卡片墙，异常项置顶 |
-| **服务列表** | 表格/卡片两种视图，筛选、搜索、多选批量操作 |
-| **服务详情** | 状态、操作按钮、实时日志、资源小图、历史时间线、配置（表单/YAML 双模式） |
+| **总览** | 顶部一行汇总（正常 / 应开未开 / 手动暂停 / 进行中）；"需要处理"置顶，"全部启动"先预览；本次开机摘要三种形态（开机中：已就绪 N / 共 M；全部就绪及用时；有未就绪时醒目、可点开），开发实例上可模拟开机；分组卡片按分组的 `order` 排列，可折叠（只记在浏览器里），折叠时标题上仍显示异常数，每张卡片有启动、停止、重启本组 |
+| **服务列表** | 表格/卡片两种视图，筛选、搜索；表格视图多选后批量启动、停止、重启 |
+| **批量预览与结果**（对话框） | 预览是服务器演练出的计划：分批的执行顺序、被跳过的服务及原因、受保护服务逐个输入名称；执行后实时显示每一步，结束时给出成功、失败、跳过的数量，失败的可点进详情 |
+| **服务详情** | 状态、操作按钮（启停时可顺带改开机自启）、开机自启开关、"需重启才生效"提示与立即重启、`links` 快捷入口、实时日志、资源小图、历史时间线、只读配置；编辑 / 复制 / 删除入口 |
+| **新建 / 编辑 / 复制服务** | 先选 Provider 模板（新建），再在表单与 YAML 之间切换编辑（互相转换，表单不认识的字段原样保留）；保存前先演练，弹出预检结果（字段错误标在字段下、警告、影响），确认后"保存"或"保存并重启" |
 | **未纳管** | 发现的容器和 systemd 单元，逐个或批量纳管/忽略 |
-| **任务** | 进行中和历史 Job |
-| **开机记录** | 每次开机的时间线和耗时 |
-| **设置** | 分组、通知渠道、令牌、账号、Provider 开关 |
+| **任务** | 进行中和历史 Job（每个页面都实时更新）；任务详情显示每一步的状态、层次和错误 |
+| **开机记录** | 历次开机列表（结论、是否模拟）；单次开机页列出每个服务的拉起和就绪时间（相对开机时刻）与时间条，未就绪的排在最前并写明原因 |
+| **设置** | 分组管理（新建、改标题和说明、拖动或上下按钮排序、删除；列出被引用但未定义的分组名）、令牌、修改口令；通知渠道、Provider 开关在后续阶段 |
 
 ### 14.3 可扩展性做法
 
 - **能力驱动**：按钮和标签页根据 Unit 的 Capability 渲染。
-- **Schema 驱动表单**：新建/编辑表单由 Provider 返回的 JSON Schema 生成，后端加字段前端不用改。
+- **Schema 驱动表单**：新建/编辑表单由后端给出的 JSON Schema（通用字段 `/schemas/unit` + Provider 的 `spec.<kind>` Schema）生成，后端加字段前端不用改。界面提示（顺序、控件、高级项、生效方式、明文警告、条件显示等）以 `x-ops-*` 注解写在 Schema 里，前端不按 Provider 类型写分支；词表见开发指南。
 - **详情面板注册表**：某个 Provider 需要专属展示时（如 Docker 的端口映射），注册一个组件即可，不动通用页面。
 - **状态单一来源**：Pinia 里的 Unit 仓库由首次拉取 + SSE 增量更新维护，所有页面读同一份。
 

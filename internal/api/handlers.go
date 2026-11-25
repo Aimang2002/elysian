@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"io"
 	"net/http"
 	"sort"
@@ -177,20 +178,41 @@ func (c *syncCounts) add(sy core.Sync) {
 }
 
 type group struct {
-	Name   string     `json:"name"`
-	Counts syncCounts `json:"counts"`
-	Units  []string   `json:"units"`
+	Name        string     `json:"name"`
+	Defined     bool       `json:"defined"`
+	Title       string     `json:"title,omitempty"`
+	Description string     `json:"description,omitempty"`
+	Order       int        `json:"order,omitempty"`
+	Counts      syncCounts `json:"counts"`
+	Units       []string   `json:"units"`
+	rank        int
 }
 
 var syncRank = map[core.Sync]int{core.SyncDrifted: 0, core.SyncConverging: 1, core.SyncHeld: 2, core.SyncOK: 3}
 
-func groups(views []registry.View) []group {
-	byName := map[string][]registry.View{}
+// groups merges the defined groups with the names units reference. Order:
+// defined groups by order then name, undefined referenced names by name,
+// and the ungrouped units last.
+func groups(views []registry.View, defs []core.Group) []group {
+	byName := map[string]*group{}
+	for _, d := range defs {
+		byName[d.Metadata.Name] = &group{Name: d.Metadata.Name, Defined: true, Title: d.Metadata.Title,
+			Description: d.Spec.Description, Order: d.Spec.Order, Units: []string{}}
+	}
+	members := map[string][]registry.View{}
 	for _, v := range views {
-		byName[v.Unit.Metadata.Group] = append(byName[v.Unit.Metadata.Group], v)
+		name := v.Unit.Metadata.Group
+		members[name] = append(members[name], v)
+		if _, ok := byName[name]; !ok {
+			byName[name] = &group{Name: name, Units: []string{}, rank: 1}
+			if name == "" {
+				byName[name].rank = 2
+			}
+		}
 	}
 	out := make([]group, 0, len(byName))
-	for name, vs := range byName {
+	for name, g := range byName {
+		vs := members[name]
 		sort.SliceStable(vs, func(i, j int) bool {
 			ri, rj := syncRank[vs[i].Status.Sync], syncRank[vs[j].Status.Sync]
 			if ri != rj {
@@ -198,21 +220,43 @@ func groups(views []registry.View) []group {
 			}
 			return vs[i].ID.String() < vs[j].ID.String()
 		})
-		g := group{Name: name, Units: []string{}}
 		for _, v := range vs {
 			g.Counts.add(v.Status.Sync)
 			g.Units = append(g.Units, v.ID.String())
 		}
-		out = append(out, g)
+		out = append(out, *g)
 	}
 	sort.Slice(out, func(i, j int) bool {
-		ai, aj := out[i].Counts.Drifted+out[i].Counts.Converging, out[j].Counts.Drifted+out[j].Counts.Converging
-		if (ai > 0) != (aj > 0) {
-			return ai > 0
+		a, b := out[i], out[j]
+		if a.rank != b.rank {
+			return a.rank < b.rank
 		}
-		return out[i].Name < out[j].Name
+		if a.rank == 0 && a.Order != b.Order {
+			return a.Order < b.Order
+		}
+		return a.Name < b.Name
 	})
 	return out
+}
+
+// groupDefs lists the group definitions; files that fail to load are
+// returned as spec problems ("groups.d/<file>").
+func (s *Server) groupDefs(ctx context.Context) ([]core.Group, []core.SpecProblem) {
+	if s.d.Groups == nil {
+		return nil, nil
+	}
+	defs, problems, err := s.d.Groups.ListGroups(ctx)
+	if err != nil {
+		s.log.Error("list groups", "err", err)
+		return nil, nil
+	}
+	for i := range problems {
+		problems[i].File = "groups.d/" + problems[i].File
+		for j := range problems[i].Errors {
+			problems[i].Errors[j].File = problems[i].File
+		}
+	}
+	return defs, problems
 }
 
 func (s *Server) overview(w http.ResponseWriter, r *http.Request) error {
@@ -225,20 +269,64 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	problems := s.d.Specs.Problems(r.Context())
+	defs, groupProblems := s.groupDefs(r.Context())
+	problems := append(s.d.Specs.Problems(r.Context()), groupProblems...)
 	if problems == nil {
 		problems = []core.SpecProblem{}
 	}
-	resp := map[string]any{"counts": counts, "groups": groups(views), "spec_problems": problems}
+	resp := map[string]any{"counts": counts, "groups": groups(views, defs), "spec_problems": problems, "dev_mode": s.d.DevMode}
 	if boot != nil {
-		resp["boot"] = boot
+		resp["boot"] = withProgress(boot)
 	}
 	writeJSON(w, http.StatusOK, resp)
 	return nil
 }
 
-func (s *Server) listGroups(w http.ResponseWriter, _ *http.Request) error {
-	writeJSON(w, http.StatusOK, map[string]any{"items": groups(s.d.Units.List())})
+func (s *Server) listGroups(w http.ResponseWriter, r *http.Request) error {
+	defs, _ := s.groupDefs(r.Context())
+	writeJSON(w, http.StatusOK, map[string]any{"items": groups(s.d.Units.List(), defs)})
+	return nil
+}
+
+func (s *Server) putGroup(w http.ResponseWriter, r *http.Request) error {
+	if s.d.Groups == nil {
+		return core.NewError(core.CodeUnsupported, "group definitions are not available")
+	}
+	var g core.Group
+	if err := decodeJSON(r, &g, false); err != nil {
+		return err
+	}
+	name := r.PathValue("name")
+	if g.Metadata.Name != "" && g.Metadata.Name != name {
+		v := &core.ValidationError{}
+		v.AddC("metadata.name", core.FieldInvalid, core.P("value", g.Metadata.Name), "must match the name in the path (%s)", name)
+		return v.Err()
+	}
+	g.Metadata.Name = name
+	stored, err := s.d.Groups.PutGroup(r.Context(), g)
+	if err != nil {
+		return err
+	}
+	s.d.Bus.Publish(core.Event{Type: core.EventGroupsChanged, Actor: principalString(r), Data: map[string]any{"name": name, "change": "put"}})
+	writeJSON(w, http.StatusOK, stored)
+	return nil
+}
+
+func principalString(r *http.Request) string {
+	p, _ := core.PrincipalFrom(r.Context())
+	return p.String()
+}
+
+func (s *Server) deleteGroup(w http.ResponseWriter, r *http.Request) error {
+	if s.d.Groups == nil {
+		return core.NewError(core.CodeUnsupported, "group definitions are not available")
+	}
+	name := r.PathValue("name")
+	if err := s.d.Groups.DeleteGroup(r.Context(), name); err != nil {
+		return err
+	}
+	s.d.Bus.Publish(core.Event{Type: core.EventGroupsChanged, Actor: principalString(r), Data: map[string]any{"name": name, "change": "delete"}})
+	w.WriteHeader(http.StatusNoContent)
 	return nil
 }
 
@@ -248,6 +336,7 @@ func (s *Server) listProviders(w http.ResponseWriter, _ *http.Request) error {
 		Capabilities      core.CapabilitySet `json:"capabilities"`
 		AutoRepairDefault bool               `json:"auto_repair_default"`
 		Schema            core.JSONSchema    `json:"schema"`
+		Templates         []core.Template    `json:"templates"`
 	}
 	items := []info{}
 	for _, name := range s.d.Providers.Names() {
@@ -258,6 +347,10 @@ func (s *Server) listProviders(w http.ResponseWriter, _ *http.Request) error {
 		}
 		if d, ok := p.(core.Defaulter); ok {
 			it.AutoRepairDefault = d.Defaults().AutoRepair
+		}
+		it.Templates = []core.Template{}
+		if tp, ok := p.(core.Templater); ok {
+			it.Templates = tp.Templates()
 		}
 		items = append(items, it)
 	}
@@ -331,21 +424,25 @@ func (s *Server) getUnit(w http.ResponseWriter, r *http.Request) error {
 }
 
 // readUnitBody parses a unit document from JSON or YAML.
-func readUnitBody(r *http.Request) (core.Unit, error) {
+func readUnitBody(r *http.Request, check func(core.Unit) error) (core.Unit, error) {
 	switch mediaType(r) {
 	case "application/yaml", "application/x-yaml", "text/yaml":
 		data, err := io.ReadAll(r.Body)
 		if err != nil {
 			return core.Unit{}, err
 		}
-		units, errs := specfs.ParseDocuments("request", data)
+		u, decoded, errs := specfs.ParseRequest("request", data)
 		if len(errs) > 0 {
+			// Report the provider's errors together with the parse errors.
+			if decoded && check != nil {
+				errs = specfs.MergeFieldErrors(errs, check(u))
+			}
 			return core.Unit{}, (&core.ValidationError{Fields: errs}).AsError()
 		}
-		if len(units) != 1 {
+		if !decoded {
 			return core.Unit{}, core.NewError(core.CodeInvalidArgument, "the body must contain exactly one unit document")
 		}
-		return units[0], nil
+		return u, nil
 	default:
 		var u core.Unit
 		if err := decodeJSON(r, &u, false); err != nil {
@@ -367,7 +464,7 @@ func reasonParam(r *http.Request, body string) (string, error) {
 }
 
 func (s *Server) createUnit(w http.ResponseWriter, r *http.Request) error {
-	u, err := readUnitBody(r)
+	u, err := readUnitBody(r, func(u core.Unit) error { return s.d.Specs.Check(r.Context(), u) })
 	if err != nil {
 		return err
 	}
@@ -386,7 +483,7 @@ func (s *Server) updateUnit(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	u, err := readUnitBody(r)
+	u, err := readUnitBody(r, func(u core.Unit) error { return s.d.Specs.Check(r.Context(), u) })
 	if err != nil {
 		return err
 	}
@@ -397,7 +494,15 @@ func (s *Server) updateUnit(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	return s.submit(w, r, core.JobRequest{Action: core.ActionApply, Spec: &u, Targets: []core.UnitID{v.ID}, Reason: reason, DryRun: boolParam(r, "dry_run")}, nil)
+	req := core.JobRequest{Action: core.ActionApply, Spec: &u, Targets: []core.UnitID{v.ID}, Reason: reason,
+		DryRun: boolParam(r, "dry_run"), RestartAfter: boolParam(r, "restart"), Confirm: r.URL.Query().Get("confirm")}
+	var confirm []string
+	if req.RestartAfter {
+		// Restarting a protected unit needs the same confirmation as the
+		// restart action.
+		confirm = protectedNames([]registry.View{v})
+	}
+	return s.submit(w, r, req, confirm)
 }
 
 func (s *Server) deleteUnit(w http.ResponseWriter, r *http.Request) error {
@@ -414,9 +519,11 @@ func (s *Server) deleteUnit(w http.ResponseWriter, r *http.Request) error {
 }
 
 type actionRequest struct {
-	Reason  string `json:"reason"`
-	Confirm string `json:"confirm"`
-	DryRun  bool   `json:"dry_run"`
+	Reason      string `json:"reason"`
+	Confirm     string `json:"confirm"`
+	DryRun      bool   `json:"dry_run"`
+	EnableBoot  bool   `json:"enable_boot"`
+	DisableBoot bool   `json:"disable_boot"`
 }
 
 func (s *Server) unitAction(action core.Action) handlerFunc {
@@ -435,8 +542,20 @@ func (s *Server) unitAction(action core.Action) handlerFunc {
 		}
 		req := core.JobRequest{Action: action, Targets: []core.UnitID{v.ID}, Reason: reason,
 			DryRun: body.DryRun || boolParam(r, "dry_run"), Confirm: body.Confirm}
+		switch {
+		case body.EnableBoot && body.DisableBoot:
+			return core.NewError(core.CodeInvalidArgument, "enable_boot and disable_boot exclude each other")
+		case body.EnableBoot && action == core.ActionStart:
+			on := true
+			req.SetEnabled = &on
+		case body.DisableBoot && action == core.ActionStop:
+			off := false
+			req.SetEnabled = &off
+		case body.EnableBoot || body.DisableBoot:
+			return core.NewError(core.CodeInvalidArgument, "enable_boot goes with start, disable_boot with stop")
+		}
 		var confirm []string
-		if action != core.ActionStart {
+		if action == core.ActionStop || action == core.ActionRestart {
 			confirm = protectedNames([]registry.View{v})
 		}
 		return s.submit(w, r, req, confirm)
@@ -515,7 +634,7 @@ func (s *Server) batch(w http.ResponseWriter, r *http.Request) error {
 	if action != core.ActionStart {
 		confirm = protectedNames(views)
 	}
-	req := core.JobRequest{Action: action, Targets: ids, Reason: reason, DryRun: body.DryRun || boolParam(r, "dry_run"), Confirm: body.Confirm}
+	req := core.JobRequest{Action: action, Targets: ids, Reason: reason, DryRun: body.DryRun || boolParam(r, "dry_run"), Confirm: body.Confirm, SkipSatisfied: true}
 	return s.submit(w, r, req, confirm)
 }
 
@@ -712,7 +831,7 @@ func (s *Server) listAudit(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	items, err := s.d.State.ListAudit(r.Context(), core.AuditQuery{PrincipalID: r.URL.Query().Get("principal"), Unit: unit, BeforeID: before, Limit: limit})
+	items, err := s.d.State.ListAudit(r.Context(), core.AuditQuery{PrincipalID: r.URL.Query().Get("principal"), Unit: unit, JobID: r.URL.Query().Get("job_id"), BeforeID: before, Limit: limit})
 	if err != nil {
 		return err
 	}
@@ -744,6 +863,9 @@ func (s *Server) listBoots(w http.ResponseWriter, r *http.Request) error {
 	if int(offset) < len(all) {
 		items = all[offset:]
 	}
+	for i := range items {
+		withProgress(&items[i])
+	}
 	resp := map[string]any{}
 	if len(items) > limit {
 		items = items[:limit]
@@ -751,6 +873,42 @@ func (s *Server) listBoots(w http.ResponseWriter, r *http.Request) error {
 	}
 	resp["items"] = items
 	writeJSON(w, http.StatusOK, resp)
+	return nil
+}
+
+// withProgress adds the live counts to an unsettled session.
+func withProgress(b *core.BootSession) *core.BootSession {
+	if b.SettledAt.IsZero() {
+		p := core.BootProgress{Total: len(b.Units)}
+		for _, u := range b.Units {
+			if u.Outcome == "ready" {
+				p.Ready++
+			}
+		}
+		b.Progress = &p
+	}
+	return b
+}
+
+func (s *Server) getBoot(w http.ResponseWriter, r *http.Request) error {
+	b, err := s.d.State.GetBoot(r.Context(), r.PathValue("boot_id"))
+	if err != nil {
+		return err
+	}
+	writeJSON(w, http.StatusOK, withProgress(b))
+	return nil
+}
+
+func (s *Server) simulateBoot(w http.ResponseWriter, r *http.Request) error {
+	if !s.d.DevMode || s.d.Boot == nil {
+		return core.NewError(core.CodeUnsupported, "simulated boots are only available on a development instance").
+			WithHint("start the manager with `ops serve --dev` (never on a production instance)")
+	}
+	b, err := s.d.Boot.Simulate(r.Context())
+	if err != nil {
+		return err
+	}
+	writeJSON(w, http.StatusAccepted, withProgress(&b))
 	return nil
 }
 

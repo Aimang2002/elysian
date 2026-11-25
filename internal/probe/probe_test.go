@@ -190,12 +190,12 @@ func TestSchedulerThresholdAndPhase(t *testing.T) {
 	running.Store(true)
 	s := &sink{}
 	var instance atomic.Int32
-	sched := NewScheduler(NewRegistry(core.SystemClock{}), s, func(core.UnitID) (core.Phase, string) {
+	sched := NewScheduler(NewRegistry(core.SystemClock{}), s, func(core.UnitID) InstanceState {
 		if running.Load() {
-			return core.PhaseRunning, fmt.Sprint(instance.Load())
+			return InstanceState{Phase: core.PhaseRunning, Instance: fmt.Sprint(instance.Load())}
 		}
-		return core.PhaseStopped, ""
-	}, nil)
+		return InstanceState{Phase: core.PhaseStopped}
+	}, nil, nil)
 	defer sched.Close()
 	id := core.UnitID{Node: "local", Provider: "process", Name: "x"}
 	h := core.HealthSpec{Type: "cmd", Interval: core.Duration(50 * time.Millisecond), Failures: 3,
@@ -232,4 +232,36 @@ func TestSchedulerThresholdAndPhase(t *testing.T) {
 	if left != 0 {
 		t.Fatal("check not removed")
 	}
+}
+
+func TestSchedulerStartPeriod(t *testing.T) {
+	dir := t.TempDir()
+	marker := filepath.Join(dir, "ready")
+	s := &sink{}
+	var instance atomic.Int32
+	started := time.Now()
+	sched := NewScheduler(NewRegistry(core.SystemClock{}), s, func(core.UnitID) InstanceState {
+		return InstanceState{Phase: core.PhaseRunning, Instance: fmt.Sprint(instance.Load()), StartedAt: started}
+	}, nil, nil)
+	defer sched.Close()
+	id := core.UnitID{Node: "local", Provider: "process", Name: "slow"}
+	h := core.HealthSpec{Type: "cmd", Interval: core.Duration(50 * time.Millisecond), Failures: 1, StartPeriod: core.Duration(800 * time.Millisecond),
+		Config: map[string]any{"command": []any{fixture(t, "check-file.sh"), marker}}}
+	sched.Set(id, &h)
+	waitHealth(t, s, core.HealthStarting)
+	time.Sleep(300 * time.Millisecond)
+	if s.last() != core.HealthStarting {
+		t.Fatalf("left the grace period early: %v", s.changes)
+	}
+	// After the grace period, failures count: unhealthy.
+	waitHealth(t, s, core.HealthUnhealthy)
+	if time.Since(started) < 800*time.Millisecond {
+		t.Fatal("judged unhealthy inside start_period")
+	}
+	// A new instance gets a new grace period; success ends it early.
+	started = time.Now()
+	instance.Add(1)
+	waitHealth(t, s, core.HealthStarting)
+	_ = os.WriteFile(marker, nil, 0o644)
+	waitHealth(t, s, core.HealthHealthy)
 }

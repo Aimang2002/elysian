@@ -1,0 +1,8 @@
+apiVersion: ops/v1
+kind: Group
+metadata:
+  name: core
+  title: 核心链路
+spec:
+  order: 10
+  description: 演示依赖链 demo-db → demo-api → demo-front，以及起不来的 demo-broken

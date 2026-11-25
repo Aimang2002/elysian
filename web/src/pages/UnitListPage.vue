@@ -1,13 +1,15 @@
 <script setup lang="ts">
-import { NAlert, NDataTable, NInput, NSelect, NSpace, NTag, type DataTableColumns } from 'naive-ui'
+import { NAlert, NButton, NDataTable, NInput, NSelect, NSpace, NTag, type DataTableColumns } from 'naive-ui'
 import { computed, h, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 
-import type { Sync, UnitView } from '@/api/types'
+import type { BatchAction, Sync, UnitView } from '@/api/types'
+import BatchDialog from '@/components/BatchDialog.vue'
 import StateView from '@/components/StateView.vue'
 import StatusLine from '@/components/StatusLine.vue'
 import SyncBadge from '@/components/SyncBadge.vue'
+import BootToggle from '@/components/BootToggle.vue'
 import UnitActions from '@/components/UnitActions.vue'
 import UnitRow from '@/components/UnitRow.vue'
 import { useNarrow } from '@/composables/useNarrow'
@@ -19,6 +21,10 @@ const route = useRoute()
 const router = useRouter()
 const { t } = useI18n()
 const narrow = useNarrow()
+// Below 1200px the pid and restart columns give way, so the actions stay
+// fully visible at 1024px without sideways scrolling.
+const compact = useNarrow('(max-width: 1199px)')
+const wide = computed(() => !compact.value)
 
 const syncs: Sync[] = ['drifted', 'converging', 'held', 'ok']
 const sync = ref<Sync | null>(syncs.includes(route.query.sync as Sync) ? (route.query.sync as Sync) : null)
@@ -46,10 +52,20 @@ const rows = computed(() => {
   )
 })
 
+// Multi-select and batch operations (wide layout).
+const checked = ref<string[]>([])
+const batchAction = ref<BatchAction | null>(null)
+watch(rows, (list) => {
+  const ids = new Set(list.map((u) => u.id))
+  checked.value = checked.value.filter((id) => ids.has(id))
+})
+
 const columns = computed<DataTableColumns<UnitView>>(() => [
+  { type: 'selection' },
   {
     title: t('units.name'),
     key: 'name',
+    minWidth: 160,
     render: (u) =>
       h(RouterLink, { to: unitRoute(u.id), class: 'link' }, () => [
         u.unit.metadata.title || u.unit.metadata.name,
@@ -60,12 +76,58 @@ const columns = computed<DataTableColumns<UnitView>>(() => [
           : null,
       ]),
   },
-  { title: t('units.status'), key: 'sync', width: 130, render: (u) => h(SyncBadge, { sync: u.status.sync }) },
-  { title: t('units.phase'), key: 'phase', render: (u) => h(StatusLine, { status: u.status }) },
-  { title: t('units.group'), key: 'group', width: 120, render: (u) => u.unit.metadata.group || '' },
-  { title: t('units.pid'), key: 'pid', width: 90, render: (u) => (u.status.pid ? String(u.status.pid) : '') },
-  { title: t('units.restarts'), key: 'restarts', width: 90, render: (u) => String(u.status.restarts) },
-  { title: '', key: 'actions', width: 210, render: (u) => h(UnitActions, { unit: u }) },
+  {
+    title: t('units.status'),
+    key: 'sync',
+    width: 150,
+    render: (u) =>
+      h('span', { class: 'cell-tags' }, [
+        h(SyncBadge, { sync: u.status.sync }),
+        u.status.restart_required
+          ? h(NTag, { size: 'tiny', type: 'warning', bordered: false, style: 'margin-left:4px' }, () =>
+              t('restart.badge'),
+            )
+          : null,
+      ]),
+  },
+  { title: t('boot.enabled'), key: 'enabled', width: 84, render: (u) => h(BootToggle, { unit: u }) },
+  {
+    title: t('units.phase'),
+    key: 'phase',
+    minWidth: 130,
+    render: (u) => h(StatusLine, { status: u.status }),
+  },
+  {
+    title: t('units.group'),
+    key: 'group',
+    width: 110,
+    ellipsis: { tooltip: true },
+    render: (u) => u.unit.metadata.group || '',
+  },
+  ...(wide.value
+    ? [
+        {
+          title: t('units.pid'),
+          key: 'pid',
+          width: 80,
+          render: (u: UnitView) => (u.status.pid ? String(u.status.pid) : ''),
+        },
+        {
+          title: t('units.restarts'),
+          key: 'restarts',
+          width: 80,
+          render: (u: UnitView) => String(u.status.restarts),
+        },
+      ]
+    : []),
+  // Pinned right so the buttons stay visible even when the table scrolls.
+  {
+    title: '',
+    key: 'actions',
+    width: 220,
+    fixed: 'right' as const,
+    render: (u: UnitView) => h(UnitActions, { unit: u }),
+  },
 ])
 </script>
 
@@ -74,22 +136,32 @@ const columns = computed<DataTableColumns<UnitView>>(() => [
     <NAlert v-if="store.outage" type="warning" class="block" :show-icon="true">{{
       t('conn.staleBanner')
     }}</NAlert>
-    <NSpace class="block" :size="8">
-      <NSelect
-        v-model:value="sync"
-        :options="syncOptions"
-        clearable
-        :placeholder="t('units.filterSync')"
-        style="width: 150px"
-      />
-      <NSelect
-        v-model:value="group"
-        :options="groupOptions"
-        clearable
-        :placeholder="t('units.filterGroup')"
-        style="width: 150px"
-      />
-      <NInput v-model:value="q" clearable :placeholder="t('units.searchPlaceholder')" style="width: 220px" />
+    <NSpace class="block" :size="8" justify="space-between">
+      <NSpace :size="8">
+        <NSelect
+          v-model:value="sync"
+          :options="syncOptions"
+          clearable
+          :placeholder="t('units.filterSync')"
+          style="width: 150px"
+        />
+        <NSelect
+          v-model:value="group"
+          :options="groupOptions"
+          clearable
+          :placeholder="t('units.filterGroup')"
+          style="width: 150px"
+        />
+        <NInput
+          v-model:value="q"
+          clearable
+          :placeholder="t('units.searchPlaceholder')"
+          style="width: 220px"
+        />
+      </NSpace>
+      <RouterLink :to="{ name: 'unit-new' }">
+        <NButton type="primary" size="small" data-new-unit>{{ t('edit.newUnit') }}</NButton>
+      </RouterLink>
     </NSpace>
     <StateView
       :loading="!store.loaded && store.loading"
@@ -98,6 +170,17 @@ const columns = computed<DataTableColumns<UnitView>>(() => [
       :empty-text="store.counts.total === 0 ? t('overview.noUnits') : t('units.noMatch')"
       @retry="store.resync()"
     >
+      <div v-if="!narrow && checked.length" class="batchbar" data-batch-bar>
+        <span>{{ t('batch.selected', { count: checked.length }) }}</span>
+        <NButton size="small" data-batch-start @click="batchAction = 'start'">{{
+          t('action.start')
+        }}</NButton>
+        <NButton size="small" data-batch-stop @click="batchAction = 'stop'">{{ t('action.stop') }}</NButton>
+        <NButton size="small" data-batch-restart @click="batchAction = 'restart'">{{
+          t('action.restart')
+        }}</NButton>
+        <NButton size="small" quaternary @click="checked = []">{{ t('batch.clear') }}</NButton>
+      </div>
       <div v-if="narrow" class="rows" :class="{ stale: store.stale }">
         <UnitRow v-for="u in rows" :key="u.id" :unit="u" actions />
       </div>
@@ -108,8 +191,18 @@ const columns = computed<DataTableColumns<UnitView>>(() => [
         :data="rows"
         :row-key="(u: UnitView) => u.id"
         size="small"
+        :scroll-x="wide ? 1080 : 900"
+        :checked-row-keys="checked"
+        @update:checked-row-keys="(keys: Array<string | number>) => (checked = keys.map(String))"
       />
     </StateView>
+    <BatchDialog
+      v-if="batchAction"
+      :show="batchAction !== null"
+      :action="batchAction"
+      :targets="{ ids: checked }"
+      @update:show="(v: boolean) => !v && (batchAction = null)"
+    />
   </div>
 </template>
 
@@ -124,6 +217,26 @@ const columns = computed<DataTableColumns<UnitView>>(() => [
 }
 .stale {
   opacity: 0.6;
+}
+.batchbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: var(--ops-surface);
+  border: 1px solid var(--ops-border);
+}
+:deep(.cell-tags) {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  white-space: nowrap;
+}
+:deep(th) {
+  white-space: nowrap;
 }
 :deep(.link) {
   color: inherit;

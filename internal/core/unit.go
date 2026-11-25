@@ -109,6 +109,7 @@ type HealthSpec struct {
 	Interval    Duration       `yaml:"interval,omitempty" json:"interval,omitempty"`
 	Timeout     Duration       `yaml:"timeout,omitempty" json:"timeout,omitempty"`
 	Failures    int            `yaml:"failures,omitempty" json:"failures,omitempty"`
+	StartPeriod Duration       `yaml:"start_period,omitempty" json:"start_period,omitempty"`
 	OnUnhealthy string         `yaml:"on_unhealthy,omitempty" json:"on_unhealthy,omitempty"`
 	Config      map[string]any `yaml:",inline" json:"-"`
 }

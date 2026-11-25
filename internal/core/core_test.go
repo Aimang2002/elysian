@@ -280,3 +280,34 @@ func TestUnitJSONRoundTrip(t *testing.T) {
 		t.Fatalf("round trip: %s %v", b, err)
 	}
 }
+
+func TestSuggestField(t *testing.T) {
+	known := []string{"command", "cwd", "env", "env_file", "runtime", "restart", "stop", "logs", "type", "runner"}
+	cases := map[string]string{"comand": "command", "Command": "command", "cmd": "cwd", "envfile": "env_file", "restrat": "restart", "zzzzzz": "", "ev": "env"}
+	for in, want := range cases {
+		if got := SuggestField(in, known); got != want {
+			t.Errorf("SuggestField(%q) = %q, want %q", in, got, want)
+		}
+	}
+	var v ValidationError
+	v.AddUnknown("spec.process.comand", "comand", known)
+	if v.Fields[0].Suggestion != "command" || !strings.Contains(v.Fields[0].Message, `did you mean "command"`) {
+		t.Fatalf("%+v", v.Fields[0])
+	}
+	if ComputeSync(SyncInput{Intent: IntentRunning, Phase: PhaseRunning, Health: HealthStarting}) != SyncConverging {
+		t.Fatal("starting health must be converging")
+	}
+}
+
+func TestFieldErrorCodes(t *testing.T) {
+	v := &ValidationError{}
+	v.AddUnknown("spec.process.comand", "comand", []string{"command", "cwd"})
+	v.AddC("spec.process.logs.keep", FieldRange, P("min", "0", "max", "100"), "must be between 0 and 100")
+	f := v.Fields
+	if f[0].Code != FieldUnknown || f[0].Params["suggestion"] != "command" {
+		t.Fatalf("unknown field: %+v", f[0])
+	}
+	if f[1].Code != FieldRange || f[1].Params["max"] != "100" || f[1].Message == "" {
+		t.Fatalf("range: %+v", f[1])
+	}
+}

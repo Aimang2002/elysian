@@ -598,6 +598,9 @@ func TestRoutesMatchOpenAPI(t *testing.T) {
 				continue
 			}
 			key := strings.ToUpper(m) + " " + p
+			if planned, _ := op["x-ops-planned"].(bool); planned {
+				continue
+			}
 			for _, f := range []string{"summary", "description", "x-ops-risk", "operationId"} {
 				if v, _ := op[f].(string); strings.TrimSpace(v) == "" {
 					t.Errorf("%s: missing %s", key, f)

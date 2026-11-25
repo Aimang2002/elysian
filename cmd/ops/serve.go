@@ -20,6 +20,7 @@ import (
 func serve(args []string, stderr io.Writer) int {
 	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
 	fs.SetOutput(stderr)
+	dev := fs.Bool("dev", false, "development instance: enables POST /dev/simulate-boot (never use in production)")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -40,7 +41,10 @@ func serve(args []string, stderr io.Writer) int {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	a, err := app.New(ctx, cfg, app.Options{Logger: logger})
+	if *dev {
+		logger.Warn("development mode: simulated boots are enabled")
+	}
+	a, err := app.New(ctx, cfg, app.Options{Logger: logger, DevMode: *dev})
 	if err != nil {
 		logger.Error("cannot start", "err", err)
 		return 1

@@ -2,30 +2,105 @@
 
 | 项 | 内容 |
 |---|---|
-| 状态 | 草案（M0 不包含线上部署；本页在 M1 之前补全） |
+| 状态 | M1：并行实例（`~/Operations.v2`，`127.0.0.1:7778`）的安装、升级、回退、备份；经 nginx/frp 对外在 M3 补充 |
 
-## 运行目录
+本页的命令由运维者（所有者）执行。实现者只产出文件和文档，不执行部署。
 
-线上运行目录是 `~/Operations`，与源码仓库分开。布局见 [总体设计](../architecture/overview.md) 17.3。
-
-## 端口
+## 端口与目录
 
 | 端口 | 用途 |
 |---|---|
-| 7777 | 线上面板（经 frp 和 VPS 的 nginx 对外） |
-| 7778 | 迁移期间新旧并行时的新实例 |
-| 7790 | 开发实例 |
+| 7777 | 旧管理器（M3 切换前不动） |
+| 7778 | 新实例（并行期间），只监听本机 |
+| 7790 | 开发实例（仓库里的 `.dev/`） |
+
+| 目录或文件 | 内容 |
+|---|---|
+| `~/Operations.v2/ops` | 二进制（前端内嵌其中，运行时不需要 Node） |
+| `~/Operations.v2/ops.prev` | 上一个版本，`make install` 自动保留，用于回退 |
+| `~/Operations.v2/config.yaml` | 监听地址等配置 |
+| `~/Operations.v2/units.d/`、`groups.d/` | 服务与分组定义（可手改） |
+| `~/Operations.v2/data/ops.db` | 事件、任务、审计、会话、开机记录、意图 |
+| `~/Operations.v2/run/` | 运行态（被托管进程的 pid 与启动时间，接管用） |
+| `~/Operations.v2/logs/` | 被托管服务的日志 |
+
+旧管理器的目录是 `~/Operations`（里面有 `manager.py`）。`make install` 会拒绝写入这样的目录。
+
+## 首次安装
+
+```bash
+cd ~/workspace/operations && make build          # 需要 Go 与 Node 24 + pnpm
+mkdir -m 700 -p ~/Operations.v2
+make install DEST=$HOME/Operations.v2            # 没有默认目录，必须显式指定
+cat > ~/Operations.v2/config.yaml <<'EOF'
+listen: 127.0.0.1:7778
+EOF
+OPS_HOME=$HOME/Operations.v2 ~/Operations.v2/ops admin init   # 交互输入管理员口令，同时生成命令行令牌
+```
+
+`make install` 只复制文件：它不启动、不停止任何进程，不碰 systemd 和 crontab。
+
+## 启用用户单元
+
+模板在 `deploy/ops.service`，内容与当前的手工部署一致（`%h/Operations.v2`、`Restart=always`、`RestartSec=3`、`KillMode=process`、`WantedBy=default.target`）。复制（不要软链接）后启用：
+
+```bash
+mkdir -p ~/.config/systemd/user
+cp deploy/ops.service ~/.config/systemd/user/ops.service   # 运行目录不同时改其中三处路径
+systemctl --user daemon-reload
+systemctl --user enable --now ops
+systemctl --user status ops
+```
+
+- **`KillMode=process` 必须保留。** 被托管的服务虽然在独立会话里，仍在管理器的 cgroup 中；默认的 `control-group` 会让 systemd 在停止或重启 `ops` 时杀掉所有服务（违反 ADR-0006）。
+- 监听地址写在运行目录的 `config.yaml`（`listen: 127.0.0.1:7778`），也可以在单元里取消 `OPS_LISTEN` 那一行的注释。只监听本机。
+- 单元**永远不带 `--dev`**。`--dev` 打开模拟开机等开发用接口，只用于开发实例。
+- 用户单元默认在用户登录时才启动；要让它随开机启动而不必登录，需要为该用户开启 linger（`loginctl enable-linger <用户>`，需要管理员权限，按需由所有者决定）。
+
+## 升级
+
+```bash
+cd ~/workspace/operations && git pull && make build
+make install DEST=$HOME/Operations.v2      # 旧二进制保留为 ops.prev，新二进制原子替换
+systemctl --user restart ops               # 只重启管理器；KillMode=process 下被托管的服务不中断
+OPS_HOME=$HOME/Operations.v2 ~/Operations.v2/ops version
+OPS_HOME=$HOME/Operations.v2 ~/Operations.v2/ops status   # 各服务的 pid 应与升级前相同，备注为 adopted
+```
+
+数据库结构在启动时自动迁移（只增不删）。升级前后对比 `ops status` 的 pid，确认服务被重新接管而不是被重启。
+
+## 回退
+
+```bash
+cd ~/Operations.v2
+cp -p ops.prev .ops.rollback && mv -f .ops.rollback ops    # 原子替换回上一个版本
+systemctl --user restart ops
+```
+
+新版本若已做过数据库迁移，旧版本仍能打开（迁移只加列和表）；若某次升级的说明里写了不兼容的迁移，回退前先按"备份与恢复"恢复升级前的备份。
+
+## 备份与恢复
+
+需要备份的是：`config.yaml`、`units.d/`、`groups.d/`、`secrets.yaml`（如有）、`data/ops.db`。`run/` 和 `logs/` 不必备份。
+
+```bash
+systemctl --user stop ops                  # 只停管理器，服务继续运行；保证 ops.db 不在写入中
+tar -C ~/Operations.v2 -czf ~/ops-backup-$(date +%F).tar.gz config.yaml units.d groups.d data $( [ -f ~/Operations.v2/secrets.yaml ] && echo secrets.yaml )
+systemctl --user start ops
+```
+
+恢复：停管理器 → 解包覆盖上述文件 → 启动管理器。恢复后各服务按 `units.d/` 和保存的意图重新接管，不会被重启。
+
+## 经 SSH 隧道访问
+
+并行期间面板只监听本机，从自己的电脑通过 SSH 端口转发访问：
+
+```bash
+ssh -L 7778:127.0.0.1:7778 <用户>@<服务器>      # 然后打开 http://127.0.0.1:7778
+```
+
+经 frp 和 nginx 对外在 M3 处理（需要改 frpc 配置，会使 SSH 闪断）。届时的设置：`http.secure_cookies: true`；`http.trusted_proxies` 只列本机 frpc 的转发来源；nginx 传 `X-Forwarded-For` 并对 SSE 路径关闭缓冲（服务端已发送 `X-Accel-Buffering: no`）。
 
 ## 迁移
 
 从旧管理器切换到新系统的步骤见 [总体设计](../architecture/overview.md) 第 18 节。**frp 最后迁移，且全程不重启 frpc。**
-
-## 待补
-
-- [ ] 构建与安装步骤：在仓库里 `make build` 生成 `bin/ops`（需要 Node 24 + pnpm 构建前端，产物内嵌在二进制里，运行时不需要 Node）
-- [ ] systemd 用户单元 `ops.service`。注意（WP1 实现时确认）：单元必须设置 `KillMode=process`，否则 systemd 停止或重启 `ops.service` 时会按 cgroup 结束所有子进程，也就是全部被托管的服务（违反 ADR-0006）。被托管的进程虽然在独立会话里，但仍在管理器的 cgroup 中
-- [ ] 首次初始化（创建管理员）：`OPS_HOME=~/Operations ~/Operations/ops admin init`（WP2 已实现命令本身）
-- [ ] 经 nginx → frp 反代时的设置（WP2 已实现配置项）：`http.secure_cookies: true`（外部是 HTTPS）；`http.trusted_proxies` 只列本机 frpc 转发来源（通常是 `127.0.0.1`），这样登录限流按真实客户端地址计数；nginx 需要传 `X-Forwarded-For`，并对 SSE 路径关闭缓冲（服务端已发送 `X-Accel-Buffering: no`）
-- [ ] 升级与回退
-- [ ] 备份与恢复（`units.d/`、`config.yaml`、`secrets.yaml`、`data/ops.db`）
-- [ ] nginx 与 frp 侧的配置

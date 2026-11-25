@@ -28,8 +28,34 @@ export type SpecProblem = S['SpecProblem']
 export type ErrorCode = S['ErrorCode']
 export type ErrorBody = S['ErrorBody']
 export type ExitInfo = S['ExitInfo']
+export type ProviderInfo = S['ProviderInfo']
+export type Template = S['Template']
+export type FieldError = S['FieldError']
+export type Preflight = S['Preflight']
+export type PreflightIssue = S['PreflightIssue']
+export type PreflightEffect = S['PreflightEffect']
+export type JobStep = S['JobStep']
+export type Group = S['Group']
+export type GroupDoc = S['GroupDoc']
+export type BootUnit = S['BootUnit']
+export type BootSummary = S['BootSummary']
 
-export type UnitAction = 'start' | 'stop' | 'restart'
+/** What a batch operation acts on (the union of the selectors). */
+export interface BatchTargets {
+  ids?: string[]
+  group?: string
+  tag?: string
+  all?: boolean
+}
+export type BatchAction = 'start' | 'stop' | 'restart'
+
+export type UnitAction = 'start' | 'stop' | 'restart' | 'enable' | 'disable'
+
+/** A JSON Schema node as served by the API (with x-ops-* annotations). */
+export type JsonSchema = { [key: string]: unknown }
+
+/** A unit document as plain data (form and YAML editor work on this). */
+export type UnitDoc = { [key: string]: unknown }
 
 export interface Page<T> {
   items: T[]

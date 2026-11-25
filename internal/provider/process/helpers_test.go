@@ -1,6 +1,7 @@
 package process
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"syscall"
@@ -111,3 +112,7 @@ func groupGone(pgid int) bool {
 }
 
 type runnerRecord = runner.Record
+
+func asValidation(err error, target **core.ValidationError) bool {
+	return errors.As(err, target)
+}

@@ -91,6 +91,9 @@ type decoder struct {
 	path string
 	v    *core.ValidationError
 	used map[string]bool
+	// known adds names valid at this level that this decoder does not
+	// read itself (for unknown-field suggestions).
+	known []string
 }
 
 func newDecoder(m map[string]any, path string, v *core.ValidationError) *decoder {
@@ -116,7 +119,7 @@ func (d *decoder) str(k, def string) string {
 	case int, int64, float64, bool:
 		return fmt.Sprint(x)
 	}
-	d.v.Add(d.field(k), "must be a string")
+	d.v.AddC(d.field(k), core.FieldType, core.P("expected", "string"), "must be a string")
 	return def
 }
 
@@ -127,7 +130,7 @@ func (d *decoder) strList(k string) []string {
 	}
 	list, isList := v.([]any)
 	if !isList {
-		d.v.Add(d.field(k), "must be a list of strings")
+		d.v.AddC(d.field(k), core.FieldType, core.P("expected", "string_list"), "must be a list of strings")
 		return nil
 	}
 	out := make([]string, 0, len(list))
@@ -138,7 +141,7 @@ func (d *decoder) strList(k string) []string {
 		case int, int64, float64, bool:
 			out = append(out, fmt.Sprint(x))
 		default:
-			d.v.Add(d.field(k)+"."+strconv.Itoa(i), "must be a string")
+			d.v.AddC(d.field(k)+"."+strconv.Itoa(i), core.FieldType, core.P("expected", "string"), "must be a string")
 		}
 	}
 	return out
@@ -151,7 +154,7 @@ func (d *decoder) strMap(k string) map[string]string {
 	}
 	m, isMap := v.(map[string]any)
 	if !isMap {
-		d.v.Add(d.field(k), "must be a mapping of names to values")
+		d.v.AddC(d.field(k), core.FieldType, core.P("expected", "map"), "must be a mapping of names to values")
 		return nil
 	}
 	out := make(map[string]string, len(m))
@@ -164,7 +167,7 @@ func (d *decoder) strMap(k string) map[string]string {
 		case nil:
 			out[name] = ""
 		default:
-			d.v.Add(d.field(k)+"."+name, "must be a scalar value")
+			d.v.AddC(d.field(k)+"."+name, core.FieldType, core.P("expected", "scalar"), "must be a scalar value")
 		}
 	}
 	return out
@@ -177,12 +180,12 @@ func (d *decoder) dur(k string, def time.Duration) time.Duration {
 	}
 	s, isStr := v.(string)
 	if !isStr {
-		d.v.Add(d.field(k), "must be a duration like 500ms, 3s or 1m")
+		d.v.AddC(d.field(k), core.FieldType, core.P("expected", "duration"), "must be a duration like 500ms, 3s or 1m")
 		return def
 	}
 	x, err := time.ParseDuration(s)
 	if err != nil || x < 0 {
-		d.v.Add(d.field(k), "invalid duration %q: use a value like 500ms, 3s or 1m", s)
+		d.v.AddC(d.field(k), core.FieldType, core.P("expected", "duration", "value", s), "invalid duration %q: use a value like 500ms, 3s or 1m", s)
 		return def
 	}
 	return x
@@ -195,7 +198,7 @@ func (d *decoder) intv(k string, def int) int {
 	}
 	x, isInt := v.(int)
 	if !isInt {
-		d.v.Add(d.field(k), "must be an integer")
+		d.v.AddC(d.field(k), core.FieldType, core.P("expected", "integer"), "must be an integer")
 		return def
 	}
 	return x
@@ -208,7 +211,7 @@ func (d *decoder) boolv(k string, def bool) bool {
 	}
 	b, isBool := v.(bool)
 	if !isBool {
-		d.v.Add(d.field(k), "must be true or false")
+		d.v.AddC(d.field(k), core.FieldType, core.P("expected", "boolean"), "must be true or false")
 		return def
 	}
 	return b
@@ -225,12 +228,12 @@ func (d *decoder) size(k string, def int64) int64 {
 	case string:
 		n, err := ParseSize(x)
 		if err != nil {
-			d.v.Add(d.field(k), "%v", err)
+			d.v.AddC(d.field(k), core.FieldType, core.P("expected", "size", "value", x), "%v", err)
 			return def
 		}
 		return n
 	}
-	d.v.Add(d.field(k), "must be a size like 512KB, 20MB or 1GB")
+	d.v.AddC(d.field(k), core.FieldType, core.P("expected", "size"), "must be a size like 512KB, 20MB or 1GB")
 	return def
 }
 
@@ -241,7 +244,7 @@ func (d *decoder) sub(k string) *decoder {
 	}
 	m, isMap := v.(map[string]any)
 	if !isMap {
-		d.v.Add(d.field(k), "must be a mapping")
+		d.v.AddC(d.field(k), core.FieldType, core.P("expected", "mapping"), "must be a mapping")
 		return newDecoder(map[string]any{}, d.field(k), d.v)
 	}
 	return newDecoder(m, d.field(k), d.v)
@@ -255,7 +258,7 @@ func (d *decoder) rawMap(k string) map[string]any {
 	}
 	m, isMap := v.(map[string]any)
 	if !isMap {
-		d.v.Add(d.field(k), "must be a mapping")
+		d.v.AddC(d.field(k), core.FieldType, core.P("expected", "mapping"), "must be a mapping")
 		return nil
 	}
 	return m
@@ -270,8 +273,13 @@ func (d *decoder) finish() {
 		}
 	}
 	sort.Strings(keys)
+	known := append([]string(nil), d.known...)
+	for k := range d.used {
+		known = append(known, k)
+	}
+	sort.Strings(known)
 	for _, k := range keys {
-		d.v.Add(d.field(k), "unknown field")
+		d.v.AddUnknown(d.field(k), k, known)
 	}
 }
 
@@ -301,8 +309,9 @@ func ParseSize(s string) (int64, error) {
 func decodeSpec(raw core.RawSpec) (Spec, *core.ValidationError) {
 	v := &core.ValidationError{}
 	top := newDecoder(raw.Config, "", v)
+	top.known = core.GenericSpecKeys()
 	if _, ok := raw.Config["process"]; !ok {
-		v.Add("process", "required: the process section describes the command to run")
+		v.AddC("process", core.FieldRequired, nil, "required: the process section describes the command to run")
 	}
 	d := top.sub("process")
 	top.finish()
@@ -310,22 +319,22 @@ func decodeSpec(raw core.RawSpec) (Spec, *core.ValidationError) {
 	var s Spec
 	s.Type = Type(d.str("type", string(TypeDaemon)))
 	if s.Type != TypeDaemon && s.Type != TypeOneshot {
-		v.Add(d.field("type"), "must be daemon or oneshot")
+		v.AddC(d.field("type"), core.FieldOneOf, core.P("values", "daemon, oneshot"), "must be daemon or oneshot")
 	}
 	s.Command = d.strList("command")
 	if len(s.Command) == 0 && !hasField(v, d.field("command")) {
-		v.Add(d.field("command"), "required: a non-empty list, for example [python, app.py]")
+		v.AddC(d.field("command"), core.FieldRequired, nil, "required: a non-empty list, for example [python, app.py]")
 	} else if len(s.Command) > 0 && s.Command[0] == "" {
-		v.Add(d.field("command")+".0", "must not be empty")
+		v.AddC(d.field("command")+".0", core.FieldEmpty, nil, "must not be empty")
 	}
 	s.Cwd = d.str("cwd", "")
 	if s.Cwd != "" && !filepath.IsAbs(s.Cwd) {
-		v.Add(d.field("cwd"), "must be an absolute path")
+		v.AddC(d.field("cwd"), core.FieldAbsolutePath, nil, "must be an absolute path")
 	}
 	s.Env = d.strMap("env")
 	for name := range s.Env {
 		if name == "" || strings.ContainsAny(name, "=\x00") {
-			v.Add(d.field("env")+"."+name, "invalid variable name")
+			v.AddC(d.field("env")+"."+name, core.FieldInvalidName, core.P("value", name), "invalid variable name")
 		}
 	}
 	s.EnvFile = d.str("env_file", "")
@@ -333,7 +342,7 @@ func decodeSpec(raw core.RawSpec) (Spec, *core.ValidationError) {
 	s.Runtime = d.rawMap("runtime")
 	if s.Runtime != nil {
 		if t, ok := s.Runtime["type"].(string); !ok || t == "" {
-			v.Add(d.field("runtime.type"), "required")
+			v.AddC(d.field("runtime.type"), core.FieldRequired, nil, "required")
 		}
 	}
 
@@ -346,16 +355,16 @@ func decodeSpec(raw core.RawSpec) (Spec, *core.ValidationError) {
 	switch s.Restart.Policy {
 	case RestartAlways, RestartOnFailure, RestartNever:
 	default:
-		v.Add(rd.field("policy"), "must be always, on-failure or never")
+		v.AddC(rd.field("policy"), core.FieldOneOf, core.P("values", "always, on-failure, never"), "must be always, on-failure or never")
 	}
 	s.Restart.Delay = rd.dur("delay", defaultDelay)
 	s.Restart.MaxDelay = rd.dur("max_delay", defaultMaxDelay)
 	s.Restart.StableAfter = rd.dur("stable_after", defaultStableAfter)
 	if s.Restart.Delay <= 0 {
-		v.Add(rd.field("delay"), "must be greater than zero")
+		v.AddC(rd.field("delay"), core.FieldMin, core.P("min", ">0"), "must be greater than zero")
 	}
 	if s.Restart.MaxDelay < s.Restart.Delay {
-		v.Add(rd.field("max_delay"), "must not be smaller than delay")
+		v.AddC(rd.field("max_delay"), core.FieldNotLess, core.P("other", "delay"), "must not be smaller than delay")
 	}
 	rd.finish()
 
@@ -363,7 +372,7 @@ func decodeSpec(raw core.RawSpec) (Spec, *core.ValidationError) {
 	sigName := sd.str("signal", "TERM")
 	sig, err := procfs.ParseSignal(sigName)
 	if err != nil {
-		v.Add(sd.field("signal"), "%v", err)
+		v.AddC(sd.field("signal"), core.FieldInvalid, core.P("value", sigName), "%v", err)
 		sig = syscall.SIGTERM
 	}
 	s.Stop.Signal = sig
@@ -375,10 +384,10 @@ func decodeSpec(raw core.RawSpec) (Spec, *core.ValidationError) {
 	s.Logs.MaxSize = ld.size("max_size", defaultLogMaxSize)
 	s.Logs.Keep = ld.intv("keep", defaultLogKeep)
 	if s.Logs.MaxSize < 1024 {
-		v.Add(ld.field("max_size"), "must be at least 1KB")
+		v.AddC(ld.field("max_size"), core.FieldMin, core.P("min", "1KB"), "must be at least 1KB")
 	}
 	if s.Logs.Keep < 0 || s.Logs.Keep > 100 {
-		v.Add(ld.field("keep"), "must be between 0 and 100")
+		v.AddC(ld.field("keep"), core.FieldRange, core.P("min", "0", "max", "100"), "must be between 0 and 100")
 	}
 	ld.finish()
 	d.finish()

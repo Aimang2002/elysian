@@ -32,8 +32,12 @@ function view(l: LogLine) {
 
 const rows = computed(() => {
   const f = filter.value.trim().toLowerCase()
-  const out: { key: number; segments: AnsiSegment[] }[] = []
+  const out: { key: number; segments: AnsiSegment[]; gap?: boolean }[] = []
   st.value.lines.forEach((l, i) => {
+    if (l.gap) {
+      out.push({ key: i, segments: [], gap: true }) // always shown, even when filtering
+      return
+    }
     const v = view(l)
     if (!f || v.plain.includes(f)) out.push({ key: i, segments: v.segments })
   })
@@ -76,7 +80,8 @@ onBeforeUnmount(() => store.stop(props.unitId))
     <div v-if="rows.length === 0" class="empty tone-muted">{{ t('logs.empty') }}</div>
     <NVirtualList v-else ref="list" class="viewport mono" :items="rows" :item-size="20" key-field="key">
       <template #default="{ item }">
-        <div class="line">
+        <div v-if="item.gap" class="line gap tone-warn" data-log-gap>{{ t('logs.gap') }}</div>
+        <div v-else class="line">
           <span v-for="(seg, i) in item.segments" :key="i" :class="ansiClasses(seg.style)">{{
             seg.text
           }}</span>
@@ -91,6 +96,9 @@ onBeforeUnmount(() => store.stop(props.unitId))
   display: flex;
   flex-direction: column;
   gap: 8px;
+}
+.gap {
+  font-style: italic;
 }
 .follow {
   display: inline-flex;

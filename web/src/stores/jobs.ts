@@ -37,11 +37,24 @@ export const useJobsStore = defineStore('jobs', () => {
     nextCursor.value = page.next_cursor
   }
 
-  /** Keeps the first page current while the jobs page is open. */
+  const byId = ref<Record<string, Job>>({})
+
+  /** Loads one job (job detail page) and keeps it current. */
+  async function fetchJob(id: string): Promise<void> {
+    const j = await api.getJob(id)
+    byId.value = { ...byId.value, [id]: j }
+  }
+
+  /**
+   * Keeps loaded jobs current from the event stream while logged in, on
+   * every page: the list's first page and any job opened in detail.
+   */
   function watchLive(): void {
     if (unsubscribe) return
     unsubscribe = useUnitsStore().onEvent((ev) => {
-      if (ev.type !== 'job.started' && ev.type !== 'job.finished') return
+      if (ev.type !== 'job.started' && ev.type !== 'job.finished' && ev.type !== 'job.updated') return
+      if (ev.job_id && byId.value[ev.job_id]) void fetchJob(ev.job_id).catch(() => {})
+      if (!loaded.value) return
       if (timer) clearTimeout(timer)
       timer = setTimeout(() => void load(), 200)
     })
@@ -52,5 +65,5 @@ export const useJobsStore = defineStore('jobs', () => {
     unsubscribe = null
   }
 
-  return { items, nextCursor, loading, loaded, error, load, loadMore, watchLive, unwatch }
+  return { items, nextCursor, loading, loaded, error, byId, load, loadMore, fetchJob, watchLive, unwatch }
 })

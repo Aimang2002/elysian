@@ -24,6 +24,7 @@ import { useI18n } from 'vue-i18n'
 
 import { api } from '@/api/client'
 import type { Token, TokenCreateRequest } from '@/api/types'
+import GroupSettings from '@/components/GroupSettings.vue'
 import StateView from '@/components/StateView.vue'
 import { useSessionStore } from '@/stores/session'
 import { useTokensStore } from '@/stores/tokens'
@@ -188,6 +189,9 @@ onMounted(() => void tokens.load())
 
 <template>
   <div class="page">
+    <NCard :title="t('groups.title')" class="block">
+      <GroupSettings />
+    </NCard>
     <NCard :title="t('settings.tokens')" class="block">
       <template #header-extra>
         <NButton type="primary" size="small" @click="openCreate">{{ t('settings.createToken') }}</NButton>

@@ -6,6 +6,7 @@ package api
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -44,17 +45,29 @@ type Deps struct {
 	Units     *registry.Units
 	Jobs      *jobs.Engine
 	Specs     SpecStore
+	Groups    core.GroupStore
 	State     core.StateStore
 	Bus       *events.Bus
 	Providers *core.Registry[core.Provider]
-	Policy    core.Policy
-	Auth      *auth.Service
-	Stats     *stats.Sampler
+	// Probes supplies the probe types and fields for the unit schema.
+	Probes *core.Registry[core.ProbeFactory]
+	Policy core.Policy
+	Auth   *auth.Service
+	Stats  *stats.Sampler
 	// Ready is closed when the unit table is loaded; until then API
 	// requests get 503.
 	Ready <-chan struct{}
 	// Static serves the frontend for non-API paths (nil: 404).
 	Static http.Handler
+	// Boot simulates boots on dev instances.
+	Boot BootSimulator
+	// DevMode is set only by `ops serve --dev`.
+	DevMode bool
+}
+
+// BootSimulator starts a simulated boot (dev instances only).
+type BootSimulator interface {
+	Simulate(ctx context.Context) (core.BootSession, error)
 }
 
 // Server is the HTTP API.
@@ -137,6 +150,10 @@ func (s *Server) routeTable() []*route {
 		{method: "POST", path: unitPath + "/actions/start", action: string(core.ActionStart), risk: r1, mutating: true, h: s.unitAction(core.ActionStart)},
 		{method: "POST", path: unitPath + "/actions/stop", action: string(core.ActionStop), risk: r2, mutating: true, h: s.unitAction(core.ActionStop)},
 		{method: "POST", path: unitPath + "/actions/restart", action: string(core.ActionRestart), risk: r1, mutating: true, h: s.unitAction(core.ActionRestart)},
+		{method: "POST", path: unitPath + "/actions/enable", action: string(core.ActionEnable), risk: r2, mutating: true, h: s.unitAction(core.ActionEnable)},
+		{method: "POST", path: unitPath + "/actions/disable", action: string(core.ActionDisable), risk: r2, mutating: true, h: s.unitAction(core.ActionDisable)},
+		{method: "GET", path: "/schemas/unit", action: "schemas.unit", risk: r0, h: s.unitSchema},
+		{method: "GET", path: "/audit/jobs", action: "audit.jobs", risk: r0, h: s.listAuditByJob},
 		{method: "POST", path: "/actions/batch", action: "unit.batch", risk: r2, mutating: true, h: s.batch},
 		{method: "GET", path: unitPath + "/logs", action: "units.logs", risk: r0, h: s.unitLogs},
 		{method: "GET", path: unitPath + "/events", action: "units.events", risk: r0, h: s.unitEvents},
@@ -145,9 +162,13 @@ func (s *Server) routeTable() []*route {
 		{method: "GET", path: "/jobs", action: "jobs.list", risk: r0, h: s.listJobs},
 		{method: "GET", path: "/jobs/{job_id}", action: "jobs.get", risk: r0, h: s.getJob},
 		{method: "GET", path: "/groups", action: "groups.list", risk: r0, h: s.listGroups},
+		{method: "PUT", path: "/groups/{name}", action: "groups.put", risk: r2, mutating: true, h: s.putGroup},
+		{method: "DELETE", path: "/groups/{name}", action: "groups.delete", risk: r2, mutating: true, h: s.deleteGroup},
 		{method: "GET", path: "/providers", action: "providers.list", risk: r0, h: s.listProviders},
 		{method: "GET", path: "/nodes", action: "nodes.list", risk: r0, h: s.listNodes},
 		{method: "GET", path: "/boots", action: "boots.list", risk: r0, h: s.listBoots},
+		{method: "GET", path: "/boots/{boot_id}", action: "boots.get", risk: r0, h: s.getBoot},
+		{method: "POST", path: "/dev/simulate-boot", action: "dev.simulate_boot", risk: r3, mutating: true, h: s.simulateBoot},
 		{method: "GET", path: "/audit", action: "audit.list", risk: r0, h: s.listAudit},
 	}
 }

@@ -1,0 +1,56 @@
+// User-visible wording for server-generated messages. The server sends a
+// stable code plus params; the English message is only a fallback.
+import type { FieldError, Job, JobStep } from '@/api/types'
+
+type T = (key: string, values?: Record<string, unknown>) => string
+type Te = (key: string) => boolean
+
+/** One field error in the user's language. */
+export function fieldErrorText(e: FieldError, t: T, te: Te): string {
+  const code = e.code
+  const p: Record<string, string> = { ...(e.params ?? {}) }
+  if (!code || !te(`fieldError.${code}`)) return e.message
+  if (code === 'unknown_field' && (p.suggestion || e.suggestion)) {
+    return t('fieldError.unknown_field_suggest', { suggestion: p.suggestion ?? e.suggestion })
+  }
+  if (code === 'type' && p.expected) {
+    p.expected = te(`fieldError.expected.${p.expected}`) ? t(`fieldError.expected.${p.expected}`) : p.expected
+  }
+  if (code === 'unknown_ref') {
+    p.kind = p.kind && te(`fieldError.kind.${p.kind}`) ? t(`fieldError.kind.${p.kind}`) : (p.kind ?? '')
+    if (p.known) return t('fieldError.unknown_ref_known', p)
+  }
+  if (code === 'required' && p.example) return t('fieldError.required_example', p)
+  return t(`fieldError.${code}`, p)
+}
+
+/** The reason of a job: localised when the system gave it a code. */
+export function jobReason(j: Pick<Job, 'reason' | 'reason_code' | 'reason_params'>, t: T, te: Te): string {
+  const code = j.reason_code
+  if (code && te(`jobs.reasonCode.${code}`)) return t(`jobs.reasonCode.${code}`, j.reason_params ?? {})
+  return j.reason ?? ''
+}
+
+/** The error of a failed job: localised by code, server text as fallback. */
+export function jobErrorText(j: Pick<Job, 'error'>, t: T, te: Te): string {
+  const e = j.error
+  if (!e) return ''
+  const key = `errors.${e.code ?? 'internal'}`
+  return te(key) ? t(key) : (e.message ?? key)
+}
+
+/** Why a job step was skipped, in the user's language. */
+export function skipText(
+  s: Pick<JobStep, 'skip_code' | 'skip_params'>,
+  t: T,
+  te: Te,
+  unitName: (id: string) => string = (x) => x,
+): string {
+  const code = s.skip_code
+  if (!code) return ''
+  const p: Record<string, string> = { ...(s.skip_params ?? {}) }
+  if (p.unit) p.unit = unitName(p.unit)
+  if (p.capability)
+    p.capability = te(`capability.${p.capability}`) ? t(`capability.${p.capability}`) : p.capability
+  return te(`batch.skip.${code}`) ? t(`batch.skip.${code}`, p) : code
+}

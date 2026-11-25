@@ -14,8 +14,11 @@ export const EVENT_TYPES = [
   'spec.problems_changed',
   'job.started',
   'job.finished',
+  'job.updated',
   'boot.started',
+  'boot.updated',
   'boot.settled',
+  'groups.changed',
   'auth.login',
   'auth.failed',
 ] as const

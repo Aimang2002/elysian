@@ -1,15 +1,15 @@
 <script setup lang="ts">
 // The one-glance page: what should run but does not is pinned on top;
 // healthy units stay quiet.
-import { NAlert, NButton, NIcon, useMessage } from 'naive-ui'
-import { CheckmarkCircle } from '@vicons/ionicons5'
+import { NAlert, NButton, NIcon, NModal, NSpace, NTag, useMessage } from 'naive-ui'
+import { CheckmarkCircle, ChevronDownOutline, ChevronForwardOutline } from '@vicons/ionicons5'
 import { computed, onBeforeUnmount, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { RouterLink } from 'vue-router'
 
 import { api } from '@/api/client'
-import { ApiError } from '@/api/http'
-import type { Sync } from '@/api/types'
+import type { BatchAction, BatchTargets, Sync } from '@/api/types'
+import BatchDialog from '@/components/BatchDialog.vue'
 import StateView from '@/components/StateView.vue'
 import UnitRow from '@/components/UnitRow.vue'
 import { unitRoute } from '@/router'
@@ -21,7 +21,6 @@ import { syncLook } from '@/utils/status'
 const store = useUnitsStore()
 const message = useMessage()
 const { t, te } = useI18n()
-const starting = ref(false)
 
 const tiles: Sync[] = ['ok', 'drifted', 'held', 'converging']
 
@@ -31,46 +30,90 @@ const startable = computed(() =>
   ),
 )
 
-// The boot line must never mislead: counts only when the boot session
-// tracked units (units registered after the boot are not part of it);
-// otherwise just when the machine booted and how long it has been up.
+// --- boot summary: in progress, all ready, or some not ready -------------
+
 const now = ref(Date.now())
 const clock = setInterval(() => (now.value = Date.now()), 30_000)
 onBeforeUnmount(() => clearInterval(clock))
 
-const bootText = computed(() => {
+const bootView = computed(() => {
   const b = store.boot
-  if (!b) return ''
-  const units = b.units ?? []
-  if (units.length === 0) {
+  if (!b) return null
+  const started = t('overview.bootStarted', { time: formatTime(b.started_at) })
+  if (!b.settled_at) {
+    const p = b.progress ?? { ready: 0, total: b.units?.length ?? 0 }
+    return {
+      kind: 'progress',
+      started,
+      text: t('bootRec.inProgress', { ready: p.ready ?? 0, total: p.total ?? 0 }),
+    }
+  }
+  const sum = b.summary
+  if (!sum || sum.total === 0) {
     const up = (now.value - new Date(b.started_at).getTime()) / 1000
-    return t('overview.bootUptime', { duration: formatDuration(up) })
+    return { kind: 'quiet', started, text: t('overview.bootUptime', { duration: formatDuration(up) }) }
   }
-  const ready = units.filter((u) => u.outcome === 'ready').length
-  const failed = units.filter((u) => u.outcome === 'failed').length
-  const pending = units.filter((u) => u.outcome === 'pending').length
-  if (b.settled_at) {
-    const secs = (new Date(b.settled_at).getTime() - new Date(b.started_at).getTime()) / 1000
-    return failed > 0
-      ? t('overview.bootSettledFailed', { ready, failed, duration: formatDuration(secs) })
-      : t('overview.bootSettled', { ready, duration: formatDuration(secs) })
+  if (sum.not_ready > 0) {
+    return { kind: 'bad', started, text: t('bootRec.notReady', { count: sum.not_ready }) }
   }
-  return t('overview.bootPending', { ready, pending })
+  return {
+    kind: 'ok',
+    started,
+    text: t('bootRec.allReady', { total: sum.total, duration: formatDuration(sum.duration_seconds) }),
+  }
 })
 
-async function startAll(): Promise<void> {
-  starting.value = true
+const simulating = ref(false)
+const askSimulate = ref(false)
+async function simulate(): Promise<void> {
+  simulating.value = true
   try {
-    await api.batch(
-      'start',
-      startable.value.map((u) => u.id),
-    )
-    message.success(t('action.startProblemsDone'))
+    await api.simulateBoot()
+    askSimulate.value = false
+    message.success(t('bootRec.simulateStarted'))
+    void store.refreshOverview()
   } catch (e) {
-    if (e instanceof ApiError && e.code === 'confirmation_cancelled') message.info(t('action.cancelled'))
-    else message.error(errorMessage(e, t, te))
+    message.error(errorMessage(e, t, te))
   } finally {
-    starting.value = false
+    simulating.value = false
+  }
+}
+
+// --- batch operations (start-all and per group) ---------------------------
+
+const batch = ref<{ action: BatchAction; targets: BatchTargets; title?: string } | null>(null)
+function startAll(): void {
+  batch.value = { action: 'start', targets: { ids: startable.value.map((u) => u.id) } }
+}
+function groupAction(action: BatchAction, g: { name: string; units: { id: string }[] }): void {
+  // Units without a group have no group name to select by.
+  const targets = g.name ? { group: g.name } : { ids: g.units.map((u) => u.id) }
+  batch.value = { action, targets, title: `${t(`groups.${action}Group`)} · ${groupLabel(g)}` }
+}
+function groupLabel(g: { name: string; title?: string }): string {
+  return g.title || g.name || t('common.ungrouped')
+}
+
+// Collapsed groups are remembered in this browser only.
+const COLLAPSE_KEY = 'ops.collapsedGroups'
+function loadCollapsed(): string[] {
+  try {
+    const v = JSON.parse(localStorage.getItem(COLLAPSE_KEY) ?? '[]') as unknown
+    return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []
+  } catch {
+    return []
+  }
+}
+const collapsed = ref(new Set(loadCollapsed()))
+function toggle(name: string): void {
+  const next = new Set(collapsed.value)
+  if (next.has(name)) next.delete(name)
+  else next.add(name)
+  collapsed.value = next
+  try {
+    localStorage.setItem(COLLAPSE_KEY, JSON.stringify([...next]))
+  } catch {
+    // Storage may be unavailable (private mode); collapsing still works.
   }
 }
 </script>
@@ -120,22 +163,31 @@ async function startAll(): Promise<void> {
         </ul>
       </NAlert>
 
-      <p v-if="store.boot" class="boot tone-muted">
-        {{ t('overview.boot') }} ·
-        {{ t('overview.bootStarted', { time: formatTime(store.boot.started_at) }) }} · {{ bootText }}
-      </p>
+      <div
+        v-if="bootView"
+        class="boot"
+        :class="`boot-${bootView.kind}`"
+        data-boot-summary
+        :data-boot-kind="bootView.kind"
+      >
+        <span class="tone-muted">{{ t('overview.boot') }} · {{ bootView.started }} ·</span>
+        <RouterLink
+          v-if="bootView.kind !== 'quiet' && store.boot"
+          :to="{ name: 'boot', params: { id: store.boot.id } }"
+          class="boot-text"
+          >{{ bootView.text }}</RouterLink
+        >
+        <span v-else class="tone-muted">{{ bootView.text }}</span>
+        <span v-if="bootView.kind === 'bad'" class="tone-muted hint">{{ t('bootRec.notReadyHint') }}</span>
+        <NButton v-if="store.devMode" size="tiny" quaternary data-simulate-boot @click="askSimulate = true">{{
+          t('bootRec.simulate')
+        }}</NButton>
+      </div>
 
       <section class="block">
         <div class="section-head">
           <h2>{{ t('overview.attention') }}</h2>
-          <NButton
-            v-if="startable.length > 0"
-            data-start-all
-            type="primary"
-            size="small"
-            :loading="starting"
-            @click="startAll"
-          >
+          <NButton v-if="startable.length > 0" data-start-all type="primary" size="small" @click="startAll">
             {{ t('action.startProblems', { count: startable.length }) }}
           </NButton>
         </div>
@@ -151,14 +203,54 @@ async function startAll(): Promise<void> {
       <section class="block">
         <h2>{{ t('overview.groups') }}</h2>
         <div class="groups" :class="{ stale: store.stale }">
-          <div v-for="g in store.groups" :key="g.name" class="group">
+          <div
+            v-for="g in store.groups"
+            :key="g.name"
+            class="group"
+            :class="{ abnormal: g.abnormal > 0 }"
+            :data-group-card="g.name"
+          >
             <div class="group-head">
-              <span class="group-name">{{ g.name || t('common.ungrouped') }}</span>
+              <button
+                type="button"
+                class="group-toggle"
+                :aria-expanded="!collapsed.has(g.name)"
+                :title="collapsed.has(g.name) ? t('groups.expand') : t('groups.collapse')"
+                :data-group-toggle="g.name"
+                @click="toggle(g.name)"
+              >
+                <NIcon
+                  :component="collapsed.has(g.name) ? ChevronForwardOutline : ChevronDownOutline"
+                  :size="14"
+                />
+                <span class="group-name">{{ groupLabel(g) }}</span>
+              </button>
+              <NTag v-if="!g.defined && g.name" size="tiny" :bordered="false">{{
+                t('groups.undefined')
+              }}</NTag>
+              <span class="spacer" />
+              <span v-if="g.abnormal > 0" class="tone-danger abnormal-count" :data-group-abnormal="g.name">{{
+                t('groups.abnormal', { count: g.abnormal })
+              }}</span>
               <span class="tone-muted">{{
                 t('overview.healthyCount', { count: g.units.filter((u) => u.status.sync === 'ok').length })
               }}</span>
             </div>
-            <div class="chips">
+            <div v-if="!collapsed.has(g.name) && g.units.length" class="group-actions">
+              <NButton size="tiny" :data-group-action="`start:${g.name}`" @click="groupAction('start', g)">{{
+                t('groups.startGroup')
+              }}</NButton>
+              <NButton size="tiny" :data-group-action="`stop:${g.name}`" @click="groupAction('stop', g)">{{
+                t('groups.stopGroup')
+              }}</NButton>
+              <NButton
+                size="tiny"
+                :data-group-action="`restart:${g.name}`"
+                @click="groupAction('restart', g)"
+                >{{ t('groups.restartGroup') }}</NButton
+              >
+            </div>
+            <div v-if="!collapsed.has(g.name)" class="chips">
               <RouterLink
                 v-for="u in g.units"
                 :key="u.id"
@@ -186,6 +278,33 @@ async function startAll(): Promise<void> {
         </div>
       </section>
     </StateView>
+
+    <BatchDialog
+      v-if="batch"
+      :show="batch !== null"
+      :action="batch.action"
+      :targets="batch.targets"
+      :title="batch.title"
+      @update:show="(v: boolean) => !v && (batch = null)"
+    />
+
+    <NModal
+      :show="askSimulate"
+      preset="card"
+      :title="t('bootRec.simulate')"
+      style="max-width: 460px"
+      @update:show="(v: boolean) => (askSimulate = v)"
+    >
+      <p data-simulate-dialog>{{ t('bootRec.simulateConfirm') }}</p>
+      <template #footer>
+        <NSpace justify="end">
+          <NButton @click="askSimulate = false">{{ t('common.cancel') }}</NButton>
+          <NButton type="warning" :loading="simulating" data-simulate-confirm @click="simulate">{{
+            t('bootRec.simulate')
+          }}</NButton>
+        </NSpace>
+      </template>
+    </NModal>
   </div>
 </template>
 
@@ -235,8 +354,29 @@ h2 {
   opacity: 0.6;
 }
 .boot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
   font-size: 13px;
   margin: 0 0 16px;
+}
+.boot-bad {
+  padding: 8px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--ops-danger);
+  background: var(--ops-danger-bg);
+}
+.boot-bad .boot-text {
+  color: var(--ops-danger);
+  font-weight: 700;
+  font-size: 14px;
+}
+.boot-progress .boot-text {
+  font-weight: 600;
+}
+.boot .hint {
+  font-size: 12px;
 }
 .problems {
   margin: 6px 0 0;
@@ -270,10 +410,37 @@ h2 {
   background: var(--ops-surface);
   border: 1px solid var(--ops-border);
 }
+.group.abnormal {
+  border-color: var(--ops-danger);
+}
 .group-head {
   display: flex;
-  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
   font-size: 13px;
+  margin-bottom: 8px;
+}
+.group-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0;
+  border: none;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.spacer {
+  flex: 1;
+}
+.abnormal-count {
+  font-weight: 600;
+}
+.group-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
   margin-bottom: 8px;
 }
 .group-name {

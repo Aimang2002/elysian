@@ -19,7 +19,18 @@ type HealthSink interface {
 // running instance (for example pid and start time). Probes only run while
 // the unit is running; when the instance identity changes (the unit was
 // restarted) the failure count and health start over.
-type StateFunc func(id core.UnitID) (core.Phase, string)
+type StateFunc func(id core.UnitID) InstanceState
+
+// InstanceState is what the scheduler needs to know about a unit's
+// current instance.
+type InstanceState struct {
+	Phase core.Phase
+	// Instance identifies the running instance (pid and start time).
+	Instance string
+	// StartedAt is when the instance started; the health check's
+	// start_period counts from here (zero: from when it was first seen).
+	StartedAt time.Time
+}
 
 // Scheduler runs one check loop per unit with a health spec. Checks start
 // at a random offset and each interval is jittered by ±10% so that checks
@@ -30,6 +41,7 @@ type Scheduler struct {
 	sink   HealthSink
 	state  StateFunc
 	log    *slog.Logger
+	clock  core.Clock
 
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -46,12 +58,15 @@ type check struct {
 }
 
 // NewScheduler creates a scheduler; Close stops all checks.
-func NewScheduler(probes *Registry, sink HealthSink, state StateFunc, log *slog.Logger) *Scheduler {
+func NewScheduler(probes *Registry, sink HealthSink, state StateFunc, clock core.Clock, log *slog.Logger) *Scheduler {
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
 	}
+	if clock == nil {
+		clock = core.SystemClock{}
+	}
 	ctx, cancel := context.WithCancel(context.Background())
-	return &Scheduler{probes: probes, sink: sink, state: state, log: log, ctx: ctx, cancel: cancel, checks: map[core.UnitID]*check{}}
+	return &Scheduler{probes: probes, sink: sink, state: state, clock: clock, log: log, ctx: ctx, cancel: cancel, checks: map[core.UnitID]*check{}}
 }
 
 // Set starts, replaces or (h == nil) removes the check of a unit.
@@ -117,6 +132,9 @@ func (s *Scheduler) loop(ctx context.Context, id core.UnitID, h core.HealthSpec,
 	health := core.HealthUnknown
 	failures := 0
 	instance := ""
+	// Inside start_period after an instance starts, failures do not count
+	// and health shows "starting"; the first success ends the grace.
+	var graceUntil time.Time
 	set := func(next core.Health, msg string) {
 		if next != health {
 			health = next
@@ -131,14 +149,19 @@ func (s *Scheduler) loop(ctx context.Context, id core.UnitID, h core.HealthSpec,
 		}
 		jitter := time.Duration(rand.Int64N(int64(interval)/5+1)) - interval/10
 		wait = interval + jitter
-		phase, inst := s.state(id)
-		if phase != core.PhaseRunning {
-			failures, instance = 0, ""
+		st := s.state(id)
+		if st.Phase != core.PhaseRunning {
+			failures, instance, graceUntil = 0, "", time.Time{}
 			set(core.HealthUnknown, "")
 			continue
 		}
-		if inst != instance {
-			failures, instance = 0, inst
+		if st.Instance != instance {
+			failures, instance = 0, st.Instance
+			started := st.StartedAt
+			if started.IsZero() {
+				started = s.clock.Now()
+			}
+			graceUntil = started.Add(h.StartPeriod.D())
 			set(core.HealthUnknown, "")
 		}
 		cctx, cancel := context.WithTimeout(ctx, h.EffectiveTimeout())
@@ -149,7 +172,12 @@ func (s *Scheduler) loop(ctx context.Context, id core.UnitID, h core.HealthSpec,
 		}
 		if res.OK {
 			failures = 0
+			graceUntil = time.Time{}
 			set(core.HealthHealthy, "")
+			continue
+		}
+		if s.clock.Now().Before(graceUntil) {
+			set(core.HealthStarting, res.Message)
 			continue
 		}
 		failures++
