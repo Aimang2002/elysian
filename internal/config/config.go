@@ -279,6 +279,9 @@ func (c Config) ProviderEnabled(kind string) bool {
 // UnitsDir is OPS_HOME/units.d.
 func (c Config) UnitsDir() string { return filepath.Join(c.Home, "units.d") }
 
+// GroupsDir is OPS_HOME/groups.d.
+func (c Config) GroupsDir() string { return filepath.Join(c.Home, "groups.d") }
+
 // DatabasePath is OPS_HOME/data/ops.db.
 func (c Config) DatabasePath() string { return filepath.Join(c.Home, "data", "ops.db") }
 

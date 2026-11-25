@@ -19,6 +19,9 @@ const (
 	ActionDelete  Action = "unit.delete"
 	ActionEnable  Action = "unit.enable"
 	ActionDisable Action = "unit.disable"
+	// ActionBootStart starts the enabled units of a new boot as one batch
+	// (its steps are unit.start).
+	ActionBootStart Action = "boot.start"
 )
 
 // JobState is the lifecycle state of a job.
@@ -69,6 +72,22 @@ const (
 	ReasonBoot       JobReason = "boot"        // session: boot session id
 )
 
+// Stable skip codes of job steps.
+const (
+	SkipAlreadyRunning   = "already_running"
+	SkipAlreadyStopped   = "already_stopped"
+	SkipUnsupported      = "unsupported"       // capability
+	SkipDependencyFailed = "dependency_failed" // unit
+	SkipInterrupted      = "interrupted"
+)
+
+// JobSummary counts a finished job's steps.
+type JobSummary struct {
+	Succeeded int `json:"succeeded"`
+	Failed    int `json:"failed"`
+	Skipped   int `json:"skipped"`
+}
+
 // JobRequest is what a client asks the job engine to do. The principal is
 // taken from the context, never from the request.
 type JobRequest struct {
@@ -80,6 +99,10 @@ type JobRequest struct {
 	ReasonCode   JobReason         `json:"reason_code,omitempty"`
 	ReasonParams map[string]string `json:"reason_params,omitempty"`
 	DryRun       bool              `json:"dry_run,omitempty"`
+	// SkipSatisfied marks, when planning, the steps whose unit is already
+	// in the requested state (or cannot do the action) as skipped. Batch
+	// operations and boot.start set it; single-unit actions do not.
+	SkipSatisfied bool `json:"-"`
 	// IdempotencyKey makes resubmission safe: the same principal and key
 	// return the original job instead of executing again.
 	IdempotencyKey string `json:"idempotency_key,omitempty"`
@@ -105,6 +128,9 @@ type PlanStep struct {
 	// WaitFor lists units of earlier layers this step waits on, with the
 	// condition to wait for.
 	WaitFor []Dependency `json:"wait_for,omitempty"`
+	// BlockedBy lists units of the job whose failure skips this step: its
+	// dependencies when starting, its dependents when stopping.
+	BlockedBy []string `json:"blocked_by,omitempty"`
 }
 
 // Plan is the ordered execution plan of a job: layers run one after the
@@ -120,13 +146,17 @@ type Plan struct {
 
 // JobStep records the execution of one plan step.
 type JobStep struct {
-	Unit       UnitID    `json:"unit"`
-	Action     Action    `json:"action"`
-	Layer      int       `json:"layer"`
-	State      StepState `json:"state"`
-	Error      string    `json:"error,omitempty"`
-	StartedAt  time.Time `json:"started_at,omitzero"`
-	FinishedAt time.Time `json:"finished_at,omitzero"`
+	Unit   UnitID    `json:"unit"`
+	Action Action    `json:"action"`
+	Layer  int       `json:"layer"`
+	State  StepState `json:"state"`
+	Error  string    `json:"error,omitempty"`
+	// SkipCode says why a skipped step did not run (see the SkipX
+	// constants); SkipParams carry its values.
+	SkipCode   string            `json:"skip_code,omitempty"`
+	SkipParams map[string]string `json:"skip_params,omitempty"`
+	StartedAt  time.Time         `json:"started_at,omitzero"`
+	FinishedAt time.Time         `json:"finished_at,omitzero"`
 }
 
 // Job is one asynchronous change operation. Job records double as the audit
@@ -147,7 +177,9 @@ type Job struct {
 	Decision       *Decision         `json:"decision,omitempty"`
 	Plan           *Plan             `json:"plan,omitempty"`
 	Steps          []JobStep         `json:"steps,omitempty"`
-	Error          *Error            `json:"error,omitempty"`
+	// Summary counts the steps once the job has ended.
+	Summary *JobSummary `json:"summary,omitempty"`
+	Error   *Error      `json:"error,omitempty"`
 	// Spec is the document an apply job writes.
 	Spec *Unit `json:"spec,omitempty"`
 	// SpecBefore is the unit document before an apply or delete job.

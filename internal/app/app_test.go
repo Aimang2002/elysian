@@ -63,9 +63,14 @@ func start(t *testing.T, home, bootID string) *harness {
 
 func startWith(t *testing.T, home, bootID string, resync time.Duration) *harness {
 	t.Helper()
+	return startFull(t, home, bootID, resync, 30*time.Second, false)
+}
+
+func startFull(t *testing.T, home, bootID string, resync, settle time.Duration, dev bool) *harness {
+	t.Helper()
 	cfg := config.Default(home)
 	cfg.Reconcile.Interval = core.Duration(resync)
-	cfg.Boot.SettleTimeout = core.Duration(30 * time.Second)
+	cfg.Boot.SettleTimeout = core.Duration(settle)
 	cfg.Logs.RotateCheck = core.Duration(100 * time.Millisecond)
 	ctx, cancel := context.WithCancel(context.Background())
 	a, err := New(ctx, cfg, Options{
@@ -73,6 +78,7 @@ func startWith(t *testing.T, home, bootID string, resync time.Duration) *harness
 		RepairBackoff: 200 * time.Millisecond,
 		LogPoll:       20 * time.Millisecond,
 		DisableHTTP:   true,
+		DevMode:       dev,
 	})
 	if err != nil {
 		cancel()
@@ -198,20 +204,17 @@ func TestEnabledUnitStartsAndManualStopIsHeld(t *testing.T) {
 	if len(audit) == 0 || audit[0].Reason != "maintenance window" || audit[0].Principal.Kind != core.PrincipalUser {
 		t.Fatalf("audit %+v", audit)
 	}
-	repairs, _ := h.app.State.ListAudit(context.Background(), core.AuditQuery{PrincipalID: "reconciler"})
-	if len(repairs) == 0 || !strings.Contains(repairs[len(repairs)-1].Reason, "auto-repair") {
-		t.Fatalf("auto-repair not audited: %+v", repairs)
-	}
-	// The repair job carries a stable reason code the UI can localise.
+	// On a new boot the enabled unit was started by the boot.start job,
+	// not by an auto-repair.
 	jobs, _ := h.app.State.ListJobs(context.Background(), core.JobQuery{})
-	coded := false
+	var boot *core.Job
 	for _, j := range jobs {
-		if j.Principal.ID == "reconciler" && j.ReasonCode == core.ReasonAutoRepair {
-			coded = true
+		if j.Action == core.ActionBootStart {
+			boot = j
 		}
 	}
-	if !coded {
-		t.Fatal("no reconciler job with reason_code auto_repair")
+	if boot == nil || boot.Principal.ID != "boot" || boot.ReasonCode != core.ReasonBoot || boot.State != core.JobSucceeded {
+		t.Fatalf("no successful boot.start job: %+v", boot)
 	}
 }
 
@@ -232,7 +235,13 @@ func TestAppliedEnabledUnitIsStarted(t *testing.T) {
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
 		if v, ok := h.app.Units.Get(h.id("fresh")); ok && v.Status.Phase == core.PhaseRunning {
-			return
+			// The repair job carries a stable reason code the UI can localise.
+			jobs, _ := h.app.Jobs.List(context.Background(), core.JobQuery{Unit: h.id("fresh")})
+			for _, j := range jobs {
+				if j.Principal.ID == "reconciler" && j.ReasonCode == core.ReasonAutoRepair {
+					return
+				}
+			}
 		}
 		time.Sleep(50 * time.Millisecond)
 	}

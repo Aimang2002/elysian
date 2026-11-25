@@ -6,6 +6,7 @@ package api
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -44,6 +45,7 @@ type Deps struct {
 	Units     *registry.Units
 	Jobs      *jobs.Engine
 	Specs     SpecStore
+	Groups    core.GroupStore
 	State     core.StateStore
 	Bus       *events.Bus
 	Providers *core.Registry[core.Provider]
@@ -57,6 +59,15 @@ type Deps struct {
 	Ready <-chan struct{}
 	// Static serves the frontend for non-API paths (nil: 404).
 	Static http.Handler
+	// Boot simulates boots on dev instances.
+	Boot BootSimulator
+	// DevMode is set only by `ops serve --dev`.
+	DevMode bool
+}
+
+// BootSimulator starts a simulated boot (dev instances only).
+type BootSimulator interface {
+	Simulate(ctx context.Context) (core.BootSession, error)
 }
 
 // Server is the HTTP API.
@@ -151,9 +162,13 @@ func (s *Server) routeTable() []*route {
 		{method: "GET", path: "/jobs", action: "jobs.list", risk: r0, h: s.listJobs},
 		{method: "GET", path: "/jobs/{job_id}", action: "jobs.get", risk: r0, h: s.getJob},
 		{method: "GET", path: "/groups", action: "groups.list", risk: r0, h: s.listGroups},
+		{method: "PUT", path: "/groups/{name}", action: "groups.put", risk: r2, mutating: true, h: s.putGroup},
+		{method: "DELETE", path: "/groups/{name}", action: "groups.delete", risk: r2, mutating: true, h: s.deleteGroup},
 		{method: "GET", path: "/providers", action: "providers.list", risk: r0, h: s.listProviders},
 		{method: "GET", path: "/nodes", action: "nodes.list", risk: r0, h: s.listNodes},
 		{method: "GET", path: "/boots", action: "boots.list", risk: r0, h: s.listBoots},
+		{method: "GET", path: "/boots/{boot_id}", action: "boots.get", risk: r0, h: s.getBoot},
+		{method: "POST", path: "/dev/simulate-boot", action: "dev.simulate_boot", risk: r3, mutating: true, h: s.simulateBoot},
 		{method: "GET", path: "/audit", action: "audit.list", risk: r0, h: s.listAudit},
 	}
 }

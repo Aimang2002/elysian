@@ -16,6 +16,8 @@ const (
 	EventJobStarted        EventType = "job.started"
 	EventJobFinished       EventType = "job.finished"
 	EventJobUpdated        EventType = "job.updated"
+	EventGroupsChanged     EventType = "groups.changed"
+	EventBootUpdated       EventType = "boot.updated"
 	EventBootStarted       EventType = "boot.started"
 	EventBootSettled       EventType = "boot.settled"
 	EventAuthLogin         EventType = "auth.login"

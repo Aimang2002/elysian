@@ -53,7 +53,7 @@ func (r *Risk) UnmarshalText(b []byte) error {
 func ActionRisk(a Action, targets int) Risk {
 	var r Risk
 	switch a {
-	case ActionStart, ActionRestart:
+	case ActionStart, ActionRestart, ActionBootStart:
 		r = RiskR1
 	case ActionStop, ActionEnable, ActionDisable:
 		r = RiskR2

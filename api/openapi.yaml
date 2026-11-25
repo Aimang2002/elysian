@@ -692,7 +692,6 @@ paths:
   /groups/{name}:
     put:
       operationId: putGroup
-      x-ops-planned: true
       tags: [groups]
       summary: Create or replace a group definition
       description: |
@@ -718,7 +717,6 @@ paths:
         "422": {$ref: "#/components/responses/Error"}
     delete:
       operationId: deleteGroup
-      x-ops-planned: true
       tags: [groups]
       summary: Delete a group definition
       description: Removes `groups.d/<name>.yaml` only; units that reference the name keep it and the group is then listed as undefined. Publishes `groups.changed`.
@@ -791,7 +789,6 @@ paths:
   /boots/{boot_id}:
     get:
       operationId: getBoot
-      x-ops-planned: true
       tags: [records]
       summary: Get one boot session
       description: The session with every tracked unit (start time, ready time or failure reason) and the ids of its `boot.start` jobs.
@@ -809,7 +806,6 @@ paths:
   /dev/simulate-boot:
     post:
       operationId: simulateBoot
-      x-ops-planned: true
       tags: [dev]
       summary: Simulate a new boot (development instances only)
       description: |
@@ -1098,6 +1094,10 @@ components:
             properties:
               unit: {type: string}
               condition: {type: string}
+        blocked_by:
+          type: array
+          items: {type: string}
+          description: Unit names in the job whose failure skips this step (dependencies when starting, dependents when stopping).
     Plan:
       type: object
       required: [layers, risk, requires_approval]
@@ -1333,6 +1333,7 @@ components:
         counts: {$ref: "#/components/schemas/SyncCounts"}
         groups: {type: array, items: {$ref: "#/components/schemas/Group"}}
         boot: {$ref: "#/components/schemas/BootSession"}
+        dev_mode: {type: boolean, description: "The manager runs with `ops serve --dev` (POST /dev/simulate-boot is available)."}
         spec_problems: {type: array, items: {$ref: "#/components/schemas/SpecProblem"}}
     ProviderInfo:
       type: object

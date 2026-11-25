@@ -153,12 +153,40 @@ type AuditLog interface {
 	ListAudit(ctx context.Context, q AuditQuery) ([]AuditEntry, error)
 }
 
-// BootUnit records when a unit became ready during a boot session.
+// BootUnit records how a unit came up during a boot session.
 type BootUnit struct {
-	Unit    UnitID    `json:"unit"`
-	ReadyAt time.Time `json:"ready_at,omitzero"`
+	Unit UnitID `json:"unit"`
+	// StartedAt is when its boot.start step started it.
+	StartedAt time.Time `json:"started_at,omitzero"`
+	ReadyAt   time.Time `json:"ready_at,omitzero"`
 	// Outcome is "ready", "failed" or "pending".
 	Outcome string `json:"outcome"`
+	// ReasonCode says why a unit is not ready (BootStartFailed,
+	// BootDependencyFailed, BootNotReady); ReasonParams carry its values.
+	ReasonCode   string            `json:"reason_code,omitempty"`
+	ReasonParams map[string]string `json:"reason_params,omitempty"`
+}
+
+// Stable reasons a unit is not ready after a boot.
+const (
+	BootStartFailed      = "start_failed"      // error
+	BootDependencyFailed = "dependency_failed" // unit
+	BootNotReady         = "not_ready"         // phase, health
+)
+
+// BootSummary is the conclusion of a settled boot session. It is written
+// once, when the session settles, and never recomputed.
+type BootSummary struct {
+	Total           int     `json:"total"`
+	Ready           int     `json:"ready"`
+	NotReady        int     `json:"not_ready"`
+	DurationSeconds float64 `json:"duration_seconds"`
+}
+
+// BootProgress is the live count of an unsettled session.
+type BootProgress struct {
+	Ready int `json:"ready"`
+	Total int `json:"total"`
 }
 
 // BootSession is one boot of the machine, identified by the kernel boot id.
@@ -167,9 +195,15 @@ type BootSession struct {
 	// StartedAt is the kernel boot time.
 	StartedAt time.Time `json:"started_at"`
 	// DetectedAt is when the manager first saw this boot.
-	DetectedAt time.Time  `json:"detected_at"`
-	SettledAt  time.Time  `json:"settled_at,omitzero"`
-	Units      []BootUnit `json:"units,omitempty"`
+	DetectedAt time.Time `json:"detected_at"`
+	SettledAt  time.Time `json:"settled_at,omitzero"`
+	// Simulated sessions come from POST /dev/simulate-boot.
+	Simulated bool `json:"simulated,omitempty"`
+	// JobIDs are the session's boot.start jobs.
+	JobIDs   []string      `json:"job_ids,omitempty"`
+	Summary  *BootSummary  `json:"summary,omitempty"`
+	Progress *BootProgress `json:"progress,omitempty"`
+	Units    []BootUnit    `json:"units,omitempty"`
 }
 
 // BootStore persists boot sessions.

@@ -408,8 +408,18 @@ export interface paths {
          * Start, stop or restart several units
          * @description Runs one action on a set of units selected by ids, group, tag or all. Start and
          *     restart run in depends_on order (dependencies first, layer by layer, units of a layer
-         *     in parallel); stop runs in reverse order. A dry run returns the ordered plan. When
-         *     protected units are included, `confirm` must list their names separated by commas.
+         *     in parallel); stop runs in reverse order. A dry run returns the ordered plan, which is
+         *     what clients show as the preview: `plan.layers` in execution order, steps already
+         *     `skipped` at planning time with their `skip_code` (already_running, already_stopped,
+         *     unsupported), and `plan.confirm_required` for protected units. When protected units
+         *     are included in a stop or restart, `confirm` must list their names separated by
+         *     commas (a start needs no confirmation, as for a single unit).
+         *
+         *     Execution: a unit whose step fails does not stop the others. Steps of units that
+         *     depend (directly or transitively, inside the selection) on a failed or skipped unit
+         *     are skipped with `skip_code: dependency_failed` and `skip_params.unit`. When the job
+         *     ends, `summary` counts succeeded, failed and skipped steps; the job is `failed` when
+         *     any step failed.
          */
         post: operations["batchAction"];
         delete?: never;
@@ -567,12 +577,40 @@ export interface paths {
         };
         /**
          * List groups
-         * @description Groups taken from the units' metadata.group, with unit counts per sync state. Units without a group are reported under the empty name.
+         * @description Defined groups (from `groups.d/*.yaml`) ordered by `order` then name, then groups that
+         *     units reference but nobody defined (by name, `defined: false`), then units without a
+         *     group under the empty name. Each group carries unit counts per sync state. Defined
+         *     groups without units are listed too.
          */
         get: operations["listGroups"];
         put?: never;
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/groups/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Create or replace a group definition
+         * @description Writes `groups.d/<name>.yaml`. The name in the path is authoritative; `metadata.name`
+         *     may be omitted or must match. Never touches any unit. Publishes `groups.changed`.
+         */
+        put: operations["putGroup"];
+        post?: never;
+        /**
+         * Delete a group definition
+         * @description Removes `groups.d/<name>.yaml` only; units that reference the name keep it and the group is then listed as undefined. Publishes `groups.changed`.
+         */
+        delete: operations["deleteGroup"];
         options?: never;
         head?: never;
         patch?: never;
@@ -627,11 +665,54 @@ export interface paths {
         };
         /**
          * List boot sessions
-         * @description One record per machine boot, newest first, with when each enabled unit became ready (or failed to) and when the boot settled.
+         * @description One record per machine boot, newest first, with when each enabled unit became ready (or failed to) and when the boot settled. Settled sessions carry the `summary` fixed at settling time; it is never recomputed.
          */
         get: operations["listBoots"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/boots/{boot_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get one boot session
+         * @description The session with every tracked unit (start time, ready time or failure reason) and the ids of its `boot.start` jobs.
+         */
+        get: operations["getBoot"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/dev/simulate-boot": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Simulate a new boot (development instances only)
+         * @description Refused with `unsupported` unless the manager was started with `ops serve --dev`.
+         *     Behaves like a reboot: stops every running unit (one stop job), starts a new boot
+         *     session with a generated id (`simulated: true`) and submits its `boot.start` job.
+         *     Returns the new session. Never available on a production instance.
+         */
+        post: operations["simulateBoot"];
         delete?: never;
         options?: never;
         head?: never;
@@ -847,6 +928,8 @@ export interface components {
                 unit?: string;
                 condition?: string;
             }[];
+            /** @description Unit names in the job whose failure skips this step (dependencies when starting, dependents when stopping). */
+            blocked_by?: string[];
         };
         Plan: {
             layers: components["schemas"]["PlanStep"][][];
@@ -862,6 +945,11 @@ export interface components {
             /** @enum {string} */
             state: "pending" | "running" | "succeeded" | "failed" | "skipped";
             error?: string;
+            /** @description Why a step was skipped: already_running, already_stopped (decided when planning a batch), unsupported (params.capability), dependency_failed (params.unit: the failed or skipped dependency), interrupted (the manager restarted during the job). */
+            skip_code?: string;
+            skip_params?: {
+                [key: string]: string;
+            };
             /** Format: date-time */
             started_at?: string;
             /** Format: date-time */
@@ -870,7 +958,13 @@ export interface components {
         Job: {
             id: string;
             /** @enum {string} */
-            action: "unit.start" | "unit.stop" | "unit.restart" | "unit.apply" | "unit.delete" | "unit.enable" | "unit.disable";
+            action: "unit.start" | "unit.stop" | "unit.restart" | "unit.apply" | "unit.delete" | "unit.enable" | "unit.disable" | "boot.start";
+            /** @description Step counts, set when the job ends. */
+            summary?: {
+                succeeded: number;
+                failed: number;
+                skipped: number;
+            };
             targets: string[];
             principal: components["schemas"]["Principal"];
             /** @description Free text from the requester */
@@ -995,17 +1089,55 @@ export interface components {
             held: number;
         };
         Group: {
+            /** @description Empty for units without a group. */
             name: string;
+            /** @description A definition exists in groups.d. */
+            defined: boolean;
+            title?: string;
+            description?: string;
+            order?: number;
             counts: components["schemas"]["SyncCounts"];
             /** @description Unit ids */
             units: string[];
         };
+        GroupDoc: {
+            /** @enum {string} */
+            apiVersion?: "ops/v1";
+            /** @enum {string} */
+            kind?: "Group";
+            metadata: {
+                name?: string;
+                title?: string;
+            };
+            spec?: {
+                /** @description Smaller first; groups with the same order sort by name. */
+                order?: number;
+                description?: string;
+            };
+        };
         BootUnit: {
             unit: string;
+            /**
+             * Format: date-time
+             * @description When its boot.start step started it.
+             */
+            started_at?: string;
             /** Format: date-time */
             ready_at?: string;
             /** @enum {string} */
             outcome: "pending" | "ready" | "failed";
+            /** @description Why a unit is not ready: start_failed (params.error), dependency_failed (params.unit), not_ready (still not ready at the settle timeout; params.phase, params.health). */
+            reason_code?: string;
+            reason_params?: {
+                [key: string]: string;
+            };
+        };
+        BootSummary: {
+            total: number;
+            ready: number;
+            not_ready: number;
+            /** @description From the boot (started_at) to settling. */
+            duration_seconds: number;
         };
         BootSession: {
             id: string;
@@ -1015,6 +1147,16 @@ export interface components {
             detected_at: string;
             /** Format: date-time */
             settled_at?: string;
+            /** @description Created by POST /dev/simulate-boot. */
+            simulated?: boolean;
+            /** @description The boot.start jobs of this session (a second one only when the manager restarted mid-boot). */
+            job_ids?: string[];
+            summary?: components["schemas"]["BootSummary"];
+            /** @description Live counts while the session is not settled. */
+            progress?: {
+                ready?: number;
+                total?: number;
+            };
             units?: components["schemas"]["BootUnit"][];
         };
         SpecProblem: {
@@ -1027,6 +1169,8 @@ export interface components {
             counts: components["schemas"]["SyncCounts"];
             groups: components["schemas"]["Group"][];
             boot?: components["schemas"]["BootSession"];
+            /** @description The manager runs with `ops serve --dev` (POST /dev/simulate-boot is available). */
+            dev_mode?: boolean;
             spec_problems: components["schemas"]["SpecProblem"][];
         };
         ProviderInfo: {
@@ -1951,6 +2095,59 @@ export interface operations {
             401: components["responses"]["Error"];
         };
     };
+    putGroup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GroupDoc"];
+            };
+        };
+        responses: {
+            /** @description The stored definition. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GroupDoc"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            422: components["responses"]["Error"];
+        };
+    };
+    deleteGroup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
     listProviders: {
         parameters: {
             query?: never;
@@ -2023,6 +2220,54 @@ export interface operations {
                 };
             };
             401: components["responses"]["Error"];
+        };
+    };
+    getBoot: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                boot_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The boot session. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BootSession"];
+                };
+            };
+            401: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    simulateBoot: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The new boot session. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BootSession"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+            501: components["responses"]["Error"];
         };
     };
     listAudit: {

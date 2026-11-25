@@ -89,6 +89,7 @@ func New(opts Options) *Engine {
 	e.executors[core.ActionStart] = e.execStart
 	e.executors[core.ActionStop] = e.execStop
 	e.executors[core.ActionRestart] = e.execRestart
+	e.executors[core.ActionBootStart] = e.execStart
 	if opts.Specs != nil {
 		e.executors[core.ActionApply] = e.execApply
 		e.executors[core.ActionDelete] = e.execDelete
@@ -124,6 +125,7 @@ func (e *Engine) Recover(ctx context.Context) error {
 		for i := range j.Steps {
 			if j.Steps[i].State == core.StepPending || j.Steps[i].State == core.StepRunning {
 				j.Steps[i].State = core.StepSkipped
+				j.Steps[i].SkipCode = core.SkipInterrupted
 			}
 		}
 		if err := e.opts.Store.SaveJob(ctx, j); err != nil {
@@ -260,7 +262,11 @@ func (e *Engine) Submit(ctx context.Context, req core.JobRequest) (*core.Job, er
 		views[v.ID.Name] = v
 		targets = append(targets, v.ID)
 	}
-	plan, err := e.plan(req.Action, views)
+	planAction := req.Action
+	if planAction == core.ActionBootStart {
+		planAction = core.ActionStart
+	}
+	plan, err := e.plan(planAction, views)
 	if err != nil {
 		return nil, err
 	}
@@ -301,7 +307,13 @@ func (e *Engine) Submit(ctx context.Context, req core.JobRequest) (*core.Job, er
 	}
 	for li, layer := range plan.Layers {
 		for _, s := range layer {
-			job.Steps = append(job.Steps, core.JobStep{Unit: s.Unit, Action: s.Action, Layer: li, State: core.StepPending})
+			step := core.JobStep{Unit: s.Unit, Action: s.Action, Layer: li, State: core.StepPending}
+			if req.SkipSatisfied {
+				if code, params := satisfied(s.Action, views[s.Unit.Name]); code != "" {
+					step.State, step.SkipCode, step.SkipParams = core.StepSkipped, code, params
+				}
+			}
+			job.Steps = append(job.Steps, step)
 		}
 	}
 	if req.DryRun {
@@ -421,7 +433,20 @@ func (e *Engine) plan(action core.Action, views map[string]registry.View) (*core
 	if cycle != nil {
 		return nil, core.Errorf(core.CodeDependencyCycle, "dependency cycle: %s", strings.Join(cycle, " -> ")).WithDetail("cycle", cycle)
 	}
+	dependents := map[string][]string{}
 	if action == core.ActionStop {
+		for n, v := range views {
+			for _, d := range v.Unit.Spec.DependsOn {
+				if dn := core.DependencyName(d); dn != n {
+					if _, inSet := views[dn]; inSet {
+						dependents[dn] = append(dependents[dn], n)
+					}
+				}
+			}
+		}
+		for _, list := range dependents {
+			sort.Strings(list)
+		}
 		for i, j := 0, len(layers)-1; i < j; i, j = i+1, j-1 {
 			layers[i], layers[j] = layers[j], layers[i]
 		}
@@ -436,8 +461,11 @@ func (e *Engine) plan(action core.Action, views map[string]registry.View) (*core
 				for _, d := range v.Unit.Spec.DependsOn {
 					if _, inSet := views[core.DependencyName(d)]; inSet {
 						step.WaitFor = append(step.WaitFor, core.Dependency{Unit: core.DependencyName(d), Condition: d.EffectiveCondition()})
+						step.BlockedBy = append(step.BlockedBy, core.DependencyName(d))
 					}
 				}
+			} else {
+				step.BlockedBy = dependents[n]
 			}
 			steps = append(steps, step)
 		}
@@ -503,6 +531,12 @@ func (e *Engine) publishStep(j *core.Job, s core.JobStep) {
 	if s.Error != "" {
 		step["error"] = s.Error
 	}
+	if s.SkipCode != "" {
+		step["skip_code"] = s.SkipCode
+		if s.SkipParams != nil {
+			step["skip_params"] = s.SkipParams
+		}
+	}
 	e.opts.Bus.Publish(core.Event{Type: core.EventJobUpdated, JobID: j.ID, Unit: s.Unit, Actor: j.Principal.String(),
 		Data: map[string]any{"action": string(j.Action), "state": string(core.JobRunning), "step": step}})
 }
@@ -527,14 +561,29 @@ func (e *Engine) run(j *core.Job) {
 	e.publish(j, core.EventJobStarted)
 	e.log.Info("job started", "job", j.ID, "action", j.Action, "targets", j.Targets, "actor", j.Principal.String(), "reason", j.Reason)
 
-	failed := false
+	blockers := stepBlockers(j)
 	for li, layer := range j.Plan.Layers {
-		if failed {
-			break
-		}
 		var wg sync.WaitGroup
 		for _, step := range layer {
 			idx := stepIndex(j, step.Unit, li)
+			mu.Lock()
+			if j.Steps[idx].State == core.StepSkipped {
+				mu.Unlock()
+				continue
+			}
+			// A unit whose dependency (or, when stopping, whose dependent)
+			// failed or was skipped for a failure does not run; the rest of
+			// the job goes on.
+			if bad := failedBlocker(j, blockers[step.Unit.Name]); bad != "" {
+				j.Steps[idx].State = core.StepSkipped
+				j.Steps[idx].SkipCode = core.SkipDependencyFailed
+				j.Steps[idx].SkipParams = map[string]string{"unit": bad}
+				skipped := j.Steps[idx]
+				mu.Unlock()
+				e.publishStep(j, skipped)
+				continue
+			}
+			mu.Unlock()
 			wg.Add(1)
 			go func(step core.PlanStep, idx int) {
 				defer wg.Done()
@@ -550,7 +599,6 @@ func (e *Engine) run(j *core.Job) {
 				if err != nil {
 					j.Steps[idx].State = core.StepFailed
 					j.Steps[idx].Error = err.Error()
-					failed = true
 				} else {
 					j.Steps[idx].State = core.StepSucceeded
 				}
@@ -566,17 +614,22 @@ func (e *Engine) run(j *core.Job) {
 	// client that sees the job finished can submit the next one at once.
 	e.release(j.ID, j.Targets)
 	j.FinishedAt = e.opts.Clock.Now()
-	if failed {
-		j.State = core.JobFailed
-		var msgs []string
-		for i := range j.Steps {
-			switch j.Steps[i].State {
-			case core.StepPending:
-				j.Steps[i].State = core.StepSkipped
-			case core.StepFailed:
-				msgs = append(msgs, j.Steps[i].Unit.Name+": "+j.Steps[i].Error)
-			}
+	sum := core.JobSummary{}
+	var msgs []string
+	for i := range j.Steps {
+		switch j.Steps[i].State {
+		case core.StepSucceeded:
+			sum.Succeeded++
+		case core.StepFailed:
+			sum.Failed++
+			msgs = append(msgs, j.Steps[i].Unit.Name+": "+j.Steps[i].Error)
+		case core.StepSkipped:
+			sum.Skipped++
 		}
+	}
+	j.Summary = &sum
+	if sum.Failed > 0 {
+		j.State = core.JobFailed
 		j.Error = core.Errorf(core.CodeInternal, "%s", strings.Join(msgs, "; "))
 	} else {
 		j.State = core.JobSucceeded
@@ -584,7 +637,55 @@ func (e *Engine) run(j *core.Job) {
 	e.persist(j)
 	e.publish(j, core.EventJobFinished)
 	e.audit(j, string(j.State))
-	e.log.Info("job finished", "job", j.ID, "state", j.State)
+	e.log.Info("job finished", "job", j.ID, "state", j.State, "succeeded", sum.Succeeded, "failed", sum.Failed, "skipped", sum.Skipped)
+}
+
+// stepBlockers returns, per unit name, the plan's BlockedBy lists.
+func stepBlockers(j *core.Job) map[string][]string {
+	out := map[string][]string{}
+	for _, layer := range j.Plan.Layers {
+		for _, s := range layer {
+			out[s.Unit.Name] = s.BlockedBy
+		}
+	}
+	return out
+}
+
+// failedBlocker returns the first blocker whose step failed or was skipped
+// because of a failure.
+func failedBlocker(j *core.Job, blockers []string) string {
+	for _, b := range blockers {
+		for _, s := range j.Steps {
+			if s.Unit.Name != b {
+				continue
+			}
+			if s.State == core.StepFailed || (s.State == core.StepSkipped && (s.SkipCode == core.SkipDependencyFailed || s.SkipCode == core.SkipUnsupported)) {
+				return b
+			}
+		}
+	}
+	return ""
+}
+
+// satisfied reports whether a batch step needs no work (or cannot be done)
+// and why.
+func satisfied(action core.Action, v registry.View) (string, map[string]string) {
+	capFor := map[core.Action]core.Capability{core.ActionStart: core.CapStart, core.ActionStop: core.CapStop, core.ActionRestart: core.CapRestart}
+	if c, ok := capFor[action]; ok && !v.Capabilities.Has(c) {
+		return core.SkipUnsupported, map[string]string{"capability": string(c)}
+	}
+	ph := v.Status.Phase
+	switch action {
+	case core.ActionStart:
+		if ph == core.PhaseRunning || ph == core.PhaseStarting {
+			return core.SkipAlreadyRunning, nil
+		}
+	case core.ActionStop:
+		if ph == core.PhaseStopped || ph == core.PhaseExited || ph == core.PhaseFailed {
+			return core.SkipAlreadyStopped, nil
+		}
+	}
+	return "", nil
 }
 
 func stepIndex(j *core.Job, id core.UnitID, layer int) int {
