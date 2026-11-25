@@ -1,0 +1,26 @@
+# systemd user unit for the Operations manager (template; copy, do not
+# symlink). Install it as ~/.config/systemd/user/ops.service, adjust the
+# runtime directory below if yours differs, then:
+#   systemctl --user daemon-reload && systemctl --user enable --now ops
+# The listen address is set in <runtime dir>/config.yaml (listen: ...),
+# or uncomment OPS_LISTEN below. See docs/guides/deployment.md.
+[Unit]
+Description=Operations service manager
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+Environment=OPS_HOME=%h/Operations.v2
+#Environment=OPS_LISTEN=127.0.0.1:7778
+WorkingDirectory=%h/Operations.v2
+ExecStart=%h/Operations.v2/ops serve
+Restart=always
+RestartSec=3
+# Required: stop or restart only the manager itself. With the default
+# (control-group) systemd would kill every supervised service, which live
+# in the manager's cgroup (ADR-0006).
+KillMode=process
+
+[Install]
+WantedBy=default.target

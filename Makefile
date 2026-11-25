@@ -9,7 +9,7 @@ TESTFLAGS ?= -race -timeout 600s
 OPS_HOME  ?= $(CURDIR)/.dev
 GO_DIRS   := cmd internal
 
-.PHONY: all build build-go test lint fmt-check vet depcheck web web-gen web-fixtures web-check check dev clean
+.PHONY: all build build-go test lint fmt-check vet depcheck web web-gen web-fixtures web-check check dev install clean
 
 all: build
 
@@ -66,6 +66,12 @@ check: lint build depcheck test web-check
 dev: build
 	@mkdir -p $(OPS_HOME)
 	OPS_HOME=$(OPS_HOME) ./bin/ops serve
+
+## install: copy bin/ops into DEST (required, no default; refuses the old manager's directory);
+##          keeps DEST/ops.prev for rollback; starts and stops nothing. Example:
+##          make install DEST=$$HOME/Operations.v2
+install:
+	@deploy/install.sh bin/ops "$(DEST)"
 
 ## clean: remove build outputs
 clean:
