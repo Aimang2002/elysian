@@ -134,6 +134,7 @@ func TestSimulatedBootOnlyInDevMode(t *testing.T) {
 	t.Cleanup(func() { killLeftovers(t, home) })
 	writeUnit(t, home, "db", processUnit(t, true, ""))
 	writeUnit(t, home, "api", processUnit(t, true, "  depends_on: [db]\n"))
+	writeUnit(t, home, "once", fmt.Sprintf("spec:\n  provider: process\n  enabled: true\n  process: {type: oneshot, command: [/bin/sh, %s], env: {FIXTURE_EXIT_AFTER: \"1\"}}\n", fixture(t, "service.sh")))
 	h := startFull(t, home, "boot-1", time.Second, 10*time.Second, true)
 	h.waitSettled("boot-1")
 	first := h.waitStatus("api", "running", func(s core.Status) bool { return s.Phase == core.PhaseRunning })
@@ -143,7 +144,18 @@ func TestSimulatedBootOnlyInDevMode(t *testing.T) {
 		t.Fatalf("simulate %+v %v", s, err)
 	}
 	b := h.waitSettled(s.ID)
-	if b.Summary.Ready != 2 {
+	// A completed oneshot runs again, as after a real boot.
+	j, _ := h.app.Jobs.Get(context.Background(), s.JobIDs[0])
+	ran := false
+	for _, st := range j.Steps {
+		if st.Unit.Name == "once" && st.State == core.StepSucceeded {
+			ran = true
+		}
+	}
+	if !ran {
+		t.Fatalf("oneshot not started by the simulated boot: %+v", j.Steps)
+	}
+	if b.Summary.Ready != 3 {
 		t.Fatalf("simulated summary %+v", b.Summary)
 	}
 	now := h.waitStatus("api", "running again", func(s core.Status) bool { return s.Phase == core.PhaseRunning })

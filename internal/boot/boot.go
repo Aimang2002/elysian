@@ -140,7 +140,8 @@ func (t *Tracker) Begin(ctx context.Context, session *core.BootSession, units *r
 	for _, u := range session.Units {
 		tracked[u.Unit] = u
 	}
-	if len(session.Units) == 0 && len(session.JobIDs) == 0 {
+	fresh := len(session.Units) == 0 && len(session.JobIDs) == 0
+	if fresh {
 		for _, v := range units.List() {
 			if v.Unit.Spec.Enabled {
 				u := core.BootUnit{Unit: v.ID, Outcome: OutcomePending}
@@ -154,7 +155,10 @@ func (t *Tracker) Begin(ctx context.Context, session *core.BootSession, units *r
 		if u.Outcome != OutcomePending {
 			continue
 		}
-		if v, ok := units.Get(id); ok && !ready(v) {
+		// A fresh session starts every enabled unit, as after a real boot
+		// (a completed oneshot runs again; running units are skipped by
+		// the plan). A resumed session only starts what is not up yet.
+		if v, ok := units.Get(id); ok && (fresh || !ready(v)) {
 			targets = append(targets, id)
 		}
 	}
