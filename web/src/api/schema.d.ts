@@ -866,6 +866,8 @@ export interface components {
             /** Format: date-time */
             next_restart_at?: string;
             completed?: boolean;
+            /** @description The unit is expected to exit when done (oneshot); it counts as started or ready only once completed. */
+            runs_to_completion?: boolean;
             /** @description The unit is running with an older version of its process-affecting configuration; a restart applies the saved spec. Which fields count is decided by the provider. */
             restart_required?: boolean;
             message?: string;
@@ -1126,7 +1128,7 @@ export interface components {
             ready_at?: string;
             /** @enum {string} */
             outcome: "pending" | "ready" | "failed";
-            /** @description Why a unit is not ready: start_failed (params.error), dependency_failed (params.unit), not_ready (still not ready at the settle timeout; params.phase, params.health). */
+            /** @description Why a unit is not ready: start_failed (params.error), dependency_failed (params.unit), still_starting (its health check was still in start_period or had no result yet at the settle timeout; params.health), unstable (no health check and it did not stay running for boot.stable_period, e.g. it crashed; params.phase, params.restarts), not_ready (any other state at the settle timeout; params.phase, params.health). Readiness only counts state observed after this boot started the unit. */
             reason_code?: string;
             reason_params?: {
                 [key: string]: string;
