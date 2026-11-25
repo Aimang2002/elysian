@@ -5,6 +5,8 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { RouterLink } from 'vue-router'
 
+import { jobErrorText, jobReason } from '@/utils/messages'
+
 import type { JobState, JobStep } from '@/api/types'
 import StateView from '@/components/StateView.vue'
 import { unitRoute } from '@/router'
@@ -83,16 +85,18 @@ watch(() => props.id, load)
             <NDescriptionsItem :label="t('jobs.principal')"
               >{{ job.principal.kind }}:{{ job.principal.name ?? job.principal.id }}</NDescriptionsItem
             >
-            <NDescriptionsItem v-if="job.reason" :label="t('jobs.reason')">{{
-              job.reason
-            }}</NDescriptionsItem>
+            <NDescriptionsItem v-if="job.reason || job.reason_code" :label="t('jobs.reason')">
+              <span data-job-reason>{{ jobReason(job, t, te) }}</span>
+            </NDescriptionsItem>
             <NDescriptionsItem :label="t('jobs.created')">{{ formatTime(job.created_at) }}</NDescriptionsItem>
             <NDescriptionsItem v-if="job.finished_at" :label="t('jobs.finished')">{{
               formatTime(job.finished_at)
             }}</NDescriptionsItem>
           </NDescriptions>
         </NCard>
-        <NAlert v-if="job.error" type="error" class="block" :show-icon="true">{{ job.error.message }}</NAlert>
+        <NAlert v-if="job.error" type="error" class="block" :show-icon="true">{{
+          jobErrorText(job, t, te)
+        }}</NAlert>
         <NCard v-if="job.preflight?.effects?.length" size="small" :title="t('jobs.effects')" class="block">
           <ul class="list">
             <li v-for="e in job.preflight.effects" :key="e.code">{{ effectText(e.code) }}</li>

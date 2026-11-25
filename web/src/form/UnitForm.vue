@@ -20,6 +20,7 @@ const props = defineProps<{
   errors: Record<string, string>
   units: string[]
   groups: string[]
+  hints?: Record<string, string>
 }>()
 const emit = defineEmits<{ 'update:doc': [doc: UnitDoc] }>()
 const { t } = useI18n()
@@ -37,6 +38,7 @@ provide(formKey, {
   errors: toRef(props, 'errors'),
   units: toRef(props, 'units'),
   groups: toRef(props, 'groups'),
+  hints: computed(() => props.hints ?? {}),
   claim: (p: Path) => claimed.value.add(pathKey(p)),
   update: (p: Path, v: unknown) => {
     latest = setAt(latest, p, v)

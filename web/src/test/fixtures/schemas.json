@@ -50,6 +50,7 @@
                 "description": "KEY=VALUE 格式；相对于工作目录。",
                 "title": "环境变量文件",
                 "type": "string",
+                "x-ops-advanced": true,
                 "x-ops-order": 60
               },
               "logs": {
@@ -206,6 +207,7 @@
                 ],
                 "title": "类型",
                 "type": "string",
+                "x-ops-advanced": true,
                 "x-ops-enum-labels": {
                   "daemon": "常驻",
                   "oneshot": "一次性"
@@ -231,6 +233,11 @@
         {
           "description": "直接运行一个二进制程序或带解释器声明的脚本；工作目录通常是它所在的目录。",
           "id": "executable",
+          "placeholders": {
+            "spec.process.command.0": "/home/me/app/server",
+            "spec.process.command.1": "--port=8080",
+            "spec.process.cwd": "/home/me/app"
+          },
           "title": "可执行文件或脚本",
           "unit": {
             "apiVersion": "ops/v1",
@@ -241,10 +248,7 @@
             "spec": {
               "enabled": false,
               "process": {
-                "command": [
-                  "/path/to/program"
-                ],
-                "cwd": "/path/to"
+                "command": []
               },
               "provider": "process"
             }
@@ -253,6 +257,11 @@
         {
           "description": "在项目的虚拟环境里运行 Python 脚本；python 从虚拟环境的 bin 目录解析。",
           "id": "python-venv",
+          "placeholders": {
+            "spec.process.command.1": "main.py",
+            "spec.process.cwd": "/home/me/project",
+            "spec.process.runtime.path": "venv"
+          },
           "title": "Python 程序（虚拟环境）",
           "unit": {
             "apiVersion": "ops/v1",
@@ -264,12 +273,9 @@
               "enabled": false,
               "process": {
                 "command": [
-                  "python",
-                  "main.py"
+                  "python"
                 ],
-                "cwd": "/path/to/project",
                 "runtime": {
-                  "path": "venv",
                   "type": "python-venv"
                 }
               },
@@ -280,6 +286,11 @@
         {
           "description": "经登录 shell 运行，能用到 ~/.profile 里的环境（例如 nvm 提供的 node、npm）。",
           "id": "shell-login",
+          "placeholders": {
+            "spec.process.command.0": "npm",
+            "spec.process.command.1": "start",
+            "spec.process.cwd": "/home/me/project"
+          },
           "title": "Shell 命令行",
           "unit": {
             "apiVersion": "ops/v1",
@@ -290,11 +301,7 @@
             "spec": {
               "enabled": false,
               "process": {
-                "command": [
-                  "npm",
-                  "start"
-                ],
-                "cwd": "/path/to/project",
+                "command": [],
                 "runtime": {
                   "type": "shell-login"
                 }
@@ -331,6 +338,7 @@
             },
             "title": "标签",
             "type": "array",
+            "x-ops-advanced": true,
             "x-ops-order": 40,
             "x-ops-widget": "tags"
           },
@@ -353,6 +361,7 @@
             "description": "应运行却停止时自动拉起；留空使用来源的默认值。",
             "title": "自动修复",
             "type": "boolean",
+            "x-ops-advanced": true,
             "x-ops-order": 30,
             "x-ops-widget": "tri-state"
           },
@@ -563,6 +572,7 @@
             },
             "title": "相关链接",
             "type": "array",
+            "x-ops-advanced": true,
             "x-ops-order": 60
           },
           "protected": {

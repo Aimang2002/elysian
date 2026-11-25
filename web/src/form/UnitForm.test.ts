@@ -20,7 +20,7 @@ const process = fixture.providers[0]!
 async function mount(
   schema: JsonSchema,
   initial: UnitDoc,
-  opts: { creating?: boolean; errors?: Record<string, string> } = {},
+  opts: { creating?: boolean; errors?: Record<string, string>; hints?: Record<string, string> } = {},
 ) {
   const doc = ref<UnitDoc>(initial)
   const el = document.createElement('div')
@@ -34,6 +34,7 @@ async function mount(
         errors: opts.errors ?? {},
         units: ['db', 'web'],
         groups: ['bot'],
+        hints: opts.hints,
         'onUpdate:doc': (d: UnitDoc) => (doc.value = d),
       }),
   })
@@ -55,9 +56,20 @@ describe('UnitForm with the real process schema', () => {
     const tpl = process.templates.find((t) => t.id === 'python-venv')!
     const initial = { ...(tpl.unit as UnitDoc) }
     ;(initial.spec as Record<string, unknown>).notify = { channel: 'qq' }
-    const { el, doc, unmount } = await mount(schema, initial)
+    const { el, doc, unmount } = await mount(schema, initial, {
+      hints: tpl.placeholders as unknown as Record<string, string>,
+    })
     expect(el.querySelector('[data-field="metadata.name"]')).not.toBeNull()
-    expect(el.querySelectorAll('[data-field="spec.process.command"] [data-arg]')).toHaveLength(2)
+    // The template pre-fills only "python"; the script is an example hint,
+    // not a value the user has to delete.
+    const args = el.querySelectorAll<HTMLInputElement>('[data-field="spec.process.command"] [data-arg] input')
+    expect(args).toHaveLength(2)
+    expect([args[0]!.value, args[1]!.value]).toEqual(['python', ''])
+    expect(args[1]!.placeholder).toBe('main.py')
+    expect(el.querySelector<HTMLInputElement>('[data-field="spec.process.cwd"] input')!.value).toBe('')
+    expect(el.querySelector<HTMLInputElement>('[data-field="spec.process.cwd"] input')!.placeholder).toBe(
+      '/home/me/project',
+    )
     // Conditional field: the venv path is shown for python-venv.
     expect(el.querySelector('[data-field="spec.process.runtime.path"]')).not.toBeNull()
     expect(el.querySelector('[data-field="spec.process.runtime.shell"]')).toBeNull()

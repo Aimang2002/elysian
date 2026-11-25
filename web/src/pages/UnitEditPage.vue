@@ -1,7 +1,18 @@
 <script setup lang="ts">
 // Create, edit and duplicate units. Form and YAML stay in sync; saving
 // runs a dry-run preflight first and shows errors, warnings and effects.
-import { NAlert, NButton, NCard, NInput, NModal, NSpace, NTab, NTabs, NTag, useMessage } from 'naive-ui'
+import {
+  NAlert,
+  NButton,
+  NCard,
+  NInput,
+  NModal,
+  NRadioButton,
+  NRadioGroup,
+  NSpace,
+  NTag,
+  useMessage,
+} from 'naive-ui'
 import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
@@ -14,11 +25,12 @@ import { clone, getAt, setAt } from '@/form/doc'
 import { fieldErrorMap } from '@/form/errors'
 import { mergeProviderSchema } from '@/form/schema'
 import UnitForm from '@/form/UnitForm.vue'
-import { docToYaml, YamlParseError, yamlToDoc } from '@/form/yamlText'
+import { docToYaml, lineOf, YamlParseError, yamlToDoc } from '@/form/yamlText'
 import { unitRoute } from '@/router'
 import { useFormsStore } from '@/stores/forms'
 import { useUnitsStore } from '@/stores/units'
 import { errorMessage } from '@/utils/errors'
+import { fieldErrorText } from '@/utils/messages'
 
 const props = defineProps<{ node?: string; provider?: string; name?: string }>()
 const route = useRoute()
@@ -34,7 +46,17 @@ const doc = ref<UnitDoc | null>(null)
 const mode = ref<'form' | 'yaml'>('form')
 const yamlText = ref('')
 const yamlError = ref('')
-const errors = ref<Record<string, string>>({})
+const fieldErrors = ref<FieldError[]>([])
+const errors = computed(() => fieldErrorMap(fieldErrors.value, (e) => fieldErrorText(e, t, te)))
+const hints = ref<Record<string, string>>({})
+// In YAML mode every error is listed with its path and line.
+const yamlErrorList = computed(() =>
+  fieldErrors.value.map((e) => ({
+    field: e.field ?? '',
+    text: fieldErrorText(e, t, te),
+    line: mode.value === 'yaml' ? lineOf(yamlText.value, e.field ?? '') : undefined,
+  })),
+)
 const busy = ref(false)
 const preflight = ref<Job | null>(null)
 const submitError = ref('')
@@ -54,7 +76,8 @@ const groupNames = computed(() => [
 ])
 
 function init(): void {
-  errors.value = {}
+  fieldErrors.value = []
+  hints.value = {}
   if (editing.value) {
     const v = units.units[editId.value]
     doc.value = v ? clone(v.unit as UnitDoc) : null
@@ -80,6 +103,7 @@ function init(): void {
 
 function choose(tpl: Template): void {
   doc.value = clone(tpl.unit as UnitDoc)
+  hints.value = { ...(tpl.placeholders ?? {}) }
   mode.value = 'form'
 }
 
@@ -131,19 +155,23 @@ async function check(): Promise<void> {
   submitError.value = ''
   try {
     preflight.value = await send(d, true)
-    errors.value = {}
+    fieldErrors.value = []
   } catch (e) {
-    if (
-      e instanceof ApiError &&
-      (e.code === 'validation_failed' || e.code === 'dependency_cycle' || e.code === 'already_exists')
-    ) {
-      const fields = (e.details?.fields as FieldError[] | undefined) ?? []
-      errors.value = fieldErrorMap(
-        fields.length
-          ? fields
-          : [{ field: e.code === 'already_exists' ? 'metadata.name' : '', message: errorMessage(e, t, te) }],
-      )
+    if (e instanceof ApiError && e.code === 'validation_failed') {
+      fieldErrors.value = (e.details?.fields as FieldError[] | undefined) ?? []
       submitError.value = t('edit.fixErrors')
+    } else if (e instanceof ApiError && e.code === 'already_exists') {
+      const name = String(getAt(d, ['metadata', 'name']) ?? '')
+      fieldErrors.value = [
+        { field: 'metadata.name', code: 'duplicate', params: { value: name }, message: e.message },
+      ]
+      submitError.value = t('edit.fixErrors')
+    } else if (e instanceof ApiError && e.code === 'dependency_cycle') {
+      const cycle = (e.details?.cycle as string[] | undefined) ?? []
+      fieldErrors.value = []
+      submitError.value = cycle.length
+        ? t('errors.dependency_cycle_path', { cycle: cycle.join(' → ') })
+        : errorMessage(e, t, te)
     } else {
       submitError.value = errorMessage(e, t, te)
     }
@@ -231,13 +259,40 @@ watch(
       </div>
       <StateView v-else-if="editing && !doc" :empty="true" :empty-text="t('detail.notFound')" />
       <template v-else-if="doc && schema">
-        <NTabs type="segment" :value="mode" class="block" @update:value="switchMode">
-          <NTab name="form" :tab="t('edit.modeForm')" />
-          <NTab name="yaml" :tab="t('edit.modeYaml')" />
-        </NTabs>
+        <div class="toolbar" data-toolbar>
+          <NRadioGroup :value="mode" size="small" data-mode-switch @update:value="switchMode">
+            <NRadioButton value="form" data-mode="form">{{ t('edit.modeForm') }}</NRadioButton>
+            <NRadioButton value="yaml" data-mode="yaml">{{ t('edit.modeYaml') }}</NRadioButton>
+          </NRadioGroup>
+          <NSpace :size="8">
+            <NButton size="small" @click="router.back()">{{ t('common.cancel') }}</NButton>
+            <NButton size="small" type="primary" :loading="busy" data-save @click="check">{{
+              t('edit.save')
+            }}</NButton>
+          </NSpace>
+        </div>
         <NAlert v-if="yamlError" type="error" class="block" :show-icon="true" data-yaml-error>{{
           yamlError
         }}</NAlert>
+        <NAlert v-if="submitError" type="error" class="block" :show-icon="true" data-submit-error>{{
+          submitError
+        }}</NAlert>
+        <NAlert
+          v-if="mode === 'yaml' && yamlErrorList.length"
+          type="error"
+          class="block"
+          :show-icon="true"
+          data-yaml-errors
+        >
+          <div>{{ t('edit.yamlErrors') }}</div>
+          <ul class="errlist">
+            <li v-for="(e, i) in yamlErrorList" :key="i" :data-yaml-error-field="e.field">
+              <span v-if="e.line" class="tone-muted">{{ t('edit.yamlErrorLine', { line: e.line }) }}</span>
+              <code class="mono">{{ e.field || t('form.document') }}</code>
+              <span>{{ e.text }}</span>
+            </li>
+          </ul>
+        </NAlert>
         <UnitForm
           v-if="mode === 'form'"
           v-model:doc="doc"
@@ -246,6 +301,7 @@ watch(
           :errors="errors"
           :units="unitNames"
           :groups="groupNames"
+          :hints="hints"
         />
         <NInput
           v-else
@@ -256,11 +312,6 @@ watch(
           :input-props="{ spellcheck: false }"
           data-yaml-editor
         />
-        <NAlert v-if="submitError" type="error" class="block" :show-icon="true">{{ submitError }}</NAlert>
-        <NSpace class="actions">
-          <NButton @click="router.back()">{{ t('common.cancel') }}</NButton>
-          <NButton type="primary" :loading="busy" data-save @click="check">{{ t('edit.save') }}</NButton>
-        </NSpace>
       </template>
     </StateView>
 
@@ -341,8 +392,33 @@ watch(
 .yaml {
   font-size: 13px;
 }
-.actions {
-  margin-top: 16px;
+/* Mode switch and save stay reachable while the form scrolls. */
+.toolbar {
+  position: sticky;
+  top: var(--ops-header-h);
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0 -16px 12px;
+  padding: 8px 16px;
+  background: var(--ops-bg);
+  border-bottom: 1px solid var(--ops-border);
+}
+.errlist li > * + * {
+  margin-left: 6px;
+}
+.errlist {
+  margin: 4px 0 0;
+  padding-left: 18px;
+  font-size: 13px;
+}
+@media (max-width: 640px) {
+  .toolbar {
+    margin: 0 -10px 12px;
+    padding: 8px 10px;
+  }
 }
 .sub {
   font-size: 14px;

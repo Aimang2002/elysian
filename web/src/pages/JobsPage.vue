@@ -4,6 +4,8 @@ import { computed, h, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { RouterLink } from 'vue-router'
 
+import { jobErrorText, jobReason } from '@/utils/messages'
+
 import type { Job, JobState } from '@/api/types'
 import StateView from '@/components/StateView.vue'
 import { useJobsStore } from '@/stores/jobs'
@@ -48,7 +50,7 @@ const columns = computed<DataTableColumns<Job>>(() => [
             s.error ? h('div', { class: 'tone-danger err' }, s.error) : null,
           ]),
         ),
-        j.error ? h('div', { class: 'tone-danger err' }, j.error.message) : null,
+        j.error ? h('div', { class: 'tone-danger err' }, jobErrorText(j, t, te)) : null,
       ]),
   },
   {
@@ -77,7 +79,7 @@ const columns = computed<DataTableColumns<Job>>(() => [
     width: 160,
     render: (j) => `${j.principal.kind}:${j.principal.name ?? j.principal.id}`,
   },
-  { title: t('jobs.reason'), key: 'reason', render: (j) => j.reason ?? '' },
+  { title: t('jobs.reason'), key: 'reason', render: (j) => jobReason(j, t, te) },
 ])
 
 onMounted(() => void store.load())

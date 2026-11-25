@@ -74,7 +74,16 @@ async function fakeFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
         error: {
           code: 'validation_failed',
           message: 'invalid',
-          details: { fields: [{ field: 'metadata.name', message: 'invalid unit name' }] },
+          details: {
+            fields: [
+              {
+                field: 'metadata.name',
+                code: 'invalid_name',
+                params: { value: 'bad' },
+                message: 'invalid unit name',
+              },
+            ],
+          },
         },
       })
     if (dry)
@@ -97,7 +106,32 @@ async function fakeFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
     return jsonResponse(202, job('queued'))
   }
   if (path === '/api/v1/units') return jsonResponse(200, { items: units })
-  if (path === '/api/v1/units/local/process/down' && method === 'PUT')
+  if (path === '/api/v1/units/local/process/down' && method === 'PUT') {
+    const body = JSON.parse(String(init?.body ?? '{}')) as { spec?: { process?: Record<string, unknown> } }
+    if (body.spec?.process?.comand)
+      return jsonResponse(422, {
+        error: {
+          code: 'validation_failed',
+          message: 'validation failed: spec.process.comand: unknown field (did you mean "command"?)',
+          details: {
+            fields: [
+              {
+                field: 'spec.process.comand',
+                code: 'unknown_field',
+                params: { suggestion: 'command' },
+                suggestion: 'command',
+                message: 'unknown field (did you mean "command"?)',
+              },
+              {
+                field: 'spec.process.logs.keep',
+                code: 'range',
+                params: { min: '0', max: '100' },
+                message: 'must be between 0 and 100',
+              },
+            ],
+          },
+        },
+      })
     return jsonResponse(
       202,
       dry
@@ -106,6 +140,7 @@ async function fakeFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
           })
         : job('queued'),
     )
+  }
   if (path?.includes('/actions/')) return jsonResponse(202, job('queued', { action: 'unit.stop' }))
   if (path === '/api/v1/units/local/process/web') return jsonResponse(200, units[1])
   if (path?.startsWith('/api/v1/units/')) return jsonResponse(200, units[0])
@@ -140,7 +175,18 @@ async function fakeFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
       state: 'queued',
       created_at: new Date().toISOString(),
     })
-  if (path === '/api/v1/jobs') return jsonResponse(200, { items: [] })
+  if (path === '/api/v1/jobs')
+    return jsonResponse(200, {
+      items: [
+        job('succeeded', {
+          id: 'j2',
+          action: 'unit.start',
+          principal: { kind: 'system', id: 'reconciler', name: 'reconciler' },
+          reason: 'auto-repair: intent is running but the unit is stopped',
+          reason_code: 'auto_repair',
+        }),
+      ],
+    })
   if (path?.endsWith('/events')) return jsonResponse(200, { items: [] })
   return jsonResponse(404, { error: { code: 'not_found', message: path } })
 }
@@ -187,10 +233,14 @@ function typeInto(input: HTMLInputElement, value: string): void {
   input.dispatchEvent(new Event('input', { bubbles: true }))
 }
 
-function clickText(selector: string, text: string): void {
-  const el = [...root.querySelectorAll<HTMLElement>(selector)].find((e) => e.textContent?.trim() === text)
-  if (!el) throw new Error(`no ${selector} with text ${text}`)
-  el.click()
+function clickMode(mode: string): void {
+  root.querySelector<HTMLInputElement>(`[data-mode="${mode}"] input`)!.click()
+}
+
+function modeChecked(): string[] {
+  return [...root.querySelectorAll<HTMLElement>('[data-mode]')]
+    .filter((e) => e.classList.contains('n-radio-button--checked'))
+    .map((e) => e.dataset.mode!)
 }
 
 function navActive(): string[] {
@@ -275,6 +325,18 @@ describe('app shell', () => {
     expect(root.querySelectorAll('[data-template]')).toHaveLength(3)
     root.querySelector<HTMLElement>('[data-template="executable"]')!.click()
     await settle()
+    // Templates give examples as placeholders, never as values to delete.
+    const arg0 = root.querySelector<HTMLInputElement>(
+      '[data-field="spec.process.command"] [data-arg="0"] input',
+    )!
+    expect(arg0.value).toBe('')
+    expect(arg0.placeholder).toBe('/home/me/app/server')
+    expect(root.querySelector<HTMLInputElement>('[data-field="spec.process.cwd"] input')!.placeholder).toBe(
+      '/home/me/app',
+    )
+    expect(
+      [...root.querySelectorAll<HTMLInputElement>('input')].some((i) => i.value.includes('/path/to')),
+    ).toBe(false)
     typeInto(root.querySelector<HTMLInputElement>('[data-field="metadata.name"] input')!, 'newsvc')
     await settle()
     root.querySelector<HTMLButtonElement>('[data-save]')!.click()
@@ -302,7 +364,9 @@ describe('app shell', () => {
     await settle()
     root.querySelector<HTMLButtonElement>('[data-save]')!.click()
     await settle()
-    expect(root.querySelector('[data-field="metadata.name"]')!.textContent).toContain('invalid unit name')
+    const nameField = root.querySelector('[data-field="metadata.name"]')!.textContent
+    expect(nameField).toContain('名称不合法：bad')
+    expect(nameField).not.toContain('invalid unit name')
   })
 
   it('edits through YAML and keeps fields the form does not know', async () => {
@@ -310,19 +374,22 @@ describe('app shell', () => {
     await router.push('/units/local/process/down/edit')
     await settle()
     expect(root.querySelector<HTMLInputElement>('[data-field="metadata.name"] input')!.disabled).toBe(true)
-    expect([...root.querySelectorAll('.n-tabs-tab__label')].map((e) => e.textContent)).toEqual([
+    expect([...root.querySelectorAll('[data-mode]')].map((e) => e.textContent?.trim())).toEqual([
       '表单',
       'YAML',
     ])
-    clickText('.n-tabs-tab', 'YAML')
+    expect(modeChecked()).toEqual(['form'])
+    clickMode('yaml')
     await settle()
+    expect(modeChecked()).toEqual(['yaml'])
     const editor = root.querySelector<HTMLTextAreaElement>('[data-yaml-editor] textarea')!
     expect(editor.value).toContain('notify')
     editor.value = editor.value.replace('/bin/true', '/bin/false')
     editor.dispatchEvent(new Event('input', { bubbles: true }))
     await settle()
-    clickText('.n-tabs-tab', '表单')
+    clickMode('form')
     await settle()
+    expect(modeChecked()).toEqual(['form'])
     expect(
       root.querySelector<HTMLInputElement>('[data-field="spec.process.command"] [data-arg="0"] input')!.value,
     ).toBe('/bin/false')
@@ -337,6 +404,38 @@ describe('app shell', () => {
     const body = JSON.parse(put[0]!.body!)
     expect(body.spec.notify).toEqual({ channel: 'qq' })
     expect(body.spec.process.command).toEqual(['/bin/false'])
+  })
+
+  it('lists every error with path, line and localised text in YAML mode', async () => {
+    const { router } = await import('@/router')
+    await router.push('/units/local/process/down/edit?yaml=1')
+    await settle()
+    clickMode('yaml')
+    await settle()
+    const editor = root.querySelector<HTMLTextAreaElement>('[data-yaml-editor] textarea')!
+    editor.value = editor.value.replace('command:', 'comand:')
+    editor.dispatchEvent(new Event('input', { bubbles: true }))
+    await settle()
+    root.querySelector<HTMLButtonElement>('[data-save]')!.click()
+    await settle()
+    const list = root.querySelector('[data-yaml-errors]')
+    expect(list).not.toBeNull()
+    const unknown = list!.querySelector('[data-yaml-error-field="spec.process.comand"]')!.textContent!
+    expect(unknown).toContain('未知字段，是不是想写 command？')
+    expect(unknown).toMatch(/第 \d+ 行/)
+    expect(list!.querySelector('[data-yaml-error-field="spec.process.logs.keep"]')!.textContent).toContain(
+      '应在 0 到 100 之间',
+    )
+    // The server's English text never reaches the page.
+    expect(root.textContent).not.toContain('unknown field')
+  })
+
+  it("shows system job reasons in the user's language", async () => {
+    const { router } = await import('@/router')
+    await router.push('/jobs')
+    await settle()
+    expect(root.textContent).toContain('自动修复：应运行但已停止')
+    expect(root.textContent).not.toContain('auto-repair')
   })
 
   it('shows restart-required, links, the boot switch and the stop dialog on the detail page', async () => {

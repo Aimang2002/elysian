@@ -53,6 +53,8 @@ const isSection = computed(() => type.value === 'object' && !isKv.value)
 const leaf = computed(() => !isSection.value)
 const error = computed(() => errorFor(ctx.errors.value, key.value, leaf.value))
 const placeholder = computed(() => {
+  const hint = ctx.hints.value[key.value]
+  if (hint) return hint
   if (a.value.placeholder) return a.value.placeholder
   const d = props.schema.default
   return d === undefined || typeof d === 'object' ? undefined : String(d)
@@ -81,6 +83,16 @@ const triOptions = computed(() => [
 function set(v: unknown): void {
   ctx.update(props.path, v === '' || v === null ? undefined : v)
 }
+// Hints for list items ("spec.process.command.1"); gaps stay undefined.
+const argHints = computed(() => {
+  const out: (string | undefined)[] = []
+  const prefix = key.value + '.'
+  for (const [k, v] of Object.entries(ctx.hints.value)) {
+    const i = k.startsWith(prefix) ? Number(k.slice(prefix.length)) : NaN
+    if (Number.isInteger(i) && i >= 0) out[i] = v
+  }
+  return Array.from({ length: out.length }, (_, i) => out[i])
+})
 const list = computed(() => (Array.isArray(props.value) ? (props.value as unknown[]) : []))
 function stringList(): string[] {
   return list.value.map((x) => String(x))
@@ -173,6 +185,23 @@ function removeItem(i: number): void {
     </div>
   </NFormItem>
 
+  <!-- booleans: switch, label and help on one line, kept together -->
+  <NFormItem
+    v-else-if="type === 'boolean' && a.widget !== 'tri-state'"
+    :show-label="false"
+    :feedback="error"
+    :validation-status="error ? 'error' : undefined"
+    :data-field="key"
+  >
+    <label class="bool">
+      <NSwitch :value="value === true" :disabled="disabled" @update:value="(v: boolean) => set(v)" />
+      <span class="bool-text">
+        <span class="bool-label">{{ label }}</span>
+        <span v-if="help" class="help tone-muted">{{ help }}</span>
+      </span>
+    </label>
+  </NFormItem>
+
   <!-- every other field -->
   <NFormItem
     v-else
@@ -189,6 +218,7 @@ function removeItem(i: number): void {
       <ArgsEditor
         v-else-if="type === 'array' && a.widget === 'args'"
         :value="value"
+        :hints="argHints"
         :disabled="disabled"
         @update="(v: string[]) => set(v.length ? v : undefined)"
       />
@@ -197,12 +227,6 @@ function removeItem(i: number): void {
         :value="stringList()"
         :disabled="disabled"
         @update:value="setTags"
-      />
-      <NSwitch
-        v-else-if="type === 'boolean'"
-        :value="value === true"
-        :disabled="disabled"
-        @update:value="(v: boolean) => set(v)"
       />
       <NSelect
         v-else-if="a.widget === 'tri-state'"
@@ -288,8 +312,27 @@ function removeItem(i: number): void {
 .control {
   display: flex;
   flex-direction: column;
+  align-items: stretch;
   width: 100%;
   gap: 2px;
+}
+.bool {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  cursor: pointer;
+}
+.bool-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.bool-label {
+  font-size: 14px;
+  line-height: 22px;
+}
+.bool .help {
+  margin: 0;
 }
 .items {
   display: flex;

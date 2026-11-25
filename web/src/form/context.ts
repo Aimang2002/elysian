@@ -12,6 +12,8 @@ export interface FormContext {
   units: Ref<string[]>
   /** Known group names (group-ref widget). */
   groups: Ref<string[]>
+  /** Example values by dotted path (from the chosen template), shown as input hints. */
+  hints: Ref<Record<string, string>>
   /** Paths of fields that are rendered (to list unclaimed errors). */
   claim: (path: Path) => void
   update: (path: Path, value: unknown) => void

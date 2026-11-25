@@ -1,4 +1,4 @@
-import { parse, stringify } from 'yaml'
+import { isMap, isSeq, LineCounter, parse, parseDocument, stringify, type Node } from 'yaml'
 
 import type { UnitDoc } from '@/api/types'
 
@@ -29,4 +29,31 @@ export function yamlToDoc(text: string): UnitDoc {
     throw new YamlParseError('a unit document must be a mapping')
   }
   return v as UnitDoc
+}
+
+/**
+ * The 1-based line in `text` where the dotted `path` is written, or the
+ * nearest existing parent when the path itself is missing. Undefined when
+ * the text does not parse.
+ */
+export function lineOf(text: string, path: string): number | undefined {
+  const lc = new LineCounter()
+  const doc = parseDocument(text, { lineCounter: lc, keepSourceTokens: false })
+  if (doc.errors.length) return undefined
+  let node: unknown = doc.contents
+  let at: number | undefined = (doc.contents as Node | null)?.range?.[0]
+  for (const part of path ? path.split('.') : []) {
+    if (isMap(node)) {
+      const pair = node.items.find((it) => String((it.key as { value?: unknown })?.value ?? it.key) === part)
+      if (!pair) break
+      at = (pair.key as Node | null)?.range?.[0] ?? at
+      node = pair.value
+    } else if (isSeq(node)) {
+      const item = node.items[Number(part)] as Node | undefined
+      if (!item) break
+      at = item.range?.[0] ?? at
+      node = item
+    } else break
+  }
+  return at === undefined ? undefined : lc.linePos(at).line
 }

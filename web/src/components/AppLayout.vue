@@ -124,6 +124,8 @@ async function onUser(key: string): Promise<void> {
   position: sticky;
   top: 0;
   z-index: 10;
+  height: var(--ops-header-h);
+  box-sizing: border-box;
   display: flex;
   align-items: center;
   gap: 16px;

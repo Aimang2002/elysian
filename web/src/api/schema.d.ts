@@ -873,7 +873,13 @@ export interface components {
             action: "unit.start" | "unit.stop" | "unit.restart" | "unit.apply" | "unit.delete" | "unit.enable" | "unit.disable";
             targets: string[];
             principal: components["schemas"]["Principal"];
+            /** @description Free text from the requester */
             reason?: string;
+            /** @description Set when the system created the job; clients localise it with `reason_params`. auto_repair (intent is running but the unit is stopped), unhealthy (message: the health check output; on_unhealthy restart), boot (session). */
+            reason_code?: string;
+            reason_params?: {
+                [key: string]: string;
+            };
             state: components["schemas"]["JobState"];
             dry_run?: boolean;
             idempotency_key?: string;
@@ -1038,8 +1044,13 @@ export interface components {
             id: string;
             title: string;
             description?: string;
+            /** @description Pre-filled values. Only meaningful values (structure, runtime type); never dummy paths or commands. */
             unit: {
                 [key: string]: unknown;
+            };
+            /** @description Example values shown as input hints, keyed by dotted field path (for example spec.process.cwd). For list fields the key may address an item (spec.process.command.0). */
+            placeholders?: {
+                [key: string]: string;
             };
         };
         FieldError: {
@@ -1047,7 +1058,13 @@ export interface components {
             line?: number;
             /** @description Dotted path from the document root, for example spec.process.command. */
             field?: string;
+            /** @description English fallback text. Clients show their own wording for `code`. */
             message: string;
+            /** @description Stable field error code; clients localise it with `params`. unknown_field (suggestion), required (example), type (expected: string, string_list, map, scalar, integer, boolean, duration, size, mapping; value), one_of (values), absolute_path, empty, invalid_name (value), min (min), range (min, max), not_less (other), unknown_ref (kind: unit, runner, runtime, provider, probe, group; value; known), self_dependency, const (value), duplicate (value), invalid (value; the message is the only detail). */
+            code?: string;
+            params?: {
+                [key: string]: string;
+            };
             /** @description For unknown fields */
             suggestion?: string;
         };

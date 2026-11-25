@@ -51,6 +51,7 @@ const columns = computed<DataTableColumns<UnitView>>(() => [
   {
     title: t('units.name'),
     key: 'name',
+    minWidth: 160,
     render: (u) =>
       h(RouterLink, { to: unitRoute(u.id), class: 'link' }, () => [
         u.unit.metadata.title || u.unit.metadata.name,
@@ -65,21 +66,33 @@ const columns = computed<DataTableColumns<UnitView>>(() => [
     title: t('units.status'),
     key: 'sync',
     width: 150,
-    render: (u) => [
-      h(SyncBadge, { sync: u.status.sync }),
-      u.status.restart_required
-        ? h(NTag, { size: 'tiny', type: 'warning', bordered: false, style: 'margin-left:4px' }, () =>
-            t('restart.badge'),
-          )
-        : null,
-    ],
+    render: (u) =>
+      h('span', { class: 'cell-tags' }, [
+        h(SyncBadge, { sync: u.status.sync }),
+        u.status.restart_required
+          ? h(NTag, { size: 'tiny', type: 'warning', bordered: false, style: 'margin-left:4px' }, () =>
+              t('restart.badge'),
+            )
+          : null,
+      ]),
   },
-  { title: t('boot.enabled'), key: 'enabled', width: 90, render: (u) => h(BootToggle, { unit: u }) },
-  { title: t('units.phase'), key: 'phase', render: (u) => h(StatusLine, { status: u.status }) },
-  { title: t('units.group'), key: 'group', width: 120, render: (u) => u.unit.metadata.group || '' },
-  { title: t('units.pid'), key: 'pid', width: 90, render: (u) => (u.status.pid ? String(u.status.pid) : '') },
-  { title: t('units.restarts'), key: 'restarts', width: 90, render: (u) => String(u.status.restarts) },
-  { title: '', key: 'actions', width: 210, render: (u) => h(UnitActions, { unit: u }) },
+  { title: t('boot.enabled'), key: 'enabled', width: 84, render: (u) => h(BootToggle, { unit: u }) },
+  {
+    title: t('units.phase'),
+    key: 'phase',
+    minWidth: 130,
+    render: (u) => h(StatusLine, { status: u.status }),
+  },
+  {
+    title: t('units.group'),
+    key: 'group',
+    width: 110,
+    ellipsis: { tooltip: true },
+    render: (u) => u.unit.metadata.group || '',
+  },
+  { title: t('units.pid'), key: 'pid', width: 80, render: (u) => (u.status.pid ? String(u.status.pid) : '') },
+  { title: t('units.restarts'), key: 'restarts', width: 80, render: (u) => String(u.status.restarts) },
+  { title: '', key: 'actions', width: 200, render: (u) => h(UnitActions, { unit: u }) },
 ])
 </script>
 
@@ -132,6 +145,7 @@ const columns = computed<DataTableColumns<UnitView>>(() => [
         :data="rows"
         :row-key="(u: UnitView) => u.id"
         size="small"
+        :scroll-x="980"
       />
     </StateView>
   </div>
@@ -148,6 +162,15 @@ const columns = computed<DataTableColumns<UnitView>>(() => [
 }
 .stale {
   opacity: 0.6;
+}
+:deep(.cell-tags) {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  white-space: nowrap;
+}
+:deep(th) {
+  white-space: nowrap;
 }
 :deep(.link) {
   color: inherit;
