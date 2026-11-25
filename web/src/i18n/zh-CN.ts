@@ -152,6 +152,7 @@ export default {
     empty: '还没有日志输出',
     disconnected: '日志连接中断，正在重连',
     matches: '{count} 行匹配',
+    gap: '…… 日志轮转时有若干行未能读到，此处可能缺少内容 ……',
   },
   events: {
     empty: '还没有事件',

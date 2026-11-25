@@ -267,7 +267,11 @@ func (s *Server) unitLogs(w http.ResponseWriter, r *http.Request) error {
 			if !ok {
 				return nil
 			}
-			if err := out.event("", "line", l); err != nil {
+			name := "line"
+			if l.Gap {
+				name = "gap" // lines may have been skipped here (unrecoverable rotation)
+			}
+			if err := out.event("", name, l); err != nil {
 				return nil
 			}
 		case <-tick.C:

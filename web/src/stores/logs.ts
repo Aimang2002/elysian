@@ -51,6 +51,13 @@ export const useLogsStore = defineStore('logs', () => {
       state(id).status = 'error'
       state(id).lines = []
     }
+    src.addEventListener('gap', (ev: MessageEvent<string>) => {
+      try {
+        push(id, { ...(JSON.parse(ev.data) as LogLine), gap: true })
+      } catch {
+        // ignore malformed markers
+      }
+    })
     src.addEventListener('line', (ev: MessageEvent<string>) => {
       try {
         push(id, JSON.parse(ev.data) as LogLine)

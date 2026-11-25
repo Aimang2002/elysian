@@ -710,6 +710,23 @@ describe('app shell', () => {
     expect(root.textContent).not.toContain('auto-repair')
   })
 
+  it('shows a log gap marker instead of a fragment', async () => {
+    const { router } = await import('@/router')
+    await router.push('/units/local/process/web')
+    await settle()
+    const src = FakeEventSource.instances.filter((s) => s.url.includes('/logs')).pop()
+    expect(src).toBeDefined()
+    src!.open()
+    // happy-dom has no layout, so the virtual list renders no rows; the
+    // marker row itself (LogViewer, data-log-gap) is only seen in a browser.
+    src!.emit('gap', { time: new Date().toISOString(), text: '', gap: true })
+    src!.emit('line', { time: new Date().toISOString(), text: 'after the rotation' })
+    await settle()
+    const { useLogsStore } = await import('@/stores/logs')
+    const lines = useLogsStore().byUnit['local/process/web']!.lines
+    expect(lines.map((l) => (l.gap ? '<gap>' : l.text))).toEqual(['<gap>', 'after the rotation'])
+  })
+
   it('shows restart-required, links, the boot switch and the stop dialog on the detail page', async () => {
     const { router } = await import('@/router')
     await router.push('/units/local/process/web')

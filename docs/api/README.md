@@ -58,7 +58,7 @@
 - 断线重连带 `Last-Event-ID`（或查询参数 `last_event_id`），服务端先从事件库补发缺失的事件，再接上实时流。
 - 心跳：定期发送注释行 `: ping`。
 - 客户端跟不上时服务端发送 `event: stream.reset` 并关闭连接，客户端带 `Last-Event-ID` 重连补齐即可。慢客户端不会拖慢服务端。
-- `GET /units/{id}/logs?follow=1&tail=200` 也是 SSE：每行一条 `event: line`，`data` 为 `{"time","text"}`。
+- `GET /units/{id}/logs?follow=1&tail=200` 也是 SSE：每行一条 `event: line`，`data` 为 `{"time","text"}`。日志轮转后补不回的部分以 `event: gap`（`data` 为 `{"time","text":"","gap":true}`）标出，表示此处可能有若干行被跳过；不跟随时它是 `lines` 里带 `"gap": true` 的一项。永远不会输出半行。
 
 ### 新建、编辑与预检（M1）
 

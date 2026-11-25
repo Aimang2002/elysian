@@ -1031,6 +1031,8 @@ export interface components {
             /** Format: date-time */
             time: string;
             text: string;
+            /** @description A marker, not a line (text is empty): the file was rotated and lines written before the rotation that had not been read yet could not be recovered, so some lines may be missing here. Followed streams send it as `event: gap`. */
+            gap?: boolean;
         };
         StatsSample: {
             /** Format: date-time */

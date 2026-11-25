@@ -68,6 +68,22 @@ func (s *FileSource) Open(_ context.Context, path string, q core.LogQuery) (core
 		} else if !q.Follow {
 			start = 0
 		}
+		if q.Follow && q.Tail <= 0 && start > 0 {
+			// Following from the end: never start inside a line; the line
+			// being written is delivered whole once it is complete.
+			if start, err = lineStart(f, start); err != nil {
+				_ = f.Close()
+				return nil, fmt.Errorf("open log %s: %w", path, err)
+			}
+		}
+		if q.Follow && start > 0 {
+			n := min(start, int64(sigLen))
+			st.sig = make([]byte, n)
+			if _, err := f.ReadAt(st.sig, start-n); err != nil {
+				_ = f.Close()
+				return nil, fmt.Errorf("open log %s: %w", path, err)
+			}
+		}
 		if _, err := f.Seek(start, io.SeekStart); err != nil {
 			_ = f.Close()
 			return nil, fmt.Errorf("open log %s: %w", path, err)
@@ -84,6 +100,27 @@ func (s *FileSource) Open(_ context.Context, path string, q core.LogQuery) (core
 		return nil, fmt.Errorf("open log %s: %w", path, err)
 	}
 	return st, nil
+}
+
+// sigLen is the size of the content fingerprint before the read offset.
+const sigLen = 64
+
+// lineStart returns the start of the line containing offset end-1 (end if
+// the byte before end is a newline).
+func lineStart(f *os.File, end int64) (int64, error) {
+	buf := make([]byte, 8192)
+	pos := end
+	for pos > 0 {
+		n := min(pos, int64(len(buf)))
+		if _, err := f.ReadAt(buf[:n], pos-n); err != nil {
+			return 0, err
+		}
+		if i := bytes.LastIndexByte(buf[:n], '\n'); i >= 0 {
+			return pos - n + int64(i) + 1, nil
+		}
+		pos -= n
+	}
+	return 0, nil
 }
 
 func inode(fi os.FileInfo) uint64 {
@@ -142,12 +179,38 @@ type fileStream struct {
 	off     int64
 	end     int64 // non-follow: stop here
 	pending []byte
-	// sig holds the last bytes consumed; if the file no longer holds them
-	// just before off, it was truncated and rewritten (copy-truncate).
+	// sig is the fingerprint of the content just before off: the last
+	// bytes consumed (or, after opening in the middle of a file, the bytes
+	// before the start). If the file no longer holds them there, it was
+	// truncated and rewritten (copy-truncate).
 	sig    []byte
-	queue  []string
+	queue  []queued
 	done   bool
 	closed bool
+
+	// readAt reads the open file (tests inject torn reads); hook is called
+	// at named points between steps (tests inject rotations there).
+	readAt func(b []byte, off int64) (int, error)
+	hook   func(point string)
+}
+
+// queued is a delivered line or a gap marker.
+type queued struct {
+	text string
+	gap  bool
+}
+
+func (st *fileStream) at(point string) {
+	if st.hook != nil {
+		st.hook(point)
+	}
+}
+
+func (st *fileStream) pread(b []byte, off int64) (int, error) {
+	if st.readAt != nil {
+		return st.readAt(b, off)
+	}
+	return st.f.ReadAt(b, off)
 }
 
 // Next implements core.LogStream.
@@ -159,10 +222,10 @@ func (st *fileStream) Next(ctx context.Context) (core.LogLine, error) {
 			return core.LogLine{}, io.EOF
 		}
 		if len(st.queue) > 0 {
-			line := st.queue[0]
+			q := st.queue[0]
 			st.queue = st.queue[1:]
 			st.mu.Unlock()
-			return core.LogLine{Time: st.src.clock.Now(), Text: line}, nil
+			return core.LogLine{Time: st.src.clock.Now(), Text: q.text, Gap: q.gap}, nil
 		}
 		if st.done {
 			st.mu.Unlock()
@@ -275,29 +338,44 @@ func (st *fileStream) readMore() (int, error) {
 
 func (st *fileStream) readMoreChecked() (int, error) {
 	total := 0
-	for {
+	for retries := 0; ; {
 		n := int64(len(st.sig))
-		if n > st.off {
-			n = st.off
-		}
 		buf := make([]byte, int(n)+32*1024)
-		m, err := st.f.ReadAt(buf, st.off-n)
-		if int64(m) < n || !bytes.Equal(buf[:n], st.sig[int64(len(st.sig))-n:]) {
-			return total, errTruncated
-		}
-		data := buf[n:m]
-		if len(data) > 0 {
-			st.off += int64(len(data))
-			total += len(data)
-			st.consume(data)
-		}
-		if err == io.EOF || len(data) == 0 {
-			return total, nil
-		}
-		if err != nil {
+		st.at("before-read")
+		m, err := st.pread(buf, st.off-n)
+		if err != nil && err != io.EOF {
 			return total, fmt.Errorf("read log %s: %w", st.path, err)
 		}
-		if total >= 256*1024 {
+		if int64(m) < n || !bytes.Equal(buf[:n], st.sig) {
+			return total, errTruncated
+		}
+		if int64(m) == n {
+			return total, nil
+		}
+		st.at("after-read")
+		// A read racing a truncate and rewrite can return old bytes stitched
+		// to new ones, so a matching fingerprint in one read proves nothing.
+		// Read the same window again; only identical content (the second
+		// read may be longer if the writer appended) is consumed.
+		again := make([]byte, m)
+		k, err2 := st.pread(again, st.off-n)
+		if err2 != nil && err2 != io.EOF {
+			return total, fmt.Errorf("read log %s: %w", st.path, err2)
+		}
+		if int64(k) < n || !bytes.Equal(again[:n], st.sig) {
+			return total, errTruncated
+		}
+		if k < m || !bytes.Equal(again[:m], buf[:m]) {
+			if retries++; retries > 20 {
+				return total, errTruncated
+			}
+			continue // the content moved under us; look again
+		}
+		data := buf[n:m]
+		st.off += int64(len(data))
+		total += len(data)
+		st.consume(data)
+		if err == io.EOF || total >= 256*1024 {
 			return total, nil
 		}
 	}
@@ -305,8 +383,8 @@ func (st *fileStream) readMoreChecked() (int, error) {
 
 func (st *fileStream) consume(b []byte) {
 	st.sig = append(st.sig, b...)
-	if len(st.sig) > 64 {
-		st.sig = append([]byte(nil), st.sig[len(st.sig)-64:]...)
+	if len(st.sig) > sigLen {
+		st.sig = append([]byte(nil), st.sig[len(st.sig)-sigLen:]...)
 	}
 	st.pending = append(st.pending, b...)
 	for {
@@ -314,11 +392,11 @@ func (st *fileStream) consume(b []byte) {
 		if i < 0 {
 			break
 		}
-		st.queue = append(st.queue, strings.TrimSuffix(string(st.pending[:i]), "\r"))
+		st.queue = append(st.queue, queued{text: strings.TrimSuffix(string(st.pending[:i]), "\r")})
 		st.pending = st.pending[i+1:]
 	}
 	for len(st.pending) > maxLine {
-		st.queue = append(st.queue, string(st.pending[:maxLine]))
+		st.queue = append(st.queue, queued{text: string(st.pending[:maxLine])})
 		st.pending = st.pending[maxLine:]
 	}
 	if len(st.pending) == 0 {
@@ -328,7 +406,7 @@ func (st *fileStream) consume(b []byte) {
 
 func (st *fileStream) flushPending() {
 	if len(st.pending) > 0 {
-		st.queue = append(st.queue, string(st.pending))
+		st.queue = append(st.queue, queued{text: string(st.pending)})
 		st.pending = nil
 	}
 }
@@ -383,48 +461,59 @@ func (st *fileStream) truncated() (bool, error) {
 		return false, nil
 	}
 	buf := make([]byte, n)
-	if _, err := st.f.ReadAt(buf, st.off-n); err != nil {
+	if _, err := st.pread(buf, st.off-n); err != nil {
 		return true, nil
 	}
 	return !bytes.Equal(buf, st.sig), nil
 }
 
-// restartAfterTruncate recovers the unread rest from the rotated copy and
-// continues at the start of the truncated file.
+// restartAfterTruncate delivers what was written before the rotation and
+// not yet read, from the rotated copy when it provably continues where we
+// stopped, then continues at the start of the live file. When the copy
+// cannot be identified it delivers nothing false: the incomplete line is
+// dropped and a gap marker tells the reader lines may have been skipped.
 func (st *fileStream) restartAfterTruncate() {
-	st.recoverFromCopy(st.path + ".1")
-	st.flushPending()
+	st.at("restart")
+	if !st.recoverFromCopy(st.path + ".1") {
+		st.pending = nil
+		st.queue = append(st.queue, queued{gap: true})
+	}
+	// An incomplete last line of the copy stays pending: the writer's next
+	// bytes (now at the start of the live file) complete it.
 	if _, err := st.f.Seek(0, io.SeekStart); err == nil {
 		st.off = 0
 	}
 	st.sig = nil
 }
 
-func (st *fileStream) recoverFromCopy(copyPath string) {
+// recoverFromCopy delivers copy[off:] when the copy holds our fingerprint
+// right before off; it reports whether the copy was identified.
+func (st *fileStream) recoverFromCopy(copyPath string) bool {
 	f, err := os.Open(copyPath)
 	if err != nil {
-		return
+		return false
 	}
 	defer f.Close()
 	fi, err := f.Stat()
 	if err != nil || fi.Size() < st.off {
-		return
+		return false
 	}
-	// Only trust the copy when it continues exactly where we stopped.
-	if n := int64(len(st.sig)); n > 0 && st.off >= n {
+	n := int64(len(st.sig))
+	if n != min(st.off, int64(sigLen)) && st.off > 0 {
+		return false // no fingerprint for this offset: cannot prove continuity
+	}
+	if n > 0 {
 		buf := make([]byte, n)
 		if _, err := f.ReadAt(buf, st.off-n); err != nil || !bytes.Equal(buf, st.sig) {
-			return
+			return false
 		}
 	}
-	if _, err := f.Seek(st.off, io.SeekStart); err != nil {
-		return
-	}
-	rest, err := io.ReadAll(io.LimitReader(f, fi.Size()-st.off))
-	if err != nil {
-		return
+	rest := make([]byte, fi.Size()-st.off)
+	if _, err := f.ReadAt(rest, st.off); err != nil && err != io.EOF {
+		return false
 	}
 	st.consume(rest)
+	return true
 }
 
 // Close implements core.LogStream.
