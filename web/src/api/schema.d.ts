@@ -1172,7 +1172,7 @@ export interface components {
             available: boolean;
             /** @description Objects of this provider in the inbox. */
             count: number;
-            /** @description Why it is unavailable (same codes as unit status */
+            /** @description Why it is not available: the codes of unit status (e.g. docker_unavailable with params.cause), provider_unavailable (an error without a code; params.detail), or not_asked_yet (the manager has not asked this provider since it started; clients do not treat this as unavailable). */
             reason_code?: string;
             reason_params?: {
                 [key: string]: string;
@@ -1273,7 +1273,7 @@ export interface components {
             spec?: {
                 [key: string]: unknown;
             };
-            /** @description Stable code of a failed object step: invalid_name (params.value), duplicate (params.value), not_found, already_adopted (params.unit), ignored, failed. */
+            /** @description Stable code of a failed step. Object steps: invalid_name (params.value), duplicate (params.value), not_found, already_adopted (params.unit), ignored, failed. Unit steps whose error carries a reason: the unit status reason codes, e.g. start_failed (params.cause, path, detail). */
             error_code?: string;
             error_params?: {
                 [key: string]: string;
@@ -1475,7 +1475,7 @@ export interface components {
             ready_at?: string;
             /** @enum {string} */
             outcome: "pending" | "ready" | "failed";
-            /** @description Why a unit is not ready: start_failed (params.error), dependency_failed (params.unit), still_starting (its health check was still in start_period or had no result yet at the settle timeout; params.health), unstable (no health check and it did not stay running for boot.stable_period, e.g. it crashed; params.phase, params.restarts), not_ready (any other state at the settle timeout; params.phase, params.health), provider_unavailable (the provider, for example the Docker daemon, was still unreachable; params.detail). Readiness only counts state observed after this boot started the unit. */
+            /** @description Why a unit is not ready: start_failed (params.cause as in unit status: executable_missing, not_executable, workdir_missing, permission_denied, other; params.path when known; params.detail the raw error, for a disclosure only), dependency_failed (params.unit), still_starting (its health check was still in start_period or had no result yet at the settle timeout; params.health), unstable (no health check and it did not stay running for boot.stable_period, e.g. it crashed; params.phase, params.restarts), not_ready (any other state at the settle timeout; params.phase, params.health), provider_unavailable (the provider, for example the Docker daemon, was still unreachable; params.detail). Readiness only counts state observed after this boot started the unit. */
             reason_code?: string;
             reason_params?: {
                 [key: string]: string;

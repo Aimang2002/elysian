@@ -12,6 +12,9 @@ info:
     - Errors: {"error": {"code", "message", "hint", "details"}} with a stable `code`.
     - Changes to units return 202 with a Job. They accept `dry_run`, an
       `Idempotency-Key` header and a `reason`. Read the job to learn the outcome.
+      The same principal, key and request return the first response (the same job)
+      before any other check; the key with a different request fails with idempotency_key_reused.
+    - Operations marked `x-ops-status: planned` are documented but not implemented yet.
     - Lists use cursor pagination: `limit` + `cursor`, responses carry `next_cursor`.
     - Every operation carries `x-ops-risk`: R0 read-only, R1 reversible and small,
       R2 impactful, R3 dangerous, `forbidden` never allowed to AI agents.
@@ -1366,7 +1369,13 @@ components:
         provider: {type: string}
         available: {type: boolean}
         count: {type: integer, description: Objects of this provider in the inbox.}
-        reason_code: {type: string, description: Why it is unavailable (same codes as unit status, e.g. docker_unavailable).}
+        reason_code:
+          type: string
+          description: >-
+            Why it is not available: the codes of unit status (e.g. docker_unavailable with
+            params.cause), provider_unavailable (an error without a code; params.detail), or
+            not_asked_yet (the manager has not asked this provider since it started; clients do not
+            treat this as unavailable).
         reason_params: {type: object, additionalProperties: {type: string}}
     DiscoveredList:
       type: object
@@ -1489,8 +1498,10 @@ components:
         error_code:
           type: string
           description: >-
-            Stable code of a failed object step: invalid_name (params.value), duplicate
-            (params.value), not_found, already_adopted (params.unit), ignored, failed.
+            Stable code of a failed step. Object steps: invalid_name (params.value), duplicate
+            (params.value), not_found, already_adopted (params.unit), ignored, failed. Unit steps
+            whose error carries a reason: the unit status reason codes, e.g. start_failed
+            (params.cause, path, detail).
         error_params: {type: object, additionalProperties: {type: string}}
         action: {type: string}
         layer: {type: integer}
@@ -1681,7 +1692,9 @@ components:
         reason_code:
           type: string
           description: >-
-            Why a unit is not ready: start_failed (params.error), dependency_failed (params.unit),
+            Why a unit is not ready: start_failed (params.cause as in unit status: executable_missing,
+            not_executable, workdir_missing, permission_denied, other; params.path when known;
+            params.detail the raw error, for a disclosure only), dependency_failed (params.unit),
             still_starting (its health check was still in start_period or had no result yet at the
             settle timeout; params.health), unstable (no health check and it did not stay running
             for boot.stable_period, e.g. it crashed; params.phase, params.restarts), not_ready (any

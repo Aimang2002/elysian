@@ -95,6 +95,7 @@ OPS_HOME=$PWD/.dev ./bin/ops logs -f some-unit
 ### 接口开发
 
 - 接口的唯一事实来源是 `api/openapi.yaml`：先改它，再改 `internal/api` 的路由表和处理器。`internal/api` 的 `TestRoutesMatchOpenAPI` 会检查两者一一对应、`x-ops-risk` 一致、每个操作都有 `summary` 和 `description`。
+- **文档先行而每个提交都是绿的**：新操作先写进 `api/openapi.yaml` 并标注 `x-ops-status: planned`（`TestRoutesMatchOpenAPI` 跳过它们）；实现它的提交去掉标注，测试随即要求路由存在、风险一致。路由已经存在而标注还在，测试会失败并提示去掉标注。`x-ops-status` 只接受 `planned`。
 - 处理器不写业务逻辑：变更一律交给 `Jobs.Submit`，错误一律返回 `core.Error`，由 `writeError` 统一映射 HTTP 状态码（映射表只有 `internal/api/errors.go` 一处）。
 - 测试用 `httptest`（见 `internal/api/helpers_test.go`），或监听 `127.0.0.1:0`；不要用固定端口。
 

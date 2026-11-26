@@ -15,6 +15,7 @@
 | 命名 | 路径用小写加连字符，字段用 `snake_case` |
 | 错误 | `{ "error": { "code", "message", "hint", "details" } }`，`code` 是稳定的枚举 |
 | 变更操作 | 返回 `202` 和 Job；支持 `dry_run`、`Idempotency-Key`、`reason` |
+| 幂等 | 同一主体、同一 `Idempotency-Key`、同一请求（24 小时内）→ 与第一次相同的响应（同一个 Job），先于任何预检；同一键用于不同请求 → `idempotency_key_reused` |
 | 分页 | 游标分页：`limit` + `cursor`，响应带 `next_cursor` |
 | 实时 | SSE；支持 `Last-Event-ID` |
 | 认证 | 浏览器用会话 Cookie；程序用 `Authorization: Bearer <令牌>` |
@@ -22,7 +23,7 @@
 
 ## 先写接口、后写实现
 
-接口变更先提交 `api/openapi.yaml`，实现随后提交。尚未实现的操作标注 `x-ops-planned: true`：路由一致性测试暂时跳过它们，实现时去掉这个标注，测试随即要求路由存在。
+接口变更先提交 `api/openapi.yaml`，实现随后提交。尚未实现的操作标注 `x-ops-status: planned`：路由一致性测试暂时跳过它们，所以文档先行的提交也能通过 `make check`；实现这个操作的提交必须去掉标注——路由已经存在而标注还在时，测试会失败并提示去掉它。
 
 ## 修改接口的步骤
 
@@ -87,6 +88,7 @@
 - `GET /discovered` 返回未纳管、未忽略的对象（`items`）、每个支持发现的来源是否可用（`providers`，不可用时带与服务状态相同的原因码）和总数 `count`；`include_ignored=true` 时另带忽略列表 `ignored`。对象的 `attributes` 与服务状态的属性同一份白名单（不含环境变量、命令行、挂载源）。
 - 纳管一个对象（`POST /discovered/{provider}/{name}/adopt`）生成完整 Spec 并提交 `unit.apply` 任务；名称不合法或重名是 `validation_failed`，字段 `metadata.name`，代码 `invalid_name` / `duplicate`。纳管不改对象本身（容器的重启策略不变，`enabled` 由它推出）。
 - 忽略、取消忽略各是一个一步的任务（`discovered.ignore` / `discovered.unignore`）；批量纳管与批量忽略（`POST /discovered/adopt`、`POST /discovered/ignore`）是一个任务、每个对象一步。对象步骤用 `object`（`provider`、`name`）而不是 `unit` 标识，失败时带 `error_code`（`invalid_name`、`duplicate`、`not_found`、`already_adopted`、`ignored`、`failed`）与 `error_params`，一步失败不影响其余。
+- `providers[].reason_code` 除与服务状态相同的原因码（如 `docker_unavailable`）外，还有 `not_asked_yet`（刚启动，还没问过这个来源，客户端不当作不可用）和 `provider_unavailable`（来源返回了没有原因码的错误，`detail`）。
 - 收件箱的内容变化时发布 `discovered.changed`。
 
 ### 分组、批量操作与开机（M1）
@@ -130,7 +132,8 @@
 界面上显示的文字一律由客户端按稳定的代码加参数生成，服务器的 `message` 只是英文兜底，不直接展示给用户。
 
 - **字段错误** `details.fields[].code`（参数在 `params`）：`unknown_field`（`suggestion`）、`required`（`example`）、`type`（`expected`：string、string_list、map、scalar、integer、boolean、duration、size、mapping；`value`）、`one_of`（`values`）、`absolute_path`、`empty`、`invalid_name`（`value`）、`min`（`min`）、`range`（`min`、`max`）、`not_less`（`other`）、`unknown_ref`（`kind`：unit、runner、runtime、provider、probe、group；`value`；`known`）、`self_dependency`、`const`（`value`）、`duplicate`（`value`）、`invalid`（只有 `message` 可用）。
-- **对象步骤的错误** `steps[].error_code`（参数在 `error_params`）：`invalid_name`（`value`）、`duplicate`（`value`）、`not_found`、`already_adopted`（`unit`）、`ignored`、`failed`。
+- **开机记录的原因** `units[].reason_code`：`start_failed`（`cause`、`path`、`detail`，同服务状态）、`dependency_failed`（`unit`）、`still_starting`、`unstable`、`not_ready`、`provider_unavailable`。
+- **步骤的错误** 单元步骤失败时若错误带原因码（如 `start_failed`），`steps[].error_code` / `error_params` 同服务状态的原因码；对象步骤的 `steps[].error_code`（参数在 `error_params`）：`invalid_name`（`value`）、`duplicate`（`value`）、`not_found`、`already_adopted`（`unit`）、`ignored`、`failed`。
 - **系统创建的 Job** 带 `reason_code`（参数在 `reason_params`）：`auto_repair`（应运行但已停止）、`unhealthy`（`message`：健康检查输出）、`boot`（`session`）。人发起的 Job 只有自由文本 `reason`。
 - 新增代码时同时更新 `api/openapi.yaml`、本节和前端的 `zh-CN` 文案（`fieldError.*`、`jobs.reasonCode.*`）。
 
