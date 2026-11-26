@@ -72,7 +72,8 @@
 ### Docker（M2）
 
 - docker 服务的 Spec 是 `spec.docker.container`（容器名，创建后不可改）。容器是否存在是预检警告 `container_missing`，与可执行文件不存在一样只在授权之后计算。
-- 状态里的 `reason_code`（参数在 `reason_params`）说明观测到的状态：`container_missing`、`container_paused`、`docker_unavailable`、`oom_killed`。界面按代码翻译，`message` 只是英文兜底。
+- 状态里的 `reason_code`（参数在 `reason_params`）说明观测到的状态：`container_missing`、`container_paused`、`docker_unavailable`（`cause`：`socket_missing`、`permission_denied`、`connection_refused`、`api_version_unsupported`、`timeout`、`other`；`detail` 是技术细节）、`oom_killed`。有原因码时界面只显示翻译后的文字，`message` 与 `detail` 只出现在详情页折叠的"技术细节"里。
+- 来源无法观测时 `provider_unavailable` 为真、`sync` 为 `unknown`（状态未知，不算漂移、不自动修复）。`sync` 为 `drifted` 时 `drift` 区分 `should_run`（应开未开）与 `should_stop`（不该运行却在运行）。`flapping` 标出频繁重启（默认 10 分钟内至少 3 次，`config.yaml` 的 `flapping.restarts` / `flapping.window`），`recent_restarts` 是窗口内的次数。`/overview` 的计数另有 `unknown`、`should_stop`、`flapping`。
 - `attributes` 是只用于显示的容器信息（镜像、短 ID、创建时间、重启策略、网络模式、已发布端口、日志驱动），从不包含环境变量、挂载源路径或命令行。
 - `capability_notes` 说明某个能力为什么不可用，例如日志驱动不支持读取：`{capability: "logs", code: "log_driver_unsupported", params: {driver}}`。
 - **开机自启与外部设置**：`boot_setting` 存在时（docker 的重启策略），`enable` / `disable` 会同时修改外部设置（打开时取 `on_value`，关闭时取 `off_value`），客户端必须先确认并写明旧值和新值。外部被改过、与 `spec.enabled` 不一致时 `boot_mismatch` 为真；`POST .../actions/boot-push` 把外部设置改成与面板一致，`POST .../actions/boot-pull` 把面板的开机自启改成与外部一致，各自只改一边，都是 R2，都不会自动执行。

@@ -1005,7 +1005,13 @@ components:
       enum: [disabled, unknown, starting, healthy, unhealthy]
       description: "`starting`: the check fails but the unit is still within the health check's `start_period`; failures do not count yet."
     Intent: {type: string, enum: [running, stopped]}
-    Sync: {type: string, enum: [ok, converging, drifted, held]}
+    Sync:
+      type: string
+      enum: [ok, converging, drifted, held, unknown]
+      description: >-
+        unknown: the unit's provider cannot observe it right now (status.provider_unavailable,
+        for example the Docker daemon is down); its state is not known, so it is neither counted
+        as drifted nor repaired.
     Capability: {type: string, enum: [start, stop, restart, logs, stats, set_boot, exec, edit, delete]}
     JobState: {type: string, enum: [planned, queued, pending_approval, running, succeeded, failed, rejected, canceled]}
     UnitSpec:
@@ -1095,9 +1101,28 @@ components:
             Stable code explaining the observed state; clients localise it with reason_params.
             container_missing (the referenced container does not exist; params.container),
             container_paused (the container is paused), docker_unavailable (the Docker daemon
-            cannot be reached or does not support the API version; params.detail), oom_killed
+            cannot be reached or does not support the API version; params.cause is one of
+            socket_missing, permission_denied, connection_refused, api_version_unsupported,
+            timeout, other; params.detail is technical detail for a disclosure, not for the main
+            text), oom_killed
             (the last exit was an out-of-memory kill).
         reason_params: {type: object, additionalProperties: {type: string}}
+        provider_unavailable:
+          type: boolean
+          description: The provider cannot observe the unit (sync is then unknown); reason_code says why.
+        drift:
+          type: string
+          enum: [should_run, should_stop]
+          description: >-
+            Set when sync is drifted. should_run: it should run but does not (or is unhealthy);
+            should_stop: it should not run but does. Clients must label the two differently.
+        flapping:
+          type: boolean
+          description: >-
+            The unit restarted at least flapping.restarts times (default 3) within flapping.window
+            (default 10m), whatever its current phase.
+        recent_restarts: {type: integer, description: Restarts observed within restart_window_seconds.}
+        restart_window_seconds: {type: integer, description: The flapping window, for display.}
         boot_setting:
           type: object
           description: >-
@@ -1357,13 +1382,16 @@ components:
             secret: {type: string, description: Shown only once.}
     SyncCounts:
       type: object
-      required: [total, ok, converging, drifted, held]
+      required: [total, ok, converging, drifted, held, unknown, should_stop, flapping]
       properties:
         total: {type: integer}
         ok: {type: integer}
         converging: {type: integer}
-        drifted: {type: integer}
+        drifted: {type: integer, description: All drifted units; should_stop of them should not run.}
         held: {type: integer}
+        unknown: {type: integer, description: Units whose provider cannot observe them.}
+        should_stop: {type: integer, description: Drifted units that run although they should not.}
+        flapping: {type: integer, description: Units restarting frequently (any sync).}
     Group:
       type: object
       required: [name, counts, units, defined]

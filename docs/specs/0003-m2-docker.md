@@ -214,6 +214,13 @@ M1 的删除是"先停止服务，再删除配置"，对进程类合理，对容
 - **预检的影响**：自动修复为关的 Provider（docker）新建服务时，影响写"创建后不启动也不停止"，不再是"创建并启动"。
 - **固定的 API 版本**是 `v1.44`（服务器上的守护进程支持 1.40–1.54）。
 
+### 实现中的澄清（第一批验收后，2026-11-26）
+
+- **状态未知**：来源暂时无法观测时（`provider_unavailable`，例如 `docker_unavailable`），`sync` 是新增的 `unknown`，不再是 `drifted`。它单独计数，总览只在非零时显示一个"状态未知"的数字，每个不可用的来源一条横幅（写明原因和受影响的数量），受影响的服务折叠在横幅下，不进"需要处理"，也不自动修复。`container_missing`、`container_paused` 是已知的真实问题，不属于这一类。
+- **"不该运行却在运行"**：`sync` 为 `drifted` 时状态里带 `drift`：`should_run`（应开未开）或 `should_stop`（不该运行却在运行）。两者文字和计数分开；计数里 `drifted` 仍是全部漂移，另有 `should_stop`。适用于所有 Provider。
+- **频繁重启**：与 Provider 无关的标记 `flapping`：在 `flapping.window`（默认 10 分钟）内观测到至少 `flapping.restarts`（默认 3）次重启即为真，状态里同时给出 `recent_restarts` 与 `restart_window_seconds`；界面显示"频繁重启：10 分钟内 N 次"，并列入"需要处理"。管理器启动时已有的重启次数不算"最近"。
+- **原因码的参数**：`docker_unavailable` 带 `cause`（`socket_missing`、`permission_denied`、`connection_refused`、`api_version_unsupported`、`timeout`、`other`），界面据此说明原因；`detail` 只放在详情页折叠的"技术细节"里。有原因码时，界面只显示翻译后的文字，不显示服务器的英文 `message`。
+
 ---
 
 ## 4. 设计：B 部署与接入
