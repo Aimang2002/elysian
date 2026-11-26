@@ -194,6 +194,12 @@ func (t *Tracker) Begin(ctx context.Context, session *core.BootSession, units *r
 	t.log.Info("boot.start submitted", "boot_id", session.ID, "job", j.ID, "units", len(targets))
 }
 
+// hasHealth: the unit has a health check, its own or the external
+// system's (a container HEALTHCHECK reported by the provider).
+func hasHealth(v registry.View) bool {
+	return v.Unit.Spec.Health != nil || v.Status.Health != core.HealthDisabled
+}
+
 // up reports whether a unit looks up (used to decide which units a resumed
 // session still has to start; readiness for the record is judged by
 // readiness).
@@ -403,7 +409,7 @@ func (t *Tracker) track(ctx context.Context, session core.BootSession, units *re
 		if inJob && (st == core.StepPending || (st != core.StepSkipped && u.StartedAt.IsZero())) {
 			return // this boot has not started it yet
 		}
-		ok, wait := readiness(v.Status, v.Unit.Spec.Health != nil, sinceOf(id), t.opts.Clock.Now(), t.opts.StablePeriod)
+		ok, wait := readiness(v.Status, hasHealth(v), sinceOf(id), t.opts.Clock.Now(), t.opts.StablePeriod)
 		if ok {
 			u.Outcome, u.ReadyAt, u.ReasonCode, u.ReasonParams = OutcomeReady, t.opts.Clock.Now(), "", nil
 			update(u)
@@ -422,7 +428,7 @@ func (t *Tracker) track(ctx context.Context, session core.BootSession, units *re
 	// times and skip codes are facts recorded whatever the outcome (a unit
 	// may be seen ready before its step event arrives); reasons only
 	// matter while the unit is not ready.
-	apply := func(id core.UnitID, state core.StepState, errMsg, skipCode, dep string, at time.Time) {
+	apply := func(id core.UnitID, state core.StepState, errMsg, errCode string, errParams map[string]string, skipCode, dep string, at time.Time) {
 		u, tracked := byUnit[id]
 		if !tracked {
 			return
@@ -440,7 +446,7 @@ func (t *Tracker) track(ctx context.Context, session core.BootSession, units *re
 				u.SkipCode, changed = "", true
 			}
 			if state == core.StepFailed && u.Outcome == OutcomePending {
-				u.ReasonCode, u.ReasonParams, changed = core.BootStartFailed, map[string]string{"error": errMsg}, true
+				u.ReasonCode, u.ReasonParams, changed = core.BootStartFailed, startFailedParams(errMsg, errCode, errParams), true
 			}
 		case core.StepSkipped:
 			if u.StartedAt.IsZero() && u.SkipCode == "" && skipCode != "" {
@@ -464,7 +470,7 @@ func (t *Tracker) track(ctx context.Context, session core.BootSession, units *re
 				continue
 			}
 			for _, s := range j.Steps {
-				apply(s.Unit, s.State, s.Error, s.SkipCode, s.SkipParams["unit"], s.StartedAt)
+				apply(s.Unit, s.State, s.Error, s.ErrorCode, s.ErrorParams, s.SkipCode, s.SkipParams["unit"], s.StartedAt)
 			}
 		}
 	}
@@ -486,7 +492,9 @@ func (t *Tracker) track(ctx context.Context, session core.BootSession, units *re
 		// The step's recorded start, never the time the event arrived: an
 		// instance started right after the step must not look older.
 		at, _ := raw["started_at"].(time.Time)
-		apply(ev.Unit, core.StepState(state), msg, code, dep, at)
+		errCode, _ := raw["error_code"].(string)
+		errParams, _ := raw["error_params"].(map[string]string)
+		apply(ev.Unit, core.StepState(state), msg, errCode, errParams, code, dep, at)
 	}
 	// finish waits briefly for the session's jobs to end, applies their
 	// final records and marks tracked units no boot job started.
@@ -544,7 +552,7 @@ func (t *Tracker) track(ctx context.Context, session core.BootSession, units *re
 				if u.ReasonCode == "" {
 					u.ReasonCode = core.BootNotReady
 					if v, ok := units.Get(id); ok {
-						u.ReasonCode, u.ReasonParams = notReadyReason(v.Status, v.Unit.Spec.Health != nil, sinceOf(id))
+						u.ReasonCode, u.ReasonParams = notReadyReason(v.Status, hasHealth(v), sinceOf(id))
 					}
 				}
 				update(u)
@@ -580,4 +588,17 @@ func (t *Tracker) save(ctx context.Context, bootID string, u core.BootUnit) {
 	if err := t.opts.Store.SaveBootUnit(ctx, bootID, u); err != nil {
 		t.log.Error("save boot unit", "unit", u.Unit, "err", err)
 	}
+}
+
+// startFailedParams are the params of a boot unit's start_failed reason:
+// the step's own start_failed reason when it has one (cause, path,
+// detail), otherwise cause "other" with the step error as detail.
+func startFailedParams(errMsg, code string, params map[string]string) map[string]string {
+	out := map[string]string{"cause": core.StartCauseOther, "detail": errMsg}
+	if code == core.ReasonStartFailed {
+		for k, v := range params {
+			out[k] = v
+		}
+	}
+	return out
 }

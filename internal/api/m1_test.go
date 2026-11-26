@@ -28,7 +28,12 @@ func TestUnitSchemaAndTemplates(t *testing.T) {
 		t.Fatal("start_period missing from the schema")
 	}
 	p := ro.do("GET", "/providers", nil, nil)
-	prov := p.body["items"].([]any)[0].(map[string]any)
+	var prov map[string]any
+	for _, it := range p.body["items"].([]any) {
+		if m := it.(map[string]any); m["kind"] == "process" {
+			prov = m
+		}
+	}
 	tpls := prov["templates"].([]any)
 	if len(tpls) != 3 || !strings.Contains(string(p.raw), `"x-ops-widget":"args"`) {
 		t.Fatalf("templates/annotations missing: %s", p.raw)

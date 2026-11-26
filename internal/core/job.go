@@ -19,10 +19,59 @@ const (
 	ActionDelete  Action = "unit.delete"
 	ActionEnable  Action = "unit.enable"
 	ActionDisable Action = "unit.disable"
+	// ActionBootPush sets the external boot setting from spec.enabled;
+	// ActionBootPull sets spec.enabled from the external boot setting.
+	ActionBootPush Action = "unit.boot_push"
+	ActionBootPull Action = "unit.boot_pull"
 	// ActionBootStart starts the enabled units of a new boot as one batch
 	// (its steps are unit.start).
 	ActionBootStart Action = "boot.start"
+	// Discovered-object actions (spec 0003 A9): their steps name an
+	// object, not a unit. Adopt writes a unit spec per object; ignore and
+	// unignore change the ignore list.
+	ActionAdopt    Action = "discovered.adopt"
+	ActionIgnore   Action = "discovered.ignore"
+	ActionUnignore Action = "discovered.unignore"
 )
+
+// ObjectAction reports whether a's steps name objects instead of units.
+func ObjectAction(a Action) bool {
+	return a == ActionAdopt || a == ActionIgnore || a == ActionUnignore
+}
+
+// Stable error codes of object steps (JobStep.ErrorCode).
+const (
+	StepErrInvalidName    = "invalid_name"    // value
+	StepErrDuplicate      = "duplicate"       // value
+	StepErrNotFound       = "not_found"       //
+	StepErrAlreadyAdopted = "already_adopted" // unit
+	StepErrIgnored        = "ignored"         //
+	StepErrFailed         = "failed"          //
+)
+
+// StepError is a step failure with a stable code; the engine records the
+// code and params on the step besides the message.
+type StepError struct {
+	Code   string
+	Params map[string]string
+	Msg    string
+}
+
+func (e *StepError) Error() string { return e.Msg }
+
+// Reasoned is implemented by errors that carry a stable reason code (for
+// example a process that could not be started: start_failed with its
+// cause); the engine records it on the failed step.
+type Reasoned interface {
+	Reason() (code string, params map[string]string)
+}
+
+// JobItem is one object of a discovered.* request; Spec is the unit an
+// adopt step writes.
+type JobItem struct {
+	Object ObjectRef `json:"object"`
+	Spec   *Unit     `json:"spec,omitempty"`
+}
 
 // JobState is the lifecycle state of a job.
 type JobState string
@@ -119,12 +168,20 @@ type JobRequest struct {
 	RestartAfter bool `json:"restart_after,omitempty"`
 	// SetEnabled makes a start or stop job also set spec.enabled.
 	SetEnabled *bool `json:"set_enabled,omitempty"`
+	// Items are the objects of a discovered.* job (one step each).
+	Items []JobItem `json:"items,omitempty"`
+	// InitialIntent is the intent an apply job gives a unit it creates
+	// (adoption: the object's state at that moment). Not part of the
+	// idempotency hash: it is derived by the server, not requested.
+	InitialIntent Intent `json:"initial_intent,omitempty"`
 }
 
-// PlanStep is one unit action inside a plan.
+// PlanStep is one unit action inside a plan; steps of discovered.* jobs
+// name an object instead of a unit.
 type PlanStep struct {
-	Unit   UnitID `json:"unit"`
-	Action Action `json:"action"`
+	Unit   UnitID     `json:"unit,omitzero"`
+	Object *ObjectRef `json:"object,omitempty"`
+	Action Action     `json:"action"`
 	// WaitFor lists units of earlier layers this step waits on, with the
 	// condition to wait for.
 	WaitFor []Dependency `json:"wait_for,omitempty"`
@@ -146,11 +203,18 @@ type Plan struct {
 
 // JobStep records the execution of one plan step.
 type JobStep struct {
-	Unit   UnitID    `json:"unit"`
+	Unit   UnitID     `json:"unit,omitzero"`
+	Object *ObjectRef `json:"object,omitempty"`
+	// Spec is the unit a discovered.adopt step writes.
+	Spec   *Unit     `json:"spec,omitempty"`
 	Action Action    `json:"action"`
 	Layer  int       `json:"layer"`
 	State  StepState `json:"state"`
 	Error  string    `json:"error,omitempty"`
+	// ErrorCode / ErrorParams: a failed object step's stable reason
+	// (StepErr* constants).
+	ErrorCode   string            `json:"error_code,omitempty"`
+	ErrorParams map[string]string `json:"error_params,omitempty"`
 	// SkipCode says why a skipped step did not run (see the SkipX
 	// constants); SkipParams carry its values.
 	SkipCode   string            `json:"skip_code,omitempty"`
@@ -162,12 +226,14 @@ type JobStep struct {
 // Job is one asynchronous change operation. Job records double as the audit
 // trail of changes.
 type Job struct {
-	ID         string    `json:"id"`
-	Action     Action    `json:"action"`
-	Targets    []UnitID  `json:"targets"`
-	Principal  Principal `json:"principal"`
-	Reason     string    `json:"reason,omitempty"`
-	ReasonCode JobReason `json:"reason_code,omitempty"`
+	ID      string   `json:"id"`
+	Action  Action   `json:"action"`
+	Targets []UnitID `json:"targets"`
+	// Objects are the objects of a discovered.* job.
+	Objects    []ObjectRef `json:"objects,omitempty"`
+	Principal  Principal   `json:"principal"`
+	Reason     string      `json:"reason,omitempty"`
+	ReasonCode JobReason   `json:"reason_code,omitempty"`
 	// ReasonParams are the values for ReasonCode.
 	ReasonParams   map[string]string `json:"reason_params,omitempty"`
 	State          JobState          `json:"state"`
@@ -183,13 +249,15 @@ type Job struct {
 	// Spec is the document an apply job writes.
 	Spec *Unit `json:"spec,omitempty"`
 	// SpecBefore is the unit document before an apply or delete job.
-	SpecBefore   *Unit      `json:"spec_before,omitempty"`
-	RestartAfter bool       `json:"restart_after,omitempty"`
-	SetEnabled   *bool      `json:"set_enabled,omitempty"`
-	Preflight    *Preflight `json:"preflight,omitempty"`
-	CreatedAt    time.Time  `json:"created_at"`
-	StartedAt    time.Time  `json:"started_at,omitzero"`
-	FinishedAt   time.Time  `json:"finished_at,omitzero"`
+	SpecBefore   *Unit `json:"spec_before,omitempty"`
+	RestartAfter bool  `json:"restart_after,omitempty"`
+	SetEnabled   *bool `json:"set_enabled,omitempty"`
+	// InitialIntent: see JobRequest.
+	InitialIntent Intent     `json:"initial_intent,omitempty"`
+	Preflight     *Preflight `json:"preflight,omitempty"`
+	CreatedAt     time.Time  `json:"created_at"`
+	StartedAt     time.Time  `json:"started_at,omitzero"`
+	FinishedAt    time.Time  `json:"finished_at,omitzero"`
 }
 
 // JobSubmitter submits jobs. The job engine implements it; responders,

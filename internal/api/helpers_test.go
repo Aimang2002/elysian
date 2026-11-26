@@ -64,6 +64,8 @@ func newEnv(t *testing.T, mod func(*config.Config)) *env {
 	home := t.TempDir()
 	t.Cleanup(func() { killLeftovers(home) })
 	cfg := config.Default(home)
+	// Never the real Docker daemon (a dial of the default socket panics).
+	cfg.Providers = map[string]config.ProviderConfig{"docker": {Socket: filepath.Join(home, "no-docker.sock")}}
 	cfg.Reconcile.Interval = core.Duration(time.Second)
 	cfg.HTTP.Heartbeat = core.Duration(200 * time.Millisecond)
 	cfg.HTTP.RateLimit, cfg.HTTP.RateBurst = 1000, 1000

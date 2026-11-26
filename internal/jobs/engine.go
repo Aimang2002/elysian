@@ -10,6 +10,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"sort"
@@ -31,6 +32,11 @@ type Store interface {
 // StepFunc executes one plan step for one unit. It runs with the step
 // timeout in ctx and the principal of the job in ctx.
 type StepFunc func(ctx context.Context, unit registry.View, step core.PlanStep) error
+
+// ObjectStepFunc executes one step of a discovered.* job: one object (and
+// for adopt, the unit spec to write). A *core.StepError gives the failure
+// a stable code.
+type ObjectStepFunc func(ctx context.Context, item core.JobItem) error
 
 // Options configures the engine.
 type Options struct {
@@ -63,6 +69,7 @@ type Engine struct {
 	mu        sync.Mutex
 	active    map[core.UnitID]string
 	executors map[core.Action]StepFunc
+	objects   map[core.Action]ObjectStepFunc
 	closed    bool
 }
 
@@ -85,7 +92,7 @@ func New(opts Options) *Engine {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	e := &Engine{opts: opts, log: opts.Logger.With("component", "jobs"), ctx: ctx, cancel: cancel,
-		active: map[core.UnitID]string{}, executors: map[core.Action]StepFunc{}}
+		active: map[core.UnitID]string{}, executors: map[core.Action]StepFunc{}, objects: map[core.Action]ObjectStepFunc{}}
 	e.executors[core.ActionStart] = e.execStart
 	e.executors[core.ActionStop] = e.execStop
 	e.executors[core.ActionRestart] = e.execRestart
@@ -95,8 +102,24 @@ func New(opts Options) *Engine {
 		e.executors[core.ActionDelete] = e.execDelete
 		e.executors[core.ActionEnable] = e.execSetBoot(true)
 		e.executors[core.ActionDisable] = e.execSetBoot(false)
+		e.executors[core.ActionBootPush] = e.execBootPush
+		e.executors[core.ActionBootPull] = e.execBootPull
 	}
 	return e
+}
+
+// RegisterObjectExecutor adds the executor of a discovered.* action.
+func (e *Engine) RegisterObjectExecutor(a core.Action, f ObjectStepFunc) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if !core.ObjectAction(a) {
+		return core.Errorf(core.CodeInvalidArgument, "%s is not an object action", a)
+	}
+	if _, ok := e.objects[a]; ok {
+		return core.Errorf(core.CodeAlreadyExists, "executor for %s already registered", a)
+	}
+	e.objects[a] = f
+	return nil
 }
 
 // RegisterExecutor adds the executor of a new action (for example spec
@@ -177,6 +200,10 @@ func requestHash(req core.JobRequest) string {
 	if req.RestartAfter {
 		extra += "\nrestart"
 	}
+	if len(req.Items) > 0 {
+		b, _ := json.Marshal(req.Items)
+		extra += "\n" + string(b)
+	}
 	sum := sha256.Sum256([]byte(string(req.Action) + "\n" + strings.Join(ids, ",") + extra))
 	return hex.EncodeToString(sum[:])
 }
@@ -189,6 +216,9 @@ func (e *Engine) Submit(ctx context.Context, req core.JobRequest) (*core.Job, er
 	}
 	e.mu.Lock()
 	_, known := e.executors[req.Action]
+	if !known {
+		_, known = e.objects[req.Action]
+	}
 	closed := e.closed
 	e.mu.Unlock()
 	if closed {
@@ -197,31 +227,32 @@ func (e *Engine) Submit(ctx context.Context, req core.JobRequest) (*core.Job, er
 	if !known {
 		return nil, core.Errorf(core.CodeInvalidArgument, "unknown action %q", req.Action)
 	}
+	if core.ObjectAction(req.Action) {
+		return e.submitObjects(ctx, principal, req)
+	}
+	if len(req.Items) > 0 {
+		return nil, core.NewError(core.CodeInvalidArgument, "items are only valid for discovered.* actions")
+	}
 	if req.Spec != nil && req.Action != core.ActionApply {
 		return nil, core.NewError(core.CodeInvalidArgument, "a spec payload is only valid for unit.apply")
+	}
+	if req.InitialIntent != "" && req.Action != core.ActionApply {
+		return nil, core.NewError(core.CodeInvalidArgument, "initial_intent is only valid for unit.apply")
 	}
 	if req.Action == core.ActionApply {
 		if req.Spec == nil {
 			return nil, core.NewError(core.CodeInvalidArgument, "unit.apply needs a spec")
 		}
-		spec := *req.Spec
-		if spec.APIVersion == "" {
-			spec.APIVersion = core.APIVersion
-		}
-		if spec.Kind == "" {
-			spec.Kind = core.KindUnit
-		}
-		if err := e.opts.Specs.Check(ctx, spec); err != nil {
-			return nil, err
-		}
-		id := spec.ID(e.opts.Units.Node())
+		id := req.Spec.ID(e.opts.Units.Node())
 		for _, t := range req.Targets {
 			if t != id {
 				return nil, core.Errorf(core.CodeInvalidArgument, "target %s does not match the spec (%s)", t, id)
 			}
 		}
-		req.Spec = &spec
-		req.Targets = []core.UnitID{id}
+		req = e.normalize(req)
+		if err := e.opts.Specs.Check(ctx, *req.Spec); err != nil {
+			return nil, err
+		}
 	}
 	if req.SetEnabled != nil && req.Action != core.ActionStart && req.Action != core.ActionStop {
 		return nil, core.NewError(core.CodeInvalidArgument, "set_enabled is only valid for start and stop")
@@ -293,7 +324,7 @@ func (e *Engine) Submit(ctx context.Context, req core.JobRequest) (*core.Job, er
 		ReasonCode: req.ReasonCode, ReasonParams: req.ReasonParams,
 		DryRun: req.DryRun, IdempotencyKey: req.IdempotencyKey, RequestID: req.RequestID,
 		Decision: &decision, Plan: plan, CreatedAt: e.opts.Clock.Now(), Spec: req.Spec,
-		RestartAfter: req.RestartAfter, SetEnabled: req.SetEnabled,
+		RestartAfter: req.RestartAfter, SetEnabled: req.SetEnabled, InitialIntent: req.InitialIntent,
 	}
 	if req.Action == core.ActionApply || req.Action == core.ActionDelete {
 		if before, err := e.opts.Specs.Get(ctx, targets[0].Name); err == nil {
@@ -316,6 +347,13 @@ func (e *Engine) Submit(ctx context.Context, req core.JobRequest) (*core.Job, er
 			job.Steps = append(job.Steps, step)
 		}
 	}
+	return e.enqueue(ctx, req, job, principal)
+}
+
+// enqueue finishes a submission: dry runs return the plan; otherwise the
+// idempotency key is reserved, the policy decision applied, the units (or
+// objects) locked and the job started.
+func (e *Engine) enqueue(ctx context.Context, req core.JobRequest, job *core.Job, principal core.Principal) (*core.Job, error) {
 	if req.DryRun {
 		job.State = core.JobPlanned
 		return job, nil
@@ -338,6 +376,7 @@ func (e *Engine) Submit(ctx context.Context, req core.JobRequest) (*core.Job, er
 		}
 	}
 
+	decision := *job.Decision
 	switch decision.Effect {
 	case core.EffectDeny:
 		job.State = core.JobRejected
@@ -354,7 +393,7 @@ func (e *Engine) Submit(ctx context.Context, req core.JobRequest) (*core.Job, er
 		return job, nil
 	}
 
-	if busy := e.acquire(job.ID, targets); busy != nil {
+	if busy := e.acquire(job.ID, lockIDs(job)); busy != nil {
 		if req.IdempotencyKey != "" {
 			_ = e.opts.Store.ReleaseIdempotencyKey(context.WithoutCancel(ctx), principal.String(), req.IdempotencyKey)
 		}
@@ -362,7 +401,7 @@ func (e *Engine) Submit(ctx context.Context, req core.JobRequest) (*core.Job, er
 	}
 	job.State = core.JobQueued
 	if err := e.opts.Store.SaveJob(ctx, job); err != nil {
-		e.release(job.ID, targets)
+		e.release(job.ID, lockIDs(job))
 		if req.IdempotencyKey != "" {
 			_ = e.opts.Store.ReleaseIdempotencyKey(context.WithoutCancel(ctx), principal.String(), req.IdempotencyKey)
 		}
@@ -373,6 +412,119 @@ func (e *Engine) Submit(ctx context.Context, req core.JobRequest) (*core.Job, er
 	e.wg.Add(1)
 	go e.run(job)
 	return snapshot, nil
+}
+
+// normalize applies the defaults Submit applies before hashing a request
+// (apply: apiVersion, kind and the target derived from the spec).
+func (e *Engine) normalize(req core.JobRequest) core.JobRequest {
+	if req.Action != core.ActionApply || req.Spec == nil {
+		return req
+	}
+	spec := *req.Spec
+	if spec.APIVersion == "" {
+		spec.APIVersion = core.APIVersion
+	}
+	if spec.Kind == "" {
+		spec.Kind = core.KindUnit
+	}
+	req.Spec = &spec
+	req.Targets = []core.UnitID{spec.ID(e.opts.Units.Node())}
+	return req
+}
+
+// Replay answers a request whose Idempotency-Key was already used by the
+// same principal, before any other check (the API contract: the same key
+// and request give the first response). found is false when the key is
+// new; a key used for a different request is idempotency_key_reused.
+func (e *Engine) Replay(ctx context.Context, req core.JobRequest) (job *core.Job, found bool, err error) {
+	if req.IdempotencyKey == "" || req.DryRun {
+		return nil, false, nil
+	}
+	principal, ok := core.PrincipalFrom(ctx)
+	if !ok {
+		return nil, false, nil
+	}
+	rec, found, err := e.opts.Store.LookupIdempotencyKey(ctx, principal.String(), req.IdempotencyKey)
+	if err != nil || !found {
+		return nil, false, err
+	}
+	if rec.RequestHash != requestHash(e.normalize(req)) {
+		return nil, true, core.NewError(core.CodeIdempotencyMismatch, "idempotency key was used for a different request").
+			WithHint("use a new key for a different request").WithDetail("job_id", rec.JobID)
+	}
+	j, err := e.waitForJob(ctx, rec.JobID)
+	return j, true, err
+}
+
+// submitObjects plans a discovered.* job: one step per object, one layer
+// (steps are independent; a failure does not stop the others).
+func (e *Engine) submitObjects(ctx context.Context, principal core.Principal, req core.JobRequest) (*core.Job, error) {
+	if len(req.Targets) > 0 || req.Spec != nil || req.SetEnabled != nil || req.RestartAfter {
+		return nil, core.Errorf(core.CodeInvalidArgument, "%s takes items only", req.Action)
+	}
+	if len(req.Items) == 0 {
+		return nil, core.NewError(core.CodeInvalidArgument, "no items")
+	}
+	seen := map[core.ObjectRef]bool{}
+	targets := []core.UnitID{}
+	var ptargets []core.PolicyTarget
+	job := &core.Job{
+		ID: newID(), Action: req.Action, Principal: principal, Reason: req.Reason,
+		DryRun: req.DryRun, IdempotencyKey: req.IdempotencyKey, RequestID: req.RequestID, CreatedAt: e.opts.Clock.Now(),
+	}
+	var layer []core.PlanStep
+	for _, it := range req.Items {
+		if it.Object.Provider == "" || it.Object.Name == "" {
+			return nil, core.NewError(core.CodeInvalidArgument, "every item needs a provider and a name")
+		}
+		if seen[it.Object] {
+			return nil, core.Errorf(core.CodeInvalidArgument, "%s is listed twice", it.Object)
+		}
+		seen[it.Object] = true
+		if req.Action == core.ActionAdopt {
+			if it.Spec == nil {
+				return nil, core.Errorf(core.CodeInvalidArgument, "adopting %s needs a spec", it.Object)
+			}
+			spec := *it.Spec
+			if spec.APIVersion == "" {
+				spec.APIVersion = core.APIVersion
+			}
+			if spec.Kind == "" {
+				spec.Kind = core.KindUnit
+			}
+			it.Spec = &spec
+			if id, err := core.NewUnitID(e.opts.Units.Node(), spec.Spec.Provider, spec.Metadata.Name); err == nil {
+				targets = append(targets, id)
+				ptargets = append(ptargets, core.PolicyTarget{ID: id, Protected: spec.Spec.Protected, Group: spec.Metadata.Group, Tags: spec.Metadata.Tags})
+			}
+		} else {
+			it.Spec = nil
+		}
+		obj := it.Object
+		layer = append(layer, core.PlanStep{Object: &obj, Action: req.Action})
+		job.Objects = append(job.Objects, obj)
+		job.Steps = append(job.Steps, core.JobStep{Object: &obj, Spec: it.Spec, Action: req.Action, State: core.StepPending})
+	}
+	job.Targets = targets
+	risk := core.ActionRisk(req.Action, len(req.Items))
+	decision, err := e.opts.Policy.Decide(ctx, core.PolicyRequest{Principal: principal, Action: req.Action, Risk: risk, Targets: ptargets, Reason: req.Reason, DryRun: req.DryRun})
+	if err != nil {
+		decision = core.Decision{Effect: core.EffectDeny, Reason: "policy error: " + err.Error(), Policy: e.opts.Policy.Name(), Risk: risk}
+	}
+	job.Decision = &decision
+	job.Plan = &core.Plan{Layers: [][]core.PlanStep{layer}, Risk: decision.Risk, RequiresApproval: decision.Effect == core.EffectRequireApproval}
+	return e.enqueue(ctx, req, job, principal)
+}
+
+// lockIDs are the keys a job holds while it runs: its units, and for
+// object steps a key per object (never a real unit id: the name carries a
+// prefix units cannot have).
+func lockIDs(j *core.Job) []core.UnitID {
+	ids := append([]core.UnitID(nil), j.Targets...)
+	for _, o := range j.Objects {
+		ids = append(ids, core.UnitID{Provider: o.Provider, Name: "object:" + o.Name})
+	}
+	return ids
 }
 
 // waitForJob returns the job of an idempotent resubmission; the original
@@ -478,6 +630,7 @@ func cloneJob(j *core.Job) *core.Job {
 	c := *j
 	c.Steps = append([]core.JobStep(nil), j.Steps...)
 	c.Targets = append([]core.UnitID(nil), j.Targets...)
+	c.Objects = append([]core.ObjectRef(nil), j.Objects...)
 	return &c
 }
 
@@ -520,6 +673,20 @@ func (e *Engine) audit(j *core.Job, result string) {
 		}
 		entry.Details["set_enabled"] = *j.SetEnabled
 	}
+	if len(j.Objects) > 0 {
+		if entry.Details == nil {
+			entry.Details = map[string]any{}
+		}
+		entry.Details["objects"] = j.Objects
+		if j.Action == core.ActionAdopt {
+			// The complete configuration each step writes.
+			specs := make([]*core.Unit, 0, len(j.Steps))
+			for _, st := range j.Steps {
+				specs = append(specs, st.Spec)
+			}
+			entry.Details["specs_after"] = specs
+		}
+	}
 	if err := e.opts.Store.AppendAudit(ctx, entry); err != nil {
 		e.log.Error("append audit", "job", j.ID, "err", err)
 	}
@@ -527,7 +694,18 @@ func (e *Engine) audit(j *core.Job, result string) {
 
 // publishStep announces a step's state change (job.updated).
 func (e *Engine) publishStep(j *core.Job, s core.JobStep) {
-	step := map[string]any{"unit": s.Unit, "action": string(s.Action), "state": string(s.State), "layer": s.Layer}
+	step := map[string]any{"action": string(s.Action), "state": string(s.State), "layer": s.Layer}
+	if s.Object != nil {
+		step["object"] = *s.Object
+	} else {
+		step["unit"] = s.Unit
+	}
+	if s.ErrorCode != "" {
+		step["error_code"] = s.ErrorCode
+		if s.ErrorParams != nil {
+			step["error_params"] = s.ErrorParams
+		}
+	}
 	if !s.StartedAt.IsZero() {
 		step["started_at"] = s.StartedAt
 	}
@@ -546,6 +724,9 @@ func (e *Engine) publishStep(j *core.Job, s core.JobStep) {
 
 func (e *Engine) publish(j *core.Job, t core.EventType) {
 	data := map[string]any{"action": string(j.Action), "state": string(j.State), "targets": j.Targets}
+	if len(j.Objects) > 0 {
+		data["objects"] = j.Objects
+	}
 	if j.Error != nil {
 		data["error"] = j.Error.Message
 	}
@@ -555,7 +736,7 @@ func (e *Engine) publish(j *core.Job, t core.EventType) {
 // run executes a job layer by layer.
 func (e *Engine) run(j *core.Job) {
 	defer e.wg.Done()
-	defer e.release(j.ID, j.Targets)
+	defer e.release(j.ID, lockIDs(j))
 	ctx := context.WithValue(core.WithPrincipal(e.ctx, j.Principal), jobKey{}, j)
 	var mu sync.Mutex
 	j.State = core.JobRunning
@@ -569,7 +750,7 @@ func (e *Engine) run(j *core.Job) {
 		var wg sync.WaitGroup
 		for _, step := range layer {
 			mu.Lock()
-			idx := stepIndex(j, step.Unit, li)
+			idx := stepIndex(j, step, li)
 			if j.Steps[idx].State == core.StepSkipped {
 				mu.Unlock()
 				continue
@@ -588,6 +769,10 @@ func (e *Engine) run(j *core.Job) {
 				continue
 			}
 			mu.Unlock()
+			item := core.JobItem{Spec: j.Steps[idx].Spec}
+			if step.Object != nil {
+				item.Object = *step.Object
+			}
 			wg.Add(1)
 			go func(step core.PlanStep, idx int) {
 				defer wg.Done()
@@ -601,12 +786,22 @@ func (e *Engine) run(j *core.Job) {
 				e.persist(cloneJob(j))
 				mu.Unlock()
 				e.publishStep(j, running)
-				err := e.runStep(ctx, j, step)
+				err := e.runStep(ctx, j, step, item)
 				mu.Lock()
 				j.Steps[idx].FinishedAt = e.opts.Clock.Now()
 				if err != nil {
 					j.Steps[idx].State = core.StepFailed
 					j.Steps[idx].Error = err.Error()
+					var se *core.StepError
+					var rs core.Reasoned
+					switch {
+					case errors.As(err, &se):
+						j.Steps[idx].ErrorCode, j.Steps[idx].ErrorParams = se.Code, se.Params
+					case errors.As(err, &rs):
+						j.Steps[idx].ErrorCode, j.Steps[idx].ErrorParams = rs.Reason()
+					case step.Object != nil:
+						j.Steps[idx].ErrorCode = core.StepErrFailed
+					}
 				} else {
 					j.Steps[idx].State = core.StepSucceeded
 				}
@@ -621,7 +816,7 @@ func (e *Engine) run(j *core.Job) {
 	}
 	// Free the units before the terminal state becomes visible, so a
 	// client that sees the job finished can submit the next one at once.
-	e.release(j.ID, j.Targets)
+	e.release(j.ID, lockIDs(j))
 	j.FinishedAt = e.opts.Clock.Now()
 	sum := core.JobSummary{}
 	var msgs []string
@@ -631,7 +826,7 @@ func (e *Engine) run(j *core.Job) {
 			sum.Succeeded++
 		case core.StepFailed:
 			sum.Failed++
-			msgs = append(msgs, j.Steps[i].Unit.Name+": "+j.Steps[i].Error)
+			msgs = append(msgs, stepLabel(j.Steps[i])+": "+j.Steps[i].Error)
 		case core.StepSkipped:
 			sum.Skipped++
 		}
@@ -699,18 +894,36 @@ func satisfied(action core.Action, v registry.View) (string, map[string]string) 
 	return "", nil
 }
 
-func stepIndex(j *core.Job, id core.UnitID, layer int) int {
+func stepIndex(j *core.Job, step core.PlanStep, layer int) int {
 	for i, s := range j.Steps {
-		if s.Unit == id && s.Layer == layer {
-			return i
+		if s.Layer != layer || s.Unit != step.Unit {
+			continue
 		}
+		if (s.Object == nil) != (step.Object == nil) || (s.Object != nil && *s.Object != *step.Object) {
+			continue
+		}
+		return i
 	}
 	return -1
 }
 
-func (e *Engine) runStep(ctx context.Context, j *core.Job, step core.PlanStep) error {
+// stepLabel names a step's unit or object.
+func stepLabel(s core.JobStep) string {
+	if s.Object != nil {
+		return s.Object.String()
+	}
+	return s.Unit.Name
+}
+
+func (e *Engine) runStep(ctx context.Context, j *core.Job, step core.PlanStep, item core.JobItem) error {
 	ctx, cancel := context.WithTimeout(ctx, e.opts.StepTimeout)
 	defer cancel()
+	if step.Object != nil {
+		e.mu.Lock()
+		exec := e.objects[step.Action]
+		e.mu.Unlock()
+		return exec(ctx, item)
+	}
 	for _, d := range step.WaitFor {
 		if err := e.waitDependency(ctx, step.Unit.Node, d); err != nil {
 			return err
@@ -844,10 +1057,24 @@ func (e *Engine) execRestart(ctx context.Context, v registry.View, _ core.PlanSt
 // change up; a running unit keeps running and uses the new spec at its next
 // start.
 func (e *Engine) execApply(ctx context.Context, v registry.View, _ core.PlanStep) error {
+	j := jobFrom(ctx)
+	preset := false
+	if j != nil && j.InitialIntent != "" {
+		if _, exists := e.opts.Units.Get(v.ID); !exists {
+			// A unit created with a given intent (adoption: the object's
+			// state now) has it before it first appears.
+			if err := e.opts.Units.PresetIntent(ctx, v.ID, j.InitialIntent, actor(ctx)); err != nil {
+				return err
+			}
+			preset = true
+		}
+	}
 	if err := e.opts.Specs.Put(ctx, v.Unit); err != nil {
+		if preset {
+			e.opts.Units.DropPresetIntent(ctx, v.ID)
+		}
 		return err
 	}
-	j := jobFrom(ctx)
 	if j == nil || !j.RestartAfter {
 		return nil
 	}
@@ -868,7 +1095,10 @@ func (e *Engine) execApply(ctx context.Context, v registry.View, _ core.PlanStep
 	return err
 }
 
-// execSetBoot changes spec.enabled only; the process is not touched.
+// execSetBoot changes spec.enabled; the unit is not started or stopped.
+// For providers that mirror start-on-boot into the external system
+// (BootToggler), that setting is changed first (A6: the panel switch is
+// the container's restart policy).
 func (e *Engine) execSetBoot(on bool) StepFunc {
 	return func(ctx context.Context, v registry.View, _ core.PlanStep) error {
 		return e.setEnabled(ctx, v.ID, on)
@@ -876,6 +1106,35 @@ func (e *Engine) execSetBoot(on bool) StepFunc {
 }
 
 func (e *Engine) setEnabled(ctx context.Context, id core.UnitID, on bool) error {
+	if err := e.pushBoot(ctx, id, on); err != nil {
+		return err
+	}
+	return e.setSpecEnabled(ctx, id, on)
+}
+
+// pushBoot sets the external boot setting when the provider mirrors it.
+func (e *Engine) pushBoot(ctx context.Context, id core.UnitID, on bool) error {
+	v, err := e.opts.Units.Lookup(id)
+	if err != nil {
+		return err
+	}
+	p, err := e.provider(v)
+	if err != nil {
+		return err
+	}
+	bt, ok := p.(core.BootToggler)
+	if !ok {
+		return nil
+	}
+	if err := bt.SetBoot(ctx, v.Ref(), on); err != nil {
+		return fmt.Errorf("set boot setting: %w", err)
+	}
+	e.refresh(ctx, p, v)
+	return nil
+}
+
+// setSpecEnabled writes spec.enabled only.
+func (e *Engine) setSpecEnabled(ctx context.Context, id core.UnitID, on bool) error {
 	if e.opts.Specs == nil {
 		return core.NewError(core.CodeUnsupported, "no spec store")
 	}
@@ -890,6 +1149,25 @@ func (e *Engine) setEnabled(ctx context.Context, id core.UnitID, on bool) error 
 	return e.opts.Specs.Put(ctx, u)
 }
 
+// execBootPush resolves a boot mismatch in favour of the panel: the
+// external setting follows spec.enabled; the spec is not changed.
+func (e *Engine) execBootPush(ctx context.Context, v registry.View, _ core.PlanStep) error {
+	if v.Status.BootSetting == nil {
+		return core.Errorf(core.CodeUnsupported, "unit %s has no external boot setting", v.ID)
+	}
+	return e.pushBoot(ctx, v.ID, v.Unit.Spec.Enabled)
+}
+
+// execBootPull resolves a boot mismatch in favour of the external system:
+// spec.enabled follows its setting; the external system is not changed.
+func (e *Engine) execBootPull(ctx context.Context, v registry.View, _ core.PlanStep) error {
+	bs := v.Status.BootSetting
+	if bs == nil {
+		return core.Errorf(core.CodeUnsupported, "unit %s has no external boot setting", v.ID)
+	}
+	return e.setSpecEnabled(ctx, v.ID, bs.Enabled)
+}
+
 type jobKey struct{}
 
 func jobFrom(ctx context.Context) *core.Job {
@@ -898,8 +1176,10 @@ func jobFrom(ctx context.Context) *core.Job {
 }
 
 // execDelete stops the unit (whole process tree) and then removes its spec.
+// Providers declaring StopsBeforeDelete false (docker) are not stopped:
+// only the panel's configuration goes.
 func (e *Engine) execDelete(ctx context.Context, v registry.View, _ core.PlanStep) error {
-	if p, ok := e.opts.Providers.Get(v.Unit.Spec.Provider); ok {
+	if p, ok := e.opts.Providers.Get(v.Unit.Spec.Provider); ok && core.StopsBeforeDelete(p) {
 		if err := e.opts.Units.SetIntent(ctx, v.ID, core.IntentStopped, actor(ctx)); err != nil {
 			return err
 		}

@@ -17,7 +17,8 @@ import StatusLine from '@/components/StatusLine.vue'
 import SyncBadge from '@/components/SyncBadge.vue'
 import UnitActions from '@/components/UnitActions.vue'
 import YamlView from '@/components/YamlView.vue'
-import { panelFor } from '@/panels/registry'
+import { panelFor } from '@/panels'
+import { capabilityNoteText } from '@/utils/messages'
 import { useUnitsStore } from '@/stores/units'
 
 const props = defineProps<{ node: string; provider: string; name: string }>()
@@ -34,7 +35,11 @@ async function remove(): Promise<void> {
   deleting.value = true
   try {
     await api.deleteUnit(unit.value.id)
-    message.success(t('edit.deleted', { unit: unit.value.unit.metadata.name }))
+    message.success(
+      t(unit.value.delete_stops === false ? 'edit.unregistered' : 'edit.deleted', {
+        unit: unit.value.unit.metadata.name,
+      }),
+    )
     askDelete.value = false
     await router.push({ name: 'units' })
   } catch (e) {
@@ -94,7 +99,7 @@ watch(
             </h1>
             <div class="mono tone-muted id">{{ unit.id }}</div>
             <div class="status">
-              <SyncBadge :sync="unit.status.sync" size="large" />
+              <SyncBadge :status="unit.status" size="large" />
               <StatusLine :status="unit.status" />
               <NTag v-if="unit.status.adopted" size="small" :bordered="false">{{ t('units.adopted') }}</NTag>
               <BootToggle :unit="unit" label />
@@ -136,7 +141,7 @@ watch(
                 data-delete
                 @click="askDelete = true"
               >
-                {{ t('edit.delete') }}
+                {{ unit.delete_stops === false ? t('edit.unregister') : t('edit.delete') }}
               </NButton>
             </NSpace>
           </div>
@@ -158,20 +163,33 @@ watch(
         <NModal
           :show="askDelete"
           preset="card"
-          :title="t('edit.deleteTitle')"
+          :title="unit.delete_stops === false ? t('edit.unregisterTitle') : t('edit.deleteTitle')"
           style="max-width: 440px"
           @close="askDelete = false"
         >
-          <p>{{ t('edit.deleteText') }}</p>
+          <p data-delete-text>
+            {{ unit.delete_stops === false ? t('edit.unregisterText') : t('edit.deleteText') }}
+          </p>
           <template #footer>
             <NSpace justify="end">
               <NButton @click="askDelete = false">{{ t('common.cancel') }}</NButton>
               <NButton type="error" :loading="deleting" data-delete-confirm @click="remove">{{
-                t('edit.delete')
+                unit.delete_stops === false ? t('edit.unregister') : t('edit.delete')
               }}</NButton>
             </NSpace>
           </template>
         </NModal>
+        <NAlert
+          v-if="unit.status.capability_notes?.length"
+          type="info"
+          class="block"
+          :show-icon="true"
+          data-capability-notes
+        >
+          <div v-for="(n, i) in unit.status.capability_notes" :key="i">
+            {{ capabilityNoteText(n, t, te) }}
+          </div>
+        </NAlert>
         <div class="grid">
           <NCard size="small" class="facts">
             <component :is="panel" :unit="unit" />

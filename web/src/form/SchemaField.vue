@@ -4,7 +4,6 @@
 // enums and x-ops-* annotations; no provider-specific code.
 import {
   NAlert,
-  NAutoComplete,
   NButton,
   NCollapse,
   NCollapseItem,
@@ -22,6 +21,8 @@ import { computed, inject } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import type { JsonSchema } from '@/api/types'
+
+import GroupPicker from '@/components/GroupPicker.vue'
 
 import ArgsEditor from './ArgsEditor.vue'
 import { formKey } from './context'
@@ -73,7 +74,6 @@ const options = computed(() =>
   })),
 )
 const unitOptions = computed(() => ctx.units.value.map((n) => ({ label: n, value: n })))
-const groupOptions = computed(() => ctx.groups.value.filter(Boolean).map((g) => ({ label: g, value: g })))
 const triOptions = computed(() => [
   { label: t('form.triDefault'), value: 'default' },
   { label: t('form.triOn'), value: 'on' },
@@ -261,13 +261,12 @@ function removeItem(i: number): void {
         :disabled="disabled"
         @update:value="set"
       />
-      <NAutoComplete
+      <GroupPicker
         v-else-if="a.widget === 'group-ref'"
         :value="(value as string) ?? ''"
-        :options="groupOptions"
+        :groups="ctx.groups.value"
         :disabled="disabled"
-        clearable
-        @update:value="set"
+        @update:value="(v: string) => set(v || undefined)"
       />
       <NInput
         v-else

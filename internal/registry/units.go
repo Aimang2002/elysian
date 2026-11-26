@@ -2,11 +2,13 @@ package registry
 
 import (
 	"context"
+	"encoding/json"
 	"log/slog"
 	"reflect"
 	"sort"
 	"strconv"
 	"sync"
+	"time"
 
 	"github.com/Aimang2002/operations/internal/core"
 	"github.com/Aimang2002/operations/internal/events"
@@ -21,19 +23,77 @@ type View struct {
 	Capabilities core.CapabilitySet `json:"capabilities"`
 	// AutoRepair is spec.auto_repair with the provider default applied.
 	AutoRepair bool `json:"auto_repair"`
+	// DeleteStops: deleting the unit stops it first (provider-declared).
+	DeleteStops bool `json:"delete_stops"`
 }
 
 // Ref returns the provider reference of the unit.
 func (v View) Ref() core.Ref { return v.Unit.Ref(v.ID.Node) }
 
 type entry struct {
-	unit       core.Unit
-	status     core.Status
-	caps       core.CapabilitySet
-	autoRepair bool
+	unit   core.Unit
+	status core.Status
+	// baseCaps are the provider's capabilities for the unit; caps are
+	// baseCaps minus what the current observation does not allow.
+	baseCaps    core.CapabilitySet
+	caps        core.CapabilitySet
+	autoRepair  bool
+	deleteStops bool
+	// restartLog holds the times of restarts observed within the flapping
+	// window; lastRestarts is the provider's counter at the last observation.
+	restartLog   []time.Time
+	lastRestarts int
+	seenRestarts bool
+	expiryArmed  bool
 	// specFP is the provider's fingerprint of the process-affecting part
 	// of the saved spec ("" when the provider does not track it).
 	specFP string
+}
+
+// derive recomputes what follows from spec and observation: capabilities,
+// boot mismatch and the health that is not set by the probe scheduler.
+// newInstance reports a different process instance than before. It
+// returns the previous health when health changed.
+func (e *entry) derive(newInstance bool) (healthFrom core.Health, healthChanged bool) {
+	e.caps = e.baseCaps.Without(e.status.Unavailable...)
+	bs := e.status.BootSetting
+	e.status.BootMismatch = bs != nil && bs.Enabled != e.unit.Spec.Enabled
+	up := e.status.Phase == core.PhaseRunning || e.status.Phase == core.PhaseStarting
+	from := e.status.Health
+	switch {
+	case e.unit.Spec.Health != nil:
+		// A stopped unit has no health; a new instance starts unknown.
+		if (!up || newInstance) && from != core.HealthUnknown {
+			e.status.Health, e.status.HealthMessage = core.HealthUnknown, ""
+		}
+	default:
+		want := core.HealthDisabled
+		if up && e.status.ProviderHealth != "" {
+			want = e.status.ProviderHealth
+		}
+		if from != want {
+			e.status.Health, e.status.HealthMessage = want, ""
+		}
+	}
+	return from, from != e.status.Health
+}
+
+// statusFacts is what unit.status_changed reports on.
+func statusFacts(s core.Status, caps core.CapabilitySet) string {
+	b, _ := json.Marshal(struct {
+		R  string
+		RP map[string]string
+		BS *core.BootSetting
+		BM bool
+		A  map[string]string
+		N  []core.CapabilityNote
+		C  core.CapabilitySet
+		F  bool
+		RR int
+		D  string
+		PU bool
+	}{s.ReasonCode, s.ReasonParams, s.BootSetting, s.BootMismatch, s.Attributes, s.CapabilityNotes, caps, s.Flapping, s.RecentRestarts, s.Drift, s.ProviderUnavailable})
+	return string(b)
 }
 
 // restartRequired: the running instance was started with a different
@@ -44,12 +104,15 @@ func (e *entry) restartRequired() bool {
 
 // Options configures the unit table.
 type Options struct {
-	Node      string
-	Providers *core.Registry[core.Provider]
-	Bus       *events.Bus
-	Intents   core.IntentStore
-	Clock     core.Clock
-	Logger    *slog.Logger
+	// FlapRestarts within FlapWindow make a unit flapping (defaults 3, 10m).
+	FlapRestarts int
+	FlapWindow   time.Duration
+	Node         string
+	Providers    *core.Registry[core.Provider]
+	Bus          *events.Bus
+	Intents      core.IntentStore
+	Clock        core.Clock
+	Logger       *slog.Logger
 }
 
 // Units is the in-memory table of all units: desired state (spec, intent)
@@ -75,11 +138,17 @@ func NewUnits(opts Options, intents map[core.UnitID]core.Intent) *Units {
 	if intents == nil {
 		intents = map[core.UnitID]core.Intent{}
 	}
+	if opts.FlapRestarts <= 0 {
+		opts.FlapRestarts = 3
+	}
+	if opts.FlapWindow <= 0 {
+		opts.FlapWindow = 10 * time.Minute
+	}
 	return &Units{opts: opts, log: opts.Logger, entries: map[core.UnitID]*entry{}, byName: map[string]core.UnitID{}, intents: intents}
 }
 
 func (u *Units) view(id core.UnitID, e *entry) View {
-	return View{ID: id, Unit: e.unit, Status: e.status, Capabilities: e.caps, AutoRepair: e.autoRepair}
+	return View{ID: id, Unit: e.unit, Status: e.status, Capabilities: e.caps, AutoRepair: e.autoRepair, DeleteStops: e.deleteStops}
 }
 
 // Node returns the node name of this table.
@@ -157,8 +226,10 @@ func (u *Units) Upsert(unit core.Unit) (core.UnitID, bool) {
 	caps := core.NewCapabilitySet()
 	autoRepair := false
 	specFP := ""
+	deleteStops := true
 	if p, ok := u.opts.Providers.Get(unit.Spec.Provider); ok {
 		caps = core.UnitCapabilities(p, unit.Ref(u.opts.Node))
+		deleteStops = core.StopsBeforeDelete(p)
 		if d, ok := p.(core.Defaulter); ok {
 			autoRepair = d.Defaults().AutoRepair
 		}
@@ -187,16 +258,14 @@ func (u *Units) Upsert(unit core.Unit) (core.UnitID, bool) {
 		u.mu.Unlock()
 		return id, false
 	}
-	e.unit, e.caps, e.autoRepair, e.specFP = unit, caps, autoRepair, specFP
+	e.unit, e.baseCaps, e.autoRepair, e.specFP, e.deleteStops = unit, caps, autoRepair, specFP, deleteStops
 	e.status.RestartRequired = e.restartRequired()
-	switch {
-	case unit.Spec.Health == nil:
-		e.status.Health, e.status.HealthMessage = core.HealthDisabled, ""
-	case e.status.Health == core.HealthDisabled || e.status.Health == "":
+	if unit.Spec.Health != nil && (e.status.Health == core.HealthDisabled || e.status.Health == "") {
 		e.status.Health = core.HealthUnknown
 	}
+	e.derive(false)
 	from := e.status.Sync
-	e.status.Sync = u.syncOf(e)
+	u.setSync(e)
 	to := e.status.Sync
 	u.mu.Unlock()
 	kind := core.SpecUpdated
@@ -240,9 +309,93 @@ func intentFor(enabled bool) core.Intent {
 
 func (u *Units) syncOf(e *entry) core.Sync {
 	return core.ComputeSync(core.SyncInput{
-		Enabled: e.unit.Spec.Enabled, Intent: e.status.Intent, Phase: e.status.Phase,
+		ProviderUnavailable: e.status.ProviderUnavailable,
+		Enabled:             e.unit.Spec.Enabled, Intent: e.status.Intent, Phase: e.status.Phase,
 		Health: e.status.Health, Completed: e.status.Completed,
 	})
+}
+
+// setSync computes sync and the drift kind.
+func (u *Units) setSync(e *entry) {
+	e.status.Sync = u.syncOf(e)
+	e.status.Drift = core.DriftOf(e.status.Sync, e.status.Intent)
+}
+
+// trackRestarts records restarts observed since the last observation and
+// updates the flapping flag. Restarts that happened before the manager
+// first saw the unit are not "recent". An observation in phase unknown
+// (provider unavailable, container missing) carries no counter: it keeps
+// the baseline, or the next real counter would count the unit's whole
+// history as restarts that just happened.
+func (u *Units) trackRestarts(e *entry, restarts int, phase core.Phase, now time.Time) {
+	if phase == core.PhaseUnknown {
+		u.pruneRestarts(e, now)
+		return
+	}
+	if e.seenRestarts && restarts > e.lastRestarts {
+		for i := 0; i < restarts-e.lastRestarts && i < 100; i++ {
+			e.restartLog = append(e.restartLog, now)
+		}
+	}
+	e.lastRestarts, e.seenRestarts = restarts, true
+	u.pruneRestarts(e, now)
+}
+
+func (u *Units) pruneRestarts(e *entry, now time.Time) {
+	keep := e.restartLog[:0]
+	for _, t := range e.restartLog {
+		if now.Sub(t) < u.opts.FlapWindow {
+			keep = append(keep, t)
+		}
+	}
+	e.restartLog = keep
+	e.status.RecentRestarts = len(keep)
+	e.status.Flapping = len(keep) >= u.opts.FlapRestarts
+	e.status.RestartWindowSeconds = 0
+	if e.status.ProviderUnavailable {
+		// Nothing can be said about a unit its provider cannot observe;
+		// the log is kept and counts again once the provider is back.
+		e.status.RecentRestarts, e.status.Flapping = 0, false
+		return
+	}
+	if len(keep) > 0 {
+		e.status.RestartWindowSeconds = int(u.opts.FlapWindow / time.Second)
+	}
+}
+
+// expireRestarts re-evaluates flapping when the oldest recent restart
+// leaves the window (a quiet unit gets no observation to do it).
+func (u *Units) expireRestarts(id core.UnitID) {
+	u.mu.Lock()
+	e, ok := u.entries[id]
+	if !ok {
+		u.mu.Unlock()
+		return
+	}
+	before := statusFacts(e.status, e.caps)
+	u.pruneRestarts(e, u.opts.Clock.Now())
+	changed := statusFacts(e.status, e.caps) != before
+	next := u.nextExpiry(e)
+	e.expiryArmed = next > 0
+	u.mu.Unlock()
+	if changed {
+		u.publish(core.Event{Type: core.EventUnitStatusChanged, Unit: id, Data: map[string]any{"flapping": false}})
+	}
+	if next > 0 {
+		u.opts.Clock.AfterFunc(next, func() { u.expireRestarts(id) })
+	}
+}
+
+// nextExpiry is when the oldest recent restart leaves the window (0: none).
+func (u *Units) nextExpiry(e *entry) time.Duration {
+	if len(e.restartLog) == 0 {
+		return 0
+	}
+	d := u.opts.FlapWindow - u.opts.Clock.Now().Sub(e.restartLog[0]) + time.Millisecond
+	if d <= 0 {
+		d = time.Millisecond
+	}
+	return d
 }
 
 // Observe records a provider observation.
@@ -257,21 +410,30 @@ func (u *Units) Observe(obs core.Observation) {
 	if obs.ObservedAt.IsZero() {
 		obs.ObservedAt = u.opts.Clock.Now()
 	}
+	factsBefore := statusFacts(e.status, e.caps)
 	e.status.Observation = obs
-	// A new process instance starts with unknown health: the previous
-	// instance's result says nothing about it.
-	var healthReset *core.Health
-	if e.unit.Spec.Health != nil && (prev.PID != obs.PID || !prev.StartedAt.Equal(obs.StartedAt)) &&
-		obs.PID != 0 && e.status.Health != core.HealthUnknown {
-		from := e.status.Health
-		healthReset = &from
-		e.status.Health, e.status.HealthMessage = core.HealthUnknown, ""
+	// A new process instance starts with unknown health (the previous
+	// instance's result says nothing about it); a stopped unit has none.
+	newInstance := obs.PID != 0 && (prev.PID != obs.PID || !prev.StartedAt.Equal(obs.StartedAt))
+	u.trackRestarts(e, obs.Restarts, obs.Phase, obs.ObservedAt)
+	var armIn time.Duration
+	if !e.expiryArmed {
+		if armIn = u.nextExpiry(e); armIn > 0 {
+			e.expiryArmed = true
+		}
 	}
+	healthFrom, healthChanged := e.derive(newInstance)
+	healthTo, healthMsg := e.status.Health, e.status.HealthMessage
+	factsChanged := statusFacts(e.status, e.caps) != factsBefore
+	bootMismatch := e.status.BootMismatch
 	e.status.RestartRequired = e.restartRequired()
 	fromSync := e.status.Sync
-	e.status.Sync = u.syncOf(e)
+	u.setSync(e)
 	toSync := e.status.Sync
 	u.mu.Unlock()
+	if armIn > 0 {
+		u.opts.Clock.AfterFunc(armIn, func() { u.expireRestarts(obs.ID) })
+	}
 
 	changed := prev.Phase != obs.Phase || prev.PID != obs.PID || prev.Restarts != obs.Restarts ||
 		!prev.NextRestartAt.Equal(obs.NextRestartAt) || prev.Adopted != obs.Adopted || prev.Message != obs.Message
@@ -296,9 +458,16 @@ func (u *Units) Observe(obs core.Observation) {
 		u.log.Info("unit phase", "unit", obs.ID, "from", prev.Phase, "to", obs.Phase, "pid", obs.PID,
 			"adopted", obs.Adopted, "restarts", obs.Restarts, "message", obs.Message)
 	}
-	if healthReset != nil {
-		u.publish(core.Event{Type: core.EventUnitHealthChanged, Unit: obs.ID, Data: map[string]any{
-			"from": string(*healthReset), "to": string(core.HealthUnknown), "message": "new instance"}})
+	if healthChanged {
+		data := map[string]any{"from": string(healthFrom), "to": string(healthTo)}
+		if healthMsg != "" {
+			data["message"] = healthMsg
+		}
+		u.publish(core.Event{Type: core.EventUnitHealthChanged, Unit: obs.ID, Data: data})
+	}
+	if factsChanged {
+		u.publish(core.Event{Type: core.EventUnitStatusChanged, Unit: obs.ID, Data: map[string]any{
+			"reason_code": obs.ReasonCode, "boot_mismatch": bootMismatch}})
 	}
 	if fromSync != toSync {
 		u.publishSync(obs.ID, fromSync, toSync)
@@ -329,7 +498,7 @@ func (u *Units) SetHealth(id core.UnitID, h core.Health, message string) {
 	from := e.status.Health
 	e.status.Health, e.status.HealthMessage = h, message
 	fromSync := e.status.Sync
-	e.status.Sync = u.syncOf(e)
+	u.setSync(e)
 	toSync := e.status.Sync
 	u.mu.Unlock()
 	if from != h {
@@ -345,6 +514,40 @@ func (u *Units) SetHealth(id core.UnitID, h core.Health, message string) {
 	}
 }
 
+// PresetIntent sets the intent a unit will have when it appears (an
+// adopted container's current state); for an existing unit it is
+// SetIntent. DropPresetIntent undoes it when the unit was not created.
+func (u *Units) PresetIntent(ctx context.Context, id core.UnitID, intent core.Intent, actor string) error {
+	u.mu.Lock()
+	_, exists := u.entries[id]
+	if !exists {
+		u.intents[id] = intent
+	}
+	u.mu.Unlock()
+	if exists {
+		return u.SetIntent(ctx, id, intent, actor)
+	}
+	if u.opts.Intents != nil {
+		if err := u.opts.Intents.SaveIntent(ctx, id, intent); err != nil {
+			return core.WrapError(core.CodeInternal, err, "persist intent of %s", id)
+		}
+	}
+	return nil
+}
+
+// DropPresetIntent forgets a preset intent of a unit that does not exist.
+func (u *Units) DropPresetIntent(ctx context.Context, id core.UnitID) {
+	u.mu.Lock()
+	_, exists := u.entries[id]
+	if !exists {
+		delete(u.intents, id)
+	}
+	u.mu.Unlock()
+	if !exists && u.opts.Intents != nil {
+		_ = u.opts.Intents.DeleteIntent(ctx, id)
+	}
+}
+
 // SetIntent changes and persists a unit's intent.
 func (u *Units) SetIntent(ctx context.Context, id core.UnitID, intent core.Intent, actor string) error {
 	u.mu.Lock()
@@ -356,7 +559,7 @@ func (u *Units) SetIntent(ctx context.Context, id core.UnitID, intent core.Inten
 	e.status.Intent = intent
 	u.intents[id] = intent
 	fromSync := e.status.Sync
-	e.status.Sync = u.syncOf(e)
+	u.setSync(e)
 	toSync := e.status.Sync
 	u.mu.Unlock()
 	if u.opts.Intents != nil {

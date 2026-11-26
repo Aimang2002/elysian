@@ -340,7 +340,7 @@ export interface paths {
         put?: never;
         /**
          * Turn on start-on-boot
-         * @description Sets spec.enabled to true (written to the unit's file). Does not start or stop the process; use the start action for that.
+         * @description Sets spec.enabled to true (written to the unit's file). Does not start or stop anything. When the provider mirrors start-on-boot into the external system (status.boot_setting is present, for example a docker container's restart policy), that setting is changed too: status.boot_setting.on_value is the value it will get. Clients must confirm this first.
          */
         post: operations["enableUnit"];
         delete?: never;
@@ -367,6 +367,54 @@ export interface paths {
          * @description Sets spec.enabled to false. Does not stop a running process; a stopped, disabled unit shows as ok instead of held.
          */
         post: operations["disableUnit"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/units/{node}/{provider}/{name}/actions/boot-push": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                node: components["parameters"]["Node"];
+                provider: components["parameters"]["Provider"];
+                name: components["parameters"]["Name"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Resolve a boot mismatch in favour of the panel
+         * @description Changes the external boot setting (status.boot_setting, for example a docker container's restart policy) to match spec.enabled. spec.enabled is not changed. Only for units whose provider mirrors start-on-boot; unsupported otherwise.
+         */
+        post: operations["bootPushUnit"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/units/{node}/{provider}/{name}/actions/boot-pull": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                node: components["parameters"]["Node"];
+                provider: components["parameters"]["Provider"];
+                name: components["parameters"]["Name"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Resolve a boot mismatch in favour of the external system
+         * @description Sets spec.enabled from the external boot setting (status.boot_setting.enabled). The external system is not changed. Only for units whose provider mirrors start-on-boot.
+         */
+        post: operations["bootPullUnit"];
         delete?: never;
         options?: never;
         head?: never;
@@ -762,6 +810,144 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/discovered": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The inbox of unmanaged objects
+         * @description Objects found by discovering providers (docker: every container, exited ones included)
+         *     that are neither managed (no unit references them: same provider, same `ref`) nor
+         *     ignored. `providers` says for each discovering provider whether it could be asked;
+         *     an unavailable provider carries the same reason_code as unit status
+         *     (docker_unavailable with params.cause), so clients can say why the list is empty.
+         *     With `include_ignored=true` the response also lists the ignore list.
+         */
+        get: operations["listDiscovered"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/discovered/{provider}/{name}/adopt": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Adopt one object as a unit
+         * @description Builds a unit from the object's `suggested` spec fragment and the overrides in the body
+         *     (name defaults to `suggested_name`, enabled to `suggested.enabled`) and submits it as a
+         *     `unit.apply` job: the same validation, `dry_run`, `Idempotency-Key`, `reason` and audit
+         *     (with the complete resulting spec) as creating a unit. Adopting never changes the
+         *     object (no write request reaches Docker). Errors: `validation_failed` with field
+         *     `metadata.name` and code `invalid_name` (not a valid unit name) or `duplicate` (a unit
+         *     of that name exists); `not_found` when the object is not in the inbox; `conflict` when
+         *     it is ignored.
+         */
+        post: operations["adoptDiscovered"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/discovered/{provider}/{name}/ignore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Ignore one object
+         * @description A `discovered.ignore` job with one step adds the object to the ignore list (stored
+         *     by provider and name, so an object recreated with the same name stays ignored).
+         *     Ignoring an object that is not currently discovered is allowed.
+         */
+        post: operations["ignoreDiscovered"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/discovered/{provider}/{name}/unignore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Take one object off the ignore list
+         * @description A `discovered.unignore` job with one step; the object reappears in the inbox if it exists.
+         */
+        post: operations["unignoreDiscovered"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/discovered/adopt": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Adopt several objects
+         * @description One `discovered.adopt` job with one step per object (`step.object`, and `step.spec`,
+         *     the unit the step writes). A failing step does not stop the others; it carries
+         *     `error_code` (invalid_name, duplicate, not_found, already_adopted, ignored, failed) and
+         *     `error_params`. `summary` counts the steps when the job ends; `targets` lists the units
+         *     created. Adopting never changes the objects.
+         */
+        post: operations["adoptDiscoveredBatch"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/discovered/ignore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Ignore several objects
+         * @description One `discovered.ignore` job with one step per object; a failing step does not stop the others.
+         */
+        post: operations["ignoreDiscoveredBatch"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -790,8 +976,11 @@ export interface components {
         Health: "disabled" | "unknown" | "starting" | "healthy" | "unhealthy";
         /** @enum {string} */
         Intent: "running" | "stopped";
-        /** @enum {string} */
-        Sync: "ok" | "converging" | "drifted" | "held";
+        /**
+         * @description unknown: the unit's provider cannot observe it right now (status.provider_unavailable, for example the Docker daemon is down); its state is not known, so it is neither counted as drifted nor repaired.
+         * @enum {string}
+         */
+        Sync: "ok" | "converging" | "drifted" | "held" | "unknown";
         /** @enum {string} */
         Capability: "start" | "stop" | "restart" | "logs" | "stats" | "set_boot" | "exec" | "edit" | "delete";
         /** @enum {string} */
@@ -870,7 +1059,54 @@ export interface components {
             runs_to_completion?: boolean;
             /** @description The unit is running with an older version of its process-affecting configuration; a restart applies the saved spec. Which fields count is decided by the provider. */
             restart_required?: boolean;
+            /** @description Free-text detail (English); prefer reason_code for display. */
             message?: string;
+            /** @description Stable code explaining the observed state; clients localise it with reason_params. container_missing (the referenced container does not exist; params.container), container_paused (the container is paused), docker_unavailable (the Docker daemon cannot be reached or does not support the API version; params.cause is one of socket_missing, permission_denied, connection_refused, api_version_unsupported, timeout, other; params.detail is technical detail for a disclosure, not for the main text), oom_killed (the last exit was an out-of-memory kill), start_failed (a process unit could not be started; params.cause is one of executable_missing, not_executable, workdir_missing, permission_denied, other; params.path when known; params.detail technical detail). */
+            reason_code?: string;
+            reason_params?: {
+                [key: string]: string;
+            };
+            /** @description The provider cannot observe the unit (sync is then unknown); reason_code says why. */
+            provider_unavailable?: boolean;
+            /**
+             * @description Set when sync is drifted. should_run: it should run but does not (or is unhealthy); should_stop: it should not run but does. Clients must label the two differently.
+             * @enum {string}
+             */
+            drift?: "should_run" | "should_stop";
+            /** @description The unit restarted at least flapping.restarts times (default 3) within flapping.window (default 10m), whatever its current phase. Always false while provider_unavailable. */
+            flapping?: boolean;
+            /** @description Restarts observed within restart_window_seconds. */
+            recent_restarts?: number;
+            /** @description The flapping window */
+            restart_window_seconds?: number;
+            /** @description Present when the provider mirrors start-on-boot into the external system (a docker container's restart policy, later a systemd unit's enablement). */
+            boot_setting?: {
+                /** @description What the setting is, for display: restart_policy. */
+                kind: string;
+                /** @description Current value, for example unless-stopped. */
+                value: string;
+                /** @description The current value starts the unit at boot. */
+                enabled: boolean;
+                /** @description The value turning start-on-boot on would set. */
+                on_value: string;
+                /** @description The value turning start-on-boot off would set. */
+                off_value: string;
+            };
+            /** @description spec.enabled disagrees with boot_setting.enabled (changed outside the panel). Resolve with the boot-push or boot-pull action; never repaired automatically. */
+            boot_mismatch?: boolean;
+            /** @description Display-only facts from the provider (docker: image, container_id, created, restart_policy, network_mode, ports, log_driver). Never contains environment variables, mount sources or command lines. */
+            attributes?: {
+                [key: string]: string;
+            };
+            /** @description Why a capability the provider normally has is not offered for this unit. */
+            capability_notes?: {
+                capability: components["schemas"]["Capability"];
+                /** @description log_driver_unsupported (params.driver). */
+                code: string;
+                params?: {
+                    [key: string]: string;
+                };
+            }[];
             /** Format: date-time */
             observed_at: string;
         };
@@ -880,6 +1116,8 @@ export interface components {
             status: components["schemas"]["Status"];
             capabilities: components["schemas"]["Capability"][];
             auto_repair: boolean;
+            /** @description Deleting the unit stops it first (process). False means deleting only removes the panel's configuration and leaves the object as it is (docker: "取消纳管"). */
+            delete_stops?: boolean;
         };
         ActionRequest: {
             reason?: string;
@@ -890,6 +1128,91 @@ export interface components {
             enable_boot?: boolean;
             /** @description stop only: also set spec.enabled to false. */
             disable_boot?: boolean;
+        };
+        ObjectRef: {
+            provider: string;
+            /** @description The provider's own name of the object (docker: the container name). */
+            name: string;
+        };
+        Discovered: {
+            provider: string;
+            name: string;
+            title?: string;
+            /** @description What a unit stores to reference the object (docker: {container}). */
+            ref: {
+                [key: string]: unknown;
+            };
+            phase: components["schemas"]["Phase"];
+            /** @description Spec fragment the provider suggests (docker: enabled from the restart policy, docker.container). */
+            suggested: {
+                [key: string]: unknown;
+            };
+            /** @description The default unit name (the object name in lower case); may be invalid */
+            suggested_name: string;
+            /** @description Display-only facts, same whitelist as unit status attributes (docker: image, state, ports, restart_policy, log_driver, container_id). Clients show keys they have no label for as they are. */
+            attributes: {
+                [key: string]: string;
+            };
+        };
+        IgnoredObject: {
+            provider: string;
+            name: string;
+            /** Format: date-time */
+            ignored_at: string;
+            /** @description kind:id of the principal. */
+            ignored_by?: string;
+            /** @description The object currently exists. */
+            present: boolean;
+            attributes?: {
+                [key: string]: string;
+            };
+        };
+        DiscoveryProvider: {
+            provider: string;
+            available: boolean;
+            /** @description Objects of this provider in the inbox. */
+            count: number;
+            /** @description Why it is not available: the codes of unit status (e.g. docker_unavailable with params.cause), provider_unavailable (an error without a code; params.detail), or not_asked_yet (the manager has not asked this provider since it started; clients do not treat this as unavailable). */
+            reason_code?: string;
+            reason_params?: {
+                [key: string]: string;
+            };
+        };
+        DiscoveredList: {
+            items: components["schemas"]["Discovered"][];
+            providers: components["schemas"]["DiscoveryProvider"][];
+            count: number;
+            /** @description Only with include_ignored=true. */
+            ignored?: components["schemas"]["IgnoredObject"][];
+        };
+        AdoptRequest: {
+            /** @description Unit name (default suggested_name). */
+            name?: string;
+            title?: string;
+            group?: string;
+            /** @description Start on boot (default suggested.enabled: for docker, whether the restart policy is not "no"). */
+            enabled?: boolean;
+            protected?: boolean;
+            reason?: string;
+        };
+        BatchAdoptRequest: {
+            items: {
+                object: components["schemas"]["ObjectRef"];
+                name?: string;
+                title?: string;
+                group?: string;
+                enabled?: boolean;
+                protected?: boolean;
+            }[];
+            reason?: string;
+            dry_run?: boolean;
+        };
+        BatchIgnoreRequest: {
+            items: {
+                object: components["schemas"]["ObjectRef"];
+            }[];
+            reason?: string;
+            dry_run?: boolean;
         };
         BatchRequest: {
             /** @enum {string} */
@@ -924,7 +1247,9 @@ export interface components {
             risk: components["schemas"]["Risk"];
         };
         PlanStep: {
-            unit: string;
+            /** @description The unit of a unit step. */
+            unit?: string;
+            object?: components["schemas"]["ObjectRef"];
             action: string;
             wait_for?: {
                 unit?: string;
@@ -941,7 +1266,18 @@ export interface components {
             confirm_required?: string[];
         };
         JobStep: {
-            unit: string;
+            /** @description The unit of a unit step. */
+            unit?: string;
+            object?: components["schemas"]["ObjectRef"];
+            /** @description The unit a discovered.adopt step writes. */
+            spec?: {
+                [key: string]: unknown;
+            };
+            /** @description Stable code of a failed step. Object steps: invalid_name (params.value), duplicate (params.value), not_found, already_adopted (params.unit), ignored, failed. Unit steps whose error carries a reason: the unit status reason codes, e.g. start_failed (params.cause, path, detail). */
+            error_code?: string;
+            error_params?: {
+                [key: string]: string;
+            };
             action: string;
             layer: number;
             /** @enum {string} */
@@ -960,7 +1296,9 @@ export interface components {
         Job: {
             id: string;
             /** @enum {string} */
-            action: "unit.start" | "unit.stop" | "unit.restart" | "unit.apply" | "unit.delete" | "unit.enable" | "unit.disable" | "boot.start";
+            action: "unit.start" | "unit.stop" | "unit.restart" | "unit.apply" | "unit.delete" | "unit.enable" | "unit.disable" | "unit.boot_push" | "unit.boot_pull" | "boot.start" | "discovered.adopt" | "discovered.ignore" | "discovered.unignore";
+            /** @description The objects of a discovered.* job. */
+            objects?: components["schemas"]["ObjectRef"][];
             /** @description Step counts, set when the job ends. */
             summary?: {
                 succeeded: number;
@@ -1089,8 +1427,15 @@ export interface components {
             total: number;
             ok: number;
             converging: number;
+            /** @description All drifted units; should_stop of them should not run. */
             drifted: number;
             held: number;
+            /** @description Units whose provider cannot observe them. */
+            unknown: number;
+            /** @description Drifted units that run although they should not. */
+            should_stop: number;
+            /** @description Units restarting frequently (any sync). */
+            flapping: number;
         };
         Group: {
             /** @description Empty for units without a group. */
@@ -1130,7 +1475,7 @@ export interface components {
             ready_at?: string;
             /** @enum {string} */
             outcome: "pending" | "ready" | "failed";
-            /** @description Why a unit is not ready: start_failed (params.error), dependency_failed (params.unit), still_starting (its health check was still in start_period or had no result yet at the settle timeout; params.health), unstable (no health check and it did not stay running for boot.stable_period, e.g. it crashed; params.phase, params.restarts), not_ready (any other state at the settle timeout; params.phase, params.health). Readiness only counts state observed after this boot started the unit. */
+            /** @description Why a unit is not ready: start_failed (params.cause as in unit status: executable_missing, not_executable, workdir_missing, permission_denied, other; params.path when known; params.detail the raw error, for a disclosure only), dependency_failed (params.unit), still_starting (its health check was still in start_period or had no result yet at the settle timeout; params.health), unstable (no health check and it did not stay running for boot.stable_period, e.g. it crashed; params.phase, params.restarts), not_ready (any other state at the settle timeout; params.phase, params.health), provider_unavailable (the provider, for example the Docker daemon, was still unreachable; params.detail). Readiness only counts state observed after this boot started the unit. */
             reason_code?: string;
             reason_params?: {
                 [key: string]: string;
@@ -1183,6 +1528,8 @@ export interface components {
             kind: string;
             capabilities: components["schemas"]["Capability"][];
             auto_repair_default?: boolean;
+            /** @description The provider's objects exist on their own and appear in GET /discovered (clients offer adopting existing objects). */
+            discovers?: boolean;
             /** @description JSON Schema of the provider's section of `spec`, with `x-ops-*` UI annotations (see docs/guides/development.md). */
             schema: {
                 [key: string]: unknown;
@@ -1846,6 +2193,68 @@ export interface operations {
             409: components["responses"]["Error"];
         };
     };
+    bootPushUnit: {
+        parameters: {
+            query?: {
+                /** @description Only plan; nothing is executed or stored. The job comes back with state `planned`, the ordered plan and the policy decision. */
+                dry_run?: components["parameters"]["DryRun"];
+            };
+            header?: {
+                /** @description Repeating a request with the same key (per principal, for 24h) returns the original job instead of executing again. Reusing a key for a different request fails with idempotency_key_reused. */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                node: components["parameters"]["Node"];
+                provider: components["parameters"]["Provider"];
+                name: components["parameters"]["Name"];
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["ActionRequest"];
+            };
+        };
+        responses: {
+            202: components["responses"]["Job"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+            501: components["responses"]["Error"];
+        };
+    };
+    bootPullUnit: {
+        parameters: {
+            query?: {
+                /** @description Only plan; nothing is executed or stored. The job comes back with state `planned`, the ordered plan and the policy decision. */
+                dry_run?: components["parameters"]["DryRun"];
+            };
+            header?: {
+                /** @description Repeating a request with the same key (per principal, for 24h) returns the original job instead of executing again. Reusing a key for a different request fails with idempotency_key_reused. */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                node: components["parameters"]["Node"];
+                provider: components["parameters"]["Provider"];
+                name: components["parameters"]["Name"];
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["ActionRequest"];
+            };
+        };
+        responses: {
+            202: components["responses"]["Job"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+            501: components["responses"]["Error"];
+        };
+    };
     getUnitSchema: {
         parameters: {
             query?: never;
@@ -2337,6 +2746,166 @@ export interface operations {
                 };
             };
             401: components["responses"]["Error"];
+        };
+    };
+    listDiscovered: {
+        parameters: {
+            query?: {
+                provider?: string;
+                include_ignored?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The inbox. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DiscoveredList"];
+                };
+            };
+            401: components["responses"]["Error"];
+        };
+    };
+    adoptDiscovered: {
+        parameters: {
+            query?: {
+                /** @description Only plan; nothing is executed or stored. The job comes back with state `planned`, the ordered plan and the policy decision. */
+                dry_run?: components["parameters"]["DryRun"];
+                /** @description Why the change is made; recorded in the job and the audit log. */
+                reason?: components["parameters"]["Reason"];
+            };
+            header?: {
+                /** @description Repeating a request with the same key (per principal, for 24h) returns the original job instead of executing again. Reusing a key for a different request fails with idempotency_key_reused. */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                provider: components["parameters"]["Provider"];
+                name: components["parameters"]["Name"];
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["AdoptRequest"];
+            };
+        };
+        responses: {
+            202: components["responses"]["Job"];
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+            422: components["responses"]["Error"];
+        };
+    };
+    ignoreDiscovered: {
+        parameters: {
+            query?: {
+                /** @description Only plan; nothing is executed or stored. The job comes back with state `planned`, the ordered plan and the policy decision. */
+                dry_run?: components["parameters"]["DryRun"];
+                /** @description Why the change is made; recorded in the job and the audit log. */
+                reason?: components["parameters"]["Reason"];
+            };
+            header?: {
+                /** @description Repeating a request with the same key (per principal, for 24h) returns the original job instead of executing again. Reusing a key for a different request fails with idempotency_key_reused. */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                provider: components["parameters"]["Provider"];
+                name: components["parameters"]["Name"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            202: components["responses"]["Job"];
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+        };
+    };
+    unignoreDiscovered: {
+        parameters: {
+            query?: {
+                /** @description Only plan; nothing is executed or stored. The job comes back with state `planned`, the ordered plan and the policy decision. */
+                dry_run?: components["parameters"]["DryRun"];
+                /** @description Why the change is made; recorded in the job and the audit log. */
+                reason?: components["parameters"]["Reason"];
+            };
+            header?: {
+                /** @description Repeating a request with the same key (per principal, for 24h) returns the original job instead of executing again. Reusing a key for a different request fails with idempotency_key_reused. */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                provider: components["parameters"]["Provider"];
+                name: components["parameters"]["Name"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            202: components["responses"]["Job"];
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    adoptDiscoveredBatch: {
+        parameters: {
+            query?: {
+                /** @description Only plan; nothing is executed or stored. The job comes back with state `planned`, the ordered plan and the policy decision. */
+                dry_run?: components["parameters"]["DryRun"];
+            };
+            header?: {
+                /** @description Repeating a request with the same key (per principal, for 24h) returns the original job instead of executing again. Reusing a key for a different request fails with idempotency_key_reused. */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BatchAdoptRequest"];
+            };
+        };
+        responses: {
+            202: components["responses"]["Job"];
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+        };
+    };
+    ignoreDiscoveredBatch: {
+        parameters: {
+            query?: {
+                /** @description Only plan; nothing is executed or stored. The job comes back with state `planned`, the ordered plan and the policy decision. */
+                dry_run?: components["parameters"]["DryRun"];
+            };
+            header?: {
+                /** @description Repeating a request with the same key (per principal, for 24h) returns the original job instead of executing again. Reusing a key for a different request fails with idempotency_key_reused. */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BatchIgnoreRequest"];
+            };
+        };
+        responses: {
+            202: components["responses"]["Job"];
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
         };
     };
 }

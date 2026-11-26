@@ -22,6 +22,7 @@ import (
 	"github.com/Aimang2002/operations/internal/auth"
 	"github.com/Aimang2002/operations/internal/config"
 	"github.com/Aimang2002/operations/internal/core"
+	"github.com/Aimang2002/operations/internal/discovery"
 	"github.com/Aimang2002/operations/internal/events"
 	"github.com/Aimang2002/operations/internal/jobs"
 	"github.com/Aimang2002/operations/internal/registry"
@@ -54,6 +55,8 @@ type Deps struct {
 	Policy core.Policy
 	Auth   *auth.Service
 	Stats  *stats.Sampler
+	// Discovery is the inbox of unmanaged objects.
+	Discovery *discovery.Service
 	// Ready is closed when the unit table is loaded; until then API
 	// requests get 503.
 	Ready <-chan struct{}
@@ -152,6 +155,8 @@ func (s *Server) routeTable() []*route {
 		{method: "POST", path: unitPath + "/actions/restart", action: string(core.ActionRestart), risk: r1, mutating: true, h: s.unitAction(core.ActionRestart)},
 		{method: "POST", path: unitPath + "/actions/enable", action: string(core.ActionEnable), risk: r2, mutating: true, h: s.unitAction(core.ActionEnable)},
 		{method: "POST", path: unitPath + "/actions/disable", action: string(core.ActionDisable), risk: r2, mutating: true, h: s.unitAction(core.ActionDisable)},
+		{method: "POST", path: unitPath + "/actions/boot-push", action: string(core.ActionBootPush), risk: r2, mutating: true, h: s.unitAction(core.ActionBootPush)},
+		{method: "POST", path: unitPath + "/actions/boot-pull", action: string(core.ActionBootPull), risk: r2, mutating: true, h: s.unitAction(core.ActionBootPull)},
 		{method: "GET", path: "/schemas/unit", action: "schemas.unit", risk: r0, h: s.unitSchema},
 		{method: "GET", path: "/audit/jobs", action: "audit.jobs", risk: r0, h: s.listAuditByJob},
 		{method: "POST", path: "/actions/batch", action: "unit.batch", risk: r2, mutating: true, h: s.batch},
@@ -170,6 +175,12 @@ func (s *Server) routeTable() []*route {
 		{method: "GET", path: "/boots/{boot_id}", action: "boots.get", risk: r0, h: s.getBoot},
 		{method: "POST", path: "/dev/simulate-boot", action: "dev.simulate_boot", risk: r3, mutating: true, h: s.simulateBoot},
 		{method: "GET", path: "/audit", action: "audit.list", risk: r0, h: s.listAudit},
+		{method: "GET", path: "/discovered", action: "discovered.list", risk: r0, h: s.listDiscovered},
+		{method: "POST", path: "/discovered/{provider}/{name}/adopt", action: "discovered.adopt", risk: r3, mutating: true, h: s.adoptOne},
+		{method: "POST", path: "/discovered/{provider}/{name}/ignore", action: string(core.ActionIgnore), risk: r3, mutating: true, h: s.ignoreOne(core.ActionIgnore)},
+		{method: "POST", path: "/discovered/{provider}/{name}/unignore", action: string(core.ActionUnignore), risk: r3, mutating: true, h: s.ignoreOne(core.ActionUnignore)},
+		{method: "POST", path: "/discovered/adopt", action: string(core.ActionAdopt), risk: r3, mutating: true, h: s.adoptBatch},
+		{method: "POST", path: "/discovered/ignore", action: string(core.ActionIgnore), risk: r3, mutating: true, h: s.ignoreBatch},
 	}
 }
 

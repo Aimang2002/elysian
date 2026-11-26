@@ -6,7 +6,9 @@ package process
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -297,7 +299,11 @@ func (p *Provider) prepare(id core.UnitID, s Spec) (runner.StartRequest, error) 
 		dir = p.opts.HomeDir
 	}
 	if fi, err := os.Stat(dir); err != nil || !fi.IsDir() {
-		return runner.StartRequest{}, fmt.Errorf("working directory %s does not exist", dir)
+		cause := core.StartCauseWorkdirMissing
+		if errors.Is(err, fs.ErrPermission) {
+			cause = core.StartCausePermissionDenied
+		}
+		return runner.StartRequest{}, &startError{cause: cause, path: dir, err: fmt.Errorf("working directory %s does not exist", dir)}
 	}
 	env := baseEnv()
 	if s.EnvFile != "" {

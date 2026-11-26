@@ -12,6 +12,9 @@ info:
     - Errors: {"error": {"code", "message", "hint", "details"}} with a stable `code`.
     - Changes to units return 202 with a Job. They accept `dry_run`, an
       `Idempotency-Key` header and a `reason`. Read the job to learn the outcome.
+      The same principal, key and request return the first response (the same job)
+      before any other check; the key with a different request fails with idempotency_key_reused.
+    - Operations marked `x-ops-status: planned` are documented but not implemented yet.
     - Lists use cursor pagination: `limit` + `cursor`, responses carry `next_cursor`.
     - Every operation carries `x-ops-risk`: R0 read-only, R1 reversible and small,
       R2 impactful, R3 dangerous, `forbidden` never allowed to AI agents.
@@ -33,6 +36,7 @@ tags:
   - name: records
   - name: groups
   - name: dev
+  - name: discovery
 paths:
   /healthz:
     get:
@@ -423,7 +427,11 @@ paths:
       operationId: enableUnit
       tags: [actions]
       summary: Turn on start-on-boot
-      description: Sets spec.enabled to true (written to the unit's file). Does not start or stop the process; use the start action for that.
+      description: >-
+        Sets spec.enabled to true (written to the unit's file). Does not start or stop anything.
+        When the provider mirrors start-on-boot into the external system (status.boot_setting is
+        present, for example a docker container's restart policy), that setting is changed too:
+        status.boot_setting.on_value is the value it will get. Clients must confirm this first.
       x-ops-risk: R2
       parameters:
         - {$ref: "#/components/parameters/DryRun"}
@@ -462,6 +470,61 @@ paths:
         "403": {$ref: "#/components/responses/Error"}
         "404": {$ref: "#/components/responses/Error"}
         "409": {$ref: "#/components/responses/Error"}
+  /units/{node}/{provider}/{name}/actions/boot-push:
+    parameters:
+      - {$ref: "#/components/parameters/Node"}
+      - {$ref: "#/components/parameters/Provider"}
+      - {$ref: "#/components/parameters/Name"}
+    post:
+      operationId: bootPushUnit
+      tags: [actions]
+      summary: Resolve a boot mismatch in favour of the panel
+      description: >-
+        Changes the external boot setting (status.boot_setting, for example a docker container's
+        restart policy) to match spec.enabled. spec.enabled is not changed. Only for units whose
+        provider mirrors start-on-boot; unsupported otherwise.
+      x-ops-risk: R2
+      parameters:
+        - {$ref: "#/components/parameters/DryRun"}
+        - {$ref: "#/components/parameters/IdempotencyKey"}
+      requestBody:
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/ActionRequest"}
+      responses:
+        "202": {$ref: "#/components/responses/Job"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}
+        "501": {$ref: "#/components/responses/Error"}
+  /units/{node}/{provider}/{name}/actions/boot-pull:
+    parameters:
+      - {$ref: "#/components/parameters/Node"}
+      - {$ref: "#/components/parameters/Provider"}
+      - {$ref: "#/components/parameters/Name"}
+    post:
+      operationId: bootPullUnit
+      tags: [actions]
+      summary: Resolve a boot mismatch in favour of the external system
+      description: >-
+        Sets spec.enabled from the external boot setting (status.boot_setting.enabled). The
+        external system is not changed. Only for units whose provider mirrors start-on-boot.
+      x-ops-risk: R2
+      parameters:
+        - {$ref: "#/components/parameters/DryRun"}
+        - {$ref: "#/components/parameters/IdempotencyKey"}
+      requestBody:
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/ActionRequest"}
+      responses:
+        "202": {$ref: "#/components/responses/Job"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}
+        "501": {$ref: "#/components/responses/Error"}
   /schemas/unit:
     get:
       operationId: getUnitSchema
@@ -877,6 +940,147 @@ paths:
                   groups: {type: array, items: {$ref: "#/components/schemas/AuditJobGroup"}}
                   next_cursor: {type: string}
         "401": {$ref: "#/components/responses/Error"}
+  /discovered:
+    get:
+      operationId: listDiscovered
+      tags: [discovery]
+      summary: The inbox of unmanaged objects
+      description: |
+        Objects found by discovering providers (docker: every container, exited ones included)
+        that are neither managed (no unit references them: same provider, same `ref`) nor
+        ignored. `providers` says for each discovering provider whether it could be asked;
+        an unavailable provider carries the same reason_code as unit status
+        (docker_unavailable with params.cause), so clients can say why the list is empty.
+        With `include_ignored=true` the response also lists the ignore list.
+      x-ops-risk: R0
+      parameters:
+        - {name: provider, in: query, schema: {type: string}}
+        - {name: include_ignored, in: query, schema: {type: boolean, default: false}}
+      responses:
+        "200":
+          description: The inbox.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/DiscoveredList"}
+        "401": {$ref: "#/components/responses/Error"}
+  /discovered/{provider}/{name}/adopt:
+    post:
+      operationId: adoptDiscovered
+      tags: [discovery]
+      summary: Adopt one object as a unit
+      description: |
+        Builds a unit from the object's `suggested` spec fragment and the overrides in the body
+        (name defaults to `suggested_name`, enabled to `suggested.enabled`) and submits it as a
+        `unit.apply` job: the same validation, `dry_run`, `Idempotency-Key`, `reason` and audit
+        (with the complete resulting spec) as creating a unit. Adopting never changes the
+        object (no write request reaches Docker). Errors: `validation_failed` with field
+        `metadata.name` and code `invalid_name` (not a valid unit name) or `duplicate` (a unit
+        of that name exists); `not_found` when the object is not in the inbox; `conflict` when
+        it is ignored.
+      x-ops-risk: R3
+      parameters:
+        - {$ref: "#/components/parameters/Provider"}
+        - {$ref: "#/components/parameters/Name"}
+        - {$ref: "#/components/parameters/DryRun"}
+        - {$ref: "#/components/parameters/IdempotencyKey"}
+        - {$ref: "#/components/parameters/Reason"}
+      requestBody:
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/AdoptRequest"}
+      responses:
+        "202": {$ref: "#/components/responses/Job"}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}
+        "422": {$ref: "#/components/responses/Error"}
+  /discovered/{provider}/{name}/ignore:
+    post:
+      operationId: ignoreDiscovered
+      tags: [discovery]
+      summary: Ignore one object
+      description: |
+        A `discovered.ignore` job with one step adds the object to the ignore list (stored
+        by provider and name, so an object recreated with the same name stays ignored).
+        Ignoring an object that is not currently discovered is allowed.
+      x-ops-risk: R3
+      parameters:
+        - {$ref: "#/components/parameters/Provider"}
+        - {$ref: "#/components/parameters/Name"}
+        - {$ref: "#/components/parameters/DryRun"}
+        - {$ref: "#/components/parameters/IdempotencyKey"}
+        - {$ref: "#/components/parameters/Reason"}
+      responses:
+        "202": {$ref: "#/components/responses/Job"}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+  /discovered/{provider}/{name}/unignore:
+    post:
+      operationId: unignoreDiscovered
+      tags: [discovery]
+      summary: Take one object off the ignore list
+      description: A `discovered.unignore` job with one step; the object reappears in the inbox if it exists.
+      x-ops-risk: R3
+      parameters:
+        - {$ref: "#/components/parameters/Provider"}
+        - {$ref: "#/components/parameters/Name"}
+        - {$ref: "#/components/parameters/DryRun"}
+        - {$ref: "#/components/parameters/IdempotencyKey"}
+        - {$ref: "#/components/parameters/Reason"}
+      responses:
+        "202": {$ref: "#/components/responses/Job"}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+  /discovered/adopt:
+    post:
+      operationId: adoptDiscoveredBatch
+      tags: [discovery]
+      summary: Adopt several objects
+      description: |
+        One `discovered.adopt` job with one step per object (`step.object`, and `step.spec`,
+        the unit the step writes). A failing step does not stop the others; it carries
+        `error_code` (invalid_name, duplicate, not_found, already_adopted, ignored, failed) and
+        `error_params`. `summary` counts the steps when the job ends; `targets` lists the units
+        created. Adopting never changes the objects.
+      x-ops-risk: R3
+      parameters:
+        - {$ref: "#/components/parameters/DryRun"}
+        - {$ref: "#/components/parameters/IdempotencyKey"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/BatchAdoptRequest"}
+      responses:
+        "202": {$ref: "#/components/responses/Job"}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+  /discovered/ignore:
+    post:
+      operationId: ignoreDiscoveredBatch
+      tags: [discovery]
+      summary: Ignore several objects
+      description: One `discovered.ignore` job with one step per object; a failing step does not stop the others.
+      x-ops-risk: R3
+      parameters:
+        - {$ref: "#/components/parameters/DryRun"}
+        - {$ref: "#/components/parameters/IdempotencyKey"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/BatchIgnoreRequest"}
+      responses:
+        "202": {$ref: "#/components/responses/Job"}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
 components:
   securitySchemes:
     session:
@@ -946,7 +1150,13 @@ components:
       enum: [disabled, unknown, starting, healthy, unhealthy]
       description: "`starting`: the check fails but the unit is still within the health check's `start_period`; failures do not count yet."
     Intent: {type: string, enum: [running, stopped]}
-    Sync: {type: string, enum: [ok, converging, drifted, held]}
+    Sync:
+      type: string
+      enum: [ok, converging, drifted, held, unknown]
+      description: >-
+        unknown: the unit's provider cannot observe it right now (status.provider_unavailable,
+        for example the Docker daemon is down); its state is not known, so it is neither counted
+        as drifted nor repaired.
     Capability: {type: string, enum: [start, stop, restart, logs, stats, set_boot, exec, edit, delete]}
     JobState: {type: string, enum: [planned, queued, pending_approval, running, succeeded, failed, rejected, canceled]}
     UnitSpec:
@@ -1029,7 +1239,69 @@ components:
         restart_required:
           type: boolean
           description: The unit is running with an older version of its process-affecting configuration; a restart applies the saved spec. Which fields count is decided by the provider.
-        message: {type: string}
+        message: {type: string, description: Free-text detail (English); prefer reason_code for display.}
+        reason_code:
+          type: string
+          description: >-
+            Stable code explaining the observed state; clients localise it with reason_params.
+            container_missing (the referenced container does not exist; params.container),
+            container_paused (the container is paused), docker_unavailable (the Docker daemon
+            cannot be reached or does not support the API version; params.cause is one of
+            socket_missing, permission_denied, connection_refused, api_version_unsupported,
+            timeout, other; params.detail is technical detail for a disclosure, not for the main
+            text), oom_killed
+            (the last exit was an out-of-memory kill), start_failed (a process unit could not be
+            started; params.cause is one of executable_missing, not_executable, workdir_missing,
+            permission_denied, other; params.path when known; params.detail technical detail).
+        reason_params: {type: object, additionalProperties: {type: string}}
+        provider_unavailable:
+          type: boolean
+          description: The provider cannot observe the unit (sync is then unknown); reason_code says why.
+        drift:
+          type: string
+          enum: [should_run, should_stop]
+          description: >-
+            Set when sync is drifted. should_run: it should run but does not (or is unhealthy);
+            should_stop: it should not run but does. Clients must label the two differently.
+        flapping:
+          type: boolean
+          description: >-
+            The unit restarted at least flapping.restarts times (default 3) within flapping.window
+            (default 10m), whatever its current phase. Always false while provider_unavailable.
+        recent_restarts: {type: integer, description: Restarts observed within restart_window_seconds.}
+        restart_window_seconds: {type: integer, description: The flapping window, for display.}
+        boot_setting:
+          type: object
+          description: >-
+            Present when the provider mirrors start-on-boot into the external system (a docker
+            container's restart policy, later a systemd unit's enablement).
+          required: [kind, value, enabled, on_value, off_value]
+          properties:
+            kind: {type: string, description: "What the setting is, for display: restart_policy."}
+            value: {type: string, description: "Current value, for example unless-stopped."}
+            enabled: {type: boolean, description: The current value starts the unit at boot.}
+            on_value: {type: string, description: The value turning start-on-boot on would set.}
+            off_value: {type: string, description: The value turning start-on-boot off would set.}
+        boot_mismatch:
+          type: boolean
+          description: spec.enabled disagrees with boot_setting.enabled (changed outside the panel). Resolve with the boot-push or boot-pull action; never repaired automatically.
+        attributes:
+          type: object
+          additionalProperties: {type: string}
+          description: >-
+            Display-only facts from the provider (docker: image, container_id, created,
+            restart_policy, network_mode, ports, log_driver). Never contains environment
+            variables, mount sources or command lines.
+        capability_notes:
+          type: array
+          description: Why a capability the provider normally has is not offered for this unit.
+          items:
+            type: object
+            required: [capability, code]
+            properties:
+              capability: {$ref: "#/components/schemas/Capability"}
+              code: {type: string, description: "log_driver_unsupported (params.driver)."}
+              params: {type: object, additionalProperties: {type: string}}
         observed_at: {type: string, format: date-time}
     UnitView:
       type: object
@@ -1040,6 +1312,11 @@ components:
         status: {$ref: "#/components/schemas/Status"}
         capabilities: {type: array, items: {$ref: "#/components/schemas/Capability"}}
         auto_repair: {type: boolean}
+        delete_stops:
+          type: boolean
+          description: >-
+            Deleting the unit stops it first (process). False means deleting only removes the
+            panel's configuration and leaves the object as it is (docker: "取消纳管").
     ActionRequest:
       type: object
       properties:
@@ -1048,6 +1325,109 @@ components:
         dry_run: {type: boolean}
         enable_boot: {type: boolean, description: "start only: also set spec.enabled to true (the job is then at least R2)."}
         disable_boot: {type: boolean, description: "stop only: also set spec.enabled to false."}
+    ObjectRef:
+      type: object
+      required: [provider, name]
+      properties:
+        provider: {type: string}
+        name: {type: string, description: "The provider's own name of the object (docker: the container name)."}
+    Discovered:
+      type: object
+      required: [provider, name, ref, phase, suggested, suggested_name, attributes]
+      properties:
+        provider: {type: string}
+        name: {type: string}
+        title: {type: string}
+        ref: {type: object, additionalProperties: true, description: "What a unit stores to reference the object (docker: {container})."}
+        phase: {$ref: "#/components/schemas/Phase"}
+        suggested:
+          type: object
+          additionalProperties: true
+          description: "Spec fragment the provider suggests (docker: enabled from the restart policy, docker.container)."
+        suggested_name: {type: string, description: The default unit name (the object name in lower case); may be invalid, which adopting then reports.}
+        attributes:
+          type: object
+          additionalProperties: {type: string}
+          description: >-
+            Display-only facts, same whitelist as unit status attributes (docker: image, state,
+            ports, restart_policy, log_driver, container_id). Clients show keys they have no
+            label for as they are.
+    IgnoredObject:
+      type: object
+      required: [provider, name, ignored_at, present]
+      properties:
+        provider: {type: string}
+        name: {type: string}
+        ignored_at: {type: string, format: date-time}
+        ignored_by: {type: string, description: "kind:id of the principal."}
+        present: {type: boolean, description: The object currently exists.}
+        attributes: {type: object, additionalProperties: {type: string}}
+    DiscoveryProvider:
+      type: object
+      required: [provider, available, count]
+      properties:
+        provider: {type: string}
+        available: {type: boolean}
+        count: {type: integer, description: Objects of this provider in the inbox.}
+        reason_code:
+          type: string
+          description: >-
+            Why it is not available: the codes of unit status (e.g. docker_unavailable with
+            params.cause), provider_unavailable (an error without a code; params.detail), or
+            not_asked_yet (the manager has not asked this provider since it started; clients do not
+            treat this as unavailable).
+        reason_params: {type: object, additionalProperties: {type: string}}
+    DiscoveredList:
+      type: object
+      required: [items, providers, count]
+      properties:
+        items: {type: array, items: {$ref: "#/components/schemas/Discovered"}}
+        providers: {type: array, items: {$ref: "#/components/schemas/DiscoveryProvider"}}
+        count: {type: integer}
+        ignored: {type: array, items: {$ref: "#/components/schemas/IgnoredObject"}, description: Only with include_ignored=true.}
+    AdoptRequest:
+      type: object
+      properties:
+        name: {type: string, description: Unit name (default suggested_name).}
+        title: {type: string}
+        group: {type: string}
+        enabled: {type: boolean, description: "Start on boot (default suggested.enabled: for docker, whether the restart policy is not \"no\")."}
+        protected: {type: boolean}
+        reason: {type: string, maxLength: 500}
+    BatchAdoptRequest:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            required: [object]
+            description: The object, plus the same overrides as AdoptRequest (name is the unit name).
+            properties:
+              object: {$ref: "#/components/schemas/ObjectRef"}
+              name: {type: string}
+              title: {type: string}
+              group: {type: string}
+              enabled: {type: boolean}
+              protected: {type: boolean}
+        reason: {type: string, maxLength: 500}
+        dry_run: {type: boolean}
+    BatchIgnoreRequest:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            required: [object]
+            properties:
+              object: {$ref: "#/components/schemas/ObjectRef"}
+        reason: {type: string, maxLength: 500}
+        dry_run: {type: boolean}
     BatchRequest:
       type: object
       required: [action, targets]
@@ -1084,9 +1464,10 @@ components:
         risk: {$ref: "#/components/schemas/Risk"}
     PlanStep:
       type: object
-      required: [unit, action]
+      required: [action]
       properties:
-        unit: {type: string}
+        unit: {type: string, description: The unit of a unit step.}
+        object: {$ref: "#/components/schemas/ObjectRef"}
         action: {type: string}
         wait_for:
           type: array
@@ -1109,9 +1490,19 @@ components:
         confirm_required: {type: array, items: {type: string}, description: Protected units that need confirmation.}
     JobStep:
       type: object
-      required: [unit, action, layer, state]
+      required: [action, layer, state]
       properties:
-        unit: {type: string}
+        unit: {type: string, description: The unit of a unit step.}
+        object: {$ref: "#/components/schemas/ObjectRef"}
+        spec: {type: object, additionalProperties: true, description: The unit a discovered.adopt step writes.}
+        error_code:
+          type: string
+          description: >-
+            Stable code of a failed step. Object steps: invalid_name (params.value), duplicate
+            (params.value), not_found, already_adopted (params.unit), ignored, failed. Unit steps
+            whose error carries a reason: the unit status reason codes, e.g. start_failed
+            (params.cause, path, detail).
+        error_params: {type: object, additionalProperties: {type: string}}
         action: {type: string}
         layer: {type: integer}
         state: {type: string, enum: [pending, running, succeeded, failed, skipped]}
@@ -1130,7 +1521,8 @@ components:
       required: [id, action, targets, principal, state, created_at]
       properties:
         id: {type: string}
-        action: {type: string, enum: [unit.start, unit.stop, unit.restart, unit.apply, unit.delete, unit.enable, unit.disable, boot.start]}
+        action: {type: string, enum: [unit.start, unit.stop, unit.restart, unit.apply, unit.delete, unit.enable, unit.disable, unit.boot_push, unit.boot_pull, boot.start, discovered.adopt, discovered.ignore, discovered.unignore]}
+        objects: {type: array, items: {$ref: "#/components/schemas/ObjectRef"}, description: The objects of a discovered.* job.}
         summary:
           type: object
           description: Step counts, set when the job ends.
@@ -1252,13 +1644,16 @@ components:
             secret: {type: string, description: Shown only once.}
     SyncCounts:
       type: object
-      required: [total, ok, converging, drifted, held]
+      required: [total, ok, converging, drifted, held, unknown, should_stop, flapping]
       properties:
         total: {type: integer}
         ok: {type: integer}
         converging: {type: integer}
-        drifted: {type: integer}
+        drifted: {type: integer, description: All drifted units; should_stop of them should not run.}
         held: {type: integer}
+        unknown: {type: integer, description: Units whose provider cannot observe them.}
+        should_stop: {type: integer, description: Drifted units that run although they should not.}
+        flapping: {type: integer, description: Units restarting frequently (any sync).}
     Group:
       type: object
       required: [name, counts, units, defined]
@@ -1297,11 +1692,14 @@ components:
         reason_code:
           type: string
           description: >-
-            Why a unit is not ready: start_failed (params.error), dependency_failed (params.unit),
+            Why a unit is not ready: start_failed (params.cause as in unit status: executable_missing,
+            not_executable, workdir_missing, permission_denied, other; params.path when known;
+            params.detail the raw error, for a disclosure only), dependency_failed (params.unit),
             still_starting (its health check was still in start_period or had no result yet at the
             settle timeout; params.health), unstable (no health check and it did not stay running
             for boot.stable_period, e.g. it crashed; params.phase, params.restarts), not_ready (any
-            other state at the settle timeout; params.phase, params.health). Readiness only counts
+            other state at the settle timeout; params.phase, params.health), provider_unavailable
+            (the provider, for example the Docker daemon, was still unreachable; params.detail). Readiness only counts
             state observed after this boot started the unit.
         reason_params: {type: object, additionalProperties: {type: string}}
         skip_code:
@@ -1359,6 +1757,7 @@ components:
         kind: {type: string}
         capabilities: {type: array, items: {$ref: "#/components/schemas/Capability"}}
         auto_repair_default: {type: boolean}
+        discovers: {type: boolean, description: "The provider's objects exist on their own and appear in GET /discovered (clients offer adopting existing objects)."}
         schema:
           type: object
           additionalProperties: true

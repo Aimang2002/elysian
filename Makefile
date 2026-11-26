@@ -9,7 +9,7 @@ TESTFLAGS ?= -race -timeout 600s
 OPS_HOME  ?= $(CURDIR)/.dev
 GO_DIRS   := cmd internal
 
-.PHONY: all build build-go test lint fmt-check vet depcheck web web-gen web-fixtures web-check check dev install clean
+.PHONY: all build build-go test lint fmt-check vet depcheck web web-gen web-fixtures web-check check dev install fake-docker clean
 
 all: build
 
@@ -72,6 +72,13 @@ dev: build
 ##          make install DEST=$$HOME/Operations.v2
 install:
 	@deploy/install.sh bin/ops "$(DEST)"
+
+## fake-docker: build bin/fake-docker and run a fake Docker daemon for the dev instance
+##              on .dev/docker.sock (control: bin/fake-docker ctl <command>; see the development guide)
+fake-docker:
+	CGO_ENABLED=0 go build -o bin/fake-docker ./cmd/fake-docker
+	@mkdir -p $(OPS_HOME)
+	./bin/fake-docker serve -socket $(OPS_HOME)/docker.sock -control $(OPS_HOME)/fake-docker.ctl
 
 ## clean: remove build outputs
 clean:

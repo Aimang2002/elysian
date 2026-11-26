@@ -32,6 +32,190 @@ function unit(name: string, sync: UnitView['status']['sync'], phase: UnitView['s
 
 const units = [unit('down', 'drifted', 'stopped'), unit('web', 'ok', 'running')]
 units[1]!.unit.spec.protected = true
+
+// Docker units (served by their own routes; not in the main list so the
+// earlier tests keep their counts).
+function dockerUnit(name: string, extra: Partial<UnitView['status']>, enabled: boolean): UnitView {
+  return {
+    id: `local/docker/${name}`,
+    unit: {
+      metadata: { name, group: 'containers' },
+      spec: { provider: 'docker', enabled, docker: { container: name } },
+    },
+    status: {
+      phase: 'running',
+      health: 'disabled',
+      intent: 'running',
+      sync: 'ok',
+      restarts: 0,
+      observed_at: '2026-01-01T00:00:00Z',
+      ...extra,
+    },
+    capabilities: ['start', 'stop', 'restart', 'stats', 'set_boot', 'edit', 'delete'],
+    auto_repair: false,
+    delete_stops: false,
+  } as UnitView
+}
+const dockerUnits = [
+  dockerUnit(
+    'box',
+    {
+      boot_setting: {
+        kind: 'restart_policy',
+        value: 'no',
+        enabled: false,
+        on_value: 'unless-stopped',
+        off_value: 'no',
+      },
+      boot_mismatch: true,
+      attributes: {
+        image: 'nginx:alpine',
+        container_id: 'abcdef123456',
+        restart_policy: 'no',
+        ports: '0.0.0.0:8080→80/tcp',
+        log_driver: 'none',
+      },
+      capability_notes: [{ capability: 'logs', code: 'log_driver_unsupported', params: { driver: 'none' } }],
+      started_at: new Date(Date.now() - 3600_000).toISOString(),
+    },
+    true,
+  ),
+  dockerUnit(
+    'web2',
+    {
+      boot_setting: {
+        kind: 'restart_policy',
+        value: 'unless-stopped',
+        enabled: true,
+        on_value: 'unless-stopped',
+        off_value: 'no',
+      },
+    },
+    true,
+  ),
+  dockerUnit(
+    'gone',
+    {
+      phase: 'unknown',
+      sync: 'drifted',
+      drift: 'should_run',
+      reason_code: 'container_missing',
+      reason_params: { container: 'gone' },
+      message: 'container gone does not exist',
+    },
+    true,
+  ),
+  dockerUnit('worker', { phase: 'running', sync: 'drifted', drift: 'should_stop', intent: 'stopped' }, false),
+  dockerUnit(
+    'crashy',
+    { phase: 'running', sync: 'ok', flapping: true, recent_restarts: 4, restart_window_seconds: 600 },
+    true,
+  ),
+]
+// A process unit whose start failed (served with the docker units).
+const broken = unit('broken', 'drifted', 'failed')
+broken.capabilities = ['start', 'stop', 'restart', 'edit', 'delete']
+broken.status = {
+  ...broken.status,
+  drift: 'should_run',
+  reason_code: 'start_failed',
+  reason_params: {
+    cause: 'executable_missing',
+    path: '/srv/does-not-exist',
+    detail: 'executable /srv/does-not-exist: stat /srv/does-not-exist: no such file or directory',
+  },
+  message: 'executable /srv/does-not-exist: stat /srv/does-not-exist: no such file or directory',
+}
+dockerUnits.push(broken)
+const brokenEvents = [
+  {
+    id: 3,
+    type: 'unit.phase_changed',
+    version: 1,
+    time: '2026-01-01T00:00:03Z',
+    unit: broken.id,
+    data: { from: 'unknown', to: 'unknown', restarts: 0 },
+  },
+  {
+    id: 2,
+    type: 'unit.status_changed',
+    version: 1,
+    time: '2026-01-01T00:00:02Z',
+    unit: broken.id,
+    data: { reason_code: 'start_failed', boot_mismatch: false },
+  },
+  {
+    id: 1,
+    type: 'unit.phase_changed',
+    version: 1,
+    time: '2026-01-01T00:00:01Z',
+    unit: broken.id,
+    data: { from: 'stopped', to: 'failed', restarts: 0 },
+  },
+]
+let listDocker = false
+
+// The inbox of unmanaged containers.
+const inboxItem = (name: string, phase: string, policy: string, image: string, enabled: boolean) => ({
+  provider: 'docker',
+  name,
+  ref: { container: name },
+  phase,
+  suggested: { enabled, docker: { container: name } },
+  suggested_name: name.toLowerCase(),
+  attributes: { image, state: phase === 'running' ? 'running' : 'exited', restart_policy: policy, ports: '' },
+})
+const inbox = {
+  items: [
+    inboxItem('Inbox-Backup', 'exited', 'no', 'fake/backup:2', false),
+    inboxItem('inbox-cache', 'running', 'unless-stopped', 'redis:7-alpine', true),
+  ],
+  providers: [{ provider: 'docker', available: true, count: 2 }] as Array<Record<string, unknown>>,
+  count: 2,
+  ignored: [
+    {
+      provider: 'docker',
+      name: 'old-thing',
+      ignored_at: '2026-11-20T10:00:00Z',
+      ignored_by: 'user:u1',
+      present: false,
+    },
+  ],
+}
+const objectJob = (state: string) => ({
+  id: 'ja',
+  action: 'discovered.adopt',
+  targets: state === 'failed' ? ['local/docker/inbox-backup'] : [],
+  objects: [
+    { provider: 'docker', name: 'Inbox-Backup' },
+    { provider: 'docker', name: 'inbox-cache' },
+  ],
+  principal: { kind: 'user', id: 'u1', name: 'admin' },
+  state,
+  created_at: new Date().toISOString(),
+  ...(state === 'failed' ? { summary: { succeeded: 1, failed: 1, skipped: 0 } } : {}),
+  steps: [
+    {
+      object: { provider: 'docker', name: 'Inbox-Backup' },
+      action: 'discovered.adopt',
+      layer: 0,
+      state: state === 'failed' ? 'succeeded' : 'pending',
+    },
+    {
+      object: { provider: 'docker', name: 'inbox-cache' },
+      action: 'discovered.adopt',
+      layer: 0,
+      state: state === 'failed' ? 'failed' : 'pending',
+      ...(state === 'failed'
+        ? {
+            error: 'a unit named "inbox-cache" exists',
+            error_code: 'duplicate',
+            error_params: { value: 'inbox-cache' },
+          }
+        : {}),
+    },
+  ],
+})
 // The "down" unit carries a field no form knows (it must survive edits);
 // "web" runs with an older config and has links.
 units[0]!.unit.spec = {
@@ -87,7 +271,11 @@ const boots = {
         outcome: 'failed',
         started_at: hourAgo(),
         reason_code: 'start_failed',
-        reason_params: { error: 'spawn failed' },
+        reason_params: {
+          cause: 'not_executable',
+          path: '/srv/app/run.sh',
+          detail: '/srv/app/run.sh is not an executable file',
+        },
       },
       {
         unit: 'local/process/demo-was-up',
@@ -191,6 +379,35 @@ async function fakeFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
   const dry = url.includes('dry_run=true')
   if (path === '/api/v1/schemas/unit') return jsonResponse(200, { schema: fixture.unit_schema })
   if (path === '/api/v1/providers') return jsonResponse(200, { items: fixture.providers })
+  if (path === '/api/v1/discovered') return jsonResponse(200, inbox)
+  if (path === '/api/v1/discovered/docker/Inbox-Backup/adopt') {
+    const body = JSON.parse(String(init?.body ?? '{}')) as { name?: string }
+    if (body.name === 'inbox-backup')
+      return jsonResponse(422, {
+        error: {
+          code: 'validation_failed',
+          message: 'validation failed: metadata.name: a unit named "inbox-backup" exists',
+          details: {
+            fields: [
+              {
+                field: 'metadata.name',
+                code: 'duplicate',
+                params: { value: 'inbox-backup' },
+                message: 'a unit named "inbox-backup" exists',
+              },
+            ],
+          },
+        },
+      })
+    return jsonResponse(202, job('queued'))
+  }
+  if (path === '/api/v1/discovered/adopt') return jsonResponse(202, objectJob('running'))
+  if (path === '/api/v1/jobs/ja') return jsonResponse(200, objectJob('failed'))
+  if (path?.startsWith('/api/v1/discovered/') && method === 'POST')
+    return jsonResponse(
+      202,
+      job('queued', { action: path.endsWith('/unignore') ? 'discovered.unignore' : 'discovered.ignore' }),
+    )
   if (path === '/api/v1/units' && method === 'POST') {
     const body = JSON.parse(String(init?.body ?? '{}')) as { metadata?: { name?: string } }
     if (body.metadata?.name === 'bad')
@@ -229,7 +446,14 @@ async function fakeFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
       )
     return jsonResponse(202, job('queued'))
   }
-  if (path === '/api/v1/units') return jsonResponse(200, { items: units })
+  if (path === '/api/v1/units')
+    return jsonResponse(200, { items: listDocker ? [...units, ...dockerUnits] : units })
+  if (path === `/api/v1/units/${broken.id}/events`) return jsonResponse(200, { items: brokenEvents })
+  if (path?.startsWith('/api/v1/units/') && path.endsWith('/events')) return jsonResponse(200, { items: [] })
+  if (path?.startsWith('/api/v1/units/local/docker/') && method === 'DELETE')
+    return jsonResponse(202, job('queued', { action: 'unit.delete' }))
+  const du = dockerUnits.find((u) => path === `/api/v1/units/${u.id}`)
+  if (du) return jsonResponse(200, du)
   if (path === '/api/v1/units/local/process/down' && method === 'PUT') {
     const body = JSON.parse(String(init?.body ?? '{}')) as { spec?: { process?: Record<string, unknown> } }
     if (body.spec?.process?.comand)
@@ -848,7 +1072,16 @@ describe('app shell', () => {
       '未拉起（已在运行）',
     )
     expect(root.querySelector('[data-boot-unit="local/process/web"]')!.textContent).not.toContain('拉起 —')
-    expect(rows[0]!.querySelector('[data-boot-reason]')!.textContent).toContain('启动失败：spawn failed')
+    expect(rows[0]!.querySelector('[data-boot-reason]')!.textContent).toContain(
+      '启动失败：/srv/app/run.sh 不是可执行文件（缺少执行权限）',
+    )
+    // The raw error only behind 技术细节 (collapsed).
+    expect(rows[0]!.querySelector('[data-boot-reason]')!.textContent).not.toContain(
+      'is not an executable file',
+    )
+    const tech = root.querySelector('[data-boot-technical="local/process/down"]')!
+    expect(tech.textContent).toContain('技术细节')
+    expect(tech.textContent).not.toContain('is not an executable file')
     expect(root.querySelector('[data-boot-verdict]')!.getAttribute('data-boot-verdict')).toBe('bad')
   })
 
@@ -858,6 +1091,348 @@ describe('app shell', () => {
     await settle()
     expect(root.querySelector('[data-job-summary]')!.textContent).toContain('成功 0，失败 1，跳过 1')
     expect(root.querySelector('[data-skip-reason]')!.textContent).toContain('依赖的 down 未成功')
+  })
+
+  it('shows the docker panel with attributes, the boot mismatch and its two resolutions', async () => {
+    const { router } = await import('@/router')
+    listDocker = true
+    const { useUnitsStore } = await import('@/stores/units')
+    await useUnitsStore().resync()
+    await router.push('/units/local/docker/box')
+    await settle()
+    const panel = root.querySelector('[data-docker-panel]')!
+    expect(panel.querySelector('[data-attr="image"]')!.textContent).toBe('nginx:alpine')
+    expect(panel.querySelector('[data-attr="ports"]')!.textContent).toBe('0.0.0.0:8080→80/tcp')
+    expect(panel.textContent).not.toContain('OPS_FAKE_SECRET')
+    expect(root.querySelector('[data-capability-notes]')!.textContent).toContain('日志驱动 none 不支持读取')
+    expect(root.querySelector('[data-unregister-note]')!.textContent).toContain('不会停止或删除容器')
+    const banner = root.querySelector('[data-boot-mismatch]')!
+    expect(banner.textContent).toContain('开机行为与容器重启策略不一致')
+    for (const [btn, path, text] of [
+      ['[data-boot-push]', '/actions/boot-push', '从 no 改为 unless-stopped'],
+      ['[data-boot-pull]', '/actions/boot-pull', '容器的重启策略不变'],
+    ] as const) {
+      const before = requests.length
+      root.querySelector<HTMLButtonElement>(btn)!.click()
+      await settle()
+      expect(document.querySelector('[data-boot-sync-dialog]')!.textContent).toContain(text)
+      document.querySelector<HTMLButtonElement>('[data-boot-sync-confirm]')!.click()
+      await settle()
+      expect(
+        requests
+          .slice(before)
+          .some((r) => r.method === 'POST' && r.url.endsWith('/units/local/docker/box' + path)),
+      ).toBe(true)
+    }
+    // Deleting a docker unit is "取消纳管" and says the container stays.
+    expect(root.querySelector('[data-delete]')!.textContent).toContain('取消纳管')
+    root.querySelector<HTMLButtonElement>('[data-delete]')!.click()
+    await settle()
+    expect(document.querySelector('[data-delete-text]')!.textContent).toContain('不会被停止或删除')
+    document.querySelector<HTMLElement>('.n-card-header__close')?.click()
+    await settle()
+  })
+
+  it('asks before the boot switch changes a container restart policy, naming old and new', async () => {
+    const { router } = await import('@/router')
+    await router.push('/units/local/docker/web2')
+    await settle()
+    const before = requests.length
+    root.querySelector<HTMLElement>('[data-boot-toggle]')!.click()
+    await settle()
+    expect(requests.slice(before).some((r) => r.url.endsWith('/actions/disable'))).toBe(false)
+    expect(document.querySelector('[data-boot-confirm-dialog]')!.textContent).toContain(
+      '重启策略从 unless-stopped 改为 no',
+    )
+    document.querySelector<HTMLButtonElement>('[data-boot-confirm]')!.click()
+    await settle()
+    expect(
+      requests
+        .slice(before)
+        .some((r) => r.method === 'POST' && r.url.endsWith('/units/local/docker/web2/actions/disable')),
+    ).toBe(true)
+  })
+
+  it('filters the unit list by source and shows reasons and the mismatch badge', async () => {
+    const { router } = await import('@/router')
+    await router.push('/units?provider=docker')
+    await settle()
+    const cells = [...root.querySelectorAll('[data-provider-cell]')].map((e) =>
+      e.getAttribute('data-provider-cell'),
+    )
+    expect(cells).toEqual(['docker', 'docker', 'docker', 'docker', 'docker'])
+    expect(root.querySelector('[data-mismatch-badge="local/docker/box"]')).not.toBeNull()
+    expect(root.textContent).toContain('容器 gone 不存在')
+    listDocker = false
+  })
+
+  it('labels running-but-should-stop, flapping and unknown units honestly, without server English', async () => {
+    const { router } = await import('@/router')
+    const { useUnitsStore } = await import('@/stores/units')
+    listDocker = true
+    await useUnitsStore().resync()
+    await router.push('/')
+    await settle()
+    // (1) a running unit that should not run is never "应开未开".
+    expect(root.querySelector('[data-tile="should_stop"]')!.textContent).toContain('不该运行却在运行')
+    expect(root.querySelector('[data-tile="should_stop"] .num')!.textContent).toBe('1')
+    expect(root.querySelector('[data-tile="drifted"] .num')!.textContent).toBe('3') // down, gone, broken; not worker
+    const rows = [...root.querySelectorAll('.rows .row')]
+    const workerRow = rows.find((r) => r.querySelector('.name')!.textContent === 'worker')!
+    expect(workerRow.textContent).toContain('不该运行却在运行')
+    expect(workerRow.textContent).not.toContain('应开未开')
+    // (4) a crash-looping unit is listed and tagged even while running.
+    const crashy = rows.find((r) => r.querySelector('.name')!.textContent === 'crashy')!
+    expect(crashy.querySelector('[data-flapping]')!.textContent).toContain('频繁重启：10 分钟内 4 次')
+    // ... and never wears the green "正常": its badge, its group chip and
+    // the tiles say 频繁重启 (web, box, web2 are 正常).
+    expect(crashy.querySelector('[data-state]')!.getAttribute('data-state')).toBe('flapping')
+    expect(root.querySelector('[data-chip-state="flapping"]')!.textContent).toContain('crashy')
+    expect(root.querySelector('[data-tile="flapping"] .num')!.textContent).toBe('1')
+    expect(root.querySelector('[data-tile="ok"] .num')!.textContent).toBe('3')
+    // A process start failure: localised cause and path, no raw error.
+    const brokenRow = rows.find((r) => r.querySelector('.name')!.textContent === 'broken')!
+    expect(brokenRow.textContent).toContain('启动失败：找不到可执行文件 /srv/does-not-exist')
+    expect(root.textContent).not.toContain('no such file')
+    // (3) the localised reason only; never the server's English message.
+    expect(root.textContent).toContain('容器 gone 不存在')
+    expect(root.textContent).not.toContain('does not exist')
+    expect(root.querySelector('[data-tile="unknown"]')).toBeNull()
+    expect(root.querySelector('[data-provider-unreachable]')).toBeNull()
+
+    // (2) Docker unreachable: "状态未知", one banner, units collapsed under it.
+    // crashy keeps its stale flapping flag: it still belongs under the banner.
+    const outage = [dockerUnits[0]!, dockerUnits[1]!, dockerUnits[4]!]
+    const saved = outage.map((u) => u.status)
+    for (const u of outage) {
+      u.status = {
+        ...u.status,
+        sync: 'unknown',
+        phase: 'unknown',
+        provider_unavailable: true,
+        reason_code: 'docker_unavailable',
+        reason_params: {
+          cause: 'connection_refused',
+          detail: 'Get "http://docker/version": dial unix /x: connect: connection refused',
+        },
+        message: 'docker unavailable: dial unix /x: connect: connection refused',
+      }
+    }
+    await useUnitsStore().resync()
+    await settle()
+    const banners = root.querySelectorAll('[data-provider-unreachable]')
+    expect(banners).toHaveLength(1)
+    expect(banners[0]!.getAttribute('data-provider-unreachable')).toBe('docker')
+    expect(banners[0]!.textContent).toContain('无法连接 Docker：连接被拒绝')
+    expect(banners[0]!.textContent).toContain('3 个服务')
+    expect(root.querySelector('[data-tile="unknown"] .num')!.textContent).toBe('3')
+    expect(root.querySelector('[data-tile="flapping"]')).toBeNull()
+    expect(root.textContent).not.toContain('dial unix')
+    const attention = [...root.querySelectorAll('.rows .name')].map((e) => e.textContent)
+    expect(attention).not.toContain('box')
+    expect(attention).not.toContain('web2')
+    expect(attention).not.toContain('crashy')
+
+    // On the detail page: the localised cause; the raw detail stays folded away.
+    await router.push('/units/local/docker/box')
+    await settle()
+    expect(root.textContent).toContain('连接被拒绝')
+    expect(root.textContent).not.toContain('dial unix')
+    outage.forEach((u, i) => (u.status = saved[i]!))
+    listDocker = false
+  })
+
+  it('labels every timeline entry and hides no-op transitions', async () => {
+    const { router } = await import('@/router')
+    await router.push('/units/local/process/broken')
+    await settle()
+    const items = [...root.querySelectorAll('[data-event-type]')]
+    expect(items.map((e) => e.getAttribute('data-event-type'))).toEqual([
+      'unit.status_changed',
+      'unit.phase_changed',
+    ])
+    const text = items.map((e) => e.textContent).join('|')
+    expect(text).toContain('状态说明：启动失败')
+    expect(text).toContain('阶段：已停止 → 失败')
+    expect(text).not.toContain('unit.status_changed')
+    expect(text).not.toContain('未知 → 未知')
+  })
+
+  it('confirms an unregister with "已取消纳管", not "已提交删除"', async () => {
+    const { router } = await import('@/router')
+    await router.push('/units/local/docker/web2')
+    await settle()
+    root.querySelector<HTMLButtonElement>('[data-delete]')!.click()
+    await settle()
+    document.querySelector<HTMLButtonElement>('[data-delete-confirm]')!.click()
+    await settle()
+    expect(document.body.textContent).toContain('已取消纳管')
+    expect(document.body.textContent).not.toContain('已提交删除')
+  })
+
+  it('lists the inbox with a nav badge that follows discovered.changed, columns from attributes', async () => {
+    const { router } = await import('@/router')
+    const { useDiscoveryStore } = await import('@/stores/discovery')
+    await useDiscoveryStore().load()
+    await settle()
+    expect(root.querySelector('[data-nav="inbox"] [data-nav-badge]')!.textContent).toContain('2')
+    await router.push('/inbox')
+    await settle()
+    const rows = [...root.querySelectorAll('[data-inbox-row]')].map((e) => e.textContent)
+    expect(rows).toEqual(['Inbox-Backup', 'inbox-cache'])
+    const head = root.querySelector('[data-inbox] thead')!.textContent
+    for (const col of ['名称', '来源', '状态', '镜像', '重启策略']) expect(head).toContain(col)
+    expect(head).not.toContain('state') // the provider's raw state repeats 状态
+    expect(root.querySelector('[data-attr-cell="image"]')!.textContent).toBe('fake/backup:2')
+    expect(root.querySelector('[data-inbox]')!.textContent).toContain('已退出')
+
+    // A container appears: the event updates the badge and the list.
+    inbox.items.push(inboxItem('fresh', 'running', 'no', 'fake/new:1', false))
+    inbox.count = 3
+    const src = FakeEventSource.instances.find((s) => s.url.startsWith('/api/v1/events/stream'))!
+    src.emit('discovered.changed', {
+      id: 900,
+      type: 'discovered.changed',
+      version: 1,
+      time: new Date().toISOString(),
+      data: { count: 3, providers: { docker: 3 } },
+    })
+    await new Promise((r) => setTimeout(r, 250))
+    await settle()
+    expect(root.querySelector('[data-nav="inbox"] [data-nav-badge]')!.textContent).toContain('3')
+    expect([...root.querySelectorAll('[data-inbox-row]')].map((e) => e.textContent)).toContain('fresh')
+    inbox.items.pop()
+    inbox.count = 2
+  })
+
+  it('adopts with a field error on a taken name, never renaming silently', async () => {
+    root.querySelector<HTMLButtonElement>('[data-adopt="Inbox-Backup"]')!.click()
+    await settle()
+    const dlg = document.querySelector('[data-adopt-dialog]')!
+    const input = dlg.querySelector<HTMLInputElement>('[data-adopt-name] input')!
+    expect(input.value).toBe('inbox-backup')
+    expect(dlg.querySelector('[data-adopt-enabled]')!.className).not.toContain('n-switch--active')
+    expect(dlg.querySelector('[data-adopt-enabled-note]')!.textContent).toContain('不会修改容器')
+    dlg.querySelector<HTMLButtonElement>('[data-adopt-submit]')!.click()
+    await settle()
+    expect(document.querySelector('[data-adopt-name-error]')!.textContent).toContain('"inbox-backup"已存在')
+    expect(input.value).toBe('inbox-backup')
+    input.value = 'backup'
+    input.dispatchEvent(new Event('input'))
+    await settle()
+    document.querySelector<HTMLButtonElement>('[data-adopt-dialog] [data-adopt-submit]')!.click()
+    await settle()
+    const sent = requests
+      .filter((r) => r.url.includes('/discovered/docker/Inbox-Backup/adopt'))
+      .map((r) => JSON.parse(r.body ?? '{}'))
+    expect(sent.at(-1)).toMatchObject({ name: 'backup', enabled: false, protected: false })
+    expect(document.body.textContent).toContain('已纳管：backup')
+  })
+
+  it('renders the inbox as cards at phone width, with full button labels', async () => {
+    const { router } = await import('@/router')
+    const happy = (
+      window as unknown as { happyDOM?: { setViewport(v: { width: number; height: number }): void } }
+    ).happyDOM
+    happy?.setViewport({ width: 375, height: 800 })
+    await router.push('/')
+    await settle()
+    await router.push('/inbox')
+    await settle()
+    const card = root.querySelector('[data-inbox-card="Inbox-Backup"]')
+    expect(card).not.toBeNull()
+    expect(root.querySelector('[data-inbox] table')).toBeNull()
+    expect(card!.querySelector('[data-adopt="Inbox-Backup"]')!.textContent).toBe('纳管…')
+    expect(card!.querySelector('[data-attr-cell="image"]')!.getAttribute('title')).toBe('fake/backup:2')
+    expect(card!.textContent).toContain('重启策略')
+    happy?.setViewport({ width: 1024, height: 768 })
+    await router.push('/')
+    await settle()
+    await router.push('/inbox')
+    await settle()
+    expect(root.querySelector('[data-inbox] table')).not.toBeNull()
+  })
+
+  it('offers the existing groups in the adopt dialog and flags a new one', async () => {
+    root.querySelector<HTMLButtonElement>('[data-adopt="inbox-cache"]')!.click()
+    await settle()
+    const dlg = document.querySelector('[data-adopt-dialog]')!
+    expect(dlg.querySelector('[data-group-picker]')).not.toBeNull()
+    document.querySelector<HTMLElement>('[data-adopt-dialog] .n-card-header__close')?.click()
+    await settle()
+  })
+
+  it('adopts a selection as one job and shows the partial failure', async () => {
+    root.querySelector<HTMLElement>('[data-select="Inbox-Backup"]')!.click()
+    root.querySelector<HTMLElement>('[data-select="inbox-cache"]')!.click()
+    await settle()
+    root.querySelector<HTMLButtonElement>('[data-adopt-selected]')!.click()
+    await settle()
+    const dlg = document.querySelector('[data-object-job="adopt"]')!
+    expect(dlg.textContent).toContain('（服务名 inbox-backup）')
+    dlg.querySelector<HTMLButtonElement>('[data-object-job-run]')!.click()
+    await settle()
+    const body = JSON.parse(requests.filter((r) => r.url.endsWith('/discovered/adopt')).at(-1)!.body!)
+    expect(body.items).toEqual([
+      { object: { provider: 'docker', name: 'Inbox-Backup' } },
+      { object: { provider: 'docker', name: 'inbox-cache' } },
+    ])
+    expect(document.querySelector('[data-object-job-summary]')!.textContent).toContain('成功 1 个，失败 1 个')
+    expect(
+      document.querySelector('[data-object-step="inbox-cache"] [data-object-step-error]')!.textContent,
+    ).toContain('已有同名服务：inbox-cache')
+    document.querySelector<HTMLElement>('[data-object-job="adopt"] .n-card-header__close')?.click()
+    await settle()
+  })
+
+  it('ignores, lists the ignored and unignores', async () => {
+    root.querySelector<HTMLButtonElement>('[data-ignore="inbox-cache"]')!.click()
+    await settle()
+    expect(
+      requests.some((r) => r.method === 'POST' && r.url.endsWith('/discovered/docker/inbox-cache/ignore')),
+    ).toBe(true)
+    expect(document.body.textContent).toContain('已忽略：inbox-cache')
+    const ign = root.querySelector('[data-inbox-ignored]')!
+    expect(ign.textContent).toContain('已忽略（1）')
+    ign.querySelector<HTMLElement>('.n-collapse-item__header-main')!.click()
+    await settle()
+    expect(ign.querySelector('[data-ignored-row="old-thing"]')!.textContent).toContain('对象已不存在')
+    ign.querySelector<HTMLButtonElement>('[data-unignore="old-thing"]')!.click()
+    await settle()
+    expect(
+      requests.some((r) => r.method === 'POST' && r.url.endsWith('/discovered/docker/old-thing/unignore')),
+    ).toBe(true)
+  })
+
+  it('says why the inbox is empty when Docker is unavailable, and offers adopting on the new-service page', async () => {
+    const { router } = await import('@/router')
+    const saved = { items: inbox.items, providers: inbox.providers }
+    inbox.items = []
+    inbox.providers = [
+      {
+        provider: 'docker',
+        available: false,
+        count: 0,
+        reason_code: 'docker_unavailable',
+        reason_params: { cause: 'socket_missing', detail: 'dial unix /x: no such file or directory' },
+      },
+    ]
+    const { useDiscoveryStore } = await import('@/stores/discovery')
+    await useDiscoveryStore().load()
+    await settle()
+    const alert = root.querySelector('[data-inbox-unavailable="docker"]')!
+    expect(alert.textContent).toContain('找不到 Docker 的 socket')
+    expect(root.textContent).not.toContain('dial unix')
+    expect(root.textContent).not.toContain('没有未纳管的对象')
+    Object.assign(inbox, saved)
+    await useDiscoveryStore().load()
+    await router.push('/units/new')
+    await settle()
+    expect(root.querySelector('[data-adopt-entry="docker"]')!.textContent).toContain('纳管已有容器')
+    root.querySelector<HTMLElement>('[data-adopt-entry="docker"]')!.click()
+    await settle()
+    expect(router.currentRoute.value.name).toBe('inbox')
+    expect(router.currentRoute.value.query.provider).toBe('docker')
   })
 
   it('reported no errors after the M1 pages (batch 1 and 2)', () => {

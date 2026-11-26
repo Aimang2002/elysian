@@ -11,6 +11,9 @@ const (
 	EventUnitHealthChanged EventType = "unit.health_changed"
 	EventUnitSyncChanged   EventType = "unit.sync_changed"
 	EventUnitSpecChanged   EventType = "unit.spec_changed"
+	// EventUnitStatusChanged: other status facts changed (reason code,
+	// boot setting or mismatch, attributes, capabilities).
+	EventUnitStatusChanged EventType = "unit.status_changed"
 	EventSpecInvalid       EventType = "spec.invalid"
 	EventSpecProblems      EventType = "spec.problems_changed"
 	EventJobStarted        EventType = "job.started"
@@ -22,14 +25,18 @@ const (
 	EventBootSettled       EventType = "boot.settled"
 	EventAuthLogin         EventType = "auth.login"
 	EventAuthFailed        EventType = "auth.failed"
+	// EventDiscoveredChanged: the inbox changed (objects, their
+	// attributes or state, provider availability); data count, providers.
+	EventDiscoveredChanged EventType = "discovered.changed"
 )
 
 // EventTypes lists every event type; SSE clients must subscribe to each
 // (a test checks the frontend's list).
 var EventTypes = []EventType{
-	EventUnitPhaseChanged, EventUnitHealthChanged, EventUnitSyncChanged, EventUnitSpecChanged,
+	EventUnitPhaseChanged, EventUnitHealthChanged, EventUnitSyncChanged, EventUnitSpecChanged, EventUnitStatusChanged,
 	EventSpecInvalid, EventSpecProblems, EventJobStarted, EventJobFinished, EventJobUpdated,
 	EventGroupsChanged, EventBootUpdated, EventBootStarted, EventBootSettled, EventAuthLogin, EventAuthFailed,
+	EventDiscoveredChanged,
 }
 
 // EventVersion is the payload version of all event types defined here.

@@ -54,6 +54,7 @@ systemctl --user status ops
 
 - **`KillMode=process` 必须保留。** 被托管的服务虽然在独立会话里，仍在管理器的 cgroup 中；默认的 `control-group` 会让 systemd 在停止或重启 `ops` 时杀掉所有服务（违反 ADR-0006）。
 - 监听地址写在运行目录的 `config.yaml`（`listen: 127.0.0.1:7778`），也可以在单元里取消 `OPS_LISTEN` 那一行的注释。只监听本机。
+- "频繁重启"的判定阈值默认是 10 分钟内重启 3 次，可在 `config.yaml` 里调整（`flapping: {restarts: 3, window: 10m}`；`restarts` 至少为 1，`window` 至少 1 秒）。
 - 单元**永远不带 `--dev`**。`--dev` 打开模拟开机等开发用接口，只用于开发实例。
 - 用户单元默认在用户登录时才启动；要让它随开机启动而不必登录，需要为该用户开启 linger（`loginctl enable-linger <用户>`，需要管理员权限，按需由所有者决定）。
 
@@ -100,6 +101,25 @@ ssh -L 7778:127.0.0.1:7778 <用户>@<服务器>      # 然后打开 http://127.0
 ```
 
 经 frp 和 nginx 对外在 M3 处理（需要改 frpc 配置，会使 SSH 闪断）。届时的设置：`http.secure_cookies: true`；`http.trusted_proxies` 只列本机 frpc 的转发来源；nginx 传 `X-Forwarded-For` 并对 SSE 路径关闭缓冲（服务端已发送 `X-Accel-Buffering: no`）。
+
+## Docker（M2）
+
+- 面板经 unix socket 直接调 Docker Engine API。能访问 `docker.sock` 的程序等价于 root（可以创建带宿主机挂载的容器），所以运行面板的用户本来就在 `docker` 组里这一点要清楚：面板自己的能力边界靠代码白名单限制（只能列出、查看、启停、重启、改重启策略、读日志与资源、监听事件），没有创建、删除、执行命令、挂载的代码路径。
+- 配置项（`config.yaml`）：
+
+  ```yaml
+  providers:
+    docker:
+      enabled: true                    # 默认开启；关闭后 docker 服务显示为来源不可用
+      socket: /var/run/docker.sock     # 只支持 unix socket
+      timeout: 10s                     # 每次调用的超时
+      discover_interval: 60s           # 收件箱兜底的重新发现间隔（容器事件会立即触发）
+  ```
+
+- docker Provider 启用后立即连接并订阅事件（即使还没有 docker 服务），用于"未纳管"收件箱；没有 Docker 的主机上请把 `enabled` 设为 `false`，否则收件箱会一直显示"Docker 不可用"（日志里只在第一次失败时警告）。
+
+- 面板要求守护进程支持 Engine API `v1.44`（当前服务器：1.40–1.54）。不支持时 docker 服务显示"Docker 不可用"及原因，进程类服务不受影响。
+- 读容器日志属于只读操作（R0），日志里可能有隐私内容（例如聊天消息）；脱敏在 M5。
 
 ## 迁移
 

@@ -8,6 +8,7 @@ import type { UnitView } from '@/api/types'
 import StatusLine from '@/components/StatusLine.vue'
 import SyncBadge from '@/components/SyncBadge.vue'
 import UnitActions from '@/components/UnitActions.vue'
+import FlappingTag from '@/components/FlappingTag.vue'
 import { unitRoute } from '@/router'
 
 defineProps<{ unit: UnitView; actions?: boolean }>()
@@ -24,9 +25,12 @@ const { t } = useI18n()
         }}</NTag>
       </div>
       <div class="meta">
-        <SyncBadge :sync="unit.status.sync" />
+        <SyncBadge :status="unit.status" />
         <StatusLine :status="unit.status" />
-        <span v-if="unit.status.message" class="msg tone-muted">{{ unit.status.message }}</span>
+        <FlappingTag :status="unit.status" />
+        <span v-if="unit.status.message && !unit.status.reason_code" class="msg tone-muted">{{
+          unit.status.message
+        }}</span>
       </div>
     </RouterLink>
     <UnitActions v-if="actions" :unit="unit" />

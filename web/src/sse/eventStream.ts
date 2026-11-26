@@ -10,6 +10,7 @@ export const EVENT_TYPES = [
   'unit.health_changed',
   'unit.sync_changed',
   'unit.spec_changed',
+  'unit.status_changed',
   'spec.invalid',
   'spec.problems_changed',
   'job.started',
@@ -21,6 +22,7 @@ export const EVENT_TYPES = [
   'groups.changed',
   'auth.login',
   'auth.failed',
+  'discovered.changed',
 ] as const
 
 export const RESET_EVENT = 'stream.reset'

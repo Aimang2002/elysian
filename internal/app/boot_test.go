@@ -60,7 +60,8 @@ func TestBootStartsEnabledUnitsInDependencyOrder(t *testing.T) {
 	if b.Summary == nil || b.Summary.Total != 5 || b.Summary.Ready != 3 || b.Summary.NotReady != 2 {
 		t.Fatalf("summary %+v units %+v", b.Summary, b.Units)
 	}
-	if u := bootUnit(b, "broken"); u.Outcome != "failed" || u.ReasonCode != core.BootStartFailed || u.ReasonParams["error"] == "" {
+	if u := bootUnit(b, "broken"); u.Outcome != "failed" || u.ReasonCode != core.BootStartFailed ||
+		u.ReasonParams["cause"] != core.StartCauseExecutableMissing || u.ReasonParams["path"] != "/nonexistent/ops-test-binary" || u.ReasonParams["detail"] == "" {
 		t.Fatalf("broken %+v", u)
 	}
 	if u := bootUnit(b, "needsbroken"); u.Outcome != "failed" || u.ReasonCode != core.BootDependencyFailed || u.ReasonParams["unit"] != "broken" {

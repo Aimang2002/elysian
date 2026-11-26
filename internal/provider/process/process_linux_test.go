@@ -1,6 +1,7 @@
 package process
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -170,6 +171,40 @@ func TestStartFailureIsReported(t *testing.T) {
 	}
 	if o, _ := p.Observe(context.Background(), ref); o.Phase != core.PhaseFailed || !strings.Contains(o.Message, "not found") {
 		t.Fatalf("observation %+v", o)
+	}
+}
+
+// TestStartFailureReasons: each kind of start failure carries the
+// start_failed reason with its cause; the raw error is only the detail.
+func TestStartFailureReasons(t *testing.T) {
+	e := newEnv(t)
+	p := e.provider()
+	dir := t.TempDir()
+	plain := filepath.Join(dir, "plain.sh")
+	if err := os.WriteFile(plain, []byte("#!/bin/sh\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, cause, path string
+		spec              map[string]any
+	}{
+		{"nopath", core.StartCauseExecutableMissing, "definitely-not-a-command", map[string]any{"command": []any{"definitely-not-a-command"}}},
+		{"noabs", core.StartCauseExecutableMissing, filepath.Join(dir, "gone"), map[string]any{"command": []any{filepath.Join(dir, "gone")}}},
+		{"noexec", core.StartCauseNotExecutable, plain, map[string]any{"command": []any{plain}}},
+		{"nodir", core.StartCauseWorkdirMissing, filepath.Join(dir, "nowhere"), map[string]any{"command": []any{"/bin/true"}, "cwd": filepath.Join(dir, "nowhere")}},
+	} {
+		ref := e.ref(tc.name, nil, tc.spec)
+		if err := p.Start(context.Background(), ref, core.StartOptions{}); err == nil {
+			t.Fatalf("%s: start succeeded", tc.name)
+		}
+		o, _ := p.Observe(context.Background(), ref)
+		if o.ReasonCode != core.ReasonStartFailed || o.ReasonParams["cause"] != tc.cause || o.ReasonParams["path"] != tc.path || o.ReasonParams["detail"] == "" {
+			t.Errorf("%s: reason %q %v", tc.name, o.ReasonCode, o.ReasonParams)
+		}
+		_ = p.Stop(context.Background(), ref, core.StopOptions{})
+		if o, _ := p.Observe(context.Background(), ref); o.ReasonCode != "" {
+			t.Errorf("%s: reason kept after stop: %q", tc.name, o.ReasonCode)
+		}
 	}
 }
 
@@ -418,7 +453,18 @@ func TestLogRotationAndFollow(t *testing.T) {
 			continue
 		}
 		if last != 0 && n != last+1 {
-			t.Fatalf("tick %d followed tick %d: lines lost across rotation", n, last)
+			// Copy-truncate can lose a write that lands between the rotation's
+			// last size check and the truncation (documented on
+			// RotateIfLarger); that line is then in no file. A line that is on
+			// disk but was not delivered is a follower bug.
+			for m := last + 1; m < n; m++ {
+				for _, f := range []string{logPath, logPath + ".1", logPath + ".2"} {
+					if b, err := os.ReadFile(f); err == nil && bytes.Contains(b, []byte(fmt.Sprintf("tick %d\n", m))) {
+						t.Fatalf("tick %d followed tick %d, but tick %d is in %s: the follower lost it", n, last, m, f)
+					}
+				}
+			}
+			t.Logf("tick %d followed tick %d: lost by the copy-truncate window, in no file", n, last)
 		}
 		last = n
 		if b, err := os.ReadFile(logPath + ".1"); err == nil && string(b) != lastCopy {

@@ -54,3 +54,44 @@ export function skipText(
     p.capability = te(`capability.${p.capability}`) ? t(`capability.${p.capability}`) : p.capability
   return te(`batch.skip.${code}`) ? t(`batch.skip.${code}`, p) : code
 }
+
+/**
+ * Why an object step (discovered.*) failed, in the user's language; other
+ * steps keep their error text.
+ */
+export function stepErrorText(
+  s: Pick<JobStep, 'error' | 'error_code' | 'error_params'>,
+  t: T,
+  te: Te,
+): string {
+  const code = s.error_code
+  if (code && te(`jobs.stepError.${code}`)) return t(`jobs.stepError.${code}`, s.error_params ?? {})
+  return s.error ?? ''
+}
+
+/** The observation reason of a unit's status, in the user's language. */
+export function statusReasonText(
+  st: { reason_code?: string; reason_params?: Record<string, string> },
+  t: T,
+  te: Te,
+): string {
+  const code = st.reason_code
+  if (!code) return ''
+  const cause = st.reason_params?.cause
+  if (cause && te(`reason.${code}_${cause}`)) return t(`reason.${code}_${cause}`, st.reason_params ?? {})
+  return te(`reason.${code}`) ? t(`reason.${code}`, st.reason_params ?? {}) : code
+}
+
+/** Why a capability is withheld, in the user's language. */
+export function capabilityNoteText(
+  n: { capability: string; code: string; params?: Record<string, string> },
+  t: T,
+  te: Te,
+): string {
+  return te(`capNote.${n.code}`) ? t(`capNote.${n.code}`, n.params ?? {}) : n.code
+}
+
+/** The label of an external boot setting kind ("重启策略"). */
+export function bootSettingLabel(kind: string, t: T, te: Te): string {
+  return te(`bootSetting.${kind}`) ? t(`bootSetting.${kind}`) : kind
+}

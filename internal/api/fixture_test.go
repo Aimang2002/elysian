@@ -54,3 +54,26 @@ func TestFrontendSubscribesToEveryEvent(t *testing.T) {
 		}
 	}
 }
+
+// TestTimelineLabelsEveryEvent: the unit timeline never shows a raw event
+// type, so the frontend has a label for each (eventTypes in zh-CN, dots
+// written as underscores).
+func TestTimelineLabelsEveryEvent(t *testing.T) {
+	src, err := os.ReadFile("../../web/src/i18n/zh-CN.ts")
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(src)
+	start := strings.Index(text, "\n  eventTypes: {")
+	if start < 0 {
+		t.Fatal("zh-CN.ts has no eventTypes block")
+	}
+	end := strings.Index(text[start:], "\n  },")
+	block := text[start : start+end]
+	for _, typ := range core.EventTypes {
+		key := strings.ReplaceAll(string(typ), ".", "_")
+		if !strings.Contains(block, "\n    "+key+":") {
+			t.Errorf("zh-CN.ts eventTypes lacks a label for %q (key %s)", typ, key)
+		}
+	}
+}

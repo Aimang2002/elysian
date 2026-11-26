@@ -131,4 +131,15 @@ ALTER TABLE boots ADD COLUMN extra TEXT;
 ALTER TABLE boot_units ADD COLUMN started_at TEXT;
 ALTER TABLE boot_units ADD COLUMN reason TEXT;
 `,
+	// 3: M2 discovery ignore list (spec 0003 A9), matched by provider and
+	// object name.
+	`
+CREATE TABLE discovered_ignored (
+	provider   TEXT NOT NULL,
+	name       TEXT NOT NULL,
+	ignored_at TEXT NOT NULL,
+	actor      TEXT,
+	PRIMARY KEY (provider, name)
+);
+`,
 }

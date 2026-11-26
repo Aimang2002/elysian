@@ -161,11 +161,22 @@ type syncCounts struct {
 	Converging int `json:"converging"`
 	Drifted    int `json:"drifted"`
 	Held       int `json:"held"`
+	Unknown    int `json:"unknown"`
+	ShouldStop int `json:"should_stop"`
+	Flapping   int `json:"flapping"`
 }
 
-func (c *syncCounts) add(sy core.Sync) {
+func (c *syncCounts) add(st core.Status) {
 	c.Total++
-	switch sy {
+	if st.Drift == core.DriftShouldStop {
+		c.ShouldStop++
+	}
+	if st.Flapping {
+		c.Flapping++
+	}
+	switch st.Sync {
+	case core.SyncUnknown:
+		c.Unknown++
 	case core.SyncOK:
 		c.OK++
 	case core.SyncConverging:
@@ -221,7 +232,7 @@ func groups(views []registry.View, defs []core.Group) []group {
 			return vs[i].ID.String() < vs[j].ID.String()
 		})
 		for _, v := range vs {
-			g.Counts.add(v.Status.Sync)
+			g.Counts.add(v.Status)
 			g.Units = append(g.Units, v.ID.String())
 		}
 		out = append(out, *g)
@@ -263,7 +274,7 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request) error {
 	views := s.d.Units.List()
 	var counts syncCounts
 	for _, v := range views {
-		counts.add(v.Status.Sync)
+		counts.add(v.Status)
 	}
 	boot, err := s.d.State.LatestBoot(r.Context())
 	if err != nil {
@@ -335,6 +346,7 @@ func (s *Server) listProviders(w http.ResponseWriter, _ *http.Request) error {
 		Kind              string             `json:"kind"`
 		Capabilities      core.CapabilitySet `json:"capabilities"`
 		AutoRepairDefault bool               `json:"auto_repair_default"`
+		Discovers         bool               `json:"discovers"`
 		Schema            core.JSONSchema    `json:"schema"`
 		Templates         []core.Template    `json:"templates"`
 	}
@@ -348,6 +360,7 @@ func (s *Server) listProviders(w http.ResponseWriter, _ *http.Request) error {
 		if d, ok := p.(core.Defaulter); ok {
 			it.AutoRepairDefault = d.Defaults().AutoRepair
 		}
+		_, it.Discovers = p.(core.Discoverer)
 		it.Templates = []core.Template{}
 		if tp, ok := p.(core.Templater); ok {
 			it.Templates = tp.Templates()
@@ -468,14 +481,39 @@ func (s *Server) createUnit(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	if _, exists := s.d.Units.GetByName(u.Metadata.Name); exists {
-		return core.Errorf(core.CodeAlreadyExists, "unit %q already exists", u.Metadata.Name)
-	}
 	reason, err := reasonParam(r, "")
 	if err != nil {
 		return err
 	}
-	return s.submit(w, r, core.JobRequest{Action: core.ActionApply, Spec: &u, Reason: reason, DryRun: boolParam(r, "dry_run")}, nil)
+	req := core.JobRequest{Action: core.ActionApply, Spec: &u, Reason: reason, DryRun: boolParam(r, "dry_run")}
+	if done, err := s.replayIdempotent(w, r, req); done {
+		return err
+	}
+	if _, exists := s.d.Units.GetByName(u.Metadata.Name); exists {
+		return core.Errorf(core.CodeAlreadyExists, "unit %q already exists", u.Metadata.Name)
+	}
+	return s.submit(w, r, req, nil)
+}
+
+// replayIdempotent answers a retried request (same principal, Idempotency-Key and
+// request) with the first response before any pre-check, which would
+// otherwise see the effect of the first request (the unit exists, the
+// unit is gone, ...) and fail.
+func (s *Server) replayIdempotent(w http.ResponseWriter, r *http.Request, req core.JobRequest) (bool, error) {
+	req.IdempotencyKey = r.Header.Get("Idempotency-Key")
+	j, found, err := s.d.Jobs.Replay(r.Context(), req)
+	if !found {
+		return false, err
+	}
+	if err != nil {
+		return true, err
+	}
+	if info := infoFrom(r.Context()); info.audit != nil {
+		info.audit.jobID, info.audit.targets, info.audit.reason = j.ID, j.Targets, j.Reason
+		info.audit.details = map[string]any{"idempotent_replay": true}
+	}
+	writeJSON(w, http.StatusAccepted, j)
+	return true, nil
 }
 
 func (s *Server) updateUnit(w http.ResponseWriter, r *http.Request) error {
@@ -506,7 +544,7 @@ func (s *Server) updateUnit(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (s *Server) deleteUnit(w http.ResponseWriter, r *http.Request) error {
-	v, err := s.lookupUnit(r)
+	id, err := unitID(r)
 	if err != nil {
 		return err
 	}
@@ -514,7 +552,14 @@ func (s *Server) deleteUnit(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	req := core.JobRequest{Action: core.ActionDelete, Targets: []core.UnitID{v.ID}, Reason: reason, DryRun: boolParam(r, "dry_run"), Confirm: r.URL.Query().Get("confirm")}
+	req := core.JobRequest{Action: core.ActionDelete, Targets: []core.UnitID{id}, Reason: reason, DryRun: boolParam(r, "dry_run"), Confirm: r.URL.Query().Get("confirm")}
+	if done, err := s.replayIdempotent(w, r, req); done {
+		return err
+	}
+	v, err := s.d.Units.Lookup(id)
+	if err != nil {
+		return err
+	}
 	return s.submit(w, r, req, protectedNames([]registry.View{v}))
 }
 
@@ -535,6 +580,10 @@ func (s *Server) unitAction(action core.Action) handlerFunc {
 		var body actionRequest
 		if err := decodeJSON(r, &body, true); err != nil {
 			return err
+		}
+		if (action == core.ActionBootPush || action == core.ActionBootPull) && v.Status.BootSetting == nil {
+			return core.Errorf(core.CodeUnsupported, "unit %s has no external boot setting to sync", v.ID).
+				WithHint("only units whose provider mirrors start-on-boot (docker) support boot-push and boot-pull")
 		}
 		reason, err := reasonParam(r, body.Reason)
 		if err != nil {

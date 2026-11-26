@@ -64,6 +64,9 @@ const submitError = ref('')
 const templates = computed(() =>
   forms.providers.flatMap((p) => (p.templates ?? []).map((tpl) => ({ provider: p.kind, tpl }))),
 )
+// Providers whose objects exist on their own offer "纳管已有容器" (the
+// inbox) next to their templates.
+const adoptable = computed(() => forms.providers.filter((p) => p.discovers).map((p) => p.kind))
 const providerKind = computed(() =>
   doc.value ? (getAt(doc.value, ['spec', 'provider']) as string | undefined) : undefined,
 )
@@ -255,6 +258,17 @@ watch(
         >
           <div class="tpl-title">{{ tpl.title }}</div>
           <div class="tone-muted tpl-desc">{{ tpl.description }}</div>
+        </NCard>
+        <NCard
+          v-for="kind in adoptable"
+          :key="'adopt-' + kind"
+          hoverable
+          class="tpl"
+          :data-adopt-entry="kind"
+          @click="router.push({ name: 'inbox', query: { provider: kind } })"
+        >
+          <div class="tpl-title">{{ t('edit.adoptExisting') }}</div>
+          <div class="tone-muted tpl-desc">{{ t('edit.adoptExistingHint') }}</div>
         </NCard>
       </div>
       <StateView v-else-if="editing && !doc" :empty="true" :empty-text="t('detail.notFound')" />

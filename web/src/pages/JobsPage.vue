@@ -25,6 +25,12 @@ const stateType: Record<JobState, 'default' | 'info' | 'success' | 'warning' | '
   canceled: 'default',
 }
 
+// Deleting a unit whose provider leaves the object alone is "取消纳管".
+function jobLabel(j: Job): string {
+  if (j.action === 'unit.delete' && j.preflight?.effects?.some((e) => e.code === 'delete_config_only'))
+    return t('edit.unregister')
+  return actionLabel(j.action)
+}
 function actionLabel(a: string): string {
   return te(`jobs.actions.${a}`) ? t(`jobs.actions.${a}`) : a
 }
@@ -62,8 +68,14 @@ const columns = computed<DataTableColumns<Job>>(() => [
         formatTime(j.created_at),
       ),
   },
-  { title: t('jobs.action'), key: 'action', width: 100, render: (j) => actionLabel(j.action) },
-  { title: t('jobs.targets'), key: 'targets', render: (j) => j.targets.map(unitName).join(', ') },
+  { title: t('jobs.action'), key: 'action', width: 100, render: (j) => jobLabel(j) },
+  {
+    title: t('jobs.targets'),
+    key: 'targets',
+    // discovered.* jobs name objects; an adopt job also lists the units it created.
+    render: (j) =>
+      (j.targets.length ? j.targets.map(unitName) : (j.objects ?? []).map((o) => o.name)).join(', '),
+  },
   {
     title: t('jobs.state'),
     key: 'state',

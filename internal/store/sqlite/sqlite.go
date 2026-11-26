@@ -339,6 +339,22 @@ func (s *Store) ListJobs(ctx context.Context, q core.JobQuery) ([]*core.Job, err
 	return out, rows.Err()
 }
 
+// LookupIdempotencyKey implements core.JobStore.
+func (s *Store) LookupIdempotencyKey(ctx context.Context, principalID, key string) (core.IdempotencyRecord, bool, error) {
+	var rec core.IdempotencyRecord
+	var exp sql.NullString
+	err := s.db.QueryRowContext(ctx, `SELECT principal_id, key, request_hash, job_id, expires_at FROM idempotency_keys WHERE principal_id = ? AND key = ? AND expires_at >= ?`,
+		principalID, key, ts(s.clock.Now())).Scan(&rec.PrincipalID, &rec.Key, &rec.RequestHash, &rec.JobID, &exp)
+	if errors.Is(err, sql.ErrNoRows) {
+		return core.IdempotencyRecord{}, false, nil
+	}
+	if err != nil {
+		return core.IdempotencyRecord{}, false, fmt.Errorf("lookup idempotency key: %w", err)
+	}
+	rec.ExpiresAt = parseTS(exp)
+	return rec, true, nil
+}
+
 // ReserveIdempotencyKey implements core.JobStore. Expired records are
 // replaced.
 func (s *Store) ReserveIdempotencyKey(ctx context.Context, rec core.IdempotencyRecord) (core.IdempotencyRecord, bool, error) {
@@ -651,6 +667,50 @@ func (s *Store) DeleteIntent(ctx context.Context, id core.UnitID) error {
 func (s *Store) ClearIntents(ctx context.Context) error {
 	if _, err := s.db.ExecContext(ctx, `DELETE FROM unit_intents`); err != nil {
 		return fmt.Errorf("clear intents: %w", err)
+	}
+	return nil
+}
+
+// --- discovery ignore list ----------------------------------------------------
+
+// ListIgnored implements core.IgnoreStore.
+func (s *Store) ListIgnored(ctx context.Context) ([]core.IgnoredObject, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT provider, name, ignored_at, actor FROM discovered_ignored ORDER BY provider, name`)
+	if err != nil {
+		return nil, fmt.Errorf("list ignored: %w", err)
+	}
+	defer rows.Close()
+	var out []core.IgnoredObject
+	for rows.Next() {
+		var o core.IgnoredObject
+		var at, actor sql.NullString
+		if err := rows.Scan(&o.Provider, &o.Name, &at, &actor); err != nil {
+			return nil, fmt.Errorf("list ignored: %w", err)
+		}
+		o.IgnoredAt, o.Actor = parseTS(at), actor.String
+		out = append(out, o)
+	}
+	return out, rows.Err()
+}
+
+// Ignore implements core.IgnoreStore.
+func (s *Store) Ignore(ctx context.Context, o core.IgnoredObject) error {
+	if o.IgnoredAt.IsZero() {
+		o.IgnoredAt = s.clock.Now()
+	}
+	_, err := s.db.ExecContext(ctx, `INSERT INTO discovered_ignored(provider, name, ignored_at, actor) VALUES (?,?,?,?)
+		ON CONFLICT(provider, name) DO UPDATE SET ignored_at=excluded.ignored_at, actor=excluded.actor`,
+		o.Provider, o.Name, ts(o.IgnoredAt), nullStr(o.Actor))
+	if err != nil {
+		return fmt.Errorf("ignore %s/%s: %w", o.Provider, o.Name, err)
+	}
+	return nil
+}
+
+// Unignore implements core.IgnoreStore.
+func (s *Store) Unignore(ctx context.Context, provider, name string) error {
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM discovered_ignored WHERE provider = ? AND name = ?`, provider, name); err != nil {
+		return fmt.Errorf("unignore %s/%s: %w", provider, name, err)
 	}
 	return nil
 }

@@ -70,9 +70,32 @@ OPS_HOME=$PWD/.dev ./bin/ops logs -f some-unit
 - `--dev` 只是命令行开关，没有对应的配置项或环境变量；没有它时接口返回 `unsupported`，按钮也不显示。生产实例的 systemd 单元不带它。
 - 开发实例的 `.dev/config.yaml` 可以把 `boot.settle_timeout` 调短（例如 `60s`），这样有服务起不来时不必等默认的 5 分钟才看到结论。
 
+### 伪造的 Docker 守护进程
+
+开发和测试都**不碰服务器上的真实 Docker**。`internal/provider/docker/dockertest` 是一个伪造守护进程，只实现 docker Provider 用到的端点，其余请求一律拒绝并记为违规（测试里直接失败），这就是接口白名单的证明。
+
+- **Go 测试**：`d := dockertest.Start(t)` 在 `t.TempDir()` 的 socket 上起一个，`d.Add(...)` 放容器，`d.Exit` / `d.SetHealth` / `d.SetPolicy` / `d.Remove` / `d.CutLogs` / `d.DropEvents` / `d.Close` + `d.Listen`（守护进程消失与恢复）改状态。Provider 的 `hook` 在 `subscribed`、`resynced`、`event`、`disconnected`、`logs-reconnect` 这些点回调，用它精确安排事件与断线的先后，而不是靠等待时间。
+- **开发实例**：`make fake-docker` 编译 `bin/fake-docker` 并在前台运行（守护进程 `.dev/docker.sock`，控制 `.dev/fake-docker.ctl`，带一组 `demo-docker-*` 演示容器）。后台运行并记下 pid：
+
+  ```bash
+  go build -o bin/fake-docker ./cmd/fake-docker
+  setsid nohup ./bin/fake-docker serve -socket $PWD/.dev/docker.sock -control $PWD/.dev/fake-docker.ctl > .dev/fake-docker.log 2>&1 < /dev/null &
+  echo $! > .dev/fake-docker.pid
+  ```
+
+  开发实例的 `.dev/config.yaml` 里写 `providers: {docker: {socket: /绝对路径/.dev/docker.sock}}`。演示服务用 `testdata/demo/docker-units.yaml.in`（同样经 `sed` 替换 `@REPO@` 后 `ops apply -f`）。
+- **控制命令**：`./bin/fake-docker ctl -control .dev/fake-docker.ctl <命令>`，命令有 `list`、`health 名字 healthy|unhealthy|starting|none`、`exit 名字 退出码`、`oom 名字`、`start 名字`、`stop 名字`、`pause` / `unpause 名字`、`policy 名字 no|always|unless-stopped|on-failure`（模拟外部 `docker update`）、`remove 名字` / `restore 名字`、`crashloop 名字 on|off`、`log 名字 文字`、`cut-logs`、`drop-events`、`version 最高 最低`，以及 `create 名字 [--policy 策略] [--state running|exited|created] [--image 镜像]`（出现一个新容器，发出 create 事件）、`rename 旧名 新名`（发出 rename 事件）、`down` / `up`（守护进程拒绝连接 / 恢复，容器状态保留）。`down` 就是"Docker 不可用"，不需要结束进程；按 `.dev/fake-docker.pid` 结束它会丢掉运行时的改动。
+- **演示容器**里除了 `demo-docker-*`（由 `.dev/docker-units.yaml` 纳管），还有两个不纳管的：`inbox-cache`（运行中，重启策略 `unless-stopped`）和 `Inbox-Backup`（已退出，策略 `no`，名字带大写字母，纳管时默认名转小写），首次打开"未纳管"页就不是空的。
+- 演示容器：`demo-docker-web`（运行、`unless-stopped`、发布端口）、`demo-docker-worker`（运行、`no`）、`demo-docker-health`（带健康检查）、`demo-docker-crashy`（反复重启，次数上升）、`demo-docker-done`（退出 0）、`demo-docker-killed`（退出 137）、`demo-docker-oom`（OOM）、`demo-docker-paused`（暂停）、`demo-docker-nolog`（日志驱动 `none`）、`demo-docker-tty`（TTY）；`demo-docker-gone` 故意不存在。每个容器的环境变量、命令行和挂载里都有假密钥 `fake-secret-7f3a9c41-not-a-real-key`，用来证明它不会出现在任何接口、日志、事件或数据库里。
+
+### 对真实 Docker 只做只读核对
+
+服务器上的真实容器在跑机器人等服务。实现者对真实守护进程**只能**做列出容器、查看容器、单次资源、事件、版本这些只读调用来核对数据格式；**不读真实容器的日志**（可能有聊天内容），**不打印、不保存、不提交查看容器的返回**（里面有带密钥的环境变量，要看结构就只打印字段名），**不创建、修改、启动、停止、删除任何容器、镜像、卷或网络**。测试数据一律手写的假数据。
+
 ### 接口开发
 
 - 接口的唯一事实来源是 `api/openapi.yaml`：先改它，再改 `internal/api` 的路由表和处理器。`internal/api` 的 `TestRoutesMatchOpenAPI` 会检查两者一一对应、`x-ops-risk` 一致、每个操作都有 `summary` 和 `description`。
+- **文档先行而每个提交都是绿的**：新操作先写进 `api/openapi.yaml` 并标注 `x-ops-status: planned`（`TestRoutesMatchOpenAPI` 跳过它们）；实现它的提交去掉标注，测试随即要求路由存在、风险一致。路由已经存在而标注还在，测试会失败并提示去掉标注。`x-ops-status` 只接受 `planned`。
 - 处理器不写业务逻辑：变更一律交给 `Jobs.Submit`，错误一律返回 `core.Error`，由 `writeError` 统一映射 HTTP 状态码（映射表只有 `internal/api/errors.go` 一处）。
 - 测试用 `httptest`（见 `internal/api/helpers_test.go`），或监听 `127.0.0.1:0`；不要用固定端口。
 
@@ -138,7 +161,9 @@ OPS_HOME=$PWD/.dev ./bin/ops logs -f some-unit
 3. **Runtime 预设**：实现 `runtime.Runtime`，只改写命令和环境变量，在 `runtime.NewRegistry` 里注册。
 4. **Notifier / AlertEvaluator / Responder / AuthProvider**：M0 只有接口和 `app.New` 里的空注册表；实现时新建 `internal/notify`、`internal/alert`、`internal/auth` 下的包，在 `app.New` 里注册。Responder 只能通过 `core.JobSubmitter` 发起变更。
 5. **模板与表单**：Provider 实现 `core.Templater` 返回新建时可选的模板（`Template.Unit` 是预填的文档，只能放有意义的值——结构、运行环境类型——不能放 `/path/to` 之类的假值；示例值放进 `Template.Placeholders`，按字段路径给出，列表项用下标，如 `spec.process.command.0`，界面显示为输入框的占位提示），实现 `core.Preflighter` 给出演练时的警告与影响（只在策略允许后才调用，不得为未授权的主体探测文件系统），实现 `core.ConfigFingerprinter` 让"需重启才生效"在管理器重启后依然正确（指纹在进程启动时写入运行记录）。哪些字段影响进程由 Provider 决定，在 Schema 上标 `x-ops-effect: restart`。
-6. **新的 Job 动作**（如 WP2 的 `unit.apply`）：`App.Jobs.RegisterExecutor(action, fn)`，并在 `core.ActionRisk` 里给出风险等级。
+6. **删除语义**：Provider 实现 `core.DeletePolicy` 声明删除服务前是否先停止。不实现时默认先停止（process 的行为）；docker 声明不停止，删除只移除配置（界面上叫"取消纳管"，`UnitView.delete_stops` 为假）。
+7. **随状态变化的能力与原因码**：Observation 里的 `Unavailable`（不出 API）列出当前状态不允许的能力，核心在每次观测后重算能力集合；`ReasonCode` / `ReasonParams` 用稳定的代码说明状态，`CapabilityNotes` 说明能力为何不可用，前端按代码翻译。外部系统自己的开机设置放在 `BootSetting`，实现 `BootToggler` 后核心自动检测 `boot_mismatch` 并提供 `boot-push` / `boot-pull` 两个同步操作。
+8. **新的 Job 动作**（如 WP2 的 `unit.apply`）：`App.Jobs.RegisterExecutor(action, fn)`，并在 `core.ActionRisk` 里给出风险等级。
 
 ## 如何调试被托管的进程
 

@@ -44,10 +44,14 @@ type unit struct {
 	exit        *core.ExitInfo
 	completed   bool
 	message     string
-	stopping    bool
-	released    bool
-	stopRotate  chan struct{}
-	recSeq      uint64
+	// reason is the start_failed reason of the last failed start (nil
+	// when the last start worked or the unit was stopped).
+	reasonCode   string
+	reasonParams map[string]string
+	stopping     bool
+	released     bool
+	stopRotate   chan struct{}
+	recSeq       uint64
 	// runFP is the fingerprint of the spec the current instance was
 	// started with (see Fingerprint).
 	runFP     string
@@ -60,6 +64,7 @@ func (u *unit) snapshotLocked() core.Observation {
 		ID: u.id, Phase: u.phase, Restarts: u.restarts, NextRestartAt: u.nextRestart,
 		Completed: u.completed, Message: u.message, ObservedAt: u.p.opts.Clock.Now(),
 		RunsToCompletion: u.spec.Type == TypeOneshot,
+		ReasonCode:       u.reasonCode, ReasonParams: u.reasonParams,
 	}
 	if u.exit != nil {
 		e := *u.exit
@@ -91,6 +96,7 @@ func (u *unit) recordLocked() (uint64, *stateRecord) {
 	r := &stateRecord{
 		Unit: u.id.String(), State: u.phase, BootID: u.p.bootID, Restarts: u.restarts, Delay: u.delay,
 		NextRestartAt: u.nextRestart, Exit: u.exit, Completed: u.completed, Message: u.message,
+		ReasonCode: u.reasonCode, ReasonParams: u.reasonParams,
 		UpdatedAt: u.p.opts.Clock.Now(),
 	}
 	if u.inst != nil {
@@ -130,6 +136,8 @@ func (u *unit) start(ctx context.Context, spec Spec) error {
 	}
 	if err != nil {
 		u.phase, u.message, u.exit, u.completed = core.PhaseFailed, err.Error(), nil, false
+		u.reasonCode, u.reasonParams = startReason(err)
+		err = asStartError(err)
 	}
 	seq, rec := u.recordLocked()
 	u.mu.Unlock()
@@ -159,6 +167,7 @@ func (u *unit) attachLocked(inst runner.Instance) {
 	u.phase = core.PhaseRunning
 	u.startedAt = inst.Record().StartedAt
 	u.exit, u.completed, u.message, u.nextRestart = nil, false, "", time.Time{}
+	u.reasonCode, u.reasonParams = "", nil
 	stop := make(chan struct{})
 	u.stopRotate = stop
 	go u.watch(inst, gen)
@@ -267,6 +276,7 @@ func (u *unit) restartFromBackoff(gen uint64) {
 	}
 	if err != nil {
 		u.message = "restart failed: " + err.Error()
+		u.reasonCode, u.reasonParams = startReason(err)
 		u.scheduleRestartLocked(u.p.opts.Clock.Now())
 	}
 	seq, rec := u.recordLocked()
@@ -302,6 +312,7 @@ func (u *unit) stop(ctx context.Context, spec *Spec, override time.Duration) err
 	}
 	if inst == nil {
 		u.phase, u.nextRestart, u.completed = core.PhaseStopped, time.Time{}, false
+		u.reasonCode, u.reasonParams = "", nil
 		seq, rec := u.recordLocked()
 		u.mu.Unlock()
 		u.commit(seq, rec)
@@ -320,6 +331,7 @@ func (u *unit) stop(ctx context.Context, spec *Spec, override time.Duration) err
 	u.phase = core.PhaseStopped
 	u.nextRestart = time.Time{}
 	u.completed = false
+	u.reasonCode, u.reasonParams = "", nil
 	if u.inst == inst {
 		u.inst = nil
 		u.gen++ // the watcher of inst must not act any more
@@ -427,6 +439,7 @@ func (u *unit) adopt(ctx context.Context, spec Spec) {
 		return
 	}
 	u.restarts, u.delay, u.completed, u.message = rec.Restarts, rec.Delay, rec.Completed, rec.Message
+	u.reasonCode, u.reasonParams = rec.ReasonCode, rec.ReasonParams
 	u.exit = rec.Exit
 	now := u.p.opts.Clock.Now()
 	switch rec.State {

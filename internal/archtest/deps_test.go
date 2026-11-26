@@ -89,7 +89,7 @@ func providerOf(path string) string {
 var appLayer = []string{
 	"internal/api", "internal/app", "internal/jobs", "internal/reconcile",
 	"internal/boot", "internal/alert", "internal/policy", "internal/registry",
-	"cmd",
+	"internal/discovery", "cmd",
 }
 
 // implLayer lists extension-point implementation packages.

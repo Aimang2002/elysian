@@ -11,6 +11,7 @@ import { ApiError } from '@/api/http'
 import type { UnitAction, UnitView } from '@/api/types'
 import { useUnitsStore } from '@/stores/units'
 import { errorMessage } from '@/utils/errors'
+import { bootSettingLabel } from '@/utils/messages'
 
 const props = defineProps<{ unit: UnitView; size?: 'small' | 'medium' }>()
 const store = useUnitsStore()
@@ -26,6 +27,7 @@ const active = computed(() =>
   ['running', 'starting', 'backoff', 'stopping'].includes(props.unit.status.phase),
 )
 const name = computed(() => props.unit.unit.metadata.title || props.unit.unit.metadata.name)
+const setting = computed(() => props.unit.status.boot_setting)
 
 const buttons = computed(() => {
   const out: { action: UnitAction; primary: boolean; disabled: boolean }[] = []
@@ -104,10 +106,36 @@ async function run(action: UnitAction, setBoot: boolean): Promise<void> {
             t('boot.alsoDisable')
           }}</NCheckbox>
           <p v-if="enabled && !alsoBoot" class="tone-muted hint">{{ t('boot.stopHeldHint') }}</p>
+          <p
+            v-if="enabled && alsoBoot && setting && setting.off_value !== setting.value"
+            class="tone-warn hint"
+            data-setting-hint
+          >
+            {{
+              t('boot.alsoSetting', {
+                kind: bootSettingLabel(setting.kind, t, te),
+                from: setting.value,
+                to: setting.off_value,
+              })
+            }}
+          </p>
         </template>
         <template v-else>
           <p>{{ t('boot.startText') }}</p>
           <NCheckbox v-model:checked="alsoBoot" data-also-boot>{{ t('boot.alsoEnable') }}</NCheckbox>
+          <p
+            v-if="alsoBoot && setting && setting.on_value !== setting.value"
+            class="tone-warn hint"
+            data-setting-hint
+          >
+            {{
+              t('boot.alsoSetting', {
+                kind: bootSettingLabel(setting.kind, t, te),
+                from: setting.value,
+                to: setting.on_value,
+              })
+            }}
+          </p>
         </template>
       </div>
       <template #footer>

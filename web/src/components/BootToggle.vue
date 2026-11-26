@@ -1,13 +1,14 @@
 <script setup lang="ts">
 // The start-on-boot switch. It only changes spec.enabled (unit.enable /
 // unit.disable); it never starts or stops the process.
-import { NSwitch, NTooltip, useMessage } from 'naive-ui'
+import { NButton, NModal, NSpace, NSwitch, NTooltip, useMessage } from 'naive-ui'
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import type { UnitView } from '@/api/types'
 import { useUnitsStore } from '@/stores/units'
 import { errorMessage } from '@/utils/errors'
+import { bootSettingLabel } from '@/utils/messages'
 
 const props = defineProps<{ unit: UnitView; label?: boolean }>()
 const store = useUnitsStore()
@@ -16,6 +17,37 @@ const { t, te } = useI18n()
 const busy = ref(false)
 const on = computed(() => props.unit.unit.spec.enabled === true)
 const allowed = computed(() => props.unit.capabilities.includes('edit'))
+
+// When the provider mirrors start-on-boot into the external system (a
+// container's restart policy), the switch changes that setting too: ask
+// first, naming the old and the new value.
+const pending = ref<boolean | null>(null)
+const setting = computed(() => props.unit.status.boot_setting)
+const confirmText = computed(() => {
+  const s = setting.value
+  if (!s || pending.value === null) return ''
+  return t('boot.settingConfirm', {
+    unit: props.unit.unit.metadata.title || props.unit.unit.metadata.name,
+    kind: bootSettingLabel(s.kind, t, te),
+    from: s.value,
+    to: pending.value ? s.on_value : s.off_value,
+  })
+})
+
+function onSwitch(v: boolean): void {
+  const s = setting.value
+  if (s && (v ? s.on_value : s.off_value) !== s.value) {
+    pending.value = v
+    return
+  }
+  void toggle(v)
+}
+
+async function confirmToggle(): Promise<void> {
+  const v = pending.value
+  pending.value = null
+  if (v !== null) await toggle(v)
+}
 
 async function toggle(v: boolean): Promise<void> {
   busy.value = true
@@ -40,13 +72,32 @@ async function toggle(v: boolean): Promise<void> {
           :loading="busy"
           :disabled="!allowed"
           data-boot-toggle
-          @update:value="toggle"
+          @update:value="onSwitch"
         />
         <span v-if="label" class="label">{{ t('boot.enabled') }}</span>
       </span>
     </template>
-    {{ t('boot.enabledHint') }}
+    {{
+      setting
+        ? t('boot.enabledHintSetting', { kind: bootSettingLabel(setting.kind, t, te) })
+        : t('boot.enabledHint')
+    }}
   </NTooltip>
+  <NModal
+    :show="pending !== null"
+    preset="card"
+    :title="t('boot.settingTitle')"
+    style="max-width: 460px"
+    @close="pending = null"
+  >
+    <p data-boot-confirm-dialog>{{ confirmText }}</p>
+    <template #footer>
+      <NSpace justify="end">
+        <NButton @click="pending = null">{{ t('common.cancel') }}</NButton>
+        <NButton type="primary" data-boot-confirm @click="confirmToggle">{{ t('common.confirm') }}</NButton>
+      </NSpace>
+    </template>
+  </NModal>
 </template>
 
 <style scoped>

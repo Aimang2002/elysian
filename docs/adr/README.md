@@ -30,3 +30,4 @@
 | [0008](0008-ai-access-via-policy-layer.md) | AI 走同一套 API，经策略层授权 | 已采纳 |
 | [0009](0009-docs-first-and-repo.md) | 文档先行；仓库放在服务器上 | 已采纳 |
 | [0010](0010-crash-restart-is-provider-supervision.md) | 崩溃后的自动重启属于 Provider 监督，不走 Job | 已采纳 |
+| [0011](0011-docker-engine-api.md) | 经 unix socket 直接调用 Docker Engine API，不引入官方 SDK | 已采纳 |

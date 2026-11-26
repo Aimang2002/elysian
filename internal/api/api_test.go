@@ -591,6 +591,7 @@ func TestRoutesMatchOpenAPI(t *testing.T) {
 		t.Fatal(err)
 	}
 	spec := map[string]string{}
+	planned := map[string]bool{}
 	for p, ops := range doc.Paths {
 		for m, raw := range ops {
 			op, ok := raw.(map[string]any)
@@ -598,8 +599,19 @@ func TestRoutesMatchOpenAPI(t *testing.T) {
 				continue
 			}
 			key := strings.ToUpper(m) + " " + p
-			if planned, _ := op["x-ops-planned"].(bool); planned {
+			// Docs first: a documented operation not implemented yet is
+			// marked x-ops-status: planned; the implementing commit removes
+			// the marker (checked below).
+			switch status, _ := op["x-ops-status"].(string); status {
+			case "planned":
+				planned[key] = true
 				continue
+			case "":
+			default:
+				t.Errorf("%s: x-ops-status %q (only planned is allowed)", key, status)
+			}
+			if _, old := op["x-ops-planned"]; old {
+				t.Errorf("%s: x-ops-planned is replaced by x-ops-status: planned", key)
 			}
 			for _, f := range []string{"summary", "description", "x-ops-risk", "operationId"} {
 				if v, _ := op[f].(string); strings.TrimSpace(v) == "" {
@@ -615,7 +627,11 @@ func TestRoutesMatchOpenAPI(t *testing.T) {
 		seen[key] = true
 		risk, ok := spec[key]
 		if !ok {
-			t.Errorf("route %s is not in openapi.yaml", key)
+			if planned[key] {
+				t.Errorf("route %s exists: remove x-ops-status: planned from openapi.yaml in the implementing commit", key)
+			} else {
+				t.Errorf("route %s is not in openapi.yaml", key)
+			}
 			continue
 		}
 		if risk != rt.Risk {

@@ -42,6 +42,8 @@ func TestReadiness(t *testing.T) {
 		{"no health check, stable", running(at(time.Second), core.HealthDisabled), false, t0, at(11 * time.Second), true, 0, ""},
 		{"crash looping (in backoff)", core.Status{Observation: core.Observation{Phase: core.PhaseBackoff, Restarts: 4}, Health: core.HealthDisabled}, false, t0, at(time.Minute), false, 0, core.BootUnstable},
 		{"already running when a resumed session began", running(at(-time.Minute), core.HealthDisabled), false, time.Time{}, at(time.Second), true, 0, ""},
+		{"docker unreachable at the timeout", core.Status{Observation: core.Observation{Phase: core.PhaseUnknown, ReasonCode: core.ReasonDockerUnavailable,
+			ReasonParams: map[string]string{"detail": "connection refused"}}, Health: core.HealthDisabled}, false, t0, at(time.Minute), false, 0, core.BootProviderUnavailable},
 		{"stopped", core.Status{Observation: core.Observation{Phase: core.PhaseStopped}, Health: core.HealthDisabled}, false, t0, at(time.Minute), false, 0, core.BootNotReady},
 	}
 	for _, c := range cases {

@@ -3,6 +3,7 @@ package registry
 import (
 	"context"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -201,5 +202,127 @@ func TestNewInstanceStartsWithUnknownHealth(t *testing.T) {
 	us.Observe(core.Observation{ID: id, Phase: core.PhaseRunning, PID: 43, StartedAt: t0.Add(time.Second)})
 	if v, _ := us.Get(id); v.Status.Health != core.HealthUnknown || v.Status.Sync != core.SyncConverging {
 		t.Fatalf("new instance: health %s sync %s", v.Status.Health, v.Status.Sync)
+	}
+}
+
+// manualClock is a core.Clock whose time and timers the test drives.
+type manualClock struct {
+	mu     sync.Mutex
+	now    time.Time
+	timers []*manualTimer
+}
+
+type manualTimer struct {
+	at      time.Time
+	f       func()
+	stopped bool
+}
+
+func (t *manualTimer) Stop() bool { t.stopped = true; return true }
+
+func (c *manualClock) Now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.now
+}
+
+func (c *manualClock) AfterFunc(d time.Duration, f func()) core.Timer {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	t := &manualTimer{at: c.now.Add(d), f: f}
+	c.timers = append(c.timers, t)
+	return t
+}
+
+func (c *manualClock) NewTicker(d time.Duration) core.Ticker { return core.SystemClock{}.NewTicker(d) }
+
+// advance moves time forward and fires due timers.
+func (c *manualClock) advance(d time.Duration) {
+	c.mu.Lock()
+	c.now = c.now.Add(d)
+	var due []*manualTimer
+	rest := c.timers[:0]
+	for _, t := range c.timers {
+		if !t.stopped && !t.at.After(c.now) {
+			due = append(due, t)
+		} else {
+			rest = append(rest, t)
+		}
+	}
+	c.timers = rest
+	c.mu.Unlock()
+	for _, t := range due {
+		t.f()
+	}
+}
+
+func TestFlappingAndDriftKinds(t *testing.T) {
+	clk := &manualClock{now: time.Date(2026, 11, 26, 10, 0, 0, 0, time.UTC)}
+	bus := events.NewBus(core.SystemClock{}, 0, nil)
+	us := NewUnits(Options{Node: "local", Providers: providers(), Bus: bus, Intents: &memIntents{m: map[core.UnitID]core.Intent{}},
+		Clock: clk, FlapRestarts: 3, FlapWindow: 10 * time.Minute}, nil)
+	id, _ := us.Upsert(unit("svc"))
+	obs := func(restarts int, phase core.Phase) core.Status {
+		us.Observe(core.Observation{ID: id, Phase: phase, PID: 10 + restarts, StartedAt: clk.Now(), Restarts: restarts, ObservedAt: clk.Now()})
+		v, _ := us.Get(id)
+		return v.Status
+	}
+	// Restarts the manager found already counted are not recent.
+	if s := obs(236, core.PhaseRunning); s.Flapping || s.RecentRestarts != 0 {
+		t.Fatalf("historical restarts counted: %+v", s)
+	}
+	clk.advance(time.Minute)
+	obs(237, core.PhaseBackoff)
+	clk.advance(time.Minute)
+	if s := obs(238, core.PhaseRunning); s.Flapping {
+		t.Fatalf("two restarts are not flapping: %+v", s)
+	}
+	clk.advance(time.Minute)
+	s := obs(239, core.PhaseRunning)
+	if !s.Flapping || s.RecentRestarts != 3 || s.RestartWindowSeconds != 600 || s.Sync != core.SyncOK {
+		t.Fatalf("three restarts in ten minutes, running between crashes: %+v", s)
+	}
+	// No observation arrives once it calms down; the timer clears the flag.
+	clk.advance(8 * time.Minute)
+	if v, _ := us.Get(id); !v.Status.Flapping {
+		t.Fatal("cleared too early")
+	}
+	clk.advance(3 * time.Minute)
+	if v, _ := us.Get(id); v.Status.Flapping || v.Status.RecentRestarts != 0 {
+		t.Fatalf("not cleared after the window: %+v", v.Status)
+	}
+
+	// A running unit whose intent is stopped is drifted with drift
+	// should_stop; a stopped one whose intent is running is should_run.
+	if err := us.SetIntent(context.Background(), id, core.IntentStopped, "test"); err != nil {
+		t.Fatal(err)
+	}
+	if v, _ := us.Get(id); v.Status.Sync != core.SyncDrifted || v.Status.Drift != core.DriftShouldStop {
+		t.Fatalf("running but should stop: %+v", v.Status)
+	}
+	_ = us.SetIntent(context.Background(), id, core.IntentRunning, "test")
+	obs(239, core.PhaseStopped)
+	if v, _ := us.Get(id); v.Status.Drift != core.DriftShouldRun {
+		t.Fatalf("stopped but should run: %+v", v.Status)
+	}
+	// A provider that cannot observe the unit: unknown, not drifted, and
+	// not flapping however it restarted before.
+	for n := 240; n <= 242; n++ {
+		clk.advance(10 * time.Second)
+		obs(n, core.PhaseRunning)
+	}
+	if v, _ := us.Get(id); !v.Status.Flapping {
+		t.Fatalf("three restarts: %+v", v.Status)
+	}
+	us.Observe(core.Observation{ID: id, Phase: core.PhaseUnknown, ProviderUnavailable: true, ObservedAt: clk.Now()})
+	if v, _ := us.Get(id); v.Status.Sync != core.SyncUnknown || v.Status.Drift != "" || v.Status.Flapping || v.Status.RecentRestarts != 0 {
+		t.Fatalf("provider unavailable: %+v", v.Status)
+	}
+	// That observation has no counter (0); it must not reset the baseline,
+	// or the next real counter would count 242 restarts as just happened.
+	// The restarts from before the outage count again.
+	clk.advance(10 * time.Second)
+	if s := obs(243, core.PhaseRunning); s.RecentRestarts != 4 || !s.Flapping {
+		t.Fatalf("restarts after an unknown observation: %+v", s)
 	}
 }

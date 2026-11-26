@@ -50,6 +50,15 @@ const (
 	SyncConverging Sync = "converging"
 	SyncDrifted    Sync = "drifted"
 	SyncHeld       Sync = "held"
+	// SyncUnknown: the provider cannot observe the unit right now; its
+	// state is not known (not drifted, never repaired).
+	SyncUnknown Sync = "unknown"
+)
+
+// Drift kinds of a drifted unit.
+const (
+	DriftShouldRun  = "should_run"  // should run but does not (or is unhealthy)
+	DriftShouldStop = "should_stop" // runs although it should not
 )
 
 // ExitReason explains how an instance ended.
@@ -100,20 +109,92 @@ type Observation struct {
 	RunsToCompletion bool      `json:"runs_to_completion,omitempty"`
 	Message          string    `json:"message,omitempty"`
 	ObservedAt       time.Time `json:"observed_at"`
+	// ProviderUnavailable: the provider cannot observe the unit right now
+	// (the state is unknown, sync is SyncUnknown).
+	ProviderUnavailable bool `json:"provider_unavailable,omitempty"`
+	// ReasonCode explains the observed state with a stable code (see the
+	// Reason* constants); ReasonParams carry its values. Message stays the
+	// English detail.
+	ReasonCode   string            `json:"reason_code,omitempty"`
+	ReasonParams map[string]string `json:"reason_params,omitempty"`
+	// BootSetting is the external system's own start-on-boot setting when
+	// the provider mirrors spec.enabled into it (BootToggler).
+	BootSetting *BootSetting `json:"boot_setting,omitempty"`
+	// Attributes are display-only facts from the provider. They must
+	// never contain secrets (environment, mount sources, command lines).
+	Attributes map[string]string `json:"attributes,omitempty"`
+	// CapabilityNotes explain capabilities withheld for this unit.
+	CapabilityNotes []CapabilityNote `json:"capability_notes,omitempty"`
+	// Unavailable lists capabilities the current state does not allow (a
+	// paused or missing container cannot start); the core removes them.
+	Unavailable []Capability `json:"-"`
+	// ProviderHealth is a health result the external system reports
+	// itself (a container HEALTHCHECK); used when the spec has no health
+	// check. Empty when there is none.
+	ProviderHealth Health `json:"-"`
 	// RunFingerprint identifies the process-affecting configuration the
 	// running instance was started with (see ConfigFingerprinter); empty
 	// when unknown or not applicable.
 	RunFingerprint string `json:"-"`
 }
 
+// Stable observation reason codes.
+const (
+	ReasonContainerMissing  = "container_missing"  // container
+	ReasonContainerPaused   = "container_paused"   //
+	ReasonDockerUnavailable = "docker_unavailable" // detail
+	ReasonOOMKilled         = "oom_killed"         //
+	// ReasonStartFailed: a process could not be started; params cause
+	// (StartCause*), path (when known), detail (the raw error).
+	ReasonStartFailed = "start_failed"
+)
+
+// Causes of start_failed (reason param "cause").
+const (
+	StartCauseExecutableMissing = "executable_missing"
+	StartCauseNotExecutable     = "not_executable"
+	StartCauseWorkdirMissing    = "workdir_missing"
+	StartCausePermissionDenied  = "permission_denied"
+	StartCauseOther             = "other"
+)
+
+// BootSetting describes an external start-on-boot setting.
+type BootSetting struct {
+	// Kind names the setting for display ("restart_policy").
+	Kind string `json:"kind"`
+	// Value is the current value ("unless-stopped").
+	Value string `json:"value"`
+	// Enabled reports whether Value starts the unit at boot.
+	Enabled bool `json:"enabled"`
+	// OnValue and OffValue are what turning start-on-boot on or off sets.
+	OnValue  string `json:"on_value"`
+	OffValue string `json:"off_value"`
+}
+
+// CapabilityNote explains why a capability is withheld.
+type CapabilityNote struct {
+	Capability Capability        `json:"capability"`
+	Code       string            `json:"code"`
+	Params     map[string]string `json:"params,omitempty"`
+}
+
 // Status is the observed state of a unit combined with health, intent and
 // the derived sync.
 type Status struct {
 	Observation
-	Health        Health `json:"health"`
-	HealthMessage string `json:"health_message,omitempty"`
-	Intent        Intent `json:"intent"`
-	Sync          Sync   `json:"sync"`
+	Health Health `json:"health"`
+	// BootMismatch: spec.enabled disagrees with BootSetting.Enabled.
+	BootMismatch bool `json:"boot_mismatch,omitempty"`
+	// Drift tells drifted units apart (DriftShouldRun, DriftShouldStop).
+	Drift string `json:"drift,omitempty"`
+	// Flapping: at least the configured number of restarts within the
+	// window; RecentRestarts counts them, RestartWindowSeconds is the window.
+	Flapping             bool   `json:"flapping,omitempty"`
+	RecentRestarts       int    `json:"recent_restarts,omitempty"`
+	RestartWindowSeconds int    `json:"restart_window_seconds,omitempty"`
+	HealthMessage        string `json:"health_message,omitempty"`
+	Intent               Intent `json:"intent"`
+	Sync                 Sync   `json:"sync"`
 	// RestartRequired: the instance runs with an older process-affecting
 	// configuration than the saved spec.
 	RestartRequired bool `json:"restart_required"`
@@ -121,11 +202,13 @@ type Status struct {
 
 // SyncInput is everything ComputeSync looks at.
 type SyncInput struct {
-	Enabled   bool
-	Intent    Intent
-	Phase     Phase
-	Health    Health
-	Completed bool
+	// ProviderUnavailable: the provider cannot observe the unit.
+	ProviderUnavailable bool
+	Enabled             bool
+	Intent              Intent
+	Phase               Phase
+	Health              Health
+	Completed           bool
 }
 
 // ComputeSync derives sync from the three independent state dimensions:
@@ -138,6 +221,9 @@ type SyncInput struct {
 //     otherwise held when the unit is enabled (manually paused) and ok when
 //     it is not.
 func ComputeSync(in SyncInput) Sync {
+	if in.ProviderUnavailable {
+		return SyncUnknown
+	}
 	switch in.Phase {
 	case PhaseStarting, PhaseStopping, PhaseBackoff:
 		return SyncConverging
@@ -166,6 +252,18 @@ func ComputeSync(in SyncInput) Sync {
 		return SyncHeld
 	}
 	return SyncOK
+}
+
+// DriftOf tells the two kinds of drift apart: a drifted unit whose
+// intent is stopped runs although it should not.
+func DriftOf(sync Sync, intent Intent) string {
+	if sync != SyncDrifted {
+		return ""
+	}
+	if intent == IntentStopped {
+		return DriftShouldStop
+	}
+	return DriftShouldRun
 }
 
 // Active reports whether the phase means an instance exists or is about to.

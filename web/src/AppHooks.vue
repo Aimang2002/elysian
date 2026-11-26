@@ -6,6 +6,7 @@ import { useRouter } from 'vue-router'
 
 import { setHttpHooks } from '@/api/http'
 import { useConfirmStore } from '@/stores/confirm'
+import { useDiscoveryStore } from '@/stores/discovery'
 import { useJobsStore } from '@/stores/jobs'
 import { useSessionStore } from '@/stores/session'
 import { useUnitsStore } from '@/stores/units'
@@ -15,6 +16,7 @@ const session = useSessionStore()
 const units = useUnitsStore()
 const confirm = useConfirmStore()
 const jobs = useJobsStore()
+const discovery = useDiscoveryStore()
 
 setHttpHooks({
   onUnauthenticated: () => {
@@ -40,8 +42,11 @@ watch(
       if (!units.loaded) void units.resync()
       units.connect()
       jobs.watchLive()
+      discovery.watchLive()
+      void discovery.load()
     } else {
       jobs.unwatch()
+      discovery.unwatch()
       units.reset()
     }
   },

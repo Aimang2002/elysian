@@ -1,14 +1,14 @@
 <script setup lang="ts">
 // The one-glance page: what should run but does not is pinned on top;
 // healthy units stay quiet.
-import { NAlert, NButton, NIcon, NModal, NSpace, NTag, useMessage } from 'naive-ui'
+import { NAlert, NButton, NCollapse, NCollapseItem, NIcon, NModal, NSpace, NTag, useMessage } from 'naive-ui'
 import { CheckmarkCircle, ChevronDownOutline, ChevronForwardOutline } from '@vicons/ionicons5'
 import { computed, onBeforeUnmount, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { RouterLink } from 'vue-router'
 
 import { api } from '@/api/client'
-import type { BatchAction, BatchTargets, Sync } from '@/api/types'
+import type { BatchAction, BatchTargets } from '@/api/types'
 import BatchDialog from '@/components/BatchDialog.vue'
 import StateView from '@/components/StateView.vue'
 import UnitRow from '@/components/UnitRow.vue'
@@ -16,13 +16,35 @@ import { unitRoute } from '@/router'
 import { useUnitsStore } from '@/stores/units'
 import { errorMessage } from '@/utils/errors'
 import { formatDuration, formatTime } from '@/utils/format'
-import { syncLook } from '@/utils/status'
+import { statusReasonText } from '@/utils/messages'
+import { stateOf, syncLook, type StateKey } from '@/utils/status'
 
 const store = useUnitsStore()
 const message = useMessage()
 const { t, te } = useI18n()
 
-const tiles: Sync[] = ['ok', 'drifted', 'held', 'converging']
+// Four tiles always; "不该运行却在运行", "频繁重启" and "状态未知" only
+// when non-zero.
+const tiles = computed<StateKey[]>(() => [
+  'ok',
+  'drifted',
+  ...(store.counts.should_stop > 0 ? (['should_stop'] as const) : []),
+  ...(store.counts.flapping > 0 ? (['flapping'] as const) : []),
+  'held',
+  'converging',
+  ...(store.counts.unknown > 0 ? (['unknown'] as const) : []),
+])
+
+// A provider that cannot be reached (the Docker daemon) gets one banner
+// with the cause and the number of units whose state is therefore
+// unknown; the units are collapsed under it, not listed as problems.
+const unreachable = computed(() =>
+  store.unobservable.map((g) => ({
+    provider: g.provider,
+    text: statusReasonText(g.units[0]!.status, t, te),
+    units: g.units,
+  })),
+)
 
 const startable = computed(() =>
   store.problems.filter(
@@ -135,13 +157,14 @@ function toggle(name: string): void {
         t('conn.staleBanner')
       }}</NAlert>
 
-      <section class="tiles" :class="{ stale: store.stale }">
+      <section class="tiles" :class="{ stale: store.stale }" :style="{ '--tiles': tiles.length }">
         <RouterLink
           v-for="s in tiles"
           :key="s"
           :to="{ name: 'units', query: { sync: s } }"
           class="tile"
           :class="[`tile-${s}`, { hot: s === 'drifted' && store.counts.drifted > 0 }]"
+          :data-tile="s"
         >
           <NIcon
             :component="syncLook[s].icon"
@@ -153,6 +176,27 @@ function toggle(name: string): void {
           <span class="label">{{ t(`sync.${s}`) }}</span>
         </RouterLink>
       </section>
+
+      <NAlert
+        v-for="g in unreachable"
+        :key="g.provider"
+        type="warning"
+        class="block"
+        :show-icon="true"
+        :data-provider-unreachable="g.provider"
+      >
+        <div>{{ g.text }}</div>
+        <div class="tone-muted">{{ t('overview.unknownUnits', { count: g.units.length }) }}</div>
+        <NCollapse class="unknown-list">
+          <NCollapseItem :title="t('overview.showUnits')" name="units">
+            <div class="chips">
+              <RouterLink v-for="u in g.units" :key="u.id" :to="unitRoute(u.id)" class="chip">{{
+                u.unit.metadata.title || u.unit.metadata.name
+              }}</RouterLink>
+            </div>
+          </NCollapseItem>
+        </NCollapse>
+      </NAlert>
 
       <NAlert v-if="store.specProblems.length" type="error" class="block" :show-icon="true">
         {{ t('overview.specProblems', { count: store.specProblems.length }) }}
@@ -233,7 +277,9 @@ function toggle(name: string): void {
                 t('groups.abnormal', { count: g.abnormal })
               }}</span>
               <span class="tone-muted">{{
-                t('overview.healthyCount', { count: g.units.filter((u) => u.status.sync === 'ok').length })
+                t('overview.healthyCount', {
+                  count: g.units.filter((u) => stateOf(u.status) === 'ok').length,
+                })
               }}</span>
             </div>
             <div v-if="!collapsed.has(g.name) && g.units.length" class="group-actions">
@@ -256,21 +302,28 @@ function toggle(name: string): void {
                 :key="u.id"
                 :to="unitRoute(u.id)"
                 class="chip"
-                :class="`chip-${u.status.sync}`"
-                :title="t(`sync.${u.status.sync}`)"
+                :class="`chip-${stateOf(u.status)}`"
+                :title="t(`sync.${stateOf(u.status)}`)"
+                :data-chip-state="stateOf(u.status)"
               >
                 <NIcon
-                  :component="syncLook[u.status.sync].icon"
+                  :component="syncLook[stateOf(u.status)].icon"
                   :size="14"
-                  :class="`tone-${syncLook[u.status.sync].tone}`"
+                  :class="`tone-${syncLook[stateOf(u.status)].tone}`"
                   aria-hidden="true"
                 />
                 <span>{{ u.unit.metadata.title || u.unit.metadata.name }}</span>
                 <span
-                  v-if="u.status.sync !== 'ok'"
+                  v-if="stateOf(u.status) !== 'ok'"
                   class="chip-state"
-                  :class="`tone-${syncLook[u.status.sync].tone}`"
-                  >{{ t(`sync.${u.status.sync}`) }}</span
+                  :class="`tone-${syncLook[stateOf(u.status)].tone}`"
+                  >{{ t(`sync.${stateOf(u.status)}`) }}</span
+                >
+                <span
+                  v-if="u.status.flapping && stateOf(u.status) !== 'flapping'"
+                  class="chip-state tone-warn"
+                  data-chip-flapping
+                  >{{ t('flapping.short') }}</span
                 >
               </RouterLink>
             </div>
@@ -318,7 +371,7 @@ h2 {
 }
 .tiles {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(var(--tiles, 4), minmax(0, 1fr));
   gap: 10px;
   margin-bottom: 16px;
 }

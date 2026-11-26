@@ -15,6 +15,7 @@
 | 命名 | 路径用小写加连字符，字段用 `snake_case` |
 | 错误 | `{ "error": { "code", "message", "hint", "details" } }`，`code` 是稳定的枚举 |
 | 变更操作 | 返回 `202` 和 Job；支持 `dry_run`、`Idempotency-Key`、`reason` |
+| 幂等 | 同一主体、同一 `Idempotency-Key`、同一请求（24 小时内）→ 与第一次相同的响应（同一个 Job），先于任何预检；同一键用于不同请求 → `idempotency_key_reused` |
 | 分页 | 游标分页：`limit` + `cursor`，响应带 `next_cursor` |
 | 实时 | SSE；支持 `Last-Event-ID` |
 | 认证 | 浏览器用会话 Cookie；程序用 `Authorization: Bearer <令牌>` |
@@ -22,7 +23,7 @@
 
 ## 先写接口、后写实现
 
-接口变更先提交 `api/openapi.yaml`，实现随后提交。尚未实现的操作标注 `x-ops-planned: true`：路由一致性测试暂时跳过它们，实现时去掉这个标注，测试随即要求路由存在。
+接口变更先提交 `api/openapi.yaml`，实现随后提交。尚未实现的操作标注 `x-ops-status: planned`：路由一致性测试暂时跳过它们，所以文档先行的提交也能通过 `make check`；实现这个操作的提交必须去掉标注——路由已经存在而标注还在时，测试会失败并提示去掉它。
 
 ## 修改接口的步骤
 
@@ -69,11 +70,32 @@
 - 新建、修改、删除的 Job 里保存 `spec_before` 和 `spec`，审计记录的 `details` 里也有变更前后的完整配置。
 - `GET /audit/jobs` 按 Job 归并审计记录；`GET /audit?job_id=` 取一个 Job 的全部记录。
 
+### Docker（M2）
+
+- docker 服务的 Spec 是 `spec.docker.container`（容器名，创建后不可改）。容器是否存在是预检警告 `container_missing`，与可执行文件不存在一样只在授权之后计算。
+- 状态里的 `reason_code`（参数在 `reason_params`）说明观测到的状态：`container_missing`、`container_paused`、`docker_unavailable`（`cause`：`socket_missing`、`permission_denied`、`connection_refused`、`api_version_unsupported`、`timeout`、`other`；`detail` 是技术细节）、`oom_killed`。有原因码时界面只显示翻译后的文字，`message` 与 `detail` 只出现在详情页折叠的"技术细节"里。
+- 来源无法观测时 `provider_unavailable` 为真、`sync` 为 `unknown`（状态未知，不算漂移、不自动修复）。`sync` 为 `drifted` 时 `drift` 区分 `should_run`（应开未开）与 `should_stop`（不该运行却在运行）。`flapping` 标出频繁重启（默认 10 分钟内至少 3 次，`config.yaml` 的 `flapping.restarts` / `flapping.window`），`recent_restarts` 是窗口内的次数；来源不可用时 `flapping` 恒为假。`/overview` 的计数另有 `unknown`、`should_stop`、`flapping`。
+- 进程类服务启动或自动重启失败时，状态带 `reason_code: start_failed`（`cause`：`executable_missing`、`not_executable`、`workdir_missing`、`permission_denied`、`other`；`path`；`detail`）。
+- `attributes` 是只用于显示的容器信息（镜像、短 ID、创建时间、重启策略、网络模式、已发布端口、日志驱动），从不包含环境变量、挂载源路径或命令行。
+- `capability_notes` 说明某个能力为什么不可用，例如日志驱动不支持读取：`{capability: "logs", code: "log_driver_unsupported", params: {driver}}`。
+- **开机自启与外部设置**：`boot_setting` 存在时（docker 的重启策略），`enable` / `disable` 会同时修改外部设置（打开时取 `on_value`，关闭时取 `off_value`），客户端必须先确认并写明旧值和新值。外部被改过、与 `spec.enabled` 不一致时 `boot_mismatch` 为真；`POST .../actions/boot-push` 把外部设置改成与面板一致，`POST .../actions/boot-pull` 把面板的开机自启改成与外部一致，各自只改一边，都是 R2，都不会自动执行。
+- **删除语义由 Provider 声明**：`delete_stops` 为假时（docker），删除只移除面板里的配置，不停止也不删除容器（界面上叫"取消纳管"）；为真时（process）先停止再删除。
+- 自动修复对 docker 默认关闭（Docker 自己有重启策略）；新建 docker 服务从不启动或停止容器。
+- 读日志是 R0，日志里可能有隐私内容（例如聊天消息），脱敏在 M5。
+
+### 发现与收件箱（M2）
+
+- `GET /discovered` 返回未纳管、未忽略的对象（`items`）、每个支持发现的来源是否可用（`providers`，不可用时带与服务状态相同的原因码）和总数 `count`；`include_ignored=true` 时另带忽略列表 `ignored`。对象的 `attributes` 与服务状态的属性同一份白名单（不含环境变量、命令行、挂载源）。
+- 纳管一个对象（`POST /discovered/{provider}/{name}/adopt`）生成完整 Spec 并提交 `unit.apply` 任务；名称不合法或重名是 `validation_failed`，字段 `metadata.name`，代码 `invalid_name` / `duplicate`。纳管不改对象本身（容器的重启策略不变，`enabled` 由它推出）。
+- 忽略、取消忽略各是一个一步的任务（`discovered.ignore` / `discovered.unignore`）；批量纳管与批量忽略（`POST /discovered/adopt`、`POST /discovered/ignore`）是一个任务、每个对象一步。对象步骤用 `object`（`provider`、`name`）而不是 `unit` 标识，失败时带 `error_code`（`invalid_name`、`duplicate`、`not_found`、`already_adopted`、`ignored`、`failed`）与 `error_params`，一步失败不影响其余。
+- `providers[].reason_code` 除与服务状态相同的原因码（如 `docker_unavailable`）外，还有 `not_asked_yet`（刚启动，还没问过这个来源，客户端不当作不可用）和 `provider_unavailable`（来源返回了没有原因码的错误，`detail`）。
+- 收件箱的内容变化时发布 `discovered.changed`。
+
 ### 分组、批量操作与开机（M1）
 
 - **分组**是 `groups.d/<name>.yaml` 里的声明式对象（`kind: Group`，`metadata.title`、`spec.order`、`spec.description`）。`PUT /groups/{name}` 写定义、`DELETE /groups/{name}` 删定义，都不改任何服务。`GET /groups` 的顺序：已定义的按 `order`、再按名称；随后是服务引用了但没有定义的（`defined: false`，按名称）；最后是未分组（名称为空）。手改 `groups.d/` 下的文件在下次读取时生效（不推送事件）；通过接口修改时推送 `groups.changed`。
 - **批量操作**：`POST /actions/batch` 的演练（`dry_run=true`）就是预览——界面只展示服务器给出的计划，不在浏览器里重算：`plan.layers` 是执行顺序，演练时已标为 `skipped` 的步骤带 `skip_code`（`already_running`、`already_stopped`、`unsupported`），`plan.confirm_required` 是需要逐个输入名称确认的受保护服务（停止和重启需要；启动不需要，与单个服务一致）。执行时某个服务失败，与它无依赖关系的继续；在所选范围内依赖它（含间接依赖）的步骤标为 `skipped`，`skip_code: dependency_failed`，`skip_params.unit` 指出是哪个依赖。结束时 Job 带 `summary`（成功、失败、跳过的步骤数），有失败时 Job 为 `failed`。
-- **开机**：检测到新的一次开机后，所有 `enabled` 的服务由一个 `boot.start` Job（系统主体 `system:boot`，`reason_code: boot`）按依赖顺序分层拉起。开机会话（`GET /boots`、`GET /boots/{id}`）记录每个服务的启动时间、就绪时间或未就绪原因（`reason_code`：`start_failed`、`dependency_failed`、`still_starting`、`unstable`、`not_ready`）；没有被开机任务拉起的服务没有 `started_at`，而有 `skip_code` 说明原因（如 `already_running`、`dependency_failed`、`not_in_job`）。启动时间取自任务的持久化步骤记录（引擎在宣布每一步变化之前先落库），不依赖是否收到事件。"就绪"只看本次拉起之后的状态：配置了健康检查的要求运行且 `healthy`（`starting`、`unknown` 不算），没有健康检查的要求连续运行满 `boot.stable_period`（默认 10 秒），一次性任务看本次那一轮的退出。全部就绪或超过 `boot.settle_timeout` 时会话结束，`summary` 在那一刻写入并不再重算；管理器在开机过程中重启时，会话接着跟踪，只给还没拉起的服务补一个 `boot.start` Job（记在 `job_ids`）。进行中时会话带 `progress`。
+- **开机**：检测到新的一次开机后，所有 `enabled` 的服务由一个 `boot.start` Job（系统主体 `system:boot`，`reason_code: boot`）按依赖顺序分层拉起。开机会话（`GET /boots`、`GET /boots/{id}`）记录每个服务的启动时间、就绪时间或未就绪原因（`reason_code`：`start_failed`、`dependency_failed`、`still_starting`、`unstable`、`provider_unavailable`、`not_ready`）；没有被开机任务拉起的服务没有 `started_at`，而有 `skip_code` 说明原因（如 `already_running`、`dependency_failed`、`not_in_job`）。启动时间取自任务的持久化步骤记录（引擎在宣布每一步变化之前先落库），不依赖是否收到事件。"就绪"只看本次拉起之后的状态：配置了健康检查的要求运行且 `healthy`（`starting`、`unknown` 不算），没有健康检查的要求连续运行满 `boot.stable_period`（默认 10 秒），一次性任务看本次那一轮的退出。全部就绪或超过 `boot.settle_timeout` 时会话结束，`summary` 在那一刻写入并不再重算；管理器在开机过程中重启时，会话接着跟踪，只给还没拉起的服务补一个 `boot.start` Job（记在 `job_ids`）。进行中时会话带 `progress`。
 - **模拟开机**只在开发实例上可用：`POST /dev/simulate-boot` 要求管理器以 `ops serve --dev` 启动，否则返回 `unsupported`（501）。它像一次重启一样先停掉所有运行中的服务，再开一个新会话（`simulated: true`）并提交 `boot.start`。生产实例的 systemd 单元不带 `--dev`，这个接口在那里永远不可用。
 
 ## 错误码
@@ -110,6 +132,8 @@
 界面上显示的文字一律由客户端按稳定的代码加参数生成，服务器的 `message` 只是英文兜底，不直接展示给用户。
 
 - **字段错误** `details.fields[].code`（参数在 `params`）：`unknown_field`（`suggestion`）、`required`（`example`）、`type`（`expected`：string、string_list、map、scalar、integer、boolean、duration、size、mapping；`value`）、`one_of`（`values`）、`absolute_path`、`empty`、`invalid_name`（`value`）、`min`（`min`）、`range`（`min`、`max`）、`not_less`（`other`）、`unknown_ref`（`kind`：unit、runner、runtime、provider、probe、group；`value`；`known`）、`self_dependency`、`const`（`value`）、`duplicate`（`value`）、`invalid`（只有 `message` 可用）。
+- **开机记录的原因** `units[].reason_code`：`start_failed`（`cause`、`path`、`detail`，同服务状态）、`dependency_failed`（`unit`）、`still_starting`、`unstable`、`not_ready`、`provider_unavailable`。
+- **步骤的错误** 单元步骤失败时若错误带原因码（如 `start_failed`），`steps[].error_code` / `error_params` 同服务状态的原因码；对象步骤的 `steps[].error_code`（参数在 `error_params`）：`invalid_name`（`value`）、`duplicate`（`value`）、`not_found`、`already_adopted`（`unit`）、`ignored`、`failed`。
 - **系统创建的 Job** 带 `reason_code`（参数在 `reason_params`）：`auto_repair`（应运行但已停止）、`unhealthy`（`message`：健康检查输出）、`boot`（`session`）。人发起的 Job 只有自由文本 `reason`。
 - 新增代码时同时更新 `api/openapi.yaml`、本节和前端的 `zh-CN` 文案（`fieldError.*`、`jobs.reasonCode.*`）。
 
@@ -123,6 +147,7 @@
 | `unit.health_changed` | `from`、`to`、`message` |
 | `unit.sync_changed` | `from`、`to` |
 | `unit.spec_changed` | `change`：`added` / `updated` / `removed` |
+| `unit.status_changed` | 其它状态事实变化（原因码、开机设置或不一致、属性、能力、频繁重启）：`reason_code`、`boot_mismatch`，或 `flapping` |
 | `spec.invalid` | `file`、`errors`（同 `validation_failed` 的字段列表） |
 | `spec.problems_changed` | `problems`：当前全部无法加载的文件（同 `GET /overview` 的 `spec_problems`，可能为空）；`count` |
 | `job.started` / `job.finished` | `action`、`state`、`targets`，失败时 `error` |
@@ -131,6 +156,7 @@
 | `boot.updated` | 开机过程中某个服务的结果变化：`boot_id`、`ready`、`total`、`unit`、`outcome` |
 | `boot.settled` | `boot_id`、`total`、`ready`、`not_ready`、`failed`（同 `not_ready`，兼容 M0）、`duration_seconds` |
 | `groups.changed` | `name`、`change`：`put` / `delete` |
+| `discovered.changed` | 收件箱的对象、属性或来源可用性变化：`count`（未纳管且未忽略的总数）、`providers`（每个来源的数量） |
 | `auth.login` | `username`、`source` |
 | `auth.failed` | `username`、`source`、`locked`（是否因此被锁定） |
 | `stream.reset` | 只出现在 SSE 流里，不落库：`reason` |
@@ -147,6 +173,8 @@
 | `POST .../actions/enable`、`.../actions/disable`；启停时带 `enable_boot` / `disable_boot` | R2 | | ✓ | ✓ |
 | `POST /units`、`PUT /units/{id}`、`DELETE /units/{id}` | R3 | | | ✓ |
 | `PUT /groups/{name}`、`DELETE /groups/{name}` | R2 | | ✓ | ✓ |
+| `POST .../actions/boot-push`、`.../actions/boot-pull` | R2 | | ✓ | ✓ |
+| `POST /discovered/...`（纳管、忽略、取消忽略，单个与批量） | R3 | | | ✓ |
 | `POST /dev/simulate-boot`（仅 `--dev`） | R3 | | | ✓ |
 | `GET/POST /tokens`、`DELETE /tokens/{id}` | forbidden | | | ✓（agent 不可） |
 | `GET /schemas/unit`、`GET /audit/jobs` | R0 | ✓ | ✓ | ✓ |

@@ -90,20 +90,68 @@ type Forgetter interface {
 	Forget(ctx context.Context, id UnitID)
 }
 
-// Discovered is an object found by a Discoverer that is not yet managed.
+// Discovered is an object found by a Discoverer. The discovery service
+// leaves out the managed and ignored ones (overview 3.2).
 type Discovered struct {
-	Provider string         `json:"provider"`
-	Name     string         `json:"name"`
-	Title    string         `json:"title,omitempty"`
-	Ref      map[string]any `json:"ref"`
-	Phase    Phase          `json:"phase"`
+	Provider string `json:"provider"`
+	// Name is the provider's own name of the object (docker: the
+	// container name, case preserved).
+	Name  string `json:"name"`
+	Title string `json:"title,omitempty"`
+	// Ref is what a unit stores in its provider section to reference the
+	// object (docker: {"container": name}); a unit with the same provider
+	// and the same values manages the object.
+	Ref   map[string]any `json:"ref"`
+	Phase Phase          `json:"phase"`
+	// Suggested is the spec fragment to adopt the object with: the
+	// provider section and "enabled" derived from the object's own boot
+	// setting (docker: restart policy, spec A6).
+	Suggested map[string]any `json:"suggested"`
+	// SuggestedName is the default unit name (the object name in lower
+	// case); it may be invalid, which adopting reports as a field error.
+	SuggestedName string `json:"suggested_name"`
+	// Attributes are display-only facts from the same whitelist as
+	// Observation.Attributes (never environment, command line or mounts).
+	Attributes map[string]string `json:"attributes"`
 }
 
 // Discoverer is implemented by providers whose objects exist independently
 // (docker, systemd). Discover lists them; it must not change anything.
+// When the provider cannot be asked it returns an error, preferably a
+// *ReasonError with the same reason code unit status would carry.
 type Discoverer interface {
 	Discover(ctx context.Context) ([]Discovered, error)
 }
+
+// DiscoveryNotifier is implemented by discoverers that know when their
+// set of objects may have changed (an object created, removed, renamed or
+// changing state; the provider becoming reachable or unreachable). The
+// channel is signalled without blocking; the discovery service also
+// rediscovers on a timer.
+type DiscoveryNotifier interface {
+	DiscoveryChanges() <-chan struct{}
+}
+
+// ReasonError is an error with a stable reason code and params, for
+// clients to localise (for example docker_unavailable with a cause).
+type ReasonError struct {
+	Code   string
+	Params map[string]string
+	Err    error
+}
+
+func (e *ReasonError) Error() string { return e.Err.Error() }
+func (e *ReasonError) Unwrap() error { return e.Err }
+
+// ObjectRef names an object of a provider that is not (or not yet) a
+// unit, for example a discovered container.
+type ObjectRef struct {
+	Provider string `json:"provider"`
+	Name     string `json:"name"`
+}
+
+// String formats the reference as provider/name.
+func (o ObjectRef) String() string { return o.Provider + "/" + o.Name }
 
 // Logger is implemented by providers that can serve unit logs.
 type Logger interface {
@@ -165,4 +213,20 @@ type Defaulter interface {
 // capability for every unit (for example read-only system units).
 type CapabilityLimiter interface {
 	DeniedCapabilities(ref Ref) []Capability
+}
+
+// DeletePolicy is implemented by providers whose units outlive the panel's
+// configuration (docker): StopsBeforeDelete false means deleting a unit
+// only removes its spec and never stops anything. Providers without it are
+// stopped before their spec is deleted.
+type DeletePolicy interface {
+	StopsBeforeDelete() bool
+}
+
+// StopsBeforeDelete reports a provider's delete semantics.
+func StopsBeforeDelete(p Provider) bool {
+	if d, ok := p.(DeletePolicy); ok {
+		return d.StopsBeforeDelete()
+	}
+	return true
 }

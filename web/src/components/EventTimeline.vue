@@ -7,6 +7,7 @@ import type { OpsEvent } from '@/api/types'
 import StateView from '@/components/StateView.vue'
 import { useTimelineStore } from '@/stores/timeline'
 import { formatTime } from '@/utils/format'
+import { statusReasonText } from '@/utils/messages'
 
 const props = defineProps<{ unitId: string }>()
 const store = useTimelineStore()
@@ -18,6 +19,20 @@ type ItemType = 'default' | 'success' | 'info' | 'warning' | 'error'
 function label(map: string, v: unknown): string {
   const key = `${map}.${String(v)}`
   return te(key) ? t(key) : String(v ?? '')
+}
+
+/** The localised name of an event type (never the raw type). */
+function typeLabel(type: string): string {
+  const key = `eventTypes.${type.replace(/\./g, '_')}`
+  return te(key) ? t(key) : t('eventTypes.unit_status_changed')
+}
+
+const transitions = new Set(['unit.phase_changed', 'unit.health_changed', 'unit.sync_changed'])
+
+/** Transitions whose from and to are equal carry nothing to show. */
+function shown(ev: OpsEvent): boolean {
+  const d = (ev.data ?? {}) as Record<string, unknown>
+  return !(transitions.has(ev.type) && d.from === d.to)
 }
 
 function describe(ev: OpsEvent): { text: string; type: ItemType } {
@@ -41,10 +56,36 @@ function describe(ev: OpsEvent): { text: string; type: ItemType } {
       }
     case 'unit.spec_changed':
       return { text: label('events.spec', d.change), type: 'info' }
+    case 'unit.status_changed': {
+      if (typeof d.flapping === 'boolean')
+        return {
+          text: t(d.flapping ? 'events.flappingOn' : 'events.flappingOff'),
+          type: d.flapping ? 'warning' : 'info',
+        }
+      if (typeof d.reason_code === 'string' && d.reason_code !== '')
+        return {
+          text: t('events.reasonSet', { reason: statusReasonText({ reason_code: d.reason_code }, t, te) }),
+          type: 'warning',
+        }
+      if (d.boot_mismatch === true) return { text: t('events.bootMismatch'), type: 'warning' }
+      return { text: t('events.reasonCleared'), type: 'info' }
+    }
+    case 'job.updated': {
+      const step = (d.step ?? {}) as Record<string, unknown>
+      return {
+        text: t('events.step', {
+          action: label('jobs.actions', d.action),
+          state: label('jobs.stepStates', step.state),
+        }),
+        type: step.state === 'failed' ? 'error' : 'default',
+      }
+    }
     default:
-      return { text: ev.type, type: 'default' }
+      return { text: typeLabel(ev.type), type: 'default' }
   }
 }
+
+const items = computed(() => (tl.value?.items ?? []).filter(shown))
 
 onMounted(() => void store.load(props.unitId))
 </script>
@@ -53,18 +94,19 @@ onMounted(() => void store.load(props.unitId))
   <StateView
     :loading="!tl || (tl.loading && tl.items.length === 0)"
     :error="tl?.error"
-    :empty="tl && tl.items.length === 0"
+    :empty="tl && items.length === 0"
     :empty-text="t('events.empty')"
     @retry="store.load(unitId)"
   >
     <NTimeline v-if="tl">
       <NTimelineItem
-        v-for="ev in tl.items"
+        v-for="ev in items"
         :key="ev.id"
         :type="describe(ev).type"
         :title="describe(ev).text"
         :time="formatTime(ev.time)"
         :content="ev.actor ? t('events.by', { actor: ev.actor }) : undefined"
+        :data-event-type="ev.type"
       />
     </NTimeline>
     <NButton v-if="tl?.nextCursor" size="small" @click="store.loadMore(unitId)">{{

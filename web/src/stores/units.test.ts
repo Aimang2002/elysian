@@ -39,7 +39,7 @@ function unit(
 }
 
 const overview: Overview = {
-  counts: { total: 0, ok: 0, converging: 0, drifted: 0, held: 0 },
+  counts: { total: 0, ok: 0, converging: 0, drifted: 0, held: 0, unknown: 0, should_stop: 0, flapping: 0 },
   groups: [],
   spec_problems: [],
 }
