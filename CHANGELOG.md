@@ -26,6 +26,13 @@
 - Docker 面板的"已运行"显示为时长（如"1 小时 3 分"），不再是相对时间。
 - 日志按大小轮转（复制后截断）时，复制过程中新写入的内容也一并复制到副本，只剩最后一次检查与截断之间的极短窗口可能丢行（此前是整个复制期间）。
 
+### 新增（M2 第二批）
+
+- 发现与"未纳管"收件箱（SPEC-0003 A9）：docker Provider 启用即连接（不等第一个服务），列出全部容器（含已退出的），排除已纳管（同一 Provider、同一容器名）和已忽略的；容器事件立即触发、每 `providers.docker.discover_interval`（默认 60 秒）兜底；Docker 不可用时收件箱给出原因。`Discovered` 带 `suggested`、`suggested_name`、`attributes`（与详情面板同一份白名单）。
+- 接口 `GET /discovered`（可按来源筛选、`include_ignored`）、纳管 / 忽略 / 取消忽略一个对象、批量纳管与批量忽略（一个任务、每个对象一步，部分失败不影响其余，步骤带 `error_code`）；纳管走 `unit.apply`，名称不合法或重名在 `metadata.name` 字段报错，不向 Docker 发写请求，`enabled` 由当前重启策略推出。忽略列表存 SQLite（数据库结构版本 3），同名重建仍忽略。新事件 `discovered.changed`。
+- 伪造守护进程的 `create`、`rename`、`down` / `up` 控制命令，以及两个不纳管的演示容器（`inbox-cache`、`Inbox-Backup`）。
+- 测试里连接默认的 `/var/run/docker.sock` 会立即失败（测试二进制，以及端到端测试启动的真实二进制）。
+
 ### 修复（M2 第二批前的复验遗留）
 
 - 频繁重启的服务不再戴绿色的"正常"：服务行、分组卡片、详情页标题都显示警告色的"频繁重启"，总览的"正常"数字不含它，另有"频繁重启"数字。

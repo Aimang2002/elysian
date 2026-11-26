@@ -74,6 +74,9 @@ func startFull(t *testing.T, home, bootID string, resync, settle time.Duration, 
 func startCfg(t *testing.T, home, bootID string, resync, settle time.Duration, dev bool, mod func(*config.Config)) *harness {
 	t.Helper()
 	cfg := config.Default(home)
+	// The docker provider connects as soon as it runs: never to the real
+	// daemon (a dial of the default socket panics in tests).
+	cfg.Providers = map[string]config.ProviderConfig{"docker": {Socket: filepath.Join(home, "no-docker.sock")}}
 
 	cfg.Reconcile.Interval = core.Duration(resync)
 	cfg.Boot.SettleTimeout = core.Duration(settle)

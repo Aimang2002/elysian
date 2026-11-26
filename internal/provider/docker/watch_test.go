@@ -3,6 +3,7 @@ package docker
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"sync"
 	"testing"
@@ -206,6 +207,11 @@ func TestSecretsNeverLeaveTheProvider(t *testing.T) {
 		}
 		out = append(out, p.Preflight(ctx, ref(n, n).Spec))
 	}
+	disc, err := p.Discover(ctx)
+	if err != nil || len(disc) != len(d.Names()) {
+		t.Fatalf("discover %d of %d: %v", len(disc), len(d.Names()), err)
+	}
+	out = append(out, disc)
 	r, _ := watch(t, p, nil)
 	waitFor(t, r, "resync", contains("hook:resynced"))
 	_ = d.SetHealth("demo-docker-health", "unhealthy")
@@ -230,5 +236,87 @@ func TestSecretsNeverLeaveTheProvider(t *testing.T) {
 	}
 	if !strings.Contains(string(b), "demo-docker-web") {
 		t.Fatal("nothing was collected")
+	}
+}
+
+// TestDiscover: every container (exited ones too) with the panel's
+// attribute whitelist, enabled derived from the restart policy and the
+// lower-case name; only reads reach the daemon. The watcher connects
+// without units and signals DiscoveryChanges on events and outages.
+func TestDiscover(t *testing.T) {
+	d, p := setup(t)
+	dockertest.Seed(d)
+	ctx := context.Background()
+	before := len(d.Requests())
+	got, err := p.Discover(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	by := map[string]core.Discovered{}
+	for _, x := range got {
+		by[x.Name] = x
+	}
+	cache, backup := by["inbox-cache"], by["Inbox-Backup"]
+	if cache.Phase != core.PhaseRunning || cache.Suggested["enabled"] != true || cache.SuggestedName != "inbox-cache" ||
+		cache.Attributes["image"] != "redis:7-alpine" || cache.Attributes["restart_policy"] != "unless-stopped" ||
+		cache.Attributes["ports"] != "0.0.0.0:16379→6379/tcp" || cache.Attributes["state"] != "running" || cache.Ref["container"] != "inbox-cache" {
+		t.Fatalf("inbox-cache %+v", cache)
+	}
+	if backup.Phase != core.PhaseExited || backup.Suggested["enabled"] != false || backup.SuggestedName != "inbox-backup" ||
+		backup.Attributes["restart_policy"] != "no" || backup.Attributes["state"] != "exited" {
+		t.Fatalf("Inbox-Backup %+v", backup)
+	}
+	if sec, ok := cache.Suggested["docker"].(map[string]any); !ok || sec["container"] != "inbox-cache" {
+		t.Fatalf("suggested %+v", cache.Suggested)
+	}
+	for k := range cache.Attributes {
+		switch k {
+		case "image", "state", "ports", "restart_policy", "log_driver", "container_id":
+		default:
+			t.Fatalf("attribute %q outside the whitelist", k)
+		}
+	}
+	for _, r := range d.Requests()[before:] {
+		if !strings.HasPrefix(r, "GET ") {
+			t.Fatalf("discovery sent %s", r)
+		}
+	}
+
+	// No unit at all: the watcher still connects and reports changes.
+	r, cancel := watch(t, p, nil)
+	defer cancel()
+	waitFor(t, r, "subscribed without units", contains("hook:subscribed"))
+	drain := func() {
+		for {
+			select {
+			case <-p.DiscoveryChanges():
+			default:
+				return
+			}
+		}
+	}
+	signalled := func(what string) {
+		t.Helper()
+		select {
+		case <-p.DiscoveryChanges():
+		case <-time.After(5 * time.Second):
+			t.Fatalf("no discovery signal after %s", what)
+		}
+	}
+	drain()
+	d.Create(dockertest.Container{Name: "fresh", Image: "fake/new:1", Status: "running"})
+	signalled("create")
+	drain()
+	if err := d.Rename("fresh", "fresh2"); err != nil {
+		t.Fatal(err)
+	}
+	signalled("rename")
+	drain()
+	d.Close()
+	signalled("daemon gone")
+	_, err = p.Discover(ctx)
+	var re *core.ReasonError
+	if !errors.As(err, &re) || re.Code != core.ReasonDockerUnavailable || re.Params["cause"] != "socket_missing" {
+		t.Fatalf("discover while down: %v", err)
 	}
 }

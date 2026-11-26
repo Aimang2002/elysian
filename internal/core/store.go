@@ -237,6 +237,26 @@ type IntentStore interface {
 	ClearIntents(ctx context.Context) error
 }
 
+// IgnoredObject is one entry of the discovery ignore list. Entries match
+// by provider and object name, so an object recreated with the same name
+// stays ignored.
+type IgnoredObject struct {
+	Provider  string    `json:"provider"`
+	Name      string    `json:"name"`
+	IgnoredAt time.Time `json:"ignored_at"`
+	// Actor is the principal that ignored it ("kind:id").
+	Actor string `json:"ignored_by,omitempty"`
+}
+
+// IgnoreStore persists the discovery ignore list.
+type IgnoreStore interface {
+	ListIgnored(ctx context.Context) ([]IgnoredObject, error)
+	// Ignore adds or refreshes an entry.
+	Ignore(ctx context.Context, o IgnoredObject) error
+	// Unignore removes an entry; removing a missing entry is not an error.
+	Unignore(ctx context.Context, provider, name string) error
+}
+
 // StateStore is the runtime-state database (SQLite in M0).
 type StateStore interface {
 	EventLog
@@ -244,6 +264,7 @@ type StateStore interface {
 	AuditLog
 	BootStore
 	IntentStore
+	IgnoreStore
 	UserStore
 	SessionStore
 	TokenStore

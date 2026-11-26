@@ -259,3 +259,35 @@ func TestConcurrentReadWrite(t *testing.T) {
 		t.Fatalf("last id %d, want 200", last)
 	}
 }
+
+func TestIgnoreList(t *testing.T) {
+	s, _ := open(t)
+	ctx := context.Background()
+	at := time.Date(2026, 11, 26, 10, 0, 0, 0, time.UTC)
+	for _, o := range []core.IgnoredObject{
+		{Provider: "docker", Name: "Napcat-Backup", IgnoredAt: at, Actor: "user:admin"},
+		{Provider: "docker", Name: "redis", IgnoredAt: at},
+	} {
+		if err := s.Ignore(ctx, o); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Ignoring again refreshes the entry; names keep their case.
+	if err := s.Ignore(ctx, core.IgnoredObject{Provider: "docker", Name: "redis", IgnoredAt: at.Add(time.Hour), Actor: "token:t1"}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.ListIgnored(ctx)
+	if err != nil || len(got) != 2 || got[0].Name != "Napcat-Backup" || got[0].Actor != "user:admin" ||
+		!got[1].IgnoredAt.Equal(at.Add(time.Hour)) || got[1].Actor != "token:t1" {
+		t.Fatalf("ignored %+v %v", got, err)
+	}
+	if err := s.Unignore(ctx, "docker", "redis"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Unignore(ctx, "docker", "redis"); err != nil {
+		t.Fatal("removing a missing entry failed:", err)
+	}
+	if got, _ := s.ListIgnored(ctx); len(got) != 1 || got[0].Name != "Napcat-Backup" {
+		t.Fatalf("after unignore %+v", got)
+	}
+}

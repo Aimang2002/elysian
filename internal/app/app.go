@@ -27,6 +27,7 @@ import (
 	"github.com/Aimang2002/operations/internal/boot"
 	"github.com/Aimang2002/operations/internal/config"
 	"github.com/Aimang2002/operations/internal/core"
+	"github.com/Aimang2002/operations/internal/discovery"
 	"github.com/Aimang2002/operations/internal/events"
 	"github.com/Aimang2002/operations/internal/jobs"
 	"github.com/Aimang2002/operations/internal/logs"
@@ -98,6 +99,7 @@ type App struct {
 	Policy core.Policy
 
 	Units      *registry.Units
+	Discovery  *discovery.Service
 	Jobs       *jobs.Engine
 	Health     *probe.Scheduler
 	Reconciler *reconcile.Reconciler
@@ -236,12 +238,21 @@ func New(ctx context.Context, cfg config.Config, opts Options) (_ *App, err erro
 		Logger: opts.Logger, StepTimeout: cfg.Jobs.StepTimeout.D(), IdempotencyTTL: cfg.Jobs.IdempotencyTTL.D(),
 		HealthyWaitTimeout: cfg.Jobs.HealthyWaitTimeout.D(),
 	})
+	intervals := map[string]time.Duration{}
+	for kind, pc := range cfg.Providers {
+		intervals[kind] = pc.DiscoverInterval.D()
+	}
+	a.Discovery = discovery.New(discovery.Options{Providers: a.Providers, Units: a.Units, Specs: a.Specs, Store: a.State,
+		Bus: a.Bus, Clock: opts.Clock, Logger: opts.Logger, Intervals: intervals})
+	_ = a.Jobs.RegisterObjectExecutor(core.ActionAdopt, a.Discovery.ExecAdopt)
+	_ = a.Jobs.RegisterObjectExecutor(core.ActionIgnore, a.Discovery.ExecIgnore)
+	_ = a.Jobs.RegisterObjectExecutor(core.ActionUnignore, a.Discovery.ExecUnignore)
 	a.Stats = stats.New(stats.Options{Units: a.Units, Providers: a.Providers, Clock: opts.Clock, Logger: opts.Logger,
 		Interval: cfg.Stats.Interval.D(), Keep: cfg.Stats.Keep})
 	a.API, err = api.New(api.Deps{
 		Config: cfg, Clock: opts.Clock, Logger: opts.Logger, Version: version.Version,
 		Units: a.Units, Jobs: a.Jobs, Specs: a.Specs, Groups: a.Groups, State: a.State, Bus: a.Bus, Providers: a.Providers, Probes: a.Probes,
-		Policy: a.Policy, Auth: a.Auth, Stats: a.Stats, Ready: a.ready, Static: webui.Handler(),
+		Policy: a.Policy, Auth: a.Auth, Stats: a.Stats, Discovery: a.Discovery, Ready: a.ready, Static: webui.Handler(),
 		Boot: a.Boot, DevMode: opts.DevMode,
 	})
 	if err != nil {
@@ -313,10 +324,16 @@ func (a *App) Run(ctx context.Context) error {
 			return fmt.Errorf("listen on %s: %w", a.Config.Listen, err)
 		}
 	}
-	wg.Add(4)
+	wg.Add(5)
 	go func() {
 		defer wg.Done()
 		a.Stats.Run(ctx)
+	}()
+	go func() {
+		defer wg.Done()
+		if err := a.Discovery.Run(ctx); err != nil {
+			a.Log.Error("discovery stopped", "err", err)
+		}
 	}()
 	go func() {
 		defer wg.Done()

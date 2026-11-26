@@ -15,27 +15,30 @@ import (
 // full resync), then follows the events: an event during the full resync
 // is buffered in the stream and handled afterwards, so nothing is missed.
 // While the daemon is unreachable every docker unit is unknown with
-// docker_unavailable; reconnects back off up to 30s. The watcher stays
-// idle until the provider has a unit.
+// docker_unavailable; reconnects back off up to 30s. The watcher runs
+// whether or not there are docker units: discovery is driven by the same
+// events (every container event, connecting and losing the daemon signal
+// DiscoveryChanges).
 func (p *Provider) Watch(ctx context.Context, sink chan<- core.Observation) error {
 	backoff := time.Second
+	down := false
 	for {
-		if p.count() == 0 {
-			select {
-			case <-ctx.Done():
-				return nil
-			case <-p.changed:
-				continue
-			}
-		}
 		connected, err := p.watchOnce(ctx, sink)
 		if ctx.Err() != nil {
 			return nil
 		}
+		p.notifyDiscovery()
 		if connected {
 			backoff = time.Second
 		}
-		p.log.Warn("docker event stream lost", "err", err, "retry_in", backoff)
+		// A daemon that stays away (or a host without Docker) is logged
+		// once, not at every retry.
+		if connected || !down {
+			p.log.Warn("docker event stream lost", "err", err, "retry_in", backoff)
+		} else {
+			p.log.Debug("docker still unavailable", "err", err, "retry_in", backoff)
+		}
+		down = true
 		now := p.opts.Clock.Now()
 		for id := range p.snapshot() {
 			if !p.send(ctx, sink, unavailable(id, now, err)) {
@@ -99,6 +102,7 @@ func (p *Provider) watchOnce(ctx context.Context, sink chan<- core.Observation) 
 	}
 	defer body.Close()
 	p.at("subscribed")
+	p.notifyDiscovery()
 	for id, name := range p.snapshot() {
 		if !p.send(ctx, sink, p.observe(ctx, id, name)) {
 			return true, ctx.Err()
@@ -116,6 +120,7 @@ func (p *Provider) watchOnce(ctx context.Context, sink chan<- core.Observation) 
 		if ev.Type != "container" {
 			continue
 		}
+		p.notifyDiscovery()
 		names := map[string]bool{ev.Actor.Attributes["name"]: true}
 		if old := strings.TrimPrefix(ev.Actor.Attributes["oldName"], "/"); old != "" {
 			names[old] = true

@@ -62,6 +62,7 @@ func main() {
 
 func usage() {
 	fmt.Fprintln(os.Stderr, "usage: fake-docker serve [-socket S] [-control C] [-no-seed] | fake-docker ctl [-control C] <command> [args]")
+	fmt.Fprintln(os.Stderr, "commands: list, health, exit, oom, start, stop, pause, unpause, policy, remove, restore, create NAME [--policy P] [--state running|exited|created] [--image I], rename OLD NEW, down, up, crashloop, log, cut-logs, drop-events, version")
 	os.Exit(2)
 }
 
@@ -245,6 +246,53 @@ func (d *daemon) run(cmd string, a []string) (string, error) {
 		s.Add(c)
 		s.Emit(a[0], "create")
 		return "ok\n", nil
+	case "create":
+		if err := need(1); err != nil {
+			return "", err
+		}
+		if _, exists := s.Get(a[0]); exists {
+			return "", fmt.Errorf("container %s already exists", a[0])
+		}
+		c := dockertest.Container{Name: a[0], Image: "fake/new:1", Status: "running", RestartPolicy: "no",
+			Env: []string{"OPS_FAKE_SECRET=" + dockertest.Secret}, Cmd: []string{"/app/" + a[0], "--token=" + dockertest.Secret}}
+		for i := 1; i+1 < len(a); i += 2 {
+			switch a[i] {
+			case "--policy":
+				c.RestartPolicy = a[i+1]
+			case "--state":
+				c.Status = a[i+1]
+			case "--image":
+				c.Image = a[i+1]
+			default:
+				return "", fmt.Errorf("create: unknown option %s (use --policy, --state, --image)", a[i])
+			}
+		}
+		if len(a)%2 == 0 {
+			return "", fmt.Errorf("create: option %s needs a value", a[len(a)-1])
+		}
+		switch c.Status {
+		case "running", "exited", "created":
+		default:
+			return "", fmt.Errorf("create: --state must be running, exited or created")
+		}
+		s.Create(c)
+		return "ok\n", nil
+	case "rename":
+		if err := need(2); err != nil {
+			return "", err
+		}
+		d.mu.Lock()
+		if d.crash[a[0]] {
+			delete(d.crash, a[0])
+			d.crash[a[1]] = true
+		}
+		d.mu.Unlock()
+		return "ok\n", s.Rename(a[0], a[1])
+	case "down":
+		s.Close()
+		return "ok\n", nil
+	case "up":
+		return "ok\n", s.Listen()
 	case "crashloop":
 		if err := need(2); err != nil {
 			return "", err

@@ -113,7 +113,10 @@ ssh -L 7778:127.0.0.1:7778 <用户>@<服务器>      # 然后打开 http://127.0
       enabled: true                    # 默认开启；关闭后 docker 服务显示为来源不可用
       socket: /var/run/docker.sock     # 只支持 unix socket
       timeout: 10s                     # 每次调用的超时
+      discover_interval: 60s           # 收件箱兜底的重新发现间隔（容器事件会立即触发）
   ```
+
+- docker Provider 启用后立即连接并订阅事件（即使还没有 docker 服务），用于"未纳管"收件箱；没有 Docker 的主机上请把 `enabled` 设为 `false`，否则收件箱会一直显示"Docker 不可用"（日志里只在第一次失败时警告）。
 
 - 面板要求守护进程支持 Engine API `v1.44`（当前服务器：1.40–1.54）。不支持时 docker 服务显示"Docker 不可用"及原因，进程类服务不受影响。
 - 读容器日志属于只读操作（R0），日志里可能有隐私内容（例如聊天消息）；脱敏在 M5。

@@ -95,6 +95,10 @@ type ProviderConfig struct {
 	Socket string `yaml:"socket,omitempty"`
 	// Timeout bounds each docker API call (docker only; default 10s).
 	Timeout core.Duration `yaml:"timeout,omitempty"`
+	// DiscoverInterval is the fallback rediscovery interval of a
+	// discovering provider (default 60s; changes reported by the provider
+	// trigger discovery at once).
+	DiscoverInterval core.Duration `yaml:"discover_interval,omitempty"`
 }
 
 // Provider returns the configuration of one provider kind.
@@ -252,6 +256,9 @@ func (c Config) Validate() error {
 		}
 		if pc.Timeout.D() < 0 {
 			v.Add("providers."+kind+".timeout", "must not be negative")
+		}
+		if d := pc.DiscoverInterval.D(); d != 0 && d < time.Second {
+			v.Add("providers."+kind+".discover_interval", "must be at least 1s")
 		}
 	}
 	if c.Flapping.Restarts < 1 || c.Flapping.Window.D() < time.Second {

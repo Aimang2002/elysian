@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -410,4 +411,17 @@ func TestPreflightWarnsAboutMissingContainer(t *testing.T) {
 	if len(w) != 1 || w[0].Code != "container_missing" {
 		t.Fatalf("missing container: %+v", w)
 	}
+}
+
+// TestRealSocketIsForbiddenInTests: a test that forgot to point the
+// provider at a fake daemon fails before it reaches the real one.
+func TestRealSocketIsForbiddenInTests(t *testing.T) {
+	p := New(Options{})
+	defer func() {
+		r := recover()
+		if r == nil || !strings.Contains(fmt.Sprint(r), DefaultSocket) {
+			t.Fatalf("dialling %s in a test did not fail: %v", DefaultSocket, r)
+		}
+	}()
+	_, _ = p.Discover(context.Background())
 }

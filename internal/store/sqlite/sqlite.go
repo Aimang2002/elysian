@@ -654,3 +654,47 @@ func (s *Store) ClearIntents(ctx context.Context) error {
 	}
 	return nil
 }
+
+// --- discovery ignore list ----------------------------------------------------
+
+// ListIgnored implements core.IgnoreStore.
+func (s *Store) ListIgnored(ctx context.Context) ([]core.IgnoredObject, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT provider, name, ignored_at, actor FROM discovered_ignored ORDER BY provider, name`)
+	if err != nil {
+		return nil, fmt.Errorf("list ignored: %w", err)
+	}
+	defer rows.Close()
+	var out []core.IgnoredObject
+	for rows.Next() {
+		var o core.IgnoredObject
+		var at, actor sql.NullString
+		if err := rows.Scan(&o.Provider, &o.Name, &at, &actor); err != nil {
+			return nil, fmt.Errorf("list ignored: %w", err)
+		}
+		o.IgnoredAt, o.Actor = parseTS(at), actor.String
+		out = append(out, o)
+	}
+	return out, rows.Err()
+}
+
+// Ignore implements core.IgnoreStore.
+func (s *Store) Ignore(ctx context.Context, o core.IgnoredObject) error {
+	if o.IgnoredAt.IsZero() {
+		o.IgnoredAt = s.clock.Now()
+	}
+	_, err := s.db.ExecContext(ctx, `INSERT INTO discovered_ignored(provider, name, ignored_at, actor) VALUES (?,?,?,?)
+		ON CONFLICT(provider, name) DO UPDATE SET ignored_at=excluded.ignored_at, actor=excluded.actor`,
+		o.Provider, o.Name, ts(o.IgnoredAt), nullStr(o.Actor))
+	if err != nil {
+		return fmt.Errorf("ignore %s/%s: %w", o.Provider, o.Name, err)
+	}
+	return nil
+}
+
+// Unignore implements core.IgnoreStore.
+func (s *Store) Unignore(ctx context.Context, provider, name string) error {
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM discovered_ignored WHERE provider = ? AND name = ?`, provider, name); err != nil {
+		return fmt.Errorf("unignore %s/%s: %w", provider, name, err)
+	}
+	return nil
+}

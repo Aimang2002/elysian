@@ -57,4 +57,11 @@ func Seed(s *Server) {
 	add(Container{Name: "demo-docker-paused", Image: "fake/app:1", Status: "paused", RestartPolicy: "unless-stopped"})
 	add(Container{Name: "demo-docker-nolog", Image: "fake/quiet:1", Status: "running", RestartPolicy: "unless-stopped", LogDriver: "none"})
 	add(Container{Name: "demo-docker-tty", Image: "fake/tty:1", Status: "running", RestartPolicy: "unless-stopped", Tty: true})
+	// Two containers no demo unit references, so the inbox is not empty:
+	// a running one and an exited one whose name has an upper-case letter
+	// (adopting it defaults to the lower-case name).
+	add(Container{Name: "inbox-cache", Image: "redis:7-alpine", Status: "running", RestartPolicy: "unless-stopped",
+		Ports: map[string]string{"6379/tcp": "16379"}})
+	add(Container{Name: "Inbox-Backup", Image: "fake/backup:2", Status: "exited", ExitCode: 0, RestartPolicy: "no",
+		StartedAt: now.Add(-26 * time.Hour), FinishedAt: now.Add(-25 * time.Hour)})
 }

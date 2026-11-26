@@ -338,6 +338,38 @@ func (s *Server) DropEvents() {
 	s.mu.Unlock()
 }
 
+// Create adds a new container as `docker create` / `docker run` would,
+// with a create event (and a start event when it is running).
+func (s *Server) Create(c Container) {
+	s.Add(c)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	nc := s.containers[c.Name]
+	s.emitLocked(nc, "create", nil)
+	if nc.Status == "running" {
+		s.emitLocked(nc, "start", nil)
+	}
+}
+
+// Rename renames a container as `docker rename` would (same id; a
+// rename event carrying the old name).
+func (s *Server) Rename(old, name string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	c, ok := s.containers[old]
+	if !ok {
+		return fmt.Errorf("no container %s", old)
+	}
+	if _, taken := s.containers[name]; taken {
+		return fmt.Errorf("container %s already exists", name)
+	}
+	delete(s.containers, old)
+	c.Name = name
+	s.containers[name] = c
+	s.emitLocked(c, "rename", map[string]string{"oldName": "/" + old})
+	return nil
+}
+
 // Emit sends an event for a container.
 func (s *Server) Emit(name, action string) {
 	s.mu.Lock()

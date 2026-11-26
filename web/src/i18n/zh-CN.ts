@@ -204,6 +204,7 @@ export default {
     boot_settled: '开机完成',
     auth_login: '登录',
     auth_failed: '登录失败',
+    discovered_changed: '未纳管收件箱变化',
   },
   config: { title: '配置（只读）', hint: '这里以只读方式显示当前配置；点上方的"编辑"修改。' },
   jobs: {

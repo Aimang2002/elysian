@@ -1,6 +1,7 @@
 package main
 
 import (
+	"os"
 	"strings"
 	"testing"
 
@@ -37,6 +38,13 @@ func TestControlCommands(t *testing.T) {
 		{"cut-logs", nil, func() bool { return true }},
 		{"drop-events", nil, func() bool { return true }},
 		{"version", []string{"1.60", "1.50"}, func() bool { return true }},
+		{"create", []string{"fresh", "--policy", "unless-stopped", "--state", "exited"}, func() bool {
+			c, ok := s.Get("fresh")
+			return ok && c.RestartPolicy == "unless-stopped" && c.Status == "exited"
+		}},
+		{"rename", []string{"fresh", "Fresh2"}, func() bool { _, old := s.Get("fresh"); _, now := s.Get("Fresh2"); return !old && now }},
+		{"down", nil, func() bool { _, err := os.Stat(s.Socket()); return os.IsNotExist(err) }},
+		{"up", nil, func() bool { _, ok := s.Get("Fresh2"); _, err := os.Stat(s.Socket()); return ok && err == nil }},
 	}
 	for _, st := range steps {
 		if _, err := d.run(st.cmd, st.args); err != nil {
@@ -52,5 +60,10 @@ func TestControlCommands(t *testing.T) {
 	}
 	if _, err := d.run("bogus", nil); err == nil {
 		t.Fatal("unknown command accepted")
+	}
+	for _, bad := range [][]string{{"Fresh2"}, {"x", "--state"}, {"x", "--state", "paused"}, {"x", "--bogus", "1"}} {
+		if _, err := d.run("create", bad); err == nil {
+			t.Fatalf("create %v accepted", bad)
+		}
 	}
 }

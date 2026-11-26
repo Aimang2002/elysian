@@ -1196,12 +1196,21 @@ export interface components {
             reason?: string;
         };
         BatchAdoptRequest: {
-            items: (components["schemas"]["ObjectRef"] & components["schemas"]["AdoptRequest"])[];
+            items: {
+                object: components["schemas"]["ObjectRef"];
+                name?: string;
+                title?: string;
+                group?: string;
+                enabled?: boolean;
+                protected?: boolean;
+            }[];
             reason?: string;
             dry_run?: boolean;
         };
         BatchIgnoreRequest: {
-            items: components["schemas"]["ObjectRef"][];
+            items: {
+                object: components["schemas"]["ObjectRef"];
+            }[];
             reason?: string;
             dry_run?: boolean;
         };

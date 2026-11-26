@@ -40,8 +40,11 @@ type Provider struct {
 	mu    sync.Mutex
 	units map[core.UnitID]string // unit -> container name
 	prev  map[core.UnitID]statsSample
-	// changed wakes the watcher when the first unit appears.
+	// changed is signalled when the first unit appears (kept for tests;
+	// the watcher no longer waits for it).
 	changed chan struct{}
+	// discover is signalled when the set of containers may have changed.
+	discover chan struct{}
 
 	// hooks for tests (named points in Watch).
 	hook func(point string)
@@ -60,12 +63,15 @@ var (
 	_ core.DeletePolicy      = (*Provider)(nil)
 	_ core.Preflighter       = (*Provider)(nil)
 	_ core.CapabilityLimiter = (*Provider)(nil)
+	_ core.Discoverer        = (*Provider)(nil)
+	_ core.DiscoveryNotifier = (*Provider)(nil)
 )
 
-// New creates the provider. It does not connect until it has a unit.
+// New creates the provider. Its watcher connects as soon as it runs,
+// whether or not there are docker units (discovery needs the events).
 func New(opts Options) *Provider {
 	if opts.Socket == "" {
-		opts.Socket = "/var/run/docker.sock"
+		opts.Socket = DefaultSocket
 	}
 	if opts.Timeout <= 0 {
 		opts.Timeout = 10 * time.Second
@@ -77,7 +83,8 @@ func New(opts Options) *Provider {
 		opts.Logger = slog.New(slog.DiscardHandler)
 	}
 	return &Provider{opts: opts, c: newClient(opts.Socket, opts.Timeout), log: opts.Logger.With("provider", Kind),
-		units: map[core.UnitID]string{}, prev: map[core.UnitID]statsSample{}, changed: make(chan struct{}, 1)}
+		units: map[core.UnitID]string{}, prev: map[core.UnitID]statsSample{}, changed: make(chan struct{}, 1),
+		discover: make(chan struct{}, 1)}
 }
 
 // Kind implements core.Provider.
@@ -452,4 +459,67 @@ func (p *Provider) Stats(ctx context.Context, ref core.Ref) (core.Stats, error) 
 		}
 	}
 	return out, nil
+}
+
+// DiscoveryChanges implements core.DiscoveryNotifier.
+func (p *Provider) DiscoveryChanges() <-chan struct{} { return p.discover }
+
+func (p *Provider) notifyDiscovery() {
+	select {
+	case p.discover <- struct{}{}:
+	default:
+	}
+}
+
+// Discover implements core.Discoverer: every container, exited ones
+// included, with the whitelisted attributes of the detail panel and the
+// suggested spec (A6: enabled follows the restart policy). It only lists
+// and inspects; nothing is changed.
+func (p *Provider) Discover(ctx context.Context) ([]core.Discovered, error) {
+	if _, err := p.c.version(ctx); err != nil {
+		return nil, discoverError(err)
+	}
+	list, err := p.c.list(ctx)
+	if err != nil {
+		return nil, discoverError(err)
+	}
+	now := p.opts.Clock.Now()
+	out := make([]core.Discovered, 0, len(list))
+	for _, l := range list {
+		if len(l.Names) == 0 {
+			continue
+		}
+		name := strings.TrimPrefix(l.Names[0], "/")
+		in, err := p.c.inspect(ctx, name)
+		if errors.Is(err, errNotFound) {
+			continue // removed while we looked
+		}
+		if err != nil {
+			return nil, discoverError(err)
+		}
+		o := mapState(core.UnitID{}, in, now)
+		attrs := map[string]string{"state": in.State.Status}
+		for _, k := range []string{"image", "ports", "restart_policy", "log_driver", "container_id"} {
+			if v := o.Attributes[k]; v != "" {
+				attrs[k] = v
+			}
+		}
+		out = append(out, core.Discovered{
+			Provider: Kind, Name: name, Ref: map[string]any{"container": name}, Phase: o.Phase,
+			Suggested:     map[string]any{"enabled": o.BootSetting.Enabled, "docker": map[string]any{"container": name}},
+			SuggestedName: strings.ToLower(name), Attributes: attrs,
+		})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out, nil
+}
+
+// discoverError gives a daemon failure the reason code unit status uses.
+func discoverError(err error) error {
+	detail := err.Error()
+	var ue *unavailableError
+	if errors.As(err, &ue) {
+		detail = ue.detail
+	}
+	return &core.ReasonError{Code: core.ReasonDockerUnavailable, Params: map[string]string{"cause": classify(err), "detail": detail}, Err: err}
 }

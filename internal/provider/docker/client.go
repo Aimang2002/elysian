@@ -10,8 +10,10 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"strconv"
 	"strings"
+	"testing"
 	"time"
 )
 
@@ -82,15 +84,32 @@ type client struct {
 	http    *http.Client // bounded requests
 	stream  *http.Client // long-lived streams (logs, events): no overall timeout
 	timeout time.Duration
+	socket  string
+}
+
+// DefaultSocket is the Docker daemon's usual socket.
+const DefaultSocket = "/var/run/docker.sock"
+
+// forbidDefaultEnv, when set to 1, makes dialling DefaultSocket panic: the
+// end-to-end tests run the real binary with it, so a test that forgot to
+// point the provider at a fake daemon fails instead of talking to the
+// real one. Test binaries (testing.Testing) always forbid it.
+const forbidDefaultEnv = "OPS_TEST_FORBID_DEFAULT_DOCKER"
+
+func checkSocketAllowed(socket string) {
+	if socket == DefaultSocket && (testing.Testing() || os.Getenv(forbidDefaultEnv) == "1") {
+		panic("docker provider: a test dialled the real Docker socket " + DefaultSocket + "; configure providers.docker.socket")
+	}
 }
 
 func newClient(socket string, timeout time.Duration) *client {
 	dial := func(ctx context.Context, _, _ string) (net.Conn, error) {
+		checkSocketAllowed(socket)
 		var d net.Dialer
 		return d.DialContext(ctx, "unix", socket)
 	}
 	tr := &http.Transport{DialContext: dial, MaxIdleConns: 4, IdleConnTimeout: 30 * time.Second, DisableCompression: true}
-	return &client{http: &http.Client{Transport: tr, Timeout: timeout}, stream: &http.Client{Transport: tr}, timeout: timeout}
+	return &client{http: &http.Client{Transport: tr, Timeout: timeout}, stream: &http.Client{Transport: tr}, timeout: timeout, socket: socket}
 }
 
 // path builds a versioned request path; name is escaped.
@@ -99,6 +118,7 @@ func vpath(p string, name string) string {
 }
 
 func (c *client) do(ctx context.Context, hc *http.Client, method, path string, q url.Values, body any) (*http.Response, error) {
+	checkSocketAllowed(c.socket) // in the caller's goroutine, before any dial
 	var rd io.Reader
 	if body != nil {
 		b, err := json.Marshal(body)

@@ -1393,16 +1393,30 @@ components:
           type: array
           minItems: 1
           items:
-            allOf:
-              - {$ref: "#/components/schemas/ObjectRef"}
-              - {$ref: "#/components/schemas/AdoptRequest"}
+            type: object
+            required: [object]
+            description: The object, plus the same overrides as AdoptRequest (name is the unit name).
+            properties:
+              object: {$ref: "#/components/schemas/ObjectRef"}
+              name: {type: string}
+              title: {type: string}
+              group: {type: string}
+              enabled: {type: boolean}
+              protected: {type: boolean}
         reason: {type: string, maxLength: 500}
         dry_run: {type: boolean}
     BatchIgnoreRequest:
       type: object
       required: [items]
       properties:
-        items: {type: array, minItems: 1, items: {$ref: "#/components/schemas/ObjectRef"}}
+        items:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            required: [object]
+            properties:
+              object: {$ref: "#/components/schemas/ObjectRef"}
         reason: {type: string, maxLength: 500}
         dry_run: {type: boolean}
     BatchRequest:

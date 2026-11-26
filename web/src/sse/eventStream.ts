@@ -22,6 +22,7 @@ export const EVENT_TYPES = [
   'groups.changed',
   'auth.login',
   'auth.failed',
+  'discovered.changed',
 ] as const
 
 export const RESET_EVENT = 'stream.reset'

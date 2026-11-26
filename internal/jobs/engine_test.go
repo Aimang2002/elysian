@@ -501,3 +501,91 @@ func TestBootStartIsABatchOfStarts(t *testing.T) {
 		t.Fatalf("order %v", calls)
 	}
 }
+
+// TestObjectJobsRunEveryStep: a discovered.* job has one step per object;
+// a failing step records its code and does not stop the others; the audit
+// lists the objects and, for adopt, every spec written.
+func TestObjectJobsRunEveryStep(t *testing.T) {
+	f := setup(t)
+	var mu sync.Mutex
+	seen := map[string]int{}
+	gate := make(chan struct{})
+	if err := f.engine.RegisterObjectExecutor(core.ActionIgnore, func(_ context.Context, it core.JobItem) error {
+		<-gate
+		mu.Lock()
+		seen[it.Object.Name]++
+		mu.Unlock()
+		if it.Object.Name == "gone" {
+			return &core.StepError{Code: core.StepErrNotFound, Msg: "gone does not exist"}
+		}
+		if it.Object.Name == "odd" {
+			return errors.New("boom")
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.engine.RegisterObjectExecutor(core.ActionStart, nil); err == nil {
+		t.Fatal("a unit action registered as an object action")
+	}
+	items := []core.JobItem{{Object: core.ObjectRef{Provider: "docker", Name: "A"}},
+		{Object: core.ObjectRef{Provider: "docker", Name: "gone"}}, {Object: core.ObjectRef{Provider: "docker", Name: "odd"}}}
+	if _, err := f.engine.Submit(asAdmin(), core.JobRequest{Action: core.ActionIgnore, Items: append(items, items[0])}); !core.IsCode(err, core.CodeInvalidArgument) {
+		t.Fatalf("duplicate object: %v", err)
+	}
+	plan, err := f.engine.Submit(asAdmin(), core.JobRequest{Action: core.ActionIgnore, Items: items, DryRun: true})
+	if err != nil || plan.State != core.JobPlanned || len(plan.Steps) != 3 || plan.Steps[0].Object.Name != "A" || len(plan.Targets) != 0 {
+		t.Fatalf("plan %+v %v", plan, err)
+	}
+	j, err := f.engine.Submit(asAdmin(), core.JobRequest{Action: core.ActionIgnore, Items: items, Reason: "noise"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The objects are locked while the job runs.
+	if _, err := f.engine.Submit(asAdmin(), core.JobRequest{Action: core.ActionIgnore, Items: items[:1]}); !core.IsCode(err, core.CodeUnitBusy) {
+		t.Fatalf("second job on a locked object: %v", err)
+	}
+	close(gate)
+	done := f.wait(j.ID)
+	if done.State != core.JobFailed || done.Summary == nil || *done.Summary != (core.JobSummary{Succeeded: 1, Failed: 2}) {
+		t.Fatalf("job %+v summary %+v", done.State, done.Summary)
+	}
+	codes := map[string]string{}
+	for _, s := range done.Steps {
+		codes[s.Object.Name] = string(s.State) + "/" + s.ErrorCode
+	}
+	if codes["A"] != "succeeded/" || codes["gone"] != "failed/not_found" || codes["odd"] != "failed/failed" {
+		t.Fatalf("steps %v", codes)
+	}
+	if seen["A"] != 1 || seen["gone"] != 1 || seen["odd"] != 1 {
+		t.Fatalf("executions %v", seen)
+	}
+	audit, _ := f.store.ListAudit(context.Background(), core.AuditQuery{JobID: j.ID})
+	if len(audit) == 0 || audit[0].Details["objects"] == nil {
+		t.Fatalf("audit %+v", audit)
+	}
+
+	// Adopt: targets are the units the steps would create; the audit has
+	// every spec.
+	if err := f.engine.RegisterObjectExecutor(core.ActionAdopt, func(context.Context, core.JobItem) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	spec := func(name string) *core.Unit {
+		return &core.Unit{Metadata: core.Metadata{Name: name}, Spec: core.Spec{Provider: "mem"}}
+	}
+	aj, err := f.engine.Submit(asAdmin(), core.JobRequest{Action: core.ActionAdopt, Items: []core.JobItem{
+		{Object: core.ObjectRef{Provider: "mem", Name: "Web"}, Spec: spec("web")},
+		{Object: core.ObjectRef{Provider: "mem", Name: "Bad Name"}, Spec: spec("Bad Name")},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(aj.Targets) != 1 || aj.Targets[0].Name != "web" || aj.Steps[1].Spec.APIVersion != core.APIVersion {
+		t.Fatalf("adopt job %+v", aj)
+	}
+	f.wait(aj.ID)
+	audit, _ = f.store.ListAudit(context.Background(), core.AuditQuery{JobID: aj.ID})
+	if len(audit) == 0 || audit[0].Details["specs_after"] == nil {
+		t.Fatalf("adopt audit %+v", audit)
+	}
+}
