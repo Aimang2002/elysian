@@ -6,7 +6,7 @@ import { useI18n } from 'vue-i18n'
 
 import type { UnitStatus } from '@/api/types'
 import { statusReasonText } from '@/utils/messages'
-import { healthLook, phaseTone } from '@/utils/status'
+import { healthLook, phaseTone } from '@/status/present'
 
 const props = defineProps<{ status: UnitStatus }>()
 const { t, te } = useI18n()
@@ -31,6 +31,7 @@ const health = computed(() => healthLook[props.status.health])
   flex-wrap: wrap;
   column-gap: 10px;
   row-gap: 2px;
+  max-width: 100%;
   align-items: center;
   font-size: 13px;
 }
@@ -38,6 +39,11 @@ const health = computed(() => healthLook[props.status.health])
    never broken. */
 .line > span {
   white-space: nowrap;
+}
+.line > span.reason {
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 .health {
   display: inline-flex;

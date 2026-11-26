@@ -86,9 +86,6 @@ watch(
       @retry="store.resync()"
     >
       <template v-if="unit">
-        <NAlert v-if="store.outage" type="warning" class="block" :show-icon="true">{{
-          t('conn.staleBanner')
-        }}</NAlert>
         <header class="head block">
           <div>
             <h1>
@@ -99,7 +96,7 @@ watch(
             </h1>
             <div class="mono tone-muted id">{{ unit.id }}</div>
             <div class="status">
-              <SyncBadge :status="unit.status" size="large" />
+              <SyncBadge :status="unit.status" :enabled="unit.unit.spec.enabled" size="large" />
               <StatusLine :status="unit.status" />
               <NTag v-if="unit.status.adopted" size="small" :bordered="false">{{ t('units.adopted') }}</NTag>
               <BootToggle :unit="unit" label />

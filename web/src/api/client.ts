@@ -10,9 +10,11 @@ import type {
   Job,
   LogLine,
   Me,
+  Node,
   OpsEvent,
   Overview,
   Page,
+  Sparklines,
   StatsSample,
   Token,
   TokenCreated,
@@ -86,6 +88,9 @@ export const api = {
     }),
   unitSchema: () => request<{ schema: JsonSchema }>('GET', '/schemas/unit'),
   providers: () => request<{ items: ProviderInfo[] }>('GET', '/providers'),
+  healthz: () => request<{ status: string; version: string }>('GET', '/healthz', { noAuthRedirect: true }),
+  nodes: () => request<{ items: Node[] }>('GET', '/nodes'),
+  sparklines: () => request<Sparklines>('GET', '/stats/sparklines'),
   deleteUnit: (id: string, o: ChangeOptions = {}) =>
     request<Job>('DELETE', unitPath(id), {
       query: { reason: o.reason, dry_run: o.dryRun },

@@ -1,0 +1,123 @@
+<script setup lang="ts">
+// The status card: the verdict on the left (eyebrow, sentence, explanation)
+// and the readouts on the right. Each readout opens the service list with
+// the matching filter. 进行中 only appears while something is in progress.
+import { computed } from 'vue'
+import { useI18n } from 'vue-i18n'
+
+import type { Group, Tone } from '@/status/present'
+import Card from '@/ui/Card.vue'
+import Eyebrow from '@/ui/Eyebrow.vue'
+import Readout from '@/ui/Readout.vue'
+
+import type { Verdict } from './verdict'
+
+const props = defineProps<{
+  verdict: Verdict
+  /** The verdict sentence, already translated. */
+  sentence: string
+  /** One line under the sentence; may contain several sources. */
+  explain: string
+  counts: Record<Group, number>
+}>()
+const { t } = useI18n()
+
+const readouts = computed(() => {
+  const c = props.counts
+  const list: Array<{ group: Group; tone: Tone; number: 'default' | 'warn' | 'dim' }> = [
+    { group: 'ok', tone: 'ok', number: 'default' },
+    { group: 'attention', tone: 'warn', number: c.attention > 0 ? 'warn' : 'default' },
+    { group: 'held', tone: 'muted', number: 'default' },
+    { group: 'unknown', tone: 'unknown', number: c.unknown > 0 ? 'default' : 'dim' },
+  ]
+  if (c.busy > 0) list.push({ group: 'busy', tone: 'busy', number: 'default' })
+  return list
+})
+</script>
+
+<template>
+  <Card :aria-label="t('overview.statusLabel')" class="status" data-status-card :data-verdict="verdict.kind">
+    <div class="verdict">
+      <Eyebrow :tone="verdict.tone" class="eyebrow">{{ verdict.eyebrow }}</Eyebrow>
+      <span class="sentence" data-sentence>{{ sentence }}</span>
+      <span v-if="explain" class="explain" :class="{ keep: verdict.kind === 'degraded' }"
+        ><slot name="explain">{{ explain }}</slot></span
+      >
+    </div>
+    <div class="readouts" :style="{ '--cols': readouts.length }">
+      <Readout
+        v-for="r in readouts"
+        :key="r.group"
+        :label="t(`present.group.${r.group}`)"
+        :short-label="t(`present.groupShort.${r.group}`)"
+        :value="counts[r.group]"
+        :tone="r.tone"
+        :number-tone="r.number"
+        :to="{ name: 'units', query: { sync: r.group } }"
+        :data-readout="r.group"
+      />
+    </div>
+  </Card>
+</template>
+
+<style scoped>
+.status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: stretch;
+}
+.verdict {
+  display: flex;
+  flex: 1 1 320px;
+  flex-direction: column;
+  justify-content: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 22px 24px;
+}
+.eyebrow {
+  letter-spacing: 0.24em;
+}
+.sentence {
+  font-size: var(--fs-xl);
+  font-weight: 600;
+  line-height: 1.3;
+}
+.explain {
+  font-size: var(--fs-sm);
+  color: var(--text-2);
+}
+.readouts {
+  display: grid;
+  flex: 2 1 420px;
+  grid-template-columns: repeat(var(--cols, 4), minmax(0, 1fr));
+}
+@media (max-width: 767px) {
+  .verdict {
+    flex-basis: 100%;
+    gap: 6px;
+    padding: 16px 16px 14px;
+  }
+  .eyebrow {
+    font-size: var(--fs-mono-xs);
+    letter-spacing: 0.22em;
+  }
+  .sentence {
+    font-size: var(--fs-lg);
+  }
+  /* The phone keeps the card compact: the sentence says it. */
+  .explain:not(.keep) {
+    display: none;
+  }
+  .explain {
+    font-size: var(--fs-xs);
+  }
+  .readouts {
+    flex-basis: 100%;
+    border-top: 1px solid var(--line);
+  }
+  .readouts > :first-child {
+    border-left-color: transparent;
+  }
+}
+</style>

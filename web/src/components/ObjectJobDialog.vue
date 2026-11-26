@@ -136,7 +136,7 @@ async function run(): Promise<void> {
 }
 .objects li {
   padding: 4px 0;
-  border-bottom: 1px solid var(--ops-border, rgba(127, 127, 127, 0.2));
+  border-bottom: 1px solid var(--line);
 }
 .state {
   margin-left: 8px;

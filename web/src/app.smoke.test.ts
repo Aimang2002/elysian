@@ -154,6 +154,10 @@ const brokenEvents = [
   },
 ]
 let listDocker = false
+// Near-hour CPU curves served by /stats/sparklines (units without an entry have no samples).
+const sparklines: Record<string, Array<number | null>> = {
+  'local/process/web': Array.from({ length: 24 }, (_, i) => (i === 3 ? null : 2 + (i % 5))),
+}
 
 // The inbox of unmanaged containers.
 const inboxItem = (name: string, phase: string, policy: string, image: string, enabled: boolean) => ({
@@ -379,6 +383,10 @@ async function fakeFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
   const dry = url.includes('dry_run=true')
   if (path === '/api/v1/schemas/unit') return jsonResponse(200, { schema: fixture.unit_schema })
   if (path === '/api/v1/providers') return jsonResponse(200, { items: fixture.providers })
+  if (path === '/api/v1/nodes') return jsonResponse(200, { items: [{ name: 'shine', self: true }] })
+  if (path === '/api/v1/healthz') return jsonResponse(200, { status: 'ok', version: 'v0.4.1-3-gabcdef' })
+  if (path === '/api/v1/stats/sparklines')
+    return jsonResponse(200, { window: '1h', points: 24, units: sparklines })
   if (path === '/api/v1/discovered') return jsonResponse(200, inbox)
   if (path === '/api/v1/discovered/docker/Inbox-Backup/adopt') {
     const body = JSON.parse(String(init?.body ?? '{}')) as { name?: string }
@@ -647,24 +655,145 @@ describe('app shell', () => {
     expect(root.textContent).not.toContain('个配置文件无法加载')
   })
 
-  it('shows the overview with the start-all button and an honest boot line', async () => {
-    expect(root.textContent).toContain('应开未开')
-    expect(root.querySelector('[data-start-all]')).not.toBeNull()
+  it('shows the overview with the verdict, the attention card and an honest boot line', async () => {
+    const card = root.querySelector('[data-status-card]')!
+    expect(card.getAttribute('data-verdict')).toBe('attention')
+    expect(card.textContent).toContain('OPS · ATTENTION')
+    expect(card.querySelector('[data-sentence]')!.textContent).toBe('1 个服务需要处理')
+    const row = root.querySelector('[data-attention-row="local/process/down"]')!
+    expect(row.textContent).toContain('应开未开')
+    // One problem: its own primary button, no "start all".
+    expect(row.querySelector('[data-action="start"][data-primary-action]')).not.toBeNull()
+    expect(root.querySelector('[data-start-all]')).toBeNull()
     expect(root.querySelector('[data-boot-kind]')?.getAttribute('data-boot-kind')).toBe('quiet')
     expect(root.textContent).toContain('已运行')
     expect(root.textContent).not.toContain('个就绪')
   })
 
+  it('shows the four readouts, each a link to the filtered list, and the fifth only while something is in progress', async () => {
+    const read = (g: string) => root.querySelector(`[data-readout="${g}"]`)!
+    expect(
+      ['ok', 'attention', 'held', 'unknown'].map((g) => read(g).querySelector('.value')!.textContent),
+    ).toEqual(['01', '01', '00', '00'])
+    for (const g of ['ok', 'attention', 'held', 'unknown'])
+      expect(read(g).getAttribute('href')).toBe(`/units?sync=${g}`)
+    expect(root.querySelector('[data-readout="busy"]')).toBeNull()
+  })
+
+  it('draws one board per source from the provider display, with a curve per row', async () => {
+    const board = root.querySelector('[data-board="process"]')!
+    expect(board.querySelector('.code, [class*="eyebrow"]')!.textContent).toBe('PROC')
+    expect(board.querySelector('h2')!.textContent).toBe('程序与脚本')
+    expect(board.querySelector('[data-board-summary]')!.textContent).toBe('2 个 · 1 个需要处理')
+    const rows = [...board.querySelectorAll('[data-unit-row]')]
+    expect(rows.map((r) => r.getAttribute('data-unit-row'))).toEqual([
+      'local/process/down',
+      'local/process/web',
+    ])
+    // The curve of a unit with samples is drawn in the accent colour; one without is flat and quiet.
+    expect(rows[1]!.querySelector('[data-sparkline]')!.classList.contains('spark-accent')).toBe(true)
+    // 24 buckets, one of them empty: two unbroken runs, 23 points.
+    const runs = [...rows[1]!.querySelectorAll('[data-sparkline] polyline')]
+    expect(runs.map((r) => r.getAttribute('points')!.split(' ').length)).toEqual([3, 20])
+    expect(rows[0]!.querySelector('[data-sparkline]')!.classList.contains('spark-muted')).toBe(true)
+    // The rows that need attention say why in their own colour; quiet rows are quiet.
+    expect(rows[0]!.getAttribute('data-state')).toBe('should_run')
+    expect(rows[1]!.querySelector('.state')!.textContent).toBe('运行中')
+    // Curves come from one request, not one per row.
+    expect(requests.filter((r) => r.url.startsWith('/api/v1/stats/sparklines')).length).toBeGreaterThan(0)
+    expect(requests.some((r) => /\/units\/.+\/stats/.test(r.url))).toBe(false)
+  })
+
+  it('draws the shell: logo with the node line, clock, live pill, theme toggle and account', async () => {
+    expect(root.querySelector('[data-topbar] .word')!.textContent).toBe('OPERATIONS')
+    expect(root.querySelector('[data-node-line]')!.textContent).toBe('SHINE · NODE 01')
+    expect(root.querySelector('[data-clock]')!.textContent).toMatch(/^\d\d:\d\d:\d\d$/)
+    expect(root.querySelector('[data-live-pill]')!.textContent).toContain('实时')
+    expect(root.querySelector('[data-theme-toggle]')).not.toBeNull()
+    expect(root.querySelector('[data-account]')!.textContent!.trim()).toBe('admin')
+    const nav = [...root.querySelectorAll('[data-sidenav] [data-nav]')]
+    expect(nav.map((n) => [n.getAttribute('data-nav'), n.querySelector('.code')!.textContent])).toEqual([
+      ['overview', '01'],
+      ['units', '02'],
+      ['inbox', '03'],
+      ['jobs', '04'],
+      ['boots', '05'],
+      ['settings', '06'],
+    ])
+    expect(nav.map((n) => n.querySelector('.label')!.textContent)).toEqual([
+      '总览',
+      '服务',
+      '未纳管',
+      '任务',
+      '开机记录',
+      '设置',
+    ])
+    // The overview badge counts what needs attention; the sign-off carries the version.
+    expect(root.querySelector('[data-nav="overview"] [data-nav-badge]')!.textContent).toBe('1')
+    expect(root.querySelector('[data-sidenav] .foot')!.textContent).toBe('OPERATIONS · v0.4')
+    expect(nav[0]!.getAttribute('aria-current')).toBe('page')
+  })
+
+  it('has the phone tab bar with 总览 / 服务 / 任务 / 更多, and 更多 opens the rest', async () => {
+    const tabs = [...root.querySelectorAll('[data-tabbar] [data-tab]')]
+    expect(tabs.map((t) => t.getAttribute('data-tab'))).toEqual(['overview', 'units', 'jobs', 'more'])
+    expect(tabs.map((t) => t.querySelector('.label')!.textContent)).toEqual(['总览', '服务', '任务', '更多'])
+    expect(tabs[0]!.getAttribute('aria-current')).toBe('page')
+    root.querySelector<HTMLButtonElement>('[data-tab="more"]')!.click()
+    await settle()
+    const sheet = document.querySelector('[data-more-sheet]')!
+    expect([...sheet.querySelectorAll('[data-more]')].map((r) => r.getAttribute('data-more'))).toEqual([
+      'inbox',
+      'boots',
+      'settings',
+    ])
+    expect(sheet.textContent).toContain('未纳管')
+    expect(sheet.textContent).toContain('开机记录')
+    expect(sheet.textContent).toContain('设置')
+    expect(sheet.querySelector('[data-more-account]')!.textContent).toContain('admin')
+    expect(sheet.querySelector('[data-logout]')).not.toBeNull()
+    // Choosing a page closes the sheet and goes there.
+    sheet.querySelector<HTMLElement>('[data-more="boots"]')!.click()
+    await settle()
+    const { router } = await import('@/router')
+    expect(router.currentRoute.value.name).toBe('boots')
+    expect(document.querySelector('[data-more-sheet]')).toBeNull()
+    await router.push('/')
+    await settle()
+  })
+
+  it('hides the attention card and says NOMINAL when nothing needs attention', async () => {
+    const { useUnitsStore } = await import('@/stores/units')
+    const saved = units[0]!.status
+    units[0]!.status = { ...saved, phase: 'running', sync: 'ok' }
+    await useUnitsStore().resync()
+    await settle()
+    expect(root.querySelector('[data-attention-card]')).toBeNull()
+    expect(root.querySelector('[data-status-card]')!.getAttribute('data-verdict')).toBe('nominal')
+    expect(root.querySelector('[data-status-card]')!.textContent).toContain('OPS · NOMINAL')
+    expect(root.querySelector('[data-sentence]')!.textContent).toBe('全部 2 个服务运行正常')
+    expect(root.querySelector('[data-nav="overview"] [data-nav-badge]')).toBeNull()
+    units[0]!.status = saved
+    await useUnitsStore().resync()
+    await settle()
+    expect(root.querySelector('[data-attention-card]')).not.toBeNull()
+  })
+
   it('previews start-all from the server plan, then shows progress and a summary', async () => {
+    // "Start all" appears once two services should run but do not.
+    const { useUnitsStore } = await import('@/stores/units')
+    listDocker = true
+    await useUnitsStore().resync()
+    await settle()
     root.querySelector<HTMLButtonElement>('[data-start-all]')!.click()
     await settle()
     const dry = requests.filter((r) => r.url.startsWith('/api/v1/actions/batch'))
     expect(dry).toHaveLength(1)
-    expect(JSON.parse(dry[0]!.body!)).toMatchObject({
-      action: 'start',
-      dry_run: true,
-      targets: { ids: ['local/process/down'] },
-    })
+    const sent = JSON.parse(dry[0]!.body!) as { action: string; dry_run: boolean; targets: { ids: string[] } }
+    expect(sent).toMatchObject({ action: 'start', dry_run: true })
+    expect(new Set(sent.targets.ids)).toEqual(
+      new Set(['local/process/down', 'local/docker/gone', 'local/process/broken']),
+    )
     const dialog = document.querySelector('[data-batch-dialog]')!
     expect(dialog.getAttribute('data-batch-phase')).toBe('preview')
     expect(dialog.querySelector('[data-batch-step="local/process/down"]')!.textContent).toContain('将执行')
@@ -685,24 +814,22 @@ describe('app shell', () => {
     expect(done.querySelector('[data-batch-job-link]')!.getAttribute('href')).toBe('/jobs/jb')
     document.querySelector<HTMLElement>('.n-card-header__close')?.click()
     await settle()
+    listDocker = false
+    await useUnitsStore().resync()
+    await settle()
   })
 
-  it('shows group cards in server order, collapsible without hiding problems, with group actions', async () => {
-    const card = root.querySelector('[data-group-card="demo"]')!
-    expect(card.textContent).toContain('演示')
-    expect(card.querySelector('[data-group-abnormal="demo"]')!.textContent).toContain('1 个异常')
-    root.querySelector<HTMLButtonElement>('[data-group-toggle="demo"]')!.click()
-    await settle()
-    const collapsed = root.querySelector('[data-group-card="demo"]')!
-    expect(collapsed.querySelector('.chips')).toBeNull()
-    expect(collapsed.querySelector('[data-group-abnormal="demo"]')).not.toBeNull()
-    expect(localStorage.getItem('ops.collapsedGroups')).toBe('["demo"]')
-    root.querySelector<HTMLButtonElement>('[data-group-toggle="demo"]')!.click()
-    await settle()
+  it('acts on a whole source from its board menu, with the same preview and protected-unit confirmation', async () => {
     const before = requests.length
-    root.querySelector<HTMLButtonElement>('[data-group-action="stop:demo"]')!.click()
+    root.querySelector<HTMLButtonElement>('[data-board-menu="process"]')!.click()
+    await settle()
+    const item = [...document.querySelectorAll<HTMLElement>('.n-dropdown-option-body')].find((e) =>
+      e.textContent!.includes('停止全部'),
+    )!
+    item.click()
     await settle()
     const dialog = document.querySelector('[data-batch-dialog]')!
+    expect(document.body.textContent).toContain('停止全部 · 程序与脚本')
     expect(dialog.querySelector('[data-batch-protected]')).not.toBeNull()
     const run = document.querySelector<HTMLButtonElement>('[data-batch-run]')!
     expect(run.disabled).toBe(true)
@@ -715,13 +842,9 @@ describe('app shell', () => {
     expect(JSON.parse(posted[0]!.body!)).toMatchObject({
       action: 'stop',
       dry_run: true,
-      targets: { group: 'demo' },
+      targets: { ids: ['local/process/down', 'local/process/web'] },
     })
-    expect(JSON.parse(posted[1]!.body!)).toMatchObject({
-      action: 'stop',
-      targets: { group: 'demo' },
-      confirm: 'web',
-    })
+    expect(JSON.parse(posted[1]!.body!)).toMatchObject({ action: 'stop', confirm: 'web' })
     document.querySelector<HTMLElement>('.n-card-header__close')?.click()
     await settle()
   })
@@ -796,15 +919,22 @@ describe('app shell', () => {
     }
   })
 
-  it('applies the dark theme to the document', async () => {
-    const { usePreferencesStore } = await import('@/stores/preferences')
-    const prefs = usePreferencesStore()
-    prefs.theme = 'dark'
+  it('toggles the theme from the top bar, remembers it and sets <html data-theme>', async () => {
+    const html = document.documentElement
+    const button = () => root.querySelector<HTMLButtonElement>('[data-theme-toggle]')!
+    const first = html.getAttribute('data-theme')
+    expect(['dark', 'light']).toContain(first)
+    const other = first === 'dark' ? 'light' : 'dark'
+    expect(button().getAttribute('aria-label')).toBe(first === 'dark' ? '切换到白天' : '切换到夜间')
+    button().click()
     await settle()
-    expect(document.documentElement.classList.contains('dark')).toBe(true)
-    prefs.theme = 'light'
+    expect(html.getAttribute('data-theme')).toBe(other)
+    expect(localStorage.getItem('ops.theme')).toBe(other)
+    expect(button().getAttribute('aria-label')).toBe(other === 'dark' ? '切换到白天' : '切换到夜间')
+    button().click()
     await settle()
-    expect(document.documentElement.classList.contains('dark')).toBe(false)
+    expect(html.getAttribute('data-theme')).toBe(first)
+    expect(localStorage.getItem('ops.theme')).toBe(first)
   })
 
   it('reported no errors during the whole run', () => {
@@ -1169,39 +1299,72 @@ describe('app shell', () => {
   it('labels running-but-should-stop, flapping and unknown units honestly, without server English', async () => {
     const { router } = await import('@/router')
     const { useUnitsStore } = await import('@/stores/units')
+    // The docker fixtures have no log capability by default; this one has.
+    dockerUnits[4]!.capabilities = [...dockerUnits[4]!.capabilities, 'logs']
     listDocker = true
     await useUnitsStore().resync()
     await router.push('/')
     await settle()
-    // (1) a running unit that should not run is never "应开未开".
-    expect(root.querySelector('[data-tile="should_stop"]')!.textContent).toContain('不该运行却在运行')
-    expect(root.querySelector('[data-tile="should_stop"] .num')!.textContent).toBe('1')
-    expect(root.querySelector('[data-tile="drifted"] .num')!.textContent).toBe('3') // down, gone, broken; not worker
-    const rows = [...root.querySelectorAll('.rows .row')]
-    const workerRow = rows.find((r) => r.querySelector('.name')!.textContent === 'worker')!
-    expect(workerRow.textContent).toContain('不该运行却在运行')
-    expect(workerRow.textContent).not.toContain('应开未开')
-    // (4) a crash-looping unit is listed and tagged even while running.
-    const crashy = rows.find((r) => r.querySelector('.name')!.textContent === 'crashy')!
-    expect(crashy.querySelector('[data-flapping]')!.textContent).toContain('频繁重启：10 分钟内 4 次')
-    // ... and never wears the green "正常": its badge, its group chip and
-    // the tiles say 频繁重启 (web, box, web2 are 正常).
-    expect(crashy.querySelector('[data-state]')!.getAttribute('data-state')).toBe('flapping')
-    expect(root.querySelector('[data-chip-state="flapping"]')!.textContent).toContain('crashy')
-    expect(root.querySelector('[data-tile="flapping"] .num')!.textContent).toBe('1')
-    expect(root.querySelector('[data-tile="ok"] .num')!.textContent).toBe('3')
+    const row = (name: string) => root.querySelector(`[data-attention-row="local/docker/${name}"]`)!
+    const readout = (g: string) => root.querySelector(`[data-readout="${g}"] .value`)!.textContent
+    // (1) a running unit that should not run is never "应开未开"; its action is stop.
+    const worker = row('worker')
+    expect(worker.getAttribute('data-state')).toBe('should_stop')
+    expect(worker.textContent).toContain('不该运行却在运行')
+    expect(worker.textContent).not.toContain('应开未开')
+    expect(worker.querySelector('[data-action="stop"][data-primary-action]')).not.toBeNull()
+    expect(readout('attention')).toBe('05') // down, gone, broken, worker, crashy
+    expect(readout('ok')).toBe('03') // web, box, web2
+    expect(root.querySelector('[data-status-card] [data-sentence]')!.textContent).toBe('5 个服务需要处理')
+    // (4) a crash-looping unit is listed and labelled even while running, never "正常";
+    // its first button opens the logs and the second restarts.
+    const crashy = row('crashy')
+    expect(crashy.getAttribute('data-state')).toBe('flapping')
+    expect(crashy.querySelector('[data-reason-chip]')!.textContent).toBe('频繁重启')
+    expect(crashy.textContent).toContain('10 分钟内重启 4 次')
+    const logs = crashy.querySelector('[data-action="logs"][data-primary-action]')!
+    expect(logs.textContent!.trim()).toBe('查看日志')
+    expect(logs.getAttribute('href')).toBe('/units/local/docker/crashy#logs')
+    const restart = crashy.querySelector<HTMLButtonElement>('[data-action="restart"]')!
+    expect(restart.hasAttribute('data-primary-action')).toBe(false)
+    const before = requests.length
+    restart.click()
+    await settle()
+    expect(
+      requests
+        .slice(before)
+        .some((r) => r.method === 'POST' && r.url.endsWith('/units/local/docker/crashy/actions/restart')),
+    ).toBe(true)
+    // ... and its board row says so too.
+    expect(root.querySelector('[data-unit-row="local/docker/crashy"]')!.getAttribute('data-state')).toBe(
+      'flapping',
+    )
     // A process start failure: localised cause and path, no raw error.
-    const brokenRow = rows.find((r) => r.querySelector('.name')!.textContent === 'broken')!
+    const brokenRow = root.querySelector('[data-attention-row="local/process/broken"]')!
     expect(brokenRow.textContent).toContain('启动失败：找不到可执行文件 /srv/does-not-exist')
     expect(root.textContent).not.toContain('no such file')
-    // (3) the localised reason only; never the server's English message.
-    expect(root.textContent).toContain('容器 gone 不存在')
+    // (3) the localised reason only; never the server's English message. A missing
+    // container has its own label and opens the details instead of offering a start.
+    const gone = row('gone')
+    expect(gone.getAttribute('data-state')).toBe('reason')
+    expect(gone.querySelector('[data-reason-chip]')!.textContent).toBe('容器不存在')
+    expect(gone.textContent).toContain('容器 gone 不存在')
+    expect(gone.querySelector('[data-action="detail"][data-primary-action]')!.getAttribute('href')).toBe(
+      '/units/local/docker/gone',
+    )
+    expect(gone.querySelector('[data-action="start"]')).toBeNull()
     expect(root.textContent).not.toContain('does not exist')
-    expect(root.querySelector('[data-tile="unknown"]')).toBeNull()
+    expect(root.querySelector('[data-readout="unknown"] .value')!.textContent).toBe('00')
     expect(root.querySelector('[data-provider-unreachable]')).toBeNull()
+    // Boards: one per source, in the order the providers declare (docker before process).
+    expect([...root.querySelectorAll('[data-board]')].map((b) => b.getAttribute('data-board'))).toEqual([
+      'docker',
+      'process',
+    ])
+    expect(root.querySelector('[data-board="docker"] h2')!.textContent).toBe('Docker 容器')
 
-    // (2) Docker unreachable: "状态未知", one banner, units collapsed under it.
-    // crashy keeps its stale flapping flag: it still belongs under the banner.
+    // (2) Docker unreachable: DEGRADED, the cause in the explanation, the units "状态未知".
+    // crashy keeps its stale flapping flag: it is still only unknown.
     const outage = [dockerUnits[0]!, dockerUnits[1]!, dockerUnits[4]!]
     const saved = outage.map((u) => u.status)
     for (const u of outage) {
@@ -1220,18 +1383,24 @@ describe('app shell', () => {
     }
     await useUnitsStore().resync()
     await settle()
+    const card = root.querySelector('[data-status-card]')!
+    expect(card.getAttribute('data-verdict')).toBe('degraded')
+    expect(card.textContent).toContain('OPS · DEGRADED')
+    expect(card.querySelector('[data-sentence]')!.textContent).toBe('无法连接 Docker，3 个服务状态未知')
     const banners = root.querySelectorAll('[data-provider-unreachable]')
     expect(banners).toHaveLength(1)
     expect(banners[0]!.getAttribute('data-provider-unreachable')).toBe('docker')
     expect(banners[0]!.textContent).toContain('无法连接 Docker：连接被拒绝')
-    expect(banners[0]!.textContent).toContain('3 个服务')
-    expect(root.querySelector('[data-tile="unknown"] .num')!.textContent).toBe('3')
-    expect(root.querySelector('[data-tile="flapping"]')).toBeNull()
+    expect(card.textContent).toContain('另有 4 个服务需要处理')
+    expect(readout('unknown')).toBe('03')
+    expect(root.querySelector('[data-readout="flapping"]')).toBeNull()
     expect(root.textContent).not.toContain('dial unix')
-    const attention = [...root.querySelectorAll('.rows .name')].map((e) => e.textContent)
-    expect(attention).not.toContain('box')
-    expect(attention).not.toContain('web2')
-    expect(attention).not.toContain('crashy')
+    const attention = [...root.querySelectorAll('[data-attention-row]')].map((e) =>
+      e.getAttribute('data-attention-row'),
+    )
+    for (const id of ['local/docker/box', 'local/docker/web2', 'local/docker/crashy'])
+      expect(attention).not.toContain(id)
+    expect(root.querySelector('[data-unit-row="local/docker/box"] .state')!.textContent).toBe('状态未知')
 
     // On the detail page: the localised cause; the raw detail stays folded away.
     await router.push('/units/local/docker/box')
@@ -1437,5 +1606,23 @@ describe('app shell', () => {
 
   it('reported no errors after the M1 pages (batch 1 and 2)', () => {
     expect(errors).toEqual([])
+  })
+
+  it('shows the connection state in the pill and a banner, and recovers', async () => {
+    const { router } = await import('@/router')
+    await router.push('/')
+    await settle()
+    const streams = () => FakeEventSource.instances.filter((s) => s.url.startsWith('/api/v1/events/stream'))
+    const src = streams().at(-1)!
+    src.fail()
+    await settle()
+    expect(root.querySelector('[data-live-pill]')!.textContent).toContain('已断开')
+    expect(root.querySelector('[data-outage]')).not.toBeNull()
+    // The stream reconnects on its own after its first back-off (1 s) with a new source.
+    await new Promise((r) => setTimeout(r, 1100))
+    streams().at(-1)!.open()
+    await settle()
+    expect(root.querySelector('[data-live-pill]')!.textContent).toContain('实时')
+    expect(root.querySelector('[data-outage]')).toBeNull()
   })
 })

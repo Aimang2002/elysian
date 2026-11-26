@@ -1,6 +1,6 @@
 import { createRouter, createWebHistory, type RouteLocationRaw } from 'vue-router'
 
-import AppLayout from '@/components/AppLayout.vue'
+import AppLayout from '@/shell/AppLayout.vue'
 import { useSessionStore } from '@/stores/session'
 
 export const router = createRouter({

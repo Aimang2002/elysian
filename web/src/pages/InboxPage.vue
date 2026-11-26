@@ -19,7 +19,7 @@ import { useDiscoveryStore } from '@/stores/discovery'
 import { errorMessage } from '@/utils/errors'
 import { formatTime } from '@/utils/format'
 import { statusReasonText } from '@/utils/messages'
-import { phaseTone } from '@/utils/status'
+import { phaseTone } from '@/status/present'
 
 const store = useDiscoveryStore()
 // Phones get cards (like the unit list); below 1280px only the main

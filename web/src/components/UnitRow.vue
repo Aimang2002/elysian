@@ -25,7 +25,7 @@ const { t } = useI18n()
         }}</NTag>
       </div>
       <div class="meta">
-        <SyncBadge :status="unit.status" />
+        <SyncBadge :status="unit.status" :enabled="unit.unit.spec.enabled" />
         <StatusLine :status="unit.status" />
         <FlappingTag :status="unit.status" />
         <span v-if="unit.status.message && !unit.status.reason_code" class="msg tone-muted">{{

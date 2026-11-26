@@ -18,6 +18,7 @@
     "gen:check": "node scripts/check-generated.mjs"
   },
   "dependencies": {
+    "@fontsource/jetbrains-mono": "^5.3.0",
     "@vicons/ionicons5": "^0.13.0",
     "naive-ui": "^2.45.3",
     "pinia": "^4.1.0",

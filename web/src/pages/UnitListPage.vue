@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { NAlert, NButton, NDataTable, NInput, NSelect, NSpace, NTag, type DataTableColumns } from 'naive-ui'
+import { NButton, NDataTable, NInput, NSelect, NSpace, NTag, type DataTableColumns } from 'naive-ui'
 import { computed, h, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
@@ -13,7 +13,7 @@ import BootToggle from '@/components/BootToggle.vue'
 import UnitActions from '@/components/UnitActions.vue'
 import UnitRow from '@/components/UnitRow.vue'
 import FlappingTag from '@/components/FlappingTag.vue'
-import { stateOf, type StateKey } from '@/utils/status'
+import { present, type Group } from '@/status/present'
 import { useNarrow } from '@/composables/useNarrow'
 import { unitRoute } from '@/router'
 import { useUnitsStore } from '@/stores/units'
@@ -23,15 +23,10 @@ const route = useRoute()
 const router = useRouter()
 const { t, te } = useI18n()
 const narrow = useNarrow()
-// Below 1200px the pid and restart columns give way, so the actions stay
-// fully visible at 1024px without sideways scrolling.
-const compact = useNarrow('(max-width: 1199px)')
-const wide = computed(() => !compact.value)
 
-const syncs: StateKey[] = ['drifted', 'should_stop', 'flapping', 'converging', 'held', 'ok', 'unknown']
-const sync = ref<StateKey | null>(
-  syncs.includes(route.query.sync as StateKey) ? (route.query.sync as StateKey) : null,
-)
+// The status filter uses the groups of the overview readouts (`present`).
+const syncs: Group[] = ['attention', 'ok', 'busy', 'held', 'unknown']
+const sync = ref<Group | null>(syncs.includes(route.query.sync as Group) ? (route.query.sync as Group) : null)
 const group = ref<string | null>(typeof route.query.group === 'string' ? route.query.group : null)
 const q = ref(typeof route.query.q === 'string' ? route.query.q : '')
 const provider = ref<string | null>(typeof route.query.provider === 'string' ? route.query.provider : null)
@@ -57,7 +52,7 @@ function providerLabel(p: string): string {
   return te(`providerKind.${p}`) ? t(`providerKind.${p}`) : p
 }
 
-const syncOptions = computed(() => syncs.map((s) => ({ label: t(`sync.${s}`), value: s })))
+const syncOptions = computed(() => syncs.map((s) => ({ label: t(`present.group.${s}`), value: s })))
 const groupOptions = computed(() =>
   store.groups.map((g) => ({ label: g.name || t('common.ungrouped'), value: g.name })),
 )
@@ -66,7 +61,7 @@ const rows = computed(() => {
   const text = q.value.trim().toLowerCase()
   return store.list.filter(
     (u) =>
-      (!sync.value || stateOf(u.status) === sync.value) &&
+      (!sync.value || present(u).group === sync.value) &&
       (!provider.value || u.unit.spec.provider === provider.value) &&
       (group.value === null || (u.unit.metadata.group ?? '') === group.value) &&
       (!text || `${u.unit.metadata.name} ${u.unit.metadata.title ?? ''}`.toLowerCase().includes(text)),
@@ -103,7 +98,7 @@ const columns = computed<DataTableColumns<UnitView>>(() => [
     width: 150,
     render: (u) =>
       h('span', { class: 'cell-tags' }, [
-        h(SyncBadge, { status: u.status }),
+        h(SyncBadge, { status: u.status, enabled: u.unit.spec.enabled }),
         h(FlappingTag, { status: u.status }),
         u.status.restart_required
           ? h(NTag, { size: 'tiny', type: 'warning', bordered: false, style: 'margin-left:4px' }, () =>
@@ -138,22 +133,6 @@ const columns = computed<DataTableColumns<UnitView>>(() => [
     ellipsis: { tooltip: true },
     render: (u) => u.unit.metadata.group || '',
   },
-  ...(wide.value
-    ? [
-        {
-          title: t('units.pid'),
-          key: 'pid',
-          width: 80,
-          render: (u: UnitView) => (u.status.pid ? String(u.status.pid) : ''),
-        },
-        {
-          title: t('units.restarts'),
-          key: 'restarts',
-          width: 80,
-          render: (u: UnitView) => String(u.status.restarts),
-        },
-      ]
-    : []),
   // Pinned right so the buttons stay visible even when the table scrolls.
   {
     title: '',
@@ -167,9 +146,6 @@ const columns = computed<DataTableColumns<UnitView>>(() => [
 
 <template>
   <div class="page">
-    <NAlert v-if="store.outage" type="warning" class="block" :show-icon="true">{{
-      t('conn.staleBanner')
-    }}</NAlert>
     <NSpace class="block" :size="8" justify="space-between">
       <NSpace :size="8">
         <NSelect
@@ -233,7 +209,7 @@ const columns = computed<DataTableColumns<UnitView>>(() => [
         :data="rows"
         :row-key="(u: UnitView) => u.id"
         size="small"
-        :scroll-x="wide ? 1160 : 980"
+        :scroll-x="980"
         :checked-row-keys="checked"
         @update:checked-row-keys="(keys: Array<string | number>) => (checked = keys.map(String))"
       />
