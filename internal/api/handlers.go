@@ -972,7 +972,14 @@ func (s *Server) unitStats(w http.ResponseWriter, r *http.Request) error {
 	if !v.Capabilities.Has(core.CapStats) {
 		return core.Errorf(core.CodeUnsupported, "unit %s does not report resource usage", v.ID)
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"interval": s.d.Stats.Interval().String(), "samples": s.d.Stats.Samples(v.ID)})
+	raw := r.URL.Query().Get("range")
+	rng, ok := stats.ParseRange(raw)
+	if !ok {
+		return core.Errorf(core.CodeInvalidArgument, "range must be one of 15m, 1h, 6h, 24h").WithDetail("range", raw)
+	}
+	// Without a range the whole fine buffer is returned, as before.
+	samples, step := s.d.Stats.Series(v.ID, rng, raw == "")
+	writeJSON(w, http.StatusOK, map[string]any{"range": string(rng), "interval": durationLabel(step), "samples": samples})
 	return nil
 }
 
@@ -989,4 +996,12 @@ func (s *Server) sparklines(w http.ResponseWriter, _ *http.Request) error {
 		"units":  units,
 	})
 	return nil
+}
+
+// durationLabel spells a granularity the way the API documents it: 10s, 1m.
+func durationLabel(d time.Duration) string {
+	if d >= time.Minute && d%time.Minute == 0 {
+		return strconv.Itoa(int(d/time.Minute)) + "m"
+	}
+	return d.String()
 }

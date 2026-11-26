@@ -540,7 +540,20 @@ export interface paths {
         };
         /**
          * Recent CPU and memory samples of a unit
-         * @description Samples kept in memory for the last hours (oldest first). Empty after a manager restart until new samples arrive. Not a long-term metrics store.
+         * @description Samples kept in memory, oldest first. Empty after a manager restart until new samples
+         *     arrive. Not a long-term metrics store: the buffers are lost on restart.
+         *
+         *     `range` picks how far back to look and, with it, the granularity:
+         *     `15m` and `1h` come from the fine buffer (one sample per sampling interval, 10 s by
+         *     default, one hour kept); `6h` and `24h` come from the 1-minute buffer (1440 points, 24 hours).
+         *     Each minute point is built from the fine samples of that minute: `cpu_percent` is their mean,
+         *     `rss_bytes` their maximum, `cpu_seconds` and `processes` the last values; `time` is the start
+         *     of the minute. A minute without any sample has no point (clients draw a gap, never interpolate).
+         *     A minute point is written when the minute is over. The response says which range was served and
+         *     the actual `interval` (`10s`, `1m`).
+         *
+         *     Without `range` the response is what it always was: every sample of the fine buffer (`range` in
+         *     the response is then `1h`). Memory: about 48 bytes per point, roughly 70 KB per unit for both buffers.
          */
         get: operations["getUnitStats"];
         put?: never;
@@ -2428,7 +2441,10 @@ export interface operations {
     };
     getUnitStats: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description How far back to look. Default `1h` (the whole fine buffer). */
+                range?: "15m" | "1h" | "6h" | "24h";
+            };
             header?: never;
             path: {
                 node: components["parameters"]["Node"];
@@ -2446,11 +2462,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
+                        /** @enum {string} */
+                        range: "15m" | "1h" | "6h" | "24h";
+                        /** @description Granularity of the points: the sampling interval (`10s`) or `1m`. */
                         interval: string;
                         samples: components["schemas"]["StatsSample"][];
                     };
                 };
             };
+            400: components["responses"]["Error"];
             401: components["responses"]["Error"];
             404: components["responses"]["Error"];
             501: components["responses"]["Error"];

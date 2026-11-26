@@ -148,3 +148,49 @@ func TestSparklinesEndpoint(t *testing.T) {
 		time.Sleep(200 * time.Millisecond)
 	}
 }
+
+func TestUnitStatsRanges(t *testing.T) {
+	e := newEnv(t, nil)
+	ro := e.client(e.token(core.ScopeRead, core.TokenKindToken))
+	if err := e.app.Providers.Register("fake", &fakeProvider{}); err != nil {
+		t.Fatal(err)
+	}
+	id, _ := e.app.Units.Upsert(core.Unit{Metadata: core.Metadata{Name: "ranged"}, Spec: core.Spec{Provider: "fake", Enabled: true}})
+	e.app.Units.Observe(core.Observation{ID: id, Phase: core.PhaseRunning, ObservedAt: time.Now()})
+	const path = "/units/local/fake/ranged/stats"
+
+	deadline := time.Now().Add(15 * time.Second)
+	var def resp
+	for {
+		def = ro.do("GET", path, nil, nil)
+		if s, _ := def.body["samples"].([]any); len(s) >= 2 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("no samples: %s", def.raw)
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	// No range: what it always was (the whole fine buffer, the sampling interval), plus the range served.
+	if def.body["range"] != "1h" || def.body["interval"] != "1s" {
+		t.Fatalf("default response %s", def.raw)
+	}
+	for rng, want := range map[string]string{"15m": "1s", "1h": "1s", "6h": "1m", "24h": "1m"} {
+		r := ro.do("GET", path+"?range="+rng, nil, nil)
+		if r.status != 200 || r.body["range"] != rng || r.body["interval"] != want {
+			t.Fatalf("range %s: %d %s", rng, r.status, r.raw)
+		}
+		samples, ok := r.body["samples"].([]any)
+		if !ok {
+			t.Fatalf("range %s: samples must be an array: %s", rng, r.raw)
+		}
+		// The fine ranges have the samples; the minute ranges only the minutes that are over.
+		if (rng == "15m" || rng == "1h") && len(samples) < 2 {
+			t.Fatalf("range %s: %s", rng, r.raw)
+		}
+	}
+	bad := ro.do("GET", path+"?range=2h", nil, nil)
+	if bad.status != 400 || bad.code() != "invalid_argument" {
+		t.Fatalf("invalid range: %d %s", bad.status, bad.raw)
+	}
+}
