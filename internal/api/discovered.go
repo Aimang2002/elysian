@@ -63,17 +63,24 @@ func (s *Server) adoptOne(w http.ResponseWriter, r *http.Request) error {
 	}
 	d, _, _ := s.d.Discovery.Lookup(ref)
 	u := discovery.BuildUnit(d, body.Overrides)
+	reason, err := reasonParam(r, body.Reason)
+	if err != nil {
+		return err
+	}
+	// The unit starts with the intent the container's state implies now,
+	// so adopting never shows a drift by itself.
+	req := core.JobRequest{Action: core.ActionApply, Spec: &u, Reason: reason, DryRun: boolParam(r, "dry_run"),
+		InitialIntent: discovery.IntentFor(d.Phase)}
+	if done, err := s.replayIdempotent(w, r, req); done {
+		return err
+	}
 	if se := s.d.Discovery.CheckAdopt(ref, u); se != nil {
 		return adoptError(se)
 	}
 	if err := s.d.Specs.Check(r.Context(), u); err != nil {
 		return err
 	}
-	reason, err := reasonParam(r, body.Reason)
-	if err != nil {
-		return err
-	}
-	return s.submit(w, r, core.JobRequest{Action: core.ActionApply, Spec: &u, Reason: reason, DryRun: boolParam(r, "dry_run")}, nil)
+	return s.submit(w, r, req, nil)
 }
 
 // ignoreOne ignores or unignores one object (a job with one step).
@@ -89,17 +96,21 @@ func (s *Server) ignoreOne(action core.Action) handlerFunc {
 		if err := decodeJSON(r, &body, true); err != nil {
 			return err
 		}
+		reason, err := reasonParam(r, body.Reason)
+		if err != nil {
+			return err
+		}
+		req := core.JobRequest{Action: action, Items: []core.JobItem{{Object: ref}}, Reason: reason, DryRun: boolParam(r, "dry_run")}
+		if done, err := s.replayIdempotent(w, r, req); done {
+			return err
+		}
 		if _, ok := s.d.Providers.Get(ref.Provider); !ok {
 			return core.Errorf(core.CodeNotFound, "no provider %q", ref.Provider)
 		}
 		if action == core.ActionUnignore && !s.d.Discovery.IsIgnored(ref) {
 			return core.Errorf(core.CodeNotFound, "%s is not ignored", ref)
 		}
-		reason, err := reasonParam(r, body.Reason)
-		if err != nil {
-			return err
-		}
-		return s.submit(w, r, core.JobRequest{Action: action, Items: []core.JobItem{{Object: ref}}, Reason: reason, DryRun: boolParam(r, "dry_run")}, nil)
+		return s.submit(w, r, req, nil)
 	}
 }
 

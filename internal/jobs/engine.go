@@ -236,28 +236,23 @@ func (e *Engine) Submit(ctx context.Context, req core.JobRequest) (*core.Job, er
 	if req.Spec != nil && req.Action != core.ActionApply {
 		return nil, core.NewError(core.CodeInvalidArgument, "a spec payload is only valid for unit.apply")
 	}
+	if req.InitialIntent != "" && req.Action != core.ActionApply {
+		return nil, core.NewError(core.CodeInvalidArgument, "initial_intent is only valid for unit.apply")
+	}
 	if req.Action == core.ActionApply {
 		if req.Spec == nil {
 			return nil, core.NewError(core.CodeInvalidArgument, "unit.apply needs a spec")
 		}
-		spec := *req.Spec
-		if spec.APIVersion == "" {
-			spec.APIVersion = core.APIVersion
-		}
-		if spec.Kind == "" {
-			spec.Kind = core.KindUnit
-		}
-		if err := e.opts.Specs.Check(ctx, spec); err != nil {
-			return nil, err
-		}
-		id := spec.ID(e.opts.Units.Node())
+		id := req.Spec.ID(e.opts.Units.Node())
 		for _, t := range req.Targets {
 			if t != id {
 				return nil, core.Errorf(core.CodeInvalidArgument, "target %s does not match the spec (%s)", t, id)
 			}
 		}
-		req.Spec = &spec
-		req.Targets = []core.UnitID{id}
+		req = e.normalize(req)
+		if err := e.opts.Specs.Check(ctx, *req.Spec); err != nil {
+			return nil, err
+		}
 	}
 	if req.SetEnabled != nil && req.Action != core.ActionStart && req.Action != core.ActionStop {
 		return nil, core.NewError(core.CodeInvalidArgument, "set_enabled is only valid for start and stop")
@@ -329,7 +324,7 @@ func (e *Engine) Submit(ctx context.Context, req core.JobRequest) (*core.Job, er
 		ReasonCode: req.ReasonCode, ReasonParams: req.ReasonParams,
 		DryRun: req.DryRun, IdempotencyKey: req.IdempotencyKey, RequestID: req.RequestID,
 		Decision: &decision, Plan: plan, CreatedAt: e.opts.Clock.Now(), Spec: req.Spec,
-		RestartAfter: req.RestartAfter, SetEnabled: req.SetEnabled,
+		RestartAfter: req.RestartAfter, SetEnabled: req.SetEnabled, InitialIntent: req.InitialIntent,
 	}
 	if req.Action == core.ActionApply || req.Action == core.ActionDelete {
 		if before, err := e.opts.Specs.Get(ctx, targets[0].Name); err == nil {
@@ -417,6 +412,48 @@ func (e *Engine) enqueue(ctx context.Context, req core.JobRequest, job *core.Job
 	e.wg.Add(1)
 	go e.run(job)
 	return snapshot, nil
+}
+
+// normalize applies the defaults Submit applies before hashing a request
+// (apply: apiVersion, kind and the target derived from the spec).
+func (e *Engine) normalize(req core.JobRequest) core.JobRequest {
+	if req.Action != core.ActionApply || req.Spec == nil {
+		return req
+	}
+	spec := *req.Spec
+	if spec.APIVersion == "" {
+		spec.APIVersion = core.APIVersion
+	}
+	if spec.Kind == "" {
+		spec.Kind = core.KindUnit
+	}
+	req.Spec = &spec
+	req.Targets = []core.UnitID{spec.ID(e.opts.Units.Node())}
+	return req
+}
+
+// Replay answers a request whose Idempotency-Key was already used by the
+// same principal, before any other check (the API contract: the same key
+// and request give the first response). found is false when the key is
+// new; a key used for a different request is idempotency_key_reused.
+func (e *Engine) Replay(ctx context.Context, req core.JobRequest) (job *core.Job, found bool, err error) {
+	if req.IdempotencyKey == "" || req.DryRun {
+		return nil, false, nil
+	}
+	principal, ok := core.PrincipalFrom(ctx)
+	if !ok {
+		return nil, false, nil
+	}
+	rec, found, err := e.opts.Store.LookupIdempotencyKey(ctx, principal.String(), req.IdempotencyKey)
+	if err != nil || !found {
+		return nil, false, err
+	}
+	if rec.RequestHash != requestHash(e.normalize(req)) {
+		return nil, true, core.NewError(core.CodeIdempotencyMismatch, "idempotency key was used for a different request").
+			WithHint("use a new key for a different request").WithDetail("job_id", rec.JobID)
+	}
+	j, err := e.waitForJob(ctx, rec.JobID)
+	return j, true, err
 }
 
 // submitObjects plans a discovered.* job: one step per object, one layer
@@ -756,9 +793,13 @@ func (e *Engine) run(j *core.Job) {
 					j.Steps[idx].State = core.StepFailed
 					j.Steps[idx].Error = err.Error()
 					var se *core.StepError
-					if errors.As(err, &se) {
+					var rs core.Reasoned
+					switch {
+					case errors.As(err, &se):
 						j.Steps[idx].ErrorCode, j.Steps[idx].ErrorParams = se.Code, se.Params
-					} else if step.Object != nil {
+					case errors.As(err, &rs):
+						j.Steps[idx].ErrorCode, j.Steps[idx].ErrorParams = rs.Reason()
+					case step.Object != nil:
 						j.Steps[idx].ErrorCode = core.StepErrFailed
 					}
 				} else {
@@ -1016,10 +1057,24 @@ func (e *Engine) execRestart(ctx context.Context, v registry.View, _ core.PlanSt
 // change up; a running unit keeps running and uses the new spec at its next
 // start.
 func (e *Engine) execApply(ctx context.Context, v registry.View, _ core.PlanStep) error {
+	j := jobFrom(ctx)
+	preset := false
+	if j != nil && j.InitialIntent != "" {
+		if _, exists := e.opts.Units.Get(v.ID); !exists {
+			// A unit created with a given intent (adoption: the object's
+			// state now) has it before it first appears.
+			if err := e.opts.Units.PresetIntent(ctx, v.ID, j.InitialIntent, actor(ctx)); err != nil {
+				return err
+			}
+			preset = true
+		}
+	}
 	if err := e.opts.Specs.Put(ctx, v.Unit); err != nil {
+		if preset {
+			e.opts.Units.DropPresetIntent(ctx, v.ID)
+		}
 		return err
 	}
-	j := jobFrom(ctx)
 	if j == nil || !j.RestartAfter {
 		return nil
 	}

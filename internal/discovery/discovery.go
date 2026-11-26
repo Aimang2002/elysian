@@ -469,6 +469,17 @@ func BuildUnit(d core.Discovered, o Overrides) core.Unit {
 	return u
 }
 
+// IntentFor is the intent a unit adopting an object in phase ph starts
+// with: running when the object runs now (or is restarting into running),
+// stopped otherwise. Adopting therefore never creates a drift by itself.
+func IntentFor(ph core.Phase) core.Intent {
+	switch ph {
+	case core.PhaseRunning, core.PhaseStarting, core.PhaseBackoff:
+		return core.IntentRunning
+	}
+	return core.IntentStopped
+}
+
 // CheckAdopt reports why u cannot adopt ref, as a step error (nil: it
 // can): the object must be in the inbox, the name valid and free.
 func (s *Service) CheckAdopt(ref core.ObjectRef, u core.Unit) *core.StepError {
@@ -525,7 +536,13 @@ func (s *Service) ExecAdopt(ctx context.Context, it core.JobItem) error {
 	if _, err := s.opts.Specs.Get(ctx, it.Spec.Metadata.Name); err == nil {
 		return &core.StepError{Code: core.StepErrDuplicate, Params: map[string]string{"value": it.Spec.Metadata.Name}, Msg: fmt.Sprintf("a unit named %q exists", it.Spec.Metadata.Name)}
 	}
+	d, _, _ := s.Lookup(it.Object)
+	id := it.Spec.ID(s.opts.Units.Node())
+	if err := s.opts.Units.PresetIntent(ctx, id, IntentFor(d.Phase), actorOf(ctx)); err != nil {
+		return err
+	}
 	if err := s.opts.Specs.Put(ctx, *it.Spec); err != nil {
+		s.opts.Units.DropPresetIntent(ctx, id)
 		return err
 	}
 	return nil

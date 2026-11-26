@@ -121,11 +121,36 @@ func TestInbox(t *testing.T) {
 	if j["state"] != "succeeded" || j["action"] != "unit.apply" {
 		t.Fatalf("adopt job %v", j)
 	}
-	// Like POST /units, a repeated adopt is checked before the job: it
-	// says the object is managed now, naming the unit.
+	// The same key and request give the first response (before any
+	// pre-check): the same job, no second unit, no second job audit.
+	jobAudit := func() int {
+		n := 0
+		for _, a := range c.do("GET", "/audit?limit=200", nil, nil).body["items"].([]any) {
+			m := a.(map[string]any)
+			if m["job_id"] == j["id"] && m["action"] == "unit.apply" {
+				n++
+			}
+		}
+		return n
+	}
+	audits := jobAudit()
 	again := c.do("POST", "/discovered/docker/Inbox-Backup/adopt", map[string]any{"reason": "keep an eye on it"}, map[string]string{"Idempotency-Key": "adopt-backup"})
-	if det, _ := again.body["error"].(map[string]any)["details"].(map[string]any); again.status != http.StatusConflict || det["unit"] != "local/docker/inbox-backup" {
-		t.Fatalf("repeated adopt %d %s", again.status, again.raw)
+	if again.status != http.StatusAccepted || again.body["id"] != j["id"] {
+		t.Fatalf("idempotent retry %d %s", again.status, again.raw)
+	}
+	if n := jobAudit(); n != audits {
+		t.Fatalf("the retry added job audit entries: %d -> %d", audits, n)
+	}
+	jl := c.do("GET", "/jobs?unit=local/docker/inbox-backup", nil, nil)
+	if n := len(jl.body["items"].([]any)); n != 1 {
+		t.Fatalf("%d jobs for the adopted unit", n)
+	}
+	if r := c.do("POST", "/discovered/docker/Inbox-Backup/adopt", map[string]any{"reason": "keep an eye on it", "name": "other"}, map[string]string{"Idempotency-Key": "adopt-backup"}); r.code() != "idempotency_key_reused" {
+		t.Fatalf("same key, different request: %d %s", r.status, r.raw)
+	}
+	// Without a key a second adopt is a conflict naming the unit.
+	if r := c.do("POST", "/discovered/docker/Inbox-Backup/adopt", nil, nil); r.status != http.StatusConflict {
+		t.Fatalf("second adopt without a key: %d %s", r.status, r.raw)
 	}
 	c.waitUnit("/units/local/docker/inbox-backup", func(st map[string]any) bool { return st["phase"] == "exited" })
 	spec := c.do("GET", "/units/local/docker/inbox-backup", nil, nil).body["unit"].(map[string]any)["spec"].(map[string]any)
@@ -272,5 +297,79 @@ func TestInbox(t *testing.T) {
 	}
 	if v := fmt.Sprint(d.Violations()); v != "[]" {
 		t.Fatalf("requests outside the allowlist: %s", v)
+	}
+}
+
+// TestAdoptIntentFollowsState: enabled comes from the restart policy, the
+// intent from the container's state at adoption, so neither a single nor
+// a batch adoption produces a drift (both policies x both states).
+func TestAdoptIntentFollowsState(t *testing.T) {
+	_, d, c := dockerEnv(t)
+	type cs struct {
+		name, state, policy string
+	}
+	var single, batch []cs
+	for _, st := range []string{"running", "exited"} {
+		for _, pol := range []string{"no", "unless-stopped"} {
+			single = append(single, cs{"s-" + st + "-" + pol, st, pol})
+			batch = append(batch, cs{"b-" + st + "-" + pol, st, pol})
+		}
+	}
+	for _, x := range append(append([]cs{}, single...), batch...) {
+		d.Create(dockertest.Container{Name: x.name, Image: "fake/x:1", Status: x.state, RestartPolicy: x.policy})
+	}
+	c.inbox("", "with the new containers", func(r resp) bool { return has(names(r, "items"), "b-exited-unless-stopped") })
+	for _, x := range single {
+		c.submit("POST", "/discovered/docker/"+x.name+"/adopt", nil, nil)
+	}
+	var items []map[string]any
+	for _, x := range batch {
+		items = append(items, map[string]any{"object": map[string]string{"provider": "docker", "name": x.name}})
+	}
+	if j := c.submit("POST", "/discovered/adopt", map[string]any{"items": items}, nil); j["state"] != "succeeded" {
+		t.Fatalf("batch %v", j)
+	}
+	for _, x := range append(append([]cs{}, single...), batch...) {
+		// Exited with a boot-on policy is "held" (手动暂停), which is not a
+		// drift; everything else is ok.
+		wantIntent, wantSync := "stopped", "ok"
+		if x.state == "running" {
+			wantIntent = "running"
+		} else if x.policy != "no" {
+			wantSync = "held"
+		}
+		st := c.waitUnit("/units/local/docker/"+x.name, func(st map[string]any) bool { return st["phase"] != "unknown" })
+		v := c.do("GET", "/units/local/docker/"+x.name, nil, nil).body
+		enabled := v["unit"].(map[string]any)["spec"].(map[string]any)["enabled"]
+		if st["intent"] != wantIntent || st["sync"] != wantSync || st["drift"] != nil || enabled != (x.policy != "no") {
+			t.Errorf("%s: intent %v sync %v drift %v enabled %v", x.name, st["intent"], st["sync"], st["drift"], enabled)
+		}
+	}
+}
+
+// TestIdempotentRetriesSkipPreChecks: a retried create or delete with the
+// same key returns the first job although the unit now exists (or is
+// gone), which the pre-checks would otherwise report.
+func TestIdempotentRetriesSkipPreChecks(t *testing.T) {
+	e := newEnv(t, nil)
+	c := e.client(e.token(core.ScopeAdmin, core.TokenKindToken))
+	spec := unitYAML(t, "idem", false, "")
+	first := c.submit("POST", "/units", spec, map[string]string{"Idempotency-Key": "create-idem"})
+	again := c.do("POST", "/units", spec, map[string]string{"Idempotency-Key": "create-idem"})
+	if again.status != http.StatusAccepted || again.body["id"] != first["id"] {
+		t.Fatalf("create retry %d %s", again.status, again.raw)
+	}
+	if r := c.do("POST", "/units", spec, nil); r.code() != "already_exists" {
+		t.Fatalf("create without a key: %d %s", r.status, r.raw)
+	}
+	if r := c.do("POST", "/units", unitYAML(t, "idem", true, ""), map[string]string{"Idempotency-Key": "create-idem"}); r.code() != "idempotency_key_reused" {
+		t.Fatalf("create, same key, other spec: %d %s", r.status, r.raw)
+	}
+	del := c.submit("DELETE", "/units/local/process/idem", nil, map[string]string{"Idempotency-Key": "delete-idem"})
+	if r := c.do("DELETE", "/units/local/process/idem", nil, map[string]string{"Idempotency-Key": "delete-idem"}); r.status != http.StatusAccepted || r.body["id"] != del["id"] {
+		t.Fatalf("delete retry %d %s", r.status, r.raw)
+	}
+	if r := c.do("DELETE", "/units/local/process/idem", nil, nil); r.code() != "not_found" {
+		t.Fatalf("delete without a key: %d %s", r.status, r.raw)
 	}
 }

@@ -17,6 +17,19 @@ type startError struct {
 func (e *startError) Error() string { return e.err.Error() }
 func (e *startError) Unwrap() error { return e.err }
 
+// Reason implements core.Reasoned.
+func (e *startError) Reason() (string, map[string]string) { return startReason(e) }
+
+// asStartError gives any start failure its start_failed reason.
+func asStartError(err error) error {
+	var se *startError
+	if errors.As(err, &se) {
+		return err
+	}
+	_, p := startReason(err)
+	return &startError{cause: p["cause"], path: p["path"], err: err}
+}
+
 // startReason turns a start failure into the start_failed reason code:
 // the cause and path for the localised text, the raw error as detail
 // (shown only behind "技术细节").

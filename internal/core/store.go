@@ -120,6 +120,9 @@ type JobStore interface {
 	// ReleaseIdempotencyKey removes a reservation whose job was never
 	// created (for example because the submission was rejected).
 	ReleaseIdempotencyKey(ctx context.Context, principalID, key string) error
+	// LookupIdempotencyKey returns the live record for principal and key,
+	// if any, without reserving anything.
+	LookupIdempotencyKey(ctx context.Context, principalID, key string) (IdempotencyRecord, bool, error)
 }
 
 // AuditEntry is one audit record: who did what to which targets, why, and

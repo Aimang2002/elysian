@@ -137,6 +137,7 @@ func (u *unit) start(ctx context.Context, spec Spec) error {
 	if err != nil {
 		u.phase, u.message, u.exit, u.completed = core.PhaseFailed, err.Error(), nil, false
 		u.reasonCode, u.reasonParams = startReason(err)
+		err = asStartError(err)
 	}
 	seq, rec := u.recordLocked()
 	u.mu.Unlock()

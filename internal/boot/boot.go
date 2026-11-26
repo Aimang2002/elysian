@@ -428,7 +428,7 @@ func (t *Tracker) track(ctx context.Context, session core.BootSession, units *re
 	// times and skip codes are facts recorded whatever the outcome (a unit
 	// may be seen ready before its step event arrives); reasons only
 	// matter while the unit is not ready.
-	apply := func(id core.UnitID, state core.StepState, errMsg, skipCode, dep string, at time.Time) {
+	apply := func(id core.UnitID, state core.StepState, errMsg, errCode string, errParams map[string]string, skipCode, dep string, at time.Time) {
 		u, tracked := byUnit[id]
 		if !tracked {
 			return
@@ -446,7 +446,7 @@ func (t *Tracker) track(ctx context.Context, session core.BootSession, units *re
 				u.SkipCode, changed = "", true
 			}
 			if state == core.StepFailed && u.Outcome == OutcomePending {
-				u.ReasonCode, u.ReasonParams, changed = core.BootStartFailed, map[string]string{"error": errMsg}, true
+				u.ReasonCode, u.ReasonParams, changed = core.BootStartFailed, startFailedParams(errMsg, errCode, errParams), true
 			}
 		case core.StepSkipped:
 			if u.StartedAt.IsZero() && u.SkipCode == "" && skipCode != "" {
@@ -470,7 +470,7 @@ func (t *Tracker) track(ctx context.Context, session core.BootSession, units *re
 				continue
 			}
 			for _, s := range j.Steps {
-				apply(s.Unit, s.State, s.Error, s.SkipCode, s.SkipParams["unit"], s.StartedAt)
+				apply(s.Unit, s.State, s.Error, s.ErrorCode, s.ErrorParams, s.SkipCode, s.SkipParams["unit"], s.StartedAt)
 			}
 		}
 	}
@@ -492,7 +492,9 @@ func (t *Tracker) track(ctx context.Context, session core.BootSession, units *re
 		// The step's recorded start, never the time the event arrived: an
 		// instance started right after the step must not look older.
 		at, _ := raw["started_at"].(time.Time)
-		apply(ev.Unit, core.StepState(state), msg, code, dep, at)
+		errCode, _ := raw["error_code"].(string)
+		errParams, _ := raw["error_params"].(map[string]string)
+		apply(ev.Unit, core.StepState(state), msg, errCode, errParams, code, dep, at)
 	}
 	// finish waits briefly for the session's jobs to end, applies their
 	// final records and marks tracked units no boot job started.
@@ -586,4 +588,17 @@ func (t *Tracker) save(ctx context.Context, bootID string, u core.BootUnit) {
 	if err := t.opts.Store.SaveBootUnit(ctx, bootID, u); err != nil {
 		t.log.Error("save boot unit", "unit", u.Unit, "err", err)
 	}
+}
+
+// startFailedParams are the params of a boot unit's start_failed reason:
+// the step's own start_failed reason when it has one (cause, path,
+// detail), otherwise cause "other" with the step error as detail.
+func startFailedParams(errMsg, code string, params map[string]string) map[string]string {
+	out := map[string]string{"cause": core.StartCauseOther, "detail": errMsg}
+	if code == core.ReasonStartFailed {
+		for k, v := range params {
+			out[k] = v
+		}
+	}
+	return out
 }

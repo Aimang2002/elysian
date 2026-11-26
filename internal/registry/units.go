@@ -514,6 +514,40 @@ func (u *Units) SetHealth(id core.UnitID, h core.Health, message string) {
 	}
 }
 
+// PresetIntent sets the intent a unit will have when it appears (an
+// adopted container's current state); for an existing unit it is
+// SetIntent. DropPresetIntent undoes it when the unit was not created.
+func (u *Units) PresetIntent(ctx context.Context, id core.UnitID, intent core.Intent, actor string) error {
+	u.mu.Lock()
+	_, exists := u.entries[id]
+	if !exists {
+		u.intents[id] = intent
+	}
+	u.mu.Unlock()
+	if exists {
+		return u.SetIntent(ctx, id, intent, actor)
+	}
+	if u.opts.Intents != nil {
+		if err := u.opts.Intents.SaveIntent(ctx, id, intent); err != nil {
+			return core.WrapError(core.CodeInternal, err, "persist intent of %s", id)
+		}
+	}
+	return nil
+}
+
+// DropPresetIntent forgets a preset intent of a unit that does not exist.
+func (u *Units) DropPresetIntent(ctx context.Context, id core.UnitID) {
+	u.mu.Lock()
+	_, exists := u.entries[id]
+	if !exists {
+		delete(u.intents, id)
+	}
+	u.mu.Unlock()
+	if !exists && u.opts.Intents != nil {
+		_ = u.opts.Intents.DeleteIntent(ctx, id)
+	}
+}
+
 // SetIntent changes and persists a unit's intent.
 func (u *Units) SetIntent(ctx context.Context, id core.UnitID, intent core.Intent, actor string) error {
 	u.mu.Lock()

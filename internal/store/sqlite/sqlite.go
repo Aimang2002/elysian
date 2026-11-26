@@ -339,6 +339,22 @@ func (s *Store) ListJobs(ctx context.Context, q core.JobQuery) ([]*core.Job, err
 	return out, rows.Err()
 }
 
+// LookupIdempotencyKey implements core.JobStore.
+func (s *Store) LookupIdempotencyKey(ctx context.Context, principalID, key string) (core.IdempotencyRecord, bool, error) {
+	var rec core.IdempotencyRecord
+	var exp sql.NullString
+	err := s.db.QueryRowContext(ctx, `SELECT principal_id, key, request_hash, job_id, expires_at FROM idempotency_keys WHERE principal_id = ? AND key = ? AND expires_at >= ?`,
+		principalID, key, ts(s.clock.Now())).Scan(&rec.PrincipalID, &rec.Key, &rec.RequestHash, &rec.JobID, &exp)
+	if errors.Is(err, sql.ErrNoRows) {
+		return core.IdempotencyRecord{}, false, nil
+	}
+	if err != nil {
+		return core.IdempotencyRecord{}, false, fmt.Errorf("lookup idempotency key: %w", err)
+	}
+	rec.ExpiresAt = parseTS(exp)
+	return rec, true, nil
+}
+
 // ReserveIdempotencyKey implements core.JobStore. Expired records are
 // replaced.
 func (s *Store) ReserveIdempotencyKey(ctx context.Context, rec core.IdempotencyRecord) (core.IdempotencyRecord, bool, error) {

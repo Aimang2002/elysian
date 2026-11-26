@@ -59,6 +59,13 @@ type StepError struct {
 
 func (e *StepError) Error() string { return e.Msg }
 
+// Reasoned is implemented by errors that carry a stable reason code (for
+// example a process that could not be started: start_failed with its
+// cause); the engine records it on the failed step.
+type Reasoned interface {
+	Reason() (code string, params map[string]string)
+}
+
 // JobItem is one object of a discovered.* request; Spec is the unit an
 // adopt step writes.
 type JobItem struct {
@@ -163,6 +170,10 @@ type JobRequest struct {
 	SetEnabled *bool `json:"set_enabled,omitempty"`
 	// Items are the objects of a discovered.* job (one step each).
 	Items []JobItem `json:"items,omitempty"`
+	// InitialIntent is the intent an apply job gives a unit it creates
+	// (adoption: the object's state at that moment). Not part of the
+	// idempotency hash: it is derived by the server, not requested.
+	InitialIntent Intent `json:"initial_intent,omitempty"`
 }
 
 // PlanStep is one unit action inside a plan; steps of discovered.* jobs
@@ -238,13 +249,15 @@ type Job struct {
 	// Spec is the document an apply job writes.
 	Spec *Unit `json:"spec,omitempty"`
 	// SpecBefore is the unit document before an apply or delete job.
-	SpecBefore   *Unit      `json:"spec_before,omitempty"`
-	RestartAfter bool       `json:"restart_after,omitempty"`
-	SetEnabled   *bool      `json:"set_enabled,omitempty"`
-	Preflight    *Preflight `json:"preflight,omitempty"`
-	CreatedAt    time.Time  `json:"created_at"`
-	StartedAt    time.Time  `json:"started_at,omitzero"`
-	FinishedAt   time.Time  `json:"finished_at,omitzero"`
+	SpecBefore   *Unit `json:"spec_before,omitempty"`
+	RestartAfter bool  `json:"restart_after,omitempty"`
+	SetEnabled   *bool `json:"set_enabled,omitempty"`
+	// InitialIntent: see JobRequest.
+	InitialIntent Intent     `json:"initial_intent,omitempty"`
+	Preflight     *Preflight `json:"preflight,omitempty"`
+	CreatedAt     time.Time  `json:"created_at"`
+	StartedAt     time.Time  `json:"started_at,omitzero"`
+	FinishedAt    time.Time  `json:"finished_at,omitzero"`
 }
 
 // JobSubmitter submits jobs. The job engine implements it; responders,

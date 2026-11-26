@@ -481,14 +481,39 @@ func (s *Server) createUnit(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	if _, exists := s.d.Units.GetByName(u.Metadata.Name); exists {
-		return core.Errorf(core.CodeAlreadyExists, "unit %q already exists", u.Metadata.Name)
-	}
 	reason, err := reasonParam(r, "")
 	if err != nil {
 		return err
 	}
-	return s.submit(w, r, core.JobRequest{Action: core.ActionApply, Spec: &u, Reason: reason, DryRun: boolParam(r, "dry_run")}, nil)
+	req := core.JobRequest{Action: core.ActionApply, Spec: &u, Reason: reason, DryRun: boolParam(r, "dry_run")}
+	if done, err := s.replayIdempotent(w, r, req); done {
+		return err
+	}
+	if _, exists := s.d.Units.GetByName(u.Metadata.Name); exists {
+		return core.Errorf(core.CodeAlreadyExists, "unit %q already exists", u.Metadata.Name)
+	}
+	return s.submit(w, r, req, nil)
+}
+
+// replayIdempotent answers a retried request (same principal, Idempotency-Key and
+// request) with the first response before any pre-check, which would
+// otherwise see the effect of the first request (the unit exists, the
+// unit is gone, ...) and fail.
+func (s *Server) replayIdempotent(w http.ResponseWriter, r *http.Request, req core.JobRequest) (bool, error) {
+	req.IdempotencyKey = r.Header.Get("Idempotency-Key")
+	j, found, err := s.d.Jobs.Replay(r.Context(), req)
+	if !found {
+		return false, err
+	}
+	if err != nil {
+		return true, err
+	}
+	if info := infoFrom(r.Context()); info.audit != nil {
+		info.audit.jobID, info.audit.targets, info.audit.reason = j.ID, j.Targets, j.Reason
+		info.audit.details = map[string]any{"idempotent_replay": true}
+	}
+	writeJSON(w, http.StatusAccepted, j)
+	return true, nil
 }
 
 func (s *Server) updateUnit(w http.ResponseWriter, r *http.Request) error {
@@ -519,7 +544,7 @@ func (s *Server) updateUnit(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (s *Server) deleteUnit(w http.ResponseWriter, r *http.Request) error {
-	v, err := s.lookupUnit(r)
+	id, err := unitID(r)
 	if err != nil {
 		return err
 	}
@@ -527,7 +552,14 @@ func (s *Server) deleteUnit(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	req := core.JobRequest{Action: core.ActionDelete, Targets: []core.UnitID{v.ID}, Reason: reason, DryRun: boolParam(r, "dry_run"), Confirm: r.URL.Query().Get("confirm")}
+	req := core.JobRequest{Action: core.ActionDelete, Targets: []core.UnitID{id}, Reason: reason, DryRun: boolParam(r, "dry_run"), Confirm: r.URL.Query().Get("confirm")}
+	if done, err := s.replayIdempotent(w, r, req); done {
+		return err
+	}
+	v, err := s.d.Units.Lookup(id)
+	if err != nil {
+		return err
+	}
 	return s.submit(w, r, req, protectedNames([]registry.View{v}))
 }
 
