@@ -25,24 +25,30 @@ const PAD = 2
 const present = computed(() => (props.values ?? []).filter((v): v is number => v !== null))
 const max = computed(() => present.value.reduce((a, b) => Math.max(a, b), 0))
 
-/** Runs of consecutive non-null values, as polyline point strings. */
-const runs = computed(() => {
+type Run = { points: string } | { cx: string; cy: string }
+
+/**
+ * Runs of consecutive non-null values: a polyline for two or more points,
+ * a small circle for a lone one (a one-point polyline has no length and
+ * would not be drawn properly).
+ */
+const runs = computed<Run[]>(() => {
   const vals = props.values ?? []
   if (present.value.length === 0 || vals.length < 2) return []
   // A fixed floor keeps a near-idle process flat instead of magnifying noise.
   const ceil = Math.max(10, max.value)
   const step = W / (vals.length - 1)
-  const out: string[] = []
-  let cur: string[] = []
+  const out: Run[] = []
+  let cur: Array<[string, string]> = []
   const flush = () => {
-    if (cur.length === 1) cur.push(cur[0]!) // a lone value is drawn as a dot (round caps)
-    if (cur.length) out.push(cur.join(' '))
+    if (cur.length === 1) out.push({ cx: cur[0]![0], cy: cur[0]![1] })
+    else if (cur.length) out.push({ points: cur.map(([x, y]) => `${x},${y}`).join(' ') })
     cur = []
   }
   vals.forEach((v, i) => {
     if (v === null) return flush()
     const y = H - PAD - (Math.min(v, ceil) / ceil) * (H - 2 * PAD)
-    cur.push(`${(i * step).toFixed(1)},${y.toFixed(1)}`)
+    cur.push([(i * step).toFixed(1), y.toFixed(1)])
   })
   flush()
   return out
@@ -67,7 +73,10 @@ const label = computed(() =>
     data-sparkline
   >
     <polyline v-if="flat" :points="`0,${H - 1} ${W},${H - 1}`" />
-    <polyline v-for="(p, i) in runs" :key="i" :points="p" />
+    <template v-for="(r, i) in runs" :key="i">
+      <polyline v-if="'points' in r" :points="r.points" />
+      <circle v-else :cx="r.cx" :cy="r.cy" r="1.6" class="dot" />
+    </template>
   </svg>
 </template>
 
@@ -87,21 +96,41 @@ const label = computed(() =>
   stroke-linecap: round;
   vector-effect: non-scaling-stroke;
 }
+.spark circle {
+  fill: var(--accent);
+  stroke: none;
+}
 .spark-ok polyline {
   stroke: var(--ok);
+}
+.spark-ok circle {
+  fill: var(--ok);
 }
 .spark-warn polyline {
   stroke: var(--warn);
 }
+.spark-warn circle {
+  fill: var(--warn);
+}
 .spark-danger polyline {
   stroke: var(--danger);
+}
+.spark-danger circle {
+  fill: var(--danger);
 }
 .spark-busy polyline {
   stroke: var(--busy);
 }
+.spark-busy circle {
+  fill: var(--busy);
+}
 .spark-muted polyline,
 .spark-unknown polyline {
   stroke: var(--line-2);
+}
+.spark-muted circle,
+.spark-unknown circle {
+  fill: var(--line-2);
 }
 @media (max-width: 767px) {
   .spark {

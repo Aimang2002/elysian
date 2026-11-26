@@ -56,7 +56,7 @@ const buttons = computed(() =>
         <span class="where mono">{{ where }}</span>
         <span class="chip" data-reason-chip>{{ t(p.label) }}</span>
       </span>
-      <span v-if="detail" class="detail">{{ detail }}</span>
+      <span v-if="detail" class="detail" :title="detail">{{ detail }}</span>
     </div>
     <div v-if="buttons.length" class="actions">
       <template v-for="b in buttons" :key="b.kind">
@@ -166,8 +166,20 @@ const buttons = computed(() =>
     grid-template-columns: 1fr 1fr;
     margin-top: 10px;
   }
+  /* One action: a right-aligned button of its own width, not a full-width bar. */
+  .actions:has(> :only-child) {
+    display: flex;
+    justify-content: flex-end;
+  }
   .actions > :only-child {
-    grid-column: 1 / -1;
+    min-width: 88px;
+  }
+  .detail {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    overflow: hidden;
   }
   .dot {
     align-self: start;

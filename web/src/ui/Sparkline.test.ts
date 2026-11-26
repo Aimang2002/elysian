@@ -62,11 +62,19 @@ describe('Sparkline', () => {
     expect(lines.map((l) => l.getAttribute('points')!.split(' ').length)).toEqual([2, 3])
   })
 
-  it('draws a lone value as a dot', () => {
-    const lines = [...render({ values: [null, 5, null] }).querySelectorAll('polyline')]
-    expect(lines).toHaveLength(1)
-    const [p1, p2] = lines[0]!.getAttribute('points')!.split(' ')
-    expect(p1).toBe(p2)
+  it('draws a lone value as a small circle, never as a zero-length polyline', () => {
+    const svg = render({ values: [null, 5, null, null], tone: 'warn' })
+    expect(svg.querySelectorAll('polyline')).toHaveLength(0)
+    const dots = svg.querySelectorAll('circle')
+    expect(dots).toHaveLength(1)
+    expect(dots[0]!.getAttribute('r')).toBe('1.6')
+    expect(svg.classList.contains('spark-warn')).toBe(true)
+  })
+
+  it('draws a one-point run next to a longer run as a circle plus a polyline', () => {
+    const svg = render({ values: [1, null, 5, 6, 7] })
+    expect(svg.querySelectorAll('circle')).toHaveLength(1)
+    expect(svg.querySelectorAll('polyline')).toHaveLength(1)
   })
 
   it('without data draws one flat line on the floor in the quiet colour', () => {
