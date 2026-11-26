@@ -2,7 +2,7 @@
 
 | 项 | 内容 |
 |---|---|
-| 状态 | 草案 v2（等待所有者批准） |
+| 状态 | 已批准（2026-11-26） |
 | 日期 | 2026-11-26 |
 | 里程碑 | 插在 M2 与 M3 之间 |
 | 依据 | [界面设计规范 v0.2](../architecture/ui-design.md)；[ADR-0012](../adr/0012-charts-and-fonts.md)；[总体设计](../architecture/overview.md) 第 14 节；ADR-0002；SPEC-0002、SPEC-0003 |
