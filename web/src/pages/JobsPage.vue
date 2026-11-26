@@ -1,17 +1,22 @@
 <script setup lang="ts">
+// Jobs, newest first, in a card; a row opens the job, and expands to its steps.
 import { NButton, NDataTable, NTag, type DataTableColumns } from 'naive-ui'
 import { computed, h, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { RouterLink } from 'vue-router'
 
-import { jobErrorText, jobReason } from '@/utils/messages'
-
 import type { Job, JobState } from '@/api/types'
 import StateView from '@/components/StateView.vue'
+import { usePhone } from '@/composables/useNarrow'
+import { navCrumb } from '@/shell/nav'
 import { useJobsStore } from '@/stores/jobs'
+import Card from '@/ui/Card.vue'
+import PageHead from '@/ui/PageHead.vue'
 import { formatTime, unitName } from '@/utils/format'
+import { jobErrorText, jobReason } from '@/utils/messages'
 
 const store = useJobsStore()
+const phone = usePhone()
 const { t, te } = useI18n()
 
 const stateType: Record<JobState, 'default' | 'info' | 'success' | 'warning' | 'error'> = {
@@ -68,10 +73,12 @@ const columns = computed<DataTableColumns<Job>>(() => [
         formatTime(j.created_at),
       ),
   },
-  { title: t('jobs.action'), key: 'action', width: 100, render: (j) => jobLabel(j) },
+  { title: t('jobs.action'), key: 'action', width: 110, render: (j) => jobLabel(j) },
   {
     title: t('jobs.targets'),
     key: 'targets',
+    minWidth: 220,
+    ellipsis: { tooltip: true },
     // discovered.* jobs name objects; an adopt job also lists the units it created.
     render: (j) =>
       (j.targets.length ? j.targets.map(unitName) : (j.objects ?? []).map((o) => o.name)).join(', '),
@@ -91,14 +98,21 @@ const columns = computed<DataTableColumns<Job>>(() => [
     width: 160,
     render: (j) => `${j.principal.kind}:${j.principal.name ?? j.principal.id}`,
   },
-  { title: t('jobs.reason'), key: 'reason', render: (j) => jobReason(j, t, te) },
+  {
+    title: t('jobs.reason'),
+    key: 'reason',
+    minWidth: 200,
+    ellipsis: { tooltip: true },
+    render: (j) => jobReason(j, t, te),
+  },
 ])
 
 onMounted(() => void store.load())
 </script>
 
 <template>
-  <div class="page">
+  <div class="jobs">
+    <PageHead :crumb="navCrumb(t, 'jobs')" :title="t('jobs.title')" :summary="t('jobs.intro')" />
     <StateView
       :loading="!store.loaded && store.loading"
       :error="!store.loaded ? store.error : null"
@@ -106,14 +120,35 @@ onMounted(() => void store.load())
       :empty-text="t('jobs.empty')"
       @retry="store.load()"
     >
-      <NDataTable
-        :columns="columns"
-        :data="store.items"
-        :row-key="(j: Job) => j.id"
-        size="small"
-        :scroll-x="900"
-      />
-      <NButton v-if="store.nextCursor" class="more" size="small" @click="store.loadMore()">{{
+      <Card v-if="phone" class="lines" data-jobs-lines>
+        <RouterLink
+          v-for="j in store.items"
+          :key="j.id"
+          :to="{ name: 'job', params: { id: j.id } }"
+          class="line"
+          :data-job-link="j.id"
+        >
+          <span class="when">{{ formatTime(j.created_at) }}</span>
+          <NTag size="small" :type="stateType[j.state]" :bordered="false">{{
+            t(`jobs.states.${j.state}`)
+          }}</NTag>
+          <span class="what">{{ jobLabel(j) }}</span>
+          <span class="who">{{
+            (j.targets.length ? j.targets.map(unitName) : (j.objects ?? []).map((o) => o.name)).join(', ')
+          }}</span>
+        </RouterLink>
+      </Card>
+      <Card v-else class="table" data-jobs-table>
+        <NDataTable
+          :columns="columns"
+          :data="store.items"
+          :row-key="(j: Job) => j.id"
+          size="small"
+          :bordered="false"
+          :scroll-x="900"
+        />
+      </Card>
+      <NButton v-if="store.nextCursor" class="more" @click="store.loadMore()">{{
         t('common.loadMore')
       }}</NButton>
     </StateView>
@@ -121,14 +156,61 @@ onMounted(() => void store.load())
 </template>
 
 <style scoped>
+.jobs {
+  display: flex;
+  flex-direction: column;
+  gap: var(--card-gap);
+  min-width: 0;
+}
 .more {
-  margin-top: 12px;
+  align-self: flex-start;
+}
+.line {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 4px 10px;
+  align-items: center;
+  min-height: 56px;
+  padding: 10px 16px;
+  border-top: 1px solid var(--line);
+  color: var(--text);
+  text-decoration: none;
+}
+.line:first-of-type {
+  border-top: 0;
+}
+.line:hover {
+  background: var(--hover);
+  text-decoration: none;
+}
+.when {
+  white-space: nowrap;
+}
+.what {
+  grid-column: 1;
+  font-size: var(--fs-sm);
+}
+.who {
+  grid-column: 1 / -1;
+  overflow: hidden;
+  font-size: var(--fs-xs);
+  color: var(--text-3);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.table :deep(.n-data-table-th) {
+  height: 40px;
+  font-size: var(--fs-xs);
+  white-space: nowrap;
+}
+.table :deep(.n-data-table-td) {
+  padding: 10px 12px;
 }
 :deep(.step) {
   margin: 4px 0;
 }
 :deep(.err) {
-  font-size: 12px;
   margin-top: 2px;
+  font-size: var(--fs-xs);
 }
 </style>

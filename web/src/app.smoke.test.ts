@@ -662,6 +662,9 @@ describe('app shell', () => {
 
   it('clears the spec problems banner when the problem set becomes empty', async () => {
     expect(root.textContent).toContain('个配置文件无法加载')
+    // It is one of our cards in the warn style, not a Naive UI alert.
+    expect(root.querySelector('[data-spec-problems]')!.classList.contains('card-warn')).toBe(true)
+    expect(root.querySelector('.n-alert')).toBeNull()
     const src = FakeEventSource.instances.find((s) => s.url.startsWith('/api/v1/events/stream'))!
     src.emit('spec.problems_changed', {
       id: 50,
@@ -1783,6 +1786,10 @@ describe('app shell', () => {
     await router.push('/units')
     await settle()
     expect(root.querySelector('[data-unit-table]')).toBeNull()
+    // Filters: the search field and one 筛选 button; the three selects are in its sheet.
+    expect(root.querySelector('[data-filter-button]')!.textContent).toContain('筛选')
+    expect(root.querySelector('.filters [data-sync-filter]')).toBeNull()
+    expect(root.querySelector('[data-filter-count]')).toBeNull()
     const lines = [...root.querySelectorAll('[data-unit-lines] [data-unit-row]')]
     expect(lines.map((l) => l.getAttribute('data-unit-row'))).toEqual([
       'local/process/down',
@@ -1791,6 +1798,55 @@ describe('app shell', () => {
     expect(lines[1]!.querySelector('[data-sparkline]')).not.toBeNull()
     expect(lines[0]!.getAttribute('data-state')).toBe('should_run')
     happy?.setViewport({ width: 1024, height: 768 })
+    await router.push('/')
+    await settle()
+  })
+
+  it('writes every page head crumb as its nav group and its own name', async () => {
+    const { router } = await import('@/router')
+    for (const [path, crumb] of [
+      ['/units', '概览 / 服务'],
+      ['/inbox', '概览 / 未纳管'],
+      ['/jobs', '记录 / 任务'],
+      ['/boots', '记录 / 开机记录'],
+      ['/settings', '系统 / 设置'],
+      ['/units/new', '概览 / 新建服务'],
+      ['/jobs/j1', '记录 / 任务'],
+      ['/boots/b1', '记录 / 开机记录'],
+    ] as const) {
+      await router.push(path)
+      await settle()
+      expect(root.querySelector('.pagehead .crumb')!.textContent, path).toBe(crumb)
+    }
+    await router.push('/')
+    await settle()
+  })
+
+  it('shows the form as sectioned cards with an eyebrow head, and the action bar', async () => {
+    const { router } = await import('@/router')
+    await router.push('/units/new')
+    await settle()
+    root.querySelector<HTMLElement>('[data-template="executable"]')!.click()
+    await settle()
+    const cards = [...root.querySelectorAll('[data-section-card]')]
+    expect(cards.map((c) => c.getAttribute('data-section-card'))).toEqual(['metadata', 'spec'])
+    expect(cards[0]!.querySelector('header')!.textContent).toContain('METADATA')
+    expect(root.querySelector('[data-toolbar] [data-save]')).not.toBeNull()
+    expect(root.querySelector('.n-alert')).toBeNull()
+    await router.push('/')
+    await settle()
+  })
+
+  it('shows the login page without navigation: a glass card with two inputs and one primary button', async () => {
+    const { router } = await import('@/router')
+    await router.push('/login')
+    await settle()
+    const page = root.querySelector('[data-login]')!
+    expect(page.querySelectorAll('input')).toHaveLength(2)
+    expect(page.querySelectorAll('.n-button--primary-type')).toHaveLength(1)
+    expect(root.querySelector('[data-sidenav]')).toBeNull()
+    expect(root.querySelector('[data-tabbar]')).toBeNull()
+    expect(page.querySelector('[data-theme-toggle]')).not.toBeNull()
     await router.push('/')
     await settle()
   })

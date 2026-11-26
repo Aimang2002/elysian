@@ -2,11 +2,12 @@
 // The schema-driven unit form: the generic unit schema with the selected
 // provider's schema merged into `spec`. Errors from the preflight show
 // under their fields; errors no field claims are listed on top.
-import { NAlert, NForm } from 'naive-ui'
+import { NForm } from 'naive-ui'
 import { computed, provide, ref, toRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import type { JsonSchema, UnitDoc } from '@/api/types'
+import Card from '@/ui/Card.vue'
 
 import { formKey } from './context'
 import { pathKey, setAt, type Path } from './doc'
@@ -50,23 +51,29 @@ const leftovers = computed(() => unclaimed(props.errors, claimed.value))
 
 <template>
   <NForm label-placement="top" :show-require-mark="false" class="unit-form">
-    <NAlert v-if="leftovers.length" type="error" :show-icon="true" class="leftovers" data-form-errors>
-      <div>{{ t('form.otherErrors') }}</div>
-      <ul class="mono">
-        <li v-for="[field, msg] in leftovers" :key="field">{{ field || t('form.document') }}: {{ msg }}</li>
-      </ul>
-    </NAlert>
+    <Card v-if="leftovers.length" tone="danger" class="leftovers" data-form-errors>
+      <div class="leftovers-body">
+        <div>{{ t('form.otherErrors') }}</div>
+        <ul class="mono">
+          <li v-for="[field, msg] in leftovers" :key="field">{{ field || t('form.document') }}: {{ msg }}</li>
+        </ul>
+      </div>
+    </Card>
     <SchemaField :schema="schema" :value="doc" :path="[]" name="" root />
   </NForm>
 </template>
 
 <style scoped>
 .leftovers {
-  margin-bottom: 12px;
+  margin-bottom: var(--card-gap);
+}
+.leftovers-body {
+  padding: 12px 20px;
+  font-size: var(--fs-sm);
 }
 .leftovers ul {
   margin: 4px 0 0;
   padding-left: 18px;
-  font-size: 12px;
+  font-size: var(--fs-xs);
 }
 </style>

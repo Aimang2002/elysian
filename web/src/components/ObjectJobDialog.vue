@@ -3,7 +3,8 @@
 // object. The dialog lists what will happen, then follows the job's steps
 // live and ends with the summary; a failed object says why (step
 // error_code), the others are not affected.
-import { NAlert, NButton, NModal, NTag } from 'naive-ui'
+import { NButton, NModal, NTag } from 'naive-ui'
+import Notice from '@/ui/Notice.vue'
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { RouterLink } from 'vue-router'
@@ -111,7 +112,7 @@ async function run(): Promise<void> {
       <strong>{{ t('batch.summary', live.summary) }}</strong>
       <RouterLink :to="{ name: 'job', params: { id: live.id } }">{{ t('batch.openJob') }}</RouterLink>
     </div>
-    <NAlert v-if="error" type="error" :show-icon="true">{{ error }}</NAlert>
+    <Notice v-if="error">{{ error }}</Notice>
     <template #footer>
       <div class="footer">
         <NButton @click="emit('update:show', false)">{{

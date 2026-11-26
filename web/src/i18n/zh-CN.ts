@@ -45,6 +45,7 @@ export default {
   theme: { toDay: '切换到白天', toNight: '切换到夜间' },
   auth: {
     title: '登录 Operations',
+    signIn: '登录控制台',
     username: '用户名',
     password: '密码',
     submit: '登录',
@@ -360,6 +361,7 @@ export default {
   },
   config: { title: '配置（只读）', hint: '这里以只读方式显示当前配置；点上方的"编辑"修改。' },
   jobs: {
+    intro: '每次变更都是一个任务：谁在什么时候做了什么，以及每一步的结果。',
     summary: '成功 {succeeded}，失败 {failed}，跳过 {skipped}',
     result: '结果',
     reasonCode: {
@@ -571,6 +573,7 @@ export default {
   },
   bootRec: {
     title: '开机记录',
+    intro: '每次开机后，面板拉起了哪些服务、它们什么时候就绪。',
     empty: '还没有开机记录。',
     inProgress: '开机中：已就绪 {ready} / 共 {total}',
     allReady: '开机后 {total} 个服务全部就绪，用时 {duration}',

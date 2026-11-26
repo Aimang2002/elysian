@@ -245,6 +245,13 @@ npm 镜像配置在用户级 `~/.npmrc`，仓库里不提交 `.npmrc`。
 - 服务列表的表格行和手机上的行：`components/ListRowActions.vue`（一个主操作加"更多"）和 `components/UnitLine.vue`（与总览板块行是同一个组件）。
 - 日志区是 `components/LogViewer.vue`（深色终端面板，`--terminal-bg`、`--terminal-text`、`--terminal-dim`），暂停和"FOLLOW"指示在 `LogsCard` 的卡片头里。
 
+### 页面写法与共用样式
+
+- 没有全局的"旧样式"文件：颜色、字号、间距、圆角都是令牌（`styles/tokens.css`），基础样式在 `styles/base.css`（页面、焦点环、减少动效、`.mono`，以及按含义着色的 `.tone-ok` / `.tone-warn` / `.tone-danger` / `.tone-muted`），终端的 ANSI 调色板在 `styles/terminal.css`（颜色是 `--ansi-0` … `--ansi-15` 令牌，深色面板在两种主题下都用同一套）。组件自己的样式写在组件里，只用令牌。
+- 一个页面是 `PageHead`（面包屑 = 导航分组 + 页面名，`shell/nav.ts` 的 `navCrumb`）加若干 `Card`，每张卡片用 `CardHead` 的等宽小标题（`GROUPS`、`TOKENS`、`STEPS` …）。表格放在卡片里；错误、警告用 `Card` 的 `tone` 或 `ui/Notice.vue`，不用 Naive UI 的 `NAlert`。
+- 表单（`form/SchemaField.vue`）：顶层的每个小节是一张带小标题（`METADATA`、`SPEC` …）的卡片，小节里的字段仍由 Schema 生成；保存栏（`UnitEditPage`）桌面上贴在窗口底部，手机上贴在顶部栏下面。
+- 登录页没有导航：氛围层上居中的一张玻璃卡片（标志、两个输入框、一个主按钮）。
+
 ### 状态呈现与主操作
 
 - `src/status/present.ts` 的 `present(unit)` 是界面上状态的唯一来源：颜色（`ok` / `warn` / `danger` / `busy` / `muted` / `unknown`）、标签（i18n 键 `present.label.<key>`）、所属分组（`ok` / `attention` / `busy` / `held` / `unknown`，总览读数和列表筛选用它）、严重程度。**页面不自己判断状态**；新增一种状态：在 `present.ts` 和设计规范第 5 节的表里加一行，补测试。`phaseTone`、`healthLook`（阶段和健康的文字行）也在这个文件里。

@@ -3,7 +3,6 @@
 // objects and arrays. Behaviour comes only from the schema: types,
 // enums and x-ops-* annotations; no provider-specific code.
 import {
-  NAlert,
   NButton,
   NCollapse,
   NCollapseItem,
@@ -23,6 +22,8 @@ import { useI18n } from 'vue-i18n'
 import type { JsonSchema } from '@/api/types'
 
 import GroupPicker from '@/components/GroupPicker.vue'
+import Card from '@/ui/Card.vue'
+import CardHead from '@/ui/CardHead.vue'
 
 import ArgsEditor from './ArgsEditor.vue'
 import { formKey } from './context'
@@ -31,7 +32,15 @@ import { errorFor } from './errors'
 import KvEditor from './KvEditor.vue'
 import { ann, props as orderedProps, schemaType, visible } from './schema'
 
-const props = defineProps<{ schema: JsonSchema; value: unknown; path: Path; name: string; root?: boolean }>()
+const props = defineProps<{
+  schema: JsonSchema
+  value: unknown
+  path: Path
+  name: string
+  root?: boolean
+  /** Drawn inside the card of its section: no title of its own. */
+  card?: boolean
+}>()
 const ctx = inject(formKey)!
 const { t } = useI18n()
 
@@ -62,6 +71,12 @@ const placeholder = computed(() => {
 })
 
 if (leaf.value) ctx.claim(props.path)
+
+/** An object schema that renders as a section of fields (not a key/value table). */
+function isSectionSchema(s: JsonSchema): boolean {
+  return schemaType(s) === 'object' && !(ann(s).widget === 'kv' || (s.additionalProperties && !s.properties))
+}
+const titleOf = (s: JsonSchema, name: string) => (typeof s.title === 'string' ? s.title : name)
 
 const children = computed(() => orderedProps(props.schema).filter(([, s]) => visible(s, props.value)))
 const basic = computed(() => children.value.filter(([, s]) => !ann(s).advanced))
@@ -111,9 +126,9 @@ function removeItem(i: number): void {
 </script>
 
 <template>
-  <!-- sections: objects with properties -->
-  <div v-if="isSection" class="section" :class="{ root }" :data-field="key">
-    <div v-if="!root" class="section-head">
+  <!-- sections: objects with properties. The top level ones are cards with an eyebrow head. -->
+  <div v-if="isSection" class="section" :class="{ root, card }" :data-field="key">
+    <div v-if="!root && (!card || a.optionalSection)" class="section-head">
       <span class="section-title">{{ label }}</span>
       <NTag v-if="a.effect === 'restart'" size="tiny" type="warning" :bordered="false">{{
         t('form.effectRestart')
@@ -127,18 +142,29 @@ function removeItem(i: number): void {
       />
     </div>
     <p v-if="help && !root" class="help tone-muted">{{ help }}</p>
-    <NAlert v-if="a.notice" type="warning" :show-icon="true" class="notice">{{
-      t(`form.notice.${a.notice}`)
-    }}</NAlert>
+    <p v-if="a.notice" class="notice" role="note">{{ t(`form.notice.${a.notice}`) }}</p>
     <template v-if="!a.optionalSection || value !== undefined">
-      <SchemaField
-        v-for="[child, s] in basic"
-        :key="child"
-        :schema="s"
-        :value="getAt(value, [child])"
-        :path="[...path, child]"
-        :name="child"
-      />
+      <template v-for="[child, s] in basic" :key="child">
+        <Card v-if="root && isSectionSchema(s)" class="section-card" :data-section-card="child">
+          <CardHead :code="child.toUpperCase()" :title="titleOf(s, child)" />
+          <div class="card-body">
+            <SchemaField
+              :schema="s"
+              :value="getAt(value, [child])"
+              :path="[...path, child]"
+              :name="child"
+              card
+            />
+          </div>
+        </Card>
+        <SchemaField
+          v-else
+          :schema="s"
+          :value="getAt(value, [child])"
+          :path="[...path, child]"
+          :name="child"
+        />
+      </template>
       <NCollapse v-if="advanced.length">
         <NCollapseItem :title="t('form.advanced')" :name="key + '-adv'">
           <SchemaField
@@ -211,9 +237,7 @@ function removeItem(i: number): void {
     :data-field="key"
   >
     <div class="control">
-      <NAlert v-if="a.notice" type="warning" :show-icon="true" class="notice">{{
-        t(`form.notice.${a.notice}`)
-      }}</NAlert>
+      <p v-if="a.notice" class="notice" role="note">{{ t(`form.notice.${a.notice}`) }}</p>
       <KvEditor v-if="isKv" :value="value" :disabled="disabled" @update="set" />
       <ArgsEditor
         v-else-if="type === 'array' && a.widget === 'args'"
@@ -283,13 +307,25 @@ function removeItem(i: number): void {
 
 <style scoped>
 .section {
-  border-left: 2px solid var(--ops-border);
+  border-left: 2px solid var(--line-2);
   padding: 4px 0 4px 12px;
   margin: 6px 0 10px;
 }
 .section.root {
+  display: flex;
+  flex-direction: column;
+  gap: var(--card-gap);
   border-left: none;
   padding-left: 0;
+  margin: 0;
+}
+.section.card {
+  border-left: none;
+  padding: 0;
+  margin: 0;
+}
+.card-body {
+  padding: 16px 20px 6px;
 }
 .section-head {
   display: flex;
@@ -306,7 +342,17 @@ function removeItem(i: number): void {
   display: block;
 }
 .notice {
-  margin-bottom: 8px;
+  margin: 0 0 8px;
+  padding: 8px 12px;
+  border: 1px solid var(--warn-line);
+  border-radius: var(--r-md);
+  background: var(--warn-soft);
+  font-size: var(--fs-sm);
+}
+@media (max-width: 767px) {
+  .card-body {
+    padding: 14px 16px 4px;
+  }
 }
 .control {
   display: flex;
@@ -343,8 +389,8 @@ function removeItem(i: number): void {
   display: flex;
   align-items: flex-start;
   gap: 6px;
-  border: 1px dashed var(--ops-border);
-  border-radius: 6px;
+  border: 1px dashed var(--line-2);
+  border-radius: var(--r-sm);
   padding: 6px 8px;
 }
 .item-fields {

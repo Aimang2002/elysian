@@ -1,17 +1,21 @@
 <script setup lang="ts">
 // One job with its steps, kept current through job.updated events.
-import { NAlert, NButton, NCard, NDescriptions, NDescriptionsItem, NTag } from 'naive-ui'
+import { NTag } from 'naive-ui'
 import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { RouterLink } from 'vue-router'
 
-import { jobErrorText, jobReason, skipText, stepErrorText } from '@/utils/messages'
-
 import type { Job, JobState, JobStep } from '@/api/types'
 import StateView from '@/components/StateView.vue'
 import { unitRoute } from '@/router'
+import { navCrumb } from '@/shell/nav'
 import { useJobsStore } from '@/stores/jobs'
+import Card from '@/ui/Card.vue'
+import CardHead from '@/ui/CardHead.vue'
+import FactList, { type Fact } from '@/ui/FactList.vue'
+import PageHead from '@/ui/PageHead.vue'
 import { formatTime } from '@/utils/format'
+import { jobErrorText, jobReason, skipText, stepErrorText } from '@/utils/messages'
 
 const props = defineProps<{ id: string }>()
 const store = useJobsStore()
@@ -51,6 +55,29 @@ function effectText(code: string): string {
   return te(`preflight.effect.${code}`) ? t(`preflight.effect.${code}`) : code
 }
 
+const facts = computed<Fact[]>(() => {
+  const j = job.value
+  if (!j) return []
+  const out: Fact[] = [
+    { key: 'action', label: t('jobs.action'), value: jobLabel(j), mono: false },
+    { key: 'state', label: t('jobs.state'), value: t(`jobs.states.${j.state}`), mono: false },
+    {
+      key: 'principal',
+      label: t('jobs.principal'),
+      value: `${j.principal.kind}:${j.principal.name ?? j.principal.id}`,
+      mono: false,
+    },
+  ]
+  if (j.reason || j.reason_code)
+    out.push({ key: 'reason', label: t('jobs.reason'), value: jobReason(j, t, te), mono: false })
+  out.push({ key: 'created', label: t('jobs.created'), value: formatTime(j.created_at), mono: false })
+  if (j.summary)
+    out.push({ key: 'summary', label: t('jobs.result'), value: t('jobs.summary', j.summary), mono: false })
+  if (j.finished_at)
+    out.push({ key: 'finished', label: t('jobs.finished'), value: formatTime(j.finished_at), mono: false })
+  return out
+})
+
 async function load(): Promise<void> {
   loading.value = true
   try {
@@ -67,10 +94,12 @@ watch(() => props.id, load)
 </script>
 
 <template>
-  <div class="page">
-    <RouterLink :to="{ name: 'jobs' }">
-      <NButton size="small" quaternary>{{ t('jobs.back') }}</NButton>
-    </RouterLink>
+  <div class="job">
+    <PageHead :crumb="navCrumb(t, 'jobs')" :title="t('jobs.detailTitle', { id: job?.id ?? id })">
+      <template #actions>
+        <RouterLink :to="{ name: 'jobs' }" class="back">{{ t('jobs.back') }}</RouterLink>
+      </template>
+    </PageHead>
     <StateView
       :loading="loading && !job"
       :error="!job ? error : null"
@@ -79,39 +108,36 @@ watch(() => props.id, load)
       @retry="load"
     >
       <template v-if="job">
-        <h1 class="title mono">{{ t('jobs.detailTitle', { id: job.id }) }}</h1>
-        <NCard size="small" class="block">
-          <NDescriptions :column="1" label-placement="left" size="small">
-            <NDescriptionsItem :label="t('jobs.action')">{{ jobLabel(job) }}</NDescriptionsItem>
-            <NDescriptionsItem :label="t('jobs.state')">
-              <NTag size="small" :type="stateType[job.state]" :bordered="false" data-job-state>{{
-                t(`jobs.states.${job.state}`)
-              }}</NTag>
-            </NDescriptionsItem>
-            <NDescriptionsItem :label="t('jobs.principal')"
-              >{{ job.principal.kind }}:{{ job.principal.name ?? job.principal.id }}</NDescriptionsItem
-            >
-            <NDescriptionsItem v-if="job.reason || job.reason_code" :label="t('jobs.reason')">
-              <span data-job-reason>{{ jobReason(job, t, te) }}</span>
-            </NDescriptionsItem>
-            <NDescriptionsItem :label="t('jobs.created')">{{ formatTime(job.created_at) }}</NDescriptionsItem>
-            <NDescriptionsItem v-if="job.summary" :label="t('jobs.result')">
-              <span data-job-summary>{{ t('jobs.summary', job.summary) }}</span>
-            </NDescriptionsItem>
-            <NDescriptionsItem v-if="job.finished_at" :label="t('jobs.finished')">{{
-              formatTime(job.finished_at)
-            }}</NDescriptionsItem>
-          </NDescriptions>
-        </NCard>
-        <NAlert v-if="job.error" type="error" class="block" :show-icon="true">{{
-          jobErrorText(job, t, te)
-        }}</NAlert>
-        <NCard v-if="job.preflight?.effects?.length" size="small" :title="t('jobs.effects')" class="block">
+        <Card :aria-label="t('jobs.detailTitle', { id: job.id })">
+          <div class="body">
+            <FactList :rows="facts">
+              <template #value="{ row }">
+                <NTag
+                  v-if="row.key === 'state'"
+                  size="small"
+                  :type="stateType[job.state]"
+                  :bordered="false"
+                  data-job-state
+                  >{{ row.value }}</NTag
+                >
+                <span v-else-if="row.key === 'reason'" data-job-reason>{{ row.value }}</span>
+                <span v-else-if="row.key === 'summary'" data-job-summary>{{ row.value }}</span>
+                <template v-else>{{ row.value }}</template>
+              </template>
+            </FactList>
+          </div>
+        </Card>
+        <Card v-if="job.error" tone="danger" data-job-error>
+          <p class="error-text">{{ jobErrorText(job, t, te) }}</p>
+        </Card>
+        <Card v-if="job.preflight?.effects?.length">
+          <CardHead code="EFFECTS" :title="t('jobs.effects')" />
           <ul class="list">
             <li v-for="e in job.preflight.effects" :key="e.code">{{ effectText(e.code) }}</li>
           </ul>
-        </NCard>
-        <NCard size="small" :title="t('jobs.steps')" class="block">
+        </Card>
+        <Card>
+          <CardHead code="STEPS" :title="t('jobs.steps')" />
           <div v-for="(s, i) in job.steps ?? []" :key="i" class="step" data-step>
             <span class="mono tone-muted layer">{{ s.layer + 1 }}</span>
             <NTag size="small" :type="stepType[s.state]" :bordered="false">{{
@@ -128,40 +154,55 @@ watch(() => props.id, load)
             }}</span>
             <div v-if="s.error" class="tone-danger err" data-step-error>{{ stepErrorText(s, t, te) }}</div>
           </div>
-        </NCard>
+        </Card>
       </template>
     </StateView>
   </div>
 </template>
 
 <style scoped>
-.title {
-  font-size: 18px;
-  margin: 12px 0;
+.job {
+  display: flex;
+  flex-direction: column;
+  gap: var(--card-gap);
+  min-width: 0;
 }
-.block {
-  margin-bottom: 12px;
+.back {
+  font-size: var(--fs-sm);
+}
+.body {
+  padding: 4px 20px 8px;
+}
+.error-text {
+  margin: 0;
+  padding: 14px 20px;
+  color: var(--danger);
 }
 .list {
   margin: 0;
-  padding-left: 18px;
+  padding: 12px 20px 14px 38px;
+  font-size: var(--fs-sm);
 }
 .step {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
-  padding: 6px 0;
-  border-bottom: 1px solid var(--ops-border);
+  padding: 10px 20px;
+  border-bottom: 1px solid var(--line);
+  font-size: var(--fs-sm);
+}
+.step:last-child {
+  border-bottom: 0;
 }
 .layer {
   width: 18px;
 }
 .time {
-  font-size: 12px;
+  font-size: var(--fs-xs);
 }
 .err {
   width: 100%;
-  font-size: 12px;
+  font-size: var(--fs-xs);
 }
 </style>

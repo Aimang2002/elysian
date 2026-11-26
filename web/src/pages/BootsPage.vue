@@ -8,11 +8,14 @@ import { RouterLink } from 'vue-router'
 import { api } from '@/api/client'
 import type { BootSession } from '@/api/types'
 import StateView from '@/components/StateView.vue'
-import { useNarrow } from '@/composables/useNarrow'
+import { usePhone } from '@/composables/useNarrow'
+import { navCrumb } from '@/shell/nav'
+import Card from '@/ui/Card.vue'
+import PageHead from '@/ui/PageHead.vue'
 import { formatDuration, formatTime } from '@/utils/format'
 
 const { t } = useI18n()
-const narrow = useNarrow()
+const narrow = usePhone()
 const items = ref<BootSession[]>([])
 const next = ref<string | undefined>()
 const loading = ref(true)
@@ -54,7 +57,7 @@ const columns = computed<DataTableColumns<BootSession>>(() => [
   {
     title: t('bootRec.started'),
     key: 'started_at',
-    width: 200,
+    width: 220,
     render: (b) =>
       h('span', { class: 'when' }, [
         h(RouterLink, { to: { name: 'boot', params: { id: b.id } }, 'data-boot-link': b.id }, () =>
@@ -79,8 +82,8 @@ onMounted(load)
 </script>
 
 <template>
-  <div class="page">
-    <h1 class="title">{{ t('bootRec.title') }}</h1>
+  <div class="boots">
+    <PageHead :crumb="navCrumb(t, 'boots')" :title="t('bootRec.title')" :summary="t('bootRec.intro')" />
     <StateView
       :loading="loading"
       :error="error"
@@ -88,48 +91,68 @@ onMounted(load)
       :empty-text="t('bootRec.empty')"
       @retry="load"
     >
-      <div v-if="narrow" class="cards">
+      <Card v-if="narrow" class="lines">
         <RouterLink
           v-for="b in items"
           :key="b.id"
           :to="{ name: 'boot', params: { id: b.id } }"
-          class="card"
+          class="line"
           :data-boot-link="b.id"
         >
-          <span>{{ formatTime(b.started_at) }}</span>
+          <span class="when">{{ formatTime(b.started_at) }}</span>
           <NTag v-if="b.simulated" size="tiny" :bordered="false">{{ t('bootRec.simulated') }}</NTag>
           <NTag size="small" :type="result(b).tone" :bordered="false">{{ result(b).text }}</NTag>
         </RouterLink>
-      </div>
-      <NDataTable v-else :columns="columns" :data="items" :row-key="(b: BootSession) => b.id" size="small" />
-      <NButton v-if="next" size="small" class="more" @click="more">{{ t('common.loadMore') }}</NButton>
+      </Card>
+      <Card v-else class="table">
+        <NDataTable
+          :columns="columns"
+          :data="items"
+          :row-key="(b: BootSession) => b.id"
+          size="small"
+          :bordered="false"
+        />
+      </Card>
+      <NButton v-if="next" class="more" @click="more">{{ t('common.loadMore') }}</NButton>
     </StateView>
   </div>
 </template>
 
 <style scoped>
-.title {
-  font-size: 20px;
-  margin: 0 0 12px;
-}
-.cards {
+.boots {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--card-gap);
+  min-width: 0;
 }
-.card {
+.more {
+  align-self: flex-start;
+}
+.table :deep(.n-data-table-th) {
+  height: 40px;
+  font-size: var(--fs-xs);
+}
+.table :deep(.n-data-table-td) {
+  height: 52px;
+  padding: 8px 12px;
+}
+.line {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
-  padding: 10px 12px;
-  border-radius: 8px;
-  border: 1px solid var(--ops-border);
-  background: var(--ops-surface);
-  color: inherit;
+  gap: 6px 10px;
+  min-height: 56px;
+  padding: 10px 16px;
+  border-top: 1px solid var(--line);
+  color: var(--text);
+  text-decoration: none;
 }
-.more {
-  margin-top: 12px;
+.line:first-of-type {
+  border-top: 0;
+}
+.line:hover {
+  background: var(--hover);
+  text-decoration: none;
 }
 :deep(.when) {
   white-space: nowrap;

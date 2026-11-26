@@ -591,6 +591,7 @@ Vue 3 + TypeScript + Vite + Pinia + Vue Router + Naive UI。构建产物内嵌�
 - **令牌与主题**：所有颜色、字号、间距、圆角是 `styles/tokens.css` 里的 CSS 变量，夜间和白天各一套，`styles/theme.ts` 由同一组值生成 Naive UI 的主题覆盖；测试保证两处一致，并保证其它 `.vue` / `.ts` 里没有颜色字面量。首次访问跟随系统，点击切换后记在浏览器里（`<html data-theme>`）；`index.html` 内联一小段脚本在应用加载前设置它，没有闪烁，服务器用该脚本的 SHA-256 哈希把它写进内容安全策略（脚本从不允许 `unsafe-inline`）。
 - **状态呈现**：界面上每一种状态的颜色、标签、是否"需要处理"都由 `status/present.ts` 一个函数从后端的 `sync`、`drift`、`flapping`、`phase`、`health`、`reason_code`、`provider_unavailable` 推出；主操作由 `status/primary-action.ts` 推出。两者都有覆盖设计规范每一行的单元测试，页面不自己判断状态。
 - **来源展示**：总览的板块、列表的来源列只读 Provider 的 `display`，前端不写死来源种类。
+- **页面写法**：每个页面都是 `PageHead` 加 `Card`（表单按小节分成带小标题的卡片，保存栏桌面上贴窗口底部、手机上贴顶部；登录页没有导航，是氛围层上居中的玻璃卡片）。没有全局的旧样式表，组件只使用令牌。
 
 ### 14.4 可扩展性做法
 

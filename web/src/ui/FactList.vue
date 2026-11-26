@@ -17,9 +17,9 @@ defineProps<{ rows: Fact[] }>()
   <div class="facts">
     <div v-for="r in rows" :key="r.key" class="fact">
       <span class="k">{{ r.label }}</span>
-      <span class="v" :class="{ plain: r.mono === false }" :title="r.value" :data-attr="r.key">{{
-        r.value
-      }}</span>
+      <span class="v" :class="{ plain: r.mono === false }" :title="r.value" :data-attr="r.key"
+        ><slot name="value" :row="r">{{ r.value }}</slot></span
+      >
     </div>
     <slot />
   </div>

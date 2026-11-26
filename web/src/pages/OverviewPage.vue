@@ -2,7 +2,7 @@
 // The one-glance page (design guide 6.2): a verdict with its readouts, the
 // services that need attention with one action each, and one board per
 // source (from the provider's own `display`) with a near-hour CPU curve.
-import { NAlert, NButton, NModal, NSpace, useMessage } from 'naive-ui'
+import { NButton, NModal, NSpace, useMessage } from 'naive-ui'
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { RouterLink } from 'vue-router'
@@ -16,6 +16,8 @@ import { present } from '@/status/present'
 import { useMetaStore } from '@/stores/meta'
 import { useSparklinesStore } from '@/stores/sparklines'
 import { useUnitsStore } from '@/stores/units'
+import Card from '@/ui/Card.vue'
+import CardHead from '@/ui/CardHead.vue'
 import Colophon from '@/ui/Colophon.vue'
 import PageHead from '@/ui/PageHead.vue'
 import { errorMessage } from '@/utils/errors'
@@ -214,14 +216,20 @@ const colophon = computed(() => {
       </template>
 
       <div class="stack" :class="{ stale: store.stale }">
-        <NAlert v-if="store.specProblems.length" type="error" :show-icon="true" data-spec-problems>
-          {{ t('overview.specProblems', { count: store.specProblems.length }) }}
+        <Card v-if="store.specProblems.length" tone="warn" aria-labelledby="spec-title" data-spec-problems>
+          <CardHead
+            code="SPEC"
+            :title="t('overview.specProblems', { count: store.specProblems.length })"
+            title-id="spec-title"
+            tone="warn"
+            compact
+          />
           <ul class="problems mono">
             <li v-for="p in store.specProblems" :key="p.file">
               {{ p.file }}: {{ p.errors[0]?.field }} {{ p.errors[0]?.message }}
             </li>
           </ul>
-        </NAlert>
+        </Card>
 
         <StatusCard :verdict="verdict" :sentence="sentence" :explain="explain" :counts="store.counts">
           <template v-if="verdict.kind === 'degraded'" #explain>
@@ -333,9 +341,10 @@ const colophon = computed(() => {
   margin-left: 0.5em;
 }
 .problems {
-  margin: 6px 0 0;
-  padding-left: 18px;
+  margin: 0;
+  padding: 12px 20px 14px 38px;
   font-size: var(--fs-xs);
+  color: var(--text-2);
 }
 @media (max-width: 767px) {
   .overview,

@@ -3,7 +3,7 @@
 // container (attributes, never its environment), the boot-mismatch banner
 // with its two resolutions, and the note that unregistering leaves the
 // container alone.
-import { NAlert, NButton, NModal, NSpace, useMessage } from 'naive-ui'
+import { NButton, NModal, NSpace, useMessage } from 'naive-ui'
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 
@@ -11,6 +11,7 @@ import { ApiError } from '@/api/http'
 import type { UnitView } from '@/api/types'
 import { useUnitsStore } from '@/stores/units'
 import { errorMessage } from '@/utils/errors'
+import Notice from '@/ui/Notice.vue'
 import FactList, { type Fact } from '@/ui/FactList.vue'
 import { formatSpan, formatTime } from '@/utils/format'
 
@@ -73,13 +74,7 @@ async function sync(): Promise<void> {
 
 <template>
   <div class="docker" data-docker-panel>
-    <NAlert
-      v-if="unit.status.boot_mismatch && setting"
-      type="warning"
-      :show-icon="true"
-      class="block"
-      data-boot-mismatch
-    >
+    <Notice v-if="unit.status.boot_mismatch && setting" tone="warn" class="block" data-boot-mismatch>
       <div>{{ t('docker.mismatch') }}</div>
       <div class="tone-muted small">
         {{
@@ -95,7 +90,7 @@ async function sync(): Promise<void> {
         }}</NButton>
         <NButton size="small" data-boot-pull @click="ask = 'boot-pull'">{{ t('docker.pull') }}</NButton>
       </NSpace>
-    </NAlert>
+    </Notice>
     <GenericPanel :unit="unit" />
     <FactList :rows="rows" class="docker-facts" />
     <p class="tone-muted small note" data-unregister-note>{{ t('docker.unregisterNote') }}</p>

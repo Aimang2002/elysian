@@ -1,18 +1,7 @@
 <script setup lang="ts">
 // Create, edit and duplicate units. Form and YAML stay in sync; saving
 // runs a dry-run preflight first and shows errors, warnings and effects.
-import {
-  NAlert,
-  NButton,
-  NCard,
-  NInput,
-  NModal,
-  NRadioButton,
-  NRadioGroup,
-  NSpace,
-  NTag,
-  useMessage,
-} from 'naive-ui'
+import { NButton, NInput, NModal, NRadioButton, NRadioGroup, NSpace, NTag, useMessage } from 'naive-ui'
 import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
@@ -27,8 +16,14 @@ import { mergeProviderSchema } from '@/form/schema'
 import UnitForm from '@/form/UnitForm.vue'
 import { docToYaml, lineOf, YamlParseError, yamlToDoc } from '@/form/yamlText'
 import { unitRoute } from '@/router'
+import { navCrumb } from '@/shell/nav'
 import { useFormsStore } from '@/stores/forms'
+import { useMetaStore } from '@/stores/meta'
 import { useUnitsStore } from '@/stores/units'
+import Card from '@/ui/Card.vue'
+import CardHead from '@/ui/CardHead.vue'
+import Eyebrow from '@/ui/Eyebrow.vue'
+import PageHead from '@/ui/PageHead.vue'
 import { errorMessage } from '@/utils/errors'
 import { fieldErrorText } from '@/utils/messages'
 
@@ -36,6 +31,7 @@ const props = defineProps<{ node?: string; provider?: string; name?: string }>()
 const route = useRoute()
 const router = useRouter()
 const forms = useFormsStore()
+const meta = useMetaStore()
 const units = useUnitsStore()
 const message = useMessage()
 const { t, te } = useI18n()
@@ -238,8 +234,11 @@ watch(
 </script>
 
 <template>
-  <div class="page">
-    <h1 class="title">{{ editing ? t('edit.editTitle', { name }) : t('edit.newTitle') }}</h1>
+  <div class="edit">
+    <PageHead
+      :crumb="navCrumb(t, 'units', editing ? t('edit.edit') : t('edit.newUnit'))"
+      :title="editing ? t('edit.editTitle', { name }) : t('edit.newTitle')"
+    />
     <StateView
       :loading="forms.loading || (editing && !units.loaded)"
       :error="forms.error"
@@ -247,71 +246,52 @@ watch(
     >
       <!-- template picker -->
       <div v-if="!editing && !doc" class="templates" data-templates>
-        <p class="tone-muted">{{ t('edit.pickTemplate') }}</p>
-        <NCard
+        <p class="pick">{{ t('edit.pickTemplate') }}</p>
+        <button
           v-for="{ provider: kind, tpl } in templates"
           :key="kind + tpl.id"
-          hoverable
+          type="button"
           class="tpl"
           :data-template="tpl.id"
           @click="choose(tpl)"
         >
-          <div class="tpl-title">{{ tpl.title }}</div>
-          <div class="tone-muted tpl-desc">{{ tpl.description }}</div>
-        </NCard>
-        <NCard
+          <Eyebrow small>{{ meta.displayOf(kind).code }}</Eyebrow>
+          <span class="tpl-title">{{ tpl.title }}</span>
+          <span class="tpl-desc">{{ tpl.description }}</span>
+        </button>
+        <button
           v-for="kind in adoptable"
           :key="'adopt-' + kind"
-          hoverable
+          type="button"
           class="tpl"
           :data-adopt-entry="kind"
           @click="router.push({ name: 'inbox', query: { provider: kind } })"
         >
-          <div class="tpl-title">{{ t('edit.adoptExisting') }}</div>
-          <div class="tone-muted tpl-desc">{{ t('edit.adoptExistingHint') }}</div>
-        </NCard>
+          <Eyebrow small>{{ meta.displayOf(kind).code }}</Eyebrow>
+          <span class="tpl-title">{{ t('edit.adoptExisting') }}</span>
+          <span class="tpl-desc">{{ t('edit.adoptExistingHint') }}</span>
+        </button>
       </div>
       <StateView v-else-if="editing && !doc" :empty="true" :empty-text="t('detail.notFound')" />
       <template v-else-if="doc && schema">
-        <div class="toolbar" data-toolbar>
-          <NRadioGroup :value="mode" size="small" data-mode-switch @update:value="switchMode">
-            <NRadioButton value="form" data-mode="form">{{ t('edit.modeForm') }}</NRadioButton>
-            <NRadioButton value="yaml" data-mode="yaml">{{ t('edit.modeYaml') }}</NRadioButton>
-          </NRadioGroup>
-          <NSpace :size="8">
-            <NButton size="small" @click="router.back()">{{ t('common.cancel') }}</NButton>
-            <NButton size="small" type="primary" :loading="busy" data-save @click="check">{{
-              t('edit.save')
-            }}</NButton>
-          </NSpace>
-        </div>
-        <NAlert v-if="yamlError" type="error" class="block" :show-icon="true" data-yaml-error>{{
-          yamlError
-        }}</NAlert>
-        <NAlert
-          v-if="submitError && !(mode === 'yaml' && yamlErrorList.length)"
-          type="error"
-          class="block"
-          :show-icon="true"
-          data-submit-error
-          >{{ submitError }}</NAlert
+        <Card v-if="yamlError" tone="danger" data-yaml-error
+          ><p class="problem">{{ yamlError }}</p></Card
         >
-        <NAlert
-          v-if="mode === 'yaml' && yamlErrorList.length"
-          type="error"
-          class="block"
-          :show-icon="true"
-          data-yaml-errors
+        <Card v-if="submitError && !(mode === 'yaml' && yamlErrorList.length)" tone="danger" data-submit-error
+          ><p class="problem">{{ submitError }}</p></Card
         >
-          <div>{{ t('edit.fixErrors') }}</div>
-          <ul class="errlist">
-            <li v-for="(e, i) in yamlErrorList" :key="i" :data-yaml-error-field="e.field">
-              <span v-if="e.line" class="tone-muted">{{ t('edit.yamlErrorLine', { line: e.line }) }}</span>
-              <code class="mono">{{ e.field || t('form.document') }}</code>
-              <span>{{ e.text }}</span>
-            </li>
-          </ul>
-        </NAlert>
+        <Card v-if="mode === 'yaml' && yamlErrorList.length" tone="danger" data-yaml-errors>
+          <div class="problem">
+            <div>{{ t('edit.fixErrors') }}</div>
+            <ul class="errlist">
+              <li v-for="(e, i) in yamlErrorList" :key="i" :data-yaml-error-field="e.field">
+                <span v-if="e.line" class="tone-muted">{{ t('edit.yamlErrorLine', { line: e.line }) }}</span>
+                <code class="mono">{{ e.field || t('form.document') }}</code>
+                <span>{{ e.text }}</span>
+              </li>
+            </ul>
+          </div>
+        </Card>
         <UnitForm
           v-if="mode === 'form'"
           v-model:doc="doc"
@@ -322,15 +302,30 @@ watch(
           :groups="groupNames"
           :hints="hints"
         />
-        <NInput
-          v-else
-          v-model:value="yamlText"
-          type="textarea"
-          class="mono yaml"
-          :autosize="{ minRows: 18, maxRows: 40 }"
-          :input-props="{ spellcheck: false }"
-          data-yaml-editor
-        />
+        <Card v-else>
+          <CardHead code="YAML" :title="t('edit.modeYaml')" />
+          <div class="yaml-body">
+            <NInput
+              v-model:value="yamlText"
+              type="textarea"
+              class="mono yaml"
+              :autosize="{ minRows: 18, maxRows: 40 }"
+              :input-props="{ spellcheck: false }"
+              data-yaml-editor
+            />
+          </div>
+        </Card>
+        <!-- The action bar: pinned to the bottom of the window on desktop, to the top (under the bar) on a phone. -->
+        <div class="actionbar" data-toolbar>
+          <NRadioGroup :value="mode" size="small" data-mode-switch @update:value="switchMode">
+            <NRadioButton value="form" data-mode="form">{{ t('edit.modeForm') }}</NRadioButton>
+            <NRadioButton value="yaml" data-mode="yaml">{{ t('edit.modeYaml') }}</NRadioButton>
+          </NRadioGroup>
+          <NSpace :size="8">
+            <NButton @click="router.back()">{{ t('common.cancel') }}</NButton>
+            <NButton type="primary" :loading="busy" data-save @click="check">{{ t('edit.save') }}</NButton>
+          </NSpace>
+        </div>
       </template>
     </StateView>
 
@@ -382,66 +377,108 @@ watch(
 </template>
 
 <style scoped>
-.title {
-  font-size: 20px;
-  margin: 0 0 12px;
-}
-.block {
-  margin-bottom: 12px;
+.edit {
+  display: flex;
+  flex-direction: column;
+  gap: var(--card-gap);
+  min-width: 0;
 }
 .templates {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
-  gap: 12px;
+  gap: var(--card-gap);
 }
-.templates p {
+.pick {
   grid-column: 1 / -1;
   margin: 0;
+  font-size: var(--fs-sm);
+  color: var(--text-2);
 }
 .tpl {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 16px 18px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--r-lg);
+  background: var(--card);
+  color: var(--text);
+  font: inherit;
+  text-align: left;
   cursor: pointer;
+  transition: background var(--ease);
+}
+.tpl:hover {
+  background: var(--hover);
 }
 .tpl-title {
   font-weight: 600;
-  margin-bottom: 4px;
 }
 .tpl-desc {
-  font-size: 13px;
+  font-size: var(--fs-sm);
+  color: var(--text-3);
+}
+.yaml-body {
+  padding: 14px 16px;
 }
 .yaml {
-  font-size: 13px;
+  font-size: var(--fs-sm);
 }
-/* Mode switch and save stay reachable while the form scrolls. */
-.toolbar {
+.problem {
+  margin: 0;
+  padding: 12px 20px;
+  font-size: var(--fs-sm);
+  color: var(--danger);
+}
+div.problem {
+  color: var(--text);
+}
+.errlist {
+  margin: 4px 0 0;
+  padding-left: 18px;
+}
+.errlist li > * + * {
+  margin-left: 6px;
+}
+/* Mode switch and save stay reachable while the form scrolls: pinned to the
+   bottom of the window on desktop, to the top under the bar on a phone. */
+.actionbar {
   position: sticky;
-  top: var(--ops-header-h);
+  bottom: 16px;
   z-index: 5;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  margin: 0 -16px 12px;
-  padding: 8px 16px;
-  background: var(--ops-bg);
-  border-bottom: 1px solid var(--ops-border);
+  padding: 10px 14px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--r-lg);
+  background: var(--glass);
+  backdrop-filter: blur(14px) saturate(1.2);
 }
-.errlist li > * + * {
-  margin-left: 6px;
+@supports not (backdrop-filter: blur(1px)) {
+  .actionbar {
+    background: var(--pop);
+  }
 }
-.errlist {
-  margin: 4px 0 0;
-  padding-left: 18px;
-  font-size: 13px;
-}
-@media (max-width: 640px) {
-  .toolbar {
-    margin: 0 -10px 12px;
+@media (max-width: 767px) {
+  .edit > :first-child {
+    order: -2;
+  }
+  .actionbar {
+    order: -1;
+    top: calc(var(--topbar-h) + 8px);
+    bottom: auto;
     padding: 8px 10px;
+  }
+  .actionbar :deep(.n-button) {
+    height: 36px;
   }
 }
 .sub {
-  font-size: 14px;
   margin: 8px 0 4px;
+  font-size: var(--fs-md);
 }
 .list {
   margin: 0;

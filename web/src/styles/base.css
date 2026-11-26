@@ -43,6 +43,24 @@ a.n-button:hover {
 .mono {
   font-family: var(--font-mono);
 }
+/* Text colours by meaning; the colour is the token, the meaning is also written out wherever these are used. */
+.tone-ok {
+  color: var(--ok);
+}
+.tone-info,
+.tone-busy {
+  color: var(--busy);
+}
+.tone-warn {
+  color: var(--warn);
+}
+.tone-danger {
+  color: var(--danger);
+}
+.tone-muted,
+.tone-unknown {
+  color: var(--text-3);
+}
 /* Visually hidden, still read by assistive technology. */
 .sr-only {
   position: absolute;

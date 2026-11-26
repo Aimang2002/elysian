@@ -2,7 +2,7 @@
 // The service page (design guide 6.4): head with the ID and the actions, the
 // readout strip, the resource card, the log card next to the source's own
 // card (the panel registry), and the folded technical details inside it.
-import { NAlert, NButton, NIcon, NModal, NSpace, NTag, useMessage } from 'naive-ui'
+import { NButton, NIcon, NModal, NSpace, NTag, useMessage } from 'naive-ui'
 import { OpenOutline } from '@vicons/ionicons5'
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -155,24 +155,21 @@ watch(
           </a>
         </div>
 
-        <NAlert v-if="unit.status.restart_required" type="warning" :show-icon="true" data-restart-required>
+        <Card v-if="unit.status.restart_required" tone="warn" data-restart-required>
           <div class="restart">
             <span>{{ t('restart.required') }}</span>
             <NButton size="small" type="primary" :loading="restarting" data-restart-now @click="restartNow">{{
               t('restart.now')
             }}</NButton>
           </div>
-        </NAlert>
-        <NAlert
-          v-if="unit.status.capability_notes?.length"
-          type="info"
-          :show-icon="true"
-          data-capability-notes
-        >
-          <div v-for="(n, i) in unit.status.capability_notes" :key="i">
-            {{ capabilityNoteText(n, t, te) }}
+        </Card>
+        <Card v-if="unit.status.capability_notes?.length" data-capability-notes>
+          <div class="notes">
+            <div v-for="(n, i) in unit.status.capability_notes" :key="i">
+              {{ capabilityNoteText(n, t, te) }}
+            </div>
           </div>
-        </NAlert>
+        </Card>
 
         <ReadoutStrip :unit="unit" :now="now" />
         <MetricsCard :unit="unit" />
@@ -237,7 +234,13 @@ watch(
   gap: 4px;
   font-size: var(--fs-sm);
 }
+.notes {
+  padding: 12px 20px;
+  font-size: var(--fs-sm);
+  color: var(--text-2);
+}
 .restart {
+  padding: 10px 20px;
   display: flex;
   align-items: center;
   justify-content: space-between;
