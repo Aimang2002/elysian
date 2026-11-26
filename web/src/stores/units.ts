@@ -4,6 +4,7 @@ import { defineStore } from 'pinia'
 import { computed, ref, shallowRef } from 'vue'
 
 import { api } from '@/api/client'
+import { stateOf, type StateKey } from '@/utils/status'
 import { buildUrl } from '@/api/http'
 import type {
   BootSession,
@@ -20,7 +21,7 @@ import { EventStream, type EventSourceFactory, type StreamStatus } from '@/sse/e
 export type EventListener = (ev: OpsEvent) => void
 
 /** Display priority: what needs attention comes first. */
-export const syncOrder: Record<Sync, number> = { drifted: 0, converging: 1, held: 2, ok: 3 }
+export const syncOrder: Record<Sync, number> = { drifted: 0, converging: 1, unknown: 2, held: 3, ok: 4 }
 
 export interface StoreDeps {
   factory?: EventSourceFactory
@@ -53,16 +54,25 @@ export const useUnitsStore = defineStore('units', () => {
     }),
   )
 
+  /**
+   * Counts per shown state. drifted counts only "应开未开"; should_stop
+   * (running although it should not) and unknown (its provider cannot see
+   * it) have their own; flapping counts frequent restarts in any state.
+   */
   const counts = computed(() => {
-    const c: Record<Sync, number> & { total: number } = {
+    const c: Record<StateKey, number> & { total: number; flapping: number } = {
       ok: 0,
       converging: 0,
       drifted: 0,
       held: 0,
+      should_stop: 0,
+      unknown: 0,
+      flapping: 0,
       total: 0,
     }
     for (const u of Object.values(units.value)) {
-      c[u.status.sync]++
+      c[stateOf(u.status)]++
+      if (u.status.flapping) c.flapping++
       c.total++
     }
     return c
@@ -70,8 +80,20 @@ export const useUnitsStore = defineStore('units', () => {
 
   /** Units that need attention: should run but do not, or are changing. */
   const problems = computed(() =>
-    list.value.filter((u) => u.status.sync === 'drifted' || u.status.sync === 'converging'),
+    list.value.filter(
+      (u) => u.status.sync === 'drifted' || u.status.sync === 'converging' || u.status.flapping === true,
+    ),
   )
+
+  /** Units whose provider cannot observe them, by provider (one banner each). */
+  const unobservable = computed(() => {
+    const by = new Map<string, UnitView[]>()
+    for (const u of list.value) {
+      if (u.status.provider_unavailable)
+        by.set(u.unit.spec.provider, [...(by.get(u.unit.spec.provider) ?? []), u])
+    }
+    return [...by.entries()].map(([provider, items]) => ({ provider, units: items }))
+  })
 
   /**
    * Groups in the server's order (defined by order, then undefined names,
@@ -311,6 +333,7 @@ export const useUnitsStore = defineStore('units', () => {
     list,
     counts,
     problems,
+    unobservable,
     groups,
     stale,
     outage,

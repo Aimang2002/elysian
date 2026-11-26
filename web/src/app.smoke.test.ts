@@ -98,9 +98,17 @@ const dockerUnits = [
     {
       phase: 'unknown',
       sync: 'drifted',
+      drift: 'should_run',
       reason_code: 'container_missing',
       reason_params: { container: 'gone' },
+      message: 'container gone does not exist',
     },
+    true,
+  ),
+  dockerUnit('worker', { phase: 'running', sync: 'drifted', drift: 'should_stop', intent: 'stopped' }, false),
+  dockerUnit(
+    'crashy',
+    { phase: 'running', sync: 'ok', flapping: true, recent_restarts: 4, restart_window_seconds: 600 },
     true,
   ),
 ]
@@ -305,6 +313,8 @@ async function fakeFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
   if (path === '/api/v1/units')
     return jsonResponse(200, { items: listDocker ? [...units, ...dockerUnits] : units })
   if (path?.startsWith('/api/v1/units/') && path.endsWith('/events')) return jsonResponse(200, { items: [] })
+  if (path?.startsWith('/api/v1/units/local/docker/') && method === 'DELETE')
+    return jsonResponse(202, job('queued', { action: 'unit.delete' }))
   const du = dockerUnits.find((u) => path === `/api/v1/units/${u.id}`)
   if (du) return jsonResponse(200, du)
   if (path === '/api/v1/units/local/process/down' && method === 'PUT') {
@@ -1004,20 +1014,84 @@ describe('app shell', () => {
     const cells = [...root.querySelectorAll('[data-provider-cell]')].map((e) =>
       e.getAttribute('data-provider-cell'),
     )
-    expect(cells).toEqual(['docker', 'docker', 'docker'])
+    expect(cells).toEqual(['docker', 'docker', 'docker', 'docker', 'docker'])
     expect(root.querySelector('[data-mismatch-badge="local/docker/box"]')).not.toBeNull()
     expect(root.textContent).toContain('容器 gone 不存在')
-    // The overview says plainly when Docker cannot be reached.
-    dockerUnits[2]!.status.reason_code = 'docker_unavailable'
-    dockerUnits[2]!.status.reason_params = { detail: 'connection refused' }
+    listDocker = false
+  })
+
+  it('labels running-but-should-stop, flapping and unknown units honestly, without server English', async () => {
+    const { router } = await import('@/router')
     const { useUnitsStore } = await import('@/stores/units')
+    listDocker = true
     await useUnitsStore().resync()
     await router.push('/')
     await settle()
-    expect(root.querySelector('[data-provider-unreachable]')!.textContent).toContain(
-      '无法连接 Docker：connection refused',
-    )
+    // (1) a running unit that should not run is never "应开未开".
+    expect(root.querySelector('[data-tile="should_stop"]')!.textContent).toContain('不该运行却在运行')
+    expect(root.querySelector('[data-tile="should_stop"] .num')!.textContent).toBe('1')
+    expect(root.querySelector('[data-tile="drifted"] .num')!.textContent).toBe('2') // down + gone, not worker
+    const rows = [...root.querySelectorAll('.rows .row')]
+    const workerRow = rows.find((r) => r.querySelector('.name')!.textContent === 'worker')!
+    expect(workerRow.textContent).toContain('不该运行却在运行')
+    expect(workerRow.textContent).not.toContain('应开未开')
+    // (4) a crash-looping unit is listed and tagged even while running.
+    const crashy = rows.find((r) => r.querySelector('.name')!.textContent === 'crashy')!
+    expect(crashy.querySelector('[data-flapping]')!.textContent).toContain('频繁重启：10 分钟内 4 次')
+    // (3) the localised reason only; never the server's English message.
+    expect(root.textContent).toContain('容器 gone 不存在')
+    expect(root.textContent).not.toContain('does not exist')
+    expect(root.querySelector('[data-tile="unknown"]')).toBeNull()
+    expect(root.querySelector('[data-provider-unreachable]')).toBeNull()
+
+    // (2) Docker unreachable: "状态未知", one banner, units collapsed under it.
+    const saved = dockerUnits.slice(0, 2).map((u) => u.status)
+    for (const u of dockerUnits.slice(0, 2)) {
+      u.status = {
+        ...u.status,
+        sync: 'unknown',
+        phase: 'unknown',
+        provider_unavailable: true,
+        reason_code: 'docker_unavailable',
+        reason_params: {
+          cause: 'connection_refused',
+          detail: 'Get "http://docker/version": dial unix /x: connect: connection refused',
+        },
+        message: 'docker unavailable: dial unix /x: connect: connection refused',
+      }
+    }
+    await useUnitsStore().resync()
+    await settle()
+    const banners = root.querySelectorAll('[data-provider-unreachable]')
+    expect(banners).toHaveLength(1)
+    expect(banners[0]!.getAttribute('data-provider-unreachable')).toBe('docker')
+    expect(banners[0]!.textContent).toContain('无法连接 Docker：连接被拒绝')
+    expect(banners[0]!.textContent).toContain('2 个服务')
+    expect(root.querySelector('[data-tile="unknown"] .num')!.textContent).toBe('2')
+    expect(root.textContent).not.toContain('dial unix')
+    const attention = [...root.querySelectorAll('.rows .name')].map((e) => e.textContent)
+    expect(attention).not.toContain('box')
+    expect(attention).not.toContain('web2')
+
+    // On the detail page: the localised cause; the raw detail stays folded away.
+    await router.push('/units/local/docker/box')
+    await settle()
+    expect(root.textContent).toContain('连接被拒绝')
+    expect(root.textContent).not.toContain('dial unix')
+    dockerUnits.slice(0, 2).forEach((u, i) => (u.status = saved[i]!))
     listDocker = false
+  })
+
+  it('confirms an unregister with "已取消纳管", not "已提交删除"', async () => {
+    const { router } = await import('@/router')
+    await router.push('/units/local/docker/web2')
+    await settle()
+    root.querySelector<HTMLButtonElement>('[data-delete]')!.click()
+    await settle()
+    document.querySelector<HTMLButtonElement>('[data-delete-confirm]')!.click()
+    await settle()
+    expect(document.body.textContent).toContain('已取消纳管')
+    expect(document.body.textContent).not.toContain('已提交删除')
   })
 
   it('reported no errors after the M1 pages (batch 1 and 2)', () => {

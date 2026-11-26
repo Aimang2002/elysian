@@ -11,7 +11,7 @@ import { ApiError } from '@/api/http'
 import type { UnitView } from '@/api/types'
 import { useUnitsStore } from '@/stores/units'
 import { errorMessage } from '@/utils/errors'
-import { formatTime, relativeTime } from '@/utils/format'
+import { formatDuration, formatTime } from '@/utils/format'
 
 import GenericPanel from './GenericPanel.vue'
 
@@ -33,7 +33,7 @@ const rows = computed(() =>
 )
 const uptime = computed(() =>
   props.unit.status.phase === 'running' && props.unit.status.started_at
-    ? relativeTime(props.unit.status.started_at)
+    ? formatDuration((Date.now() - new Date(props.unit.status.started_at).getTime()) / 1000)
     : '',
 )
 const setting = computed(() => props.unit.status.boot_setting)

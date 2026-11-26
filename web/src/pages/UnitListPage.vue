@@ -4,7 +4,7 @@ import { computed, h, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 
-import type { BatchAction, Sync, UnitView } from '@/api/types'
+import type { BatchAction, UnitView } from '@/api/types'
 import BatchDialog from '@/components/BatchDialog.vue'
 import StateView from '@/components/StateView.vue'
 import StatusLine from '@/components/StatusLine.vue'
@@ -12,6 +12,8 @@ import SyncBadge from '@/components/SyncBadge.vue'
 import BootToggle from '@/components/BootToggle.vue'
 import UnitActions from '@/components/UnitActions.vue'
 import UnitRow from '@/components/UnitRow.vue'
+import FlappingTag from '@/components/FlappingTag.vue'
+import { stateOf, type StateKey } from '@/utils/status'
 import { useNarrow } from '@/composables/useNarrow'
 import { unitRoute } from '@/router'
 import { useUnitsStore } from '@/stores/units'
@@ -26,8 +28,10 @@ const narrow = useNarrow()
 const compact = useNarrow('(max-width: 1199px)')
 const wide = computed(() => !compact.value)
 
-const syncs: Sync[] = ['drifted', 'converging', 'held', 'ok']
-const sync = ref<Sync | null>(syncs.includes(route.query.sync as Sync) ? (route.query.sync as Sync) : null)
+const syncs: StateKey[] = ['drifted', 'should_stop', 'converging', 'held', 'ok', 'unknown']
+const sync = ref<StateKey | null>(
+  syncs.includes(route.query.sync as StateKey) ? (route.query.sync as StateKey) : null,
+)
 const group = ref<string | null>(typeof route.query.group === 'string' ? route.query.group : null)
 const q = ref(typeof route.query.q === 'string' ? route.query.q : '')
 const provider = ref<string | null>(typeof route.query.provider === 'string' ? route.query.provider : null)
@@ -62,7 +66,7 @@ const rows = computed(() => {
   const text = q.value.trim().toLowerCase()
   return store.list.filter(
     (u) =>
-      (!sync.value || u.status.sync === sync.value) &&
+      (!sync.value || stateOf(u.status) === sync.value) &&
       (!provider.value || u.unit.spec.provider === provider.value) &&
       (group.value === null || (u.unit.metadata.group ?? '') === group.value) &&
       (!text || `${u.unit.metadata.name} ${u.unit.metadata.title ?? ''}`.toLowerCase().includes(text)),
@@ -99,7 +103,8 @@ const columns = computed<DataTableColumns<UnitView>>(() => [
     width: 150,
     render: (u) =>
       h('span', { class: 'cell-tags' }, [
-        h(SyncBadge, { sync: u.status.sync }),
+        h(SyncBadge, { status: u.status }),
+        h(FlappingTag, { status: u.status }),
         u.status.restart_required
           ? h(NTag, { size: 'tiny', type: 'warning', bordered: false, style: 'margin-left:4px' }, () =>
               t('restart.badge'),

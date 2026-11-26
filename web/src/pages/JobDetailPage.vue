@@ -7,7 +7,7 @@ import { RouterLink } from 'vue-router'
 
 import { jobErrorText, jobReason, skipText } from '@/utils/messages'
 
-import type { JobState, JobStep } from '@/api/types'
+import type { Job, JobState, JobStep } from '@/api/types'
 import StateView from '@/components/StateView.vue'
 import { unitRoute } from '@/router'
 import { useJobsStore } from '@/stores/jobs'
@@ -38,6 +38,12 @@ const stepType: Record<JobStep['state'], 'default' | 'info' | 'success' | 'error
   skipped: 'default',
 }
 
+// Deleting a unit whose provider leaves the object alone is "取消纳管".
+function jobLabel(j: Job): string {
+  if (j.action === 'unit.delete' && j.preflight?.effects?.some((e) => e.code === 'delete_config_only'))
+    return t('edit.unregister')
+  return actionLabel(j.action)
+}
 function actionLabel(a: string): string {
   return te(`jobs.actions.${a}`) ? t(`jobs.actions.${a}`) : a
 }
@@ -76,7 +82,7 @@ watch(() => props.id, load)
         <h1 class="title mono">{{ t('jobs.detailTitle', { id: job.id }) }}</h1>
         <NCard size="small" class="block">
           <NDescriptions :column="1" label-placement="left" size="small">
-            <NDescriptionsItem :label="t('jobs.action')">{{ actionLabel(job.action) }}</NDescriptionsItem>
+            <NDescriptionsItem :label="t('jobs.action')">{{ jobLabel(job) }}</NDescriptionsItem>
             <NDescriptionsItem :label="t('jobs.state')">
               <NTag size="small" :type="stateType[job.state]" :bordered="false" data-job-state>{{
                 t(`jobs.states.${job.state}`)

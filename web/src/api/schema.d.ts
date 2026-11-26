@@ -838,8 +838,11 @@ export interface components {
         Health: "disabled" | "unknown" | "starting" | "healthy" | "unhealthy";
         /** @enum {string} */
         Intent: "running" | "stopped";
-        /** @enum {string} */
-        Sync: "ok" | "converging" | "drifted" | "held";
+        /**
+         * @description unknown: the unit's provider cannot observe it right now (status.provider_unavailable, for example the Docker daemon is down); its state is not known, so it is neither counted as drifted nor repaired.
+         * @enum {string}
+         */
+        Sync: "ok" | "converging" | "drifted" | "held" | "unknown";
         /** @enum {string} */
         Capability: "start" | "stop" | "restart" | "logs" | "stats" | "set_boot" | "exec" | "edit" | "delete";
         /** @enum {string} */
@@ -920,11 +923,24 @@ export interface components {
             restart_required?: boolean;
             /** @description Free-text detail (English); prefer reason_code for display. */
             message?: string;
-            /** @description Stable code explaining the observed state; clients localise it with reason_params. container_missing (the referenced container does not exist; params.container), container_paused (the container is paused), docker_unavailable (the Docker daemon cannot be reached or does not support the API version; params.detail), oom_killed (the last exit was an out-of-memory kill). */
+            /** @description Stable code explaining the observed state; clients localise it with reason_params. container_missing (the referenced container does not exist; params.container), container_paused (the container is paused), docker_unavailable (the Docker daemon cannot be reached or does not support the API version; params.cause is one of socket_missing, permission_denied, connection_refused, api_version_unsupported, timeout, other; params.detail is technical detail for a disclosure, not for the main text), oom_killed (the last exit was an out-of-memory kill). */
             reason_code?: string;
             reason_params?: {
                 [key: string]: string;
             };
+            /** @description The provider cannot observe the unit (sync is then unknown); reason_code says why. */
+            provider_unavailable?: boolean;
+            /**
+             * @description Set when sync is drifted. should_run: it should run but does not (or is unhealthy); should_stop: it should not run but does. Clients must label the two differently.
+             * @enum {string}
+             */
+            drift?: "should_run" | "should_stop";
+            /** @description The unit restarted at least flapping.restarts times (default 3) within flapping.window (default 10m), whatever its current phase. */
+            flapping?: boolean;
+            /** @description Restarts observed within restart_window_seconds. */
+            recent_restarts?: number;
+            /** @description The flapping window */
+            restart_window_seconds?: number;
             /** @description Present when the provider mirrors start-on-boot into the external system (a docker container's restart policy, later a systemd unit's enablement). */
             boot_setting?: {
                 /** @description What the setting is, for display: restart_policy. */
@@ -1173,8 +1189,15 @@ export interface components {
             total: number;
             ok: number;
             converging: number;
+            /** @description All drifted units; should_stop of them should not run. */
             drifted: number;
             held: number;
+            /** @description Units whose provider cannot observe them. */
+            unknown: number;
+            /** @description Drifted units that run although they should not. */
+            should_stop: number;
+            /** @description Units restarting frequently (any sync). */
+            flapping: number;
         };
         Group: {
             /** @description Empty for units without a group. */

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // Facts every unit has, whatever its provider.
-import { NDescriptions, NDescriptionsItem } from 'naive-ui'
+import { NCollapse, NCollapseItem, NDescriptions, NDescriptionsItem } from 'naive-ui'
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 
@@ -11,6 +11,10 @@ import { statusReasonText } from '@/utils/messages'
 const props = defineProps<{ unit: UnitView }>()
 const { t, te } = useI18n()
 const reason = computed(() => statusReasonText(s.value, t, te))
+// The server's English detail, only behind a disclosure on this page.
+const technical = computed(() =>
+  [s.value.message, s.value.reason_params?.detail].filter((x, i, a) => x && a.indexOf(x) === i).join('\n'),
+)
 const s = computed(() => props.unit.status)
 
 const exitText = computed(() => {
@@ -55,9 +59,25 @@ const exitText = computed(() => {
     }}</NDescriptionsItem>
     <NDescriptionsItem v-if="reason" :label="t('detail.facts.reason')">
       <span data-status-reason>{{ reason }}</span>
+      <NCollapse v-if="technical" class="tech">
+        <NCollapseItem :title="t('detail.facts.technical')" name="tech">
+          <pre class="mono tech-text" data-technical>{{ technical }}</pre>
+        </NCollapseItem>
+      </NCollapse>
     </NDescriptionsItem>
     <NDescriptionsItem v-else-if="s.message" :label="t('detail.facts.message')">{{
       s.message
     }}</NDescriptionsItem>
   </NDescriptions>
 </template>
+
+<style scoped>
+.tech {
+  margin-top: 4px;
+}
+.tech-text {
+  margin: 0;
+  white-space: pre-wrap;
+  font-size: 12px;
+}
+</style>

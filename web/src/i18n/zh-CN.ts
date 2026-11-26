@@ -48,6 +48,8 @@ export default {
     converging: '进行中',
     drifted: '应开未开',
     held: '手动暂停',
+    should_stop: '不该运行却在运行',
+    unknown: '状态未知',
     driftedStopped: '应运行但已停止',
   },
   syncHint: {
@@ -55,6 +57,12 @@ export default {
     converging: '正在启动、停止或等待重试',
     drifted: '应该在运行，但没有运行或不健康',
     held: '开机自启的服务被手动停止了',
+    should_stop: '它不该运行（未开启开机自启或被要求停止），却在运行',
+    unknown: '来源暂时无法观测，不知道它现在的状态',
+  },
+  flapping: {
+    label: '频繁重启：{minutes} 分钟内 {count} 次',
+    short: '频繁重启',
   },
   phase: {
     unknown: '未知',
@@ -86,6 +94,8 @@ export default {
     startProblemsDone: '已提交批量启动',
   },
   overview: {
+    unknownUnits: '{count} 个服务的状态因此未知',
+    showUnits: '查看这些服务',
     title: '总览',
     attention: '需要处理',
     attentionEmpty: '一切正常：所有该运行的服务都在运行。',
@@ -134,6 +144,7 @@ export default {
       health: '健康检查',
       message: '说明',
       reason: '状态说明',
+      technical: '技术细节',
       provider: '来源',
       enabled: '开机自启',
       autoRepair: '自动修复',
@@ -270,7 +281,12 @@ export default {
   reason: {
     container_missing: '容器 {container} 不存在',
     container_paused: '容器已暂停',
-    docker_unavailable: '无法连接 Docker：{detail}',
+    docker_unavailable: '无法连接 Docker',
+    docker_unavailable_socket_missing: '无法连接 Docker：找不到 Docker 的 socket（Docker 可能没有运行）',
+    docker_unavailable_permission_denied: '无法连接 Docker：没有访问 Docker socket 的权限',
+    docker_unavailable_connection_refused: '无法连接 Docker：连接被拒绝（Docker 可能正在重启）',
+    docker_unavailable_api_version_unsupported: '无法连接 Docker：Docker 的接口版本不受支持',
+    docker_unavailable_timeout: '无法连接 Docker：响应超时',
     oom_killed: '上次因内存不足被结束',
   },
   capNote: {
@@ -490,6 +506,7 @@ export default {
     unregister: '取消纳管',
     unregisterTitle: '取消纳管',
     unregisterText: '只移除面板里的配置，容器保持现状，不会被停止或删除。',
+    unregistered: '已取消纳管：{unit}',
     deleted: '已提交删除：{unit}',
     newUnit: '新建服务',
   },
@@ -512,6 +529,9 @@ export default {
       disable_boot: '开机后不再自动运行',
       stop_then_delete: '先停止服务，再删除配置',
       no_change: '没有任何改动',
+      create_untouched: '将登记这个服务，不启动也不停止它',
+      delete_config_only: '只移除面板里的配置，不停止也不删除它',
+      boot_setting_change: '{kind}将从 {from} 改为 {to}',
     },
   },
   boot: {

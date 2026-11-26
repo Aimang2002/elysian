@@ -63,6 +63,8 @@ export function statusReasonText(
 ): string {
   const code = st.reason_code
   if (!code) return ''
+  const cause = st.reason_params?.cause
+  if (cause && te(`reason.${code}_${cause}`)) return t(`reason.${code}_${cause}`, st.reason_params ?? {})
   return te(`reason.${code}`) ? t(`reason.${code}`, st.reason_params ?? {}) : code
 }
 

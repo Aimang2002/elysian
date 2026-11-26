@@ -35,7 +35,11 @@ async function remove(): Promise<void> {
   deleting.value = true
   try {
     await api.deleteUnit(unit.value.id)
-    message.success(t('edit.deleted', { unit: unit.value.unit.metadata.name }))
+    message.success(
+      t(unit.value.delete_stops === false ? 'edit.unregistered' : 'edit.deleted', {
+        unit: unit.value.unit.metadata.name,
+      }),
+    )
     askDelete.value = false
     await router.push({ name: 'units' })
   } catch (e) {
@@ -95,7 +99,7 @@ watch(
             </h1>
             <div class="mono tone-muted id">{{ unit.id }}</div>
             <div class="status">
-              <SyncBadge :sync="unit.status.sync" size="large" />
+              <SyncBadge :status="unit.status" size="large" />
               <StatusLine :status="unit.status" />
               <NTag v-if="unit.status.adopted" size="small" :bordered="false">{{ t('units.adopted') }}</NTag>
               <BootToggle :unit="unit" label />

@@ -4,12 +4,13 @@ import { NIcon, NTooltip } from 'naive-ui'
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 
-import type { Sync } from '@/api/types'
-import { syncLook } from '@/utils/status'
+import type { UnitStatus } from '@/api/types'
+import { stateOf, syncLook } from '@/utils/status'
 
-const props = defineProps<{ sync: Sync; size?: 'small' | 'large' }>()
+const props = defineProps<{ status: Pick<UnitStatus, 'sync' | 'drift'>; size?: 'small' | 'large' }>()
 const { t } = useI18n()
-const look = computed(() => syncLook[props.sync])
+const key = computed(() => stateOf(props.status))
+const look = computed(() => syncLook[key.value])
 </script>
 
 <template>
@@ -17,13 +18,14 @@ const look = computed(() => syncLook[props.sync])
     <template #trigger>
       <span
         class="badge"
+        :data-state="key"
         :class="[`tone-${look.tone}`, `badge-${look.tone}`, size === 'large' ? 'large' : '']"
       >
         <NIcon :component="look.icon" :size="size === 'large' ? 20 : 15" aria-hidden="true" />
-        <span>{{ t(`sync.${sync}`) }}</span>
+        <span>{{ t(`sync.${key}`) }}</span>
       </span>
     </template>
-    {{ t(`syncHint.${sync}`) }}
+    {{ t(`syncHint.${key}`) }}
   </NTooltip>
 </template>
 
