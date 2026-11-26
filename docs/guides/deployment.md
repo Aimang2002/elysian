@@ -101,6 +101,22 @@ ssh -L 7778:127.0.0.1:7778 <用户>@<服务器>      # 然后打开 http://127.0
 
 经 frp 和 nginx 对外在 M3 处理（需要改 frpc 配置，会使 SSH 闪断）。届时的设置：`http.secure_cookies: true`；`http.trusted_proxies` 只列本机 frpc 的转发来源；nginx 传 `X-Forwarded-For` 并对 SSE 路径关闭缓冲（服务端已发送 `X-Accel-Buffering: no`）。
 
+## Docker（M2）
+
+- 面板经 unix socket 直接调 Docker Engine API。能访问 `docker.sock` 的程序等价于 root（可以创建带宿主机挂载的容器），所以运行面板的用户本来就在 `docker` 组里这一点要清楚：面板自己的能力边界靠代码白名单限制（只能列出、查看、启停、重启、改重启策略、读日志与资源、监听事件），没有创建、删除、执行命令、挂载的代码路径。
+- 配置项（`config.yaml`）：
+
+  ```yaml
+  providers:
+    docker:
+      enabled: true                    # 默认开启；关闭后 docker 服务显示为来源不可用
+      socket: /var/run/docker.sock     # 只支持 unix socket
+      timeout: 10s                     # 每次调用的超时
+  ```
+
+- 面板要求守护进程支持 Engine API `v1.44`（当前服务器：1.40–1.54）。不支持时 docker 服务显示"Docker 不可用"及原因，进程类服务不受影响。
+- 读容器日志属于只读操作（R0），日志里可能有隐私内容（例如聊天消息）；脱敏在 M5。
+
 ## 迁移
 
 从旧管理器切换到新系统的步骤见 [总体设计](../architecture/overview.md) 第 18 节。**frp 最后迁移，且全程不重启 frpc。**

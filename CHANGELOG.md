@@ -4,6 +4,17 @@
 
 ## 未发布
 
+### 新增（M2 第一批）
+
+- docker Provider（SPEC-0003 A1–A8、A10）：经 unix socket 直接调 Docker Engine API（ADR-0011，固定 `v1.44`，接口白名单由测试证明）；状态映射与原因码（`container_missing`、`container_paused`、`docker_unavailable`、`oom_killed`）；事件监听（先订阅、再全量、再增量，守护进程不可用时只影响 docker 服务）；幂等的启停与原生重启；开机自启与容器重启策略同步（切换先确认、外部改动显示 `boot_mismatch`，`boot-push` / `boot-pull` 两个同步操作）；日志尾部与跟随（有无 TTY、断线续接不重复、日志驱动不可读时说明原因）；资源统计；删除即"取消纳管"，不停止容器。环境变量、挂载源路径、命令行从不读取、记录或返回。
+- 伪造的 Docker 守护进程（`internal/provider/docker/dockertest`）与开发工具 `make fake-docker`，带演示容器与运行时控制命令。
+- 状态里的 `reason_code`、`boot_setting`、`boot_mismatch`、`attributes`、`capability_notes`，服务视图的 `delete_stops`；新事件 `unit.status_changed`。
+- 开机记录的未就绪原因增加 `provider_unavailable`。
+
+### 修复（M2 第一批）
+
+- 服务停止后"健康"仍显示上一次的结果（SPEC-0003 A12）：现在所有 Provider 停止后都清除健康，重新启动后重新计算。
+
 ### 变更
 
 - 密码最短长度由 10 个字符改为 8 个字符（创建管理员、修改密码、接口定义与设置页的提示一致）。

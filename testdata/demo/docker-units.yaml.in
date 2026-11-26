@@ -1,0 +1,100 @@
+# Docker demo units for the fake daemon (cmd/fake-docker), dev instance only.
+# Render with: sed "s#@REPO@#$PWD#g" testdata/demo/docker-units.yaml.in > .dev/docker-units.yaml
+# enabled follows each fake container's restart policy, as adopting would (spec A6).
+---
+apiVersion: ops/v1
+kind: Unit
+metadata: {name: demo-docker-web, title: "Docker：网页（unless-stopped，发布端口）", group: containers}
+spec:
+  provider: docker
+  enabled: true
+  docker: {container: demo-docker-web}
+---
+apiVersion: ops/v1
+kind: Unit
+metadata: {name: demo-docker-worker, title: "Docker：后台任务（重启策略 no）", group: containers}
+spec:
+  provider: docker
+  enabled: false
+  docker: {container: demo-docker-worker}
+---
+apiVersion: ops/v1
+kind: Unit
+metadata: {name: demo-docker-health, title: "Docker：带健康检查", group: containers}
+spec:
+  provider: docker
+  enabled: true
+  docker: {container: demo-docker-health}
+---
+apiVersion: ops/v1
+kind: Unit
+metadata: {name: demo-docker-crashy, title: "Docker：反复重启", group: containers}
+spec:
+  provider: docker
+  enabled: true
+  docker: {container: demo-docker-crashy}
+---
+apiVersion: ops/v1
+kind: Unit
+metadata: {name: demo-docker-done, title: "Docker：已退出（0）", group: containers}
+spec:
+  provider: docker
+  enabled: false
+  docker: {container: demo-docker-done}
+---
+apiVersion: ops/v1
+kind: Unit
+metadata: {name: demo-docker-killed, title: "Docker：已退出（137）", group: containers}
+spec:
+  provider: docker
+  enabled: false
+  docker: {container: demo-docker-killed}
+---
+apiVersion: ops/v1
+kind: Unit
+metadata: {name: demo-docker-oom, title: "Docker：内存不足被杀", group: containers}
+spec:
+  provider: docker
+  enabled: true
+  docker: {container: demo-docker-oom}
+---
+apiVersion: ops/v1
+kind: Unit
+metadata: {name: demo-docker-paused, title: "Docker：已暂停", group: containers}
+spec:
+  provider: docker
+  enabled: true
+  docker: {container: demo-docker-paused}
+---
+apiVersion: ops/v1
+kind: Unit
+metadata: {name: demo-docker-nolog, title: "Docker：日志驱动不可读", group: containers}
+spec:
+  provider: docker
+  enabled: true
+  docker: {container: demo-docker-nolog}
+---
+apiVersion: ops/v1
+kind: Unit
+metadata: {name: demo-docker-tty, title: "Docker：TTY 容器", group: containers}
+spec:
+  provider: docker
+  enabled: true
+  docker: {container: demo-docker-tty}
+---
+apiVersion: ops/v1
+kind: Unit
+metadata: {name: demo-docker-gone, title: "Docker：容器已不存在", group: containers}
+spec:
+  provider: docker
+  enabled: true
+  docker: {container: demo-docker-gone}
+---
+apiVersion: ops/v1
+kind: Unit
+metadata: {name: demo-after-docker, title: "进程：依赖 Docker 网页", group: containers}
+spec:
+  provider: process
+  enabled: false
+  depends_on: [demo-docker-web]
+  process: {command: [/bin/sh, @REPO@/testdata/fixtures/service.sh], env: {FIXTURE_INTERVAL: "2"}, stop: {timeout: 2s}}

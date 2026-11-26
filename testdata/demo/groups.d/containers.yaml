@@ -1,0 +1,8 @@
+apiVersion: ops/v1
+kind: Group
+metadata:
+  name: containers
+  title: 容器演示
+spec:
+  order: 40
+  description: 伪造 Docker 守护进程里的 demo-docker-* 容器
