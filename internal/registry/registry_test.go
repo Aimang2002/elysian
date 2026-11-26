@@ -310,4 +310,10 @@ func TestFlappingAndDriftKinds(t *testing.T) {
 	if v, _ := us.Get(id); v.Status.Sync != core.SyncUnknown || v.Status.Drift != "" {
 		t.Fatalf("provider unavailable: %+v", v.Status)
 	}
+	// That observation has no counter (0); it must not reset the baseline,
+	// or the next real counter would count 239 restarts as just happened.
+	clk.advance(time.Minute)
+	if s := obs(240, core.PhaseRunning); s.RecentRestarts != 1 || s.Flapping {
+		t.Fatalf("restarts after an unknown observation: %+v", s)
+	}
 }

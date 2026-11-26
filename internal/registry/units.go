@@ -323,8 +323,15 @@ func (u *Units) setSync(e *entry) {
 
 // trackRestarts records restarts observed since the last observation and
 // updates the flapping flag. Restarts that happened before the manager
-// first saw the unit are not "recent".
-func (u *Units) trackRestarts(e *entry, restarts int, now time.Time) {
+// first saw the unit are not "recent". An observation in phase unknown
+// (provider unavailable, container missing) carries no counter: it keeps
+// the baseline, or the next real counter would count the unit's whole
+// history as restarts that just happened.
+func (u *Units) trackRestarts(e *entry, restarts int, phase core.Phase, now time.Time) {
+	if phase == core.PhaseUnknown {
+		u.pruneRestarts(e, now)
+		return
+	}
 	if e.seenRestarts && restarts > e.lastRestarts {
 		for i := 0; i < restarts-e.lastRestarts && i < 100; i++ {
 			e.restartLog = append(e.restartLog, now)
@@ -402,7 +409,7 @@ func (u *Units) Observe(obs core.Observation) {
 	// A new process instance starts with unknown health (the previous
 	// instance's result says nothing about it); a stopped unit has none.
 	newInstance := obs.PID != 0 && (prev.PID != obs.PID || !prev.StartedAt.Equal(obs.StartedAt))
-	u.trackRestarts(e, obs.Restarts, obs.ObservedAt)
+	u.trackRestarts(e, obs.Restarts, obs.Phase, obs.ObservedAt)
 	var armIn time.Duration
 	if !e.expiryArmed {
 		if armIn = u.nextExpiry(e); armIn > 0 {
