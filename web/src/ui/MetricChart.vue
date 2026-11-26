@@ -11,7 +11,16 @@ import { useI18n } from 'vue-i18n'
 
 import { useTheme } from '@/theme/useTheme'
 
-import { clock, fmt, niceMax, timeSplits, withUnit, type ChartRange } from './chart'
+import {
+  RANGE_TICKS,
+  clock,
+  fmt,
+  isolatedIndices,
+  niceMax,
+  timeSplits,
+  withUnit,
+  type ChartRange,
+} from './chart'
 
 const props = withDefaults(
   defineProps<{
@@ -33,14 +42,7 @@ const { mode } = useTheme()
 const host = ref<HTMLElement | null>(null)
 const tip = ref({ show: false, left: 0, top: 0, flip: false, time: '', value: '' })
 
-// Seconds between two time labels, and the window shown, by range
-// (design guide 7.2: 5 min, 15 min, 1 h, 6 h).
-const TICKS: Record<ChartRange, { step: number; window: number }> = {
-  '15m': { step: 300, window: 900 },
-  '1h': { step: 900, window: 3600 },
-  '6h': { step: 3600, window: 21600 },
-  '24h': { step: 21600, window: 86400 },
-}
+const TICKS = RANGE_TICKS
 
 const hasData = computed(() => props.series.values.some((v) => v !== null))
 
@@ -74,7 +76,8 @@ function xRange(): [number, number] {
 }
 
 function options(width: number): uPlot.Options {
-  const font = '10.5px "JetBrains Mono", ui-monospace, monospace'
+  // An integer size: uPlot multiplies the first "<n>px" it finds by the pixel ratio.
+  const font = '11px "JetBrains Mono", ui-monospace, monospace'
   return {
     width,
     height: props.height,
@@ -126,7 +129,15 @@ function options(width: number): uPlot.Options {
         fill: () => colors.fill,
         width: 2,
         spanGaps: false,
-        points: { show: false },
+        // A sample with no neighbour cannot make a line: it is a point.
+        points: {
+          show: true,
+          size: 5,
+          width: 0,
+          fill: () => colors.line,
+          stroke: () => colors.line,
+          filter: (u) => isolatedIndices(u.data[1] as Array<number | null>),
+        },
       },
     ],
     hooks: { setCursor: [onCursor] },
@@ -134,6 +145,8 @@ function options(width: number): uPlot.Options {
 }
 
 function onCursor(u: uPlot): void {
+  // The crosshair, the dot and the tooltip exist only while the pointer is over the plot.
+  u.over.classList.toggle('on', (u.cursor.left ?? -1) >= 0)
   const idx = u.cursor.idx
   const v = idx == null ? null : (props.series.values[idx] ?? null)
   if (idx == null || v === null || (u.cursor.left ?? -1) < 0) {
@@ -308,6 +321,15 @@ onBeforeUnmount(() => {
 .plot :deep(.u-hz .u-cursor-x) {
   height: 100%;
   border-right: 1px dashed var(--line-strong);
+}
+.plot :deep(.u-cursor-x),
+.plot :deep(.u-cursor-y),
+.plot :deep(.u-cursor-pt) {
+  visibility: hidden;
+}
+.plot :deep(.u-over.on .u-cursor-x),
+.plot :deep(.u-over.on .u-cursor-pt) {
+  visibility: visible;
 }
 .plot :deep(.u-cursor-pt) {
   position: absolute;

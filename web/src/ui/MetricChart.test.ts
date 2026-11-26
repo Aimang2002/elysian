@@ -40,7 +40,12 @@ import MetricChart from './MetricChart.vue'
 
 type Fake = {
   opts: {
-    series: Array<{ stroke?: () => string; fill?: () => string; spanGaps?: boolean }>
+    series: Array<{
+      stroke?: () => string
+      fill?: () => string
+      spanGaps?: boolean
+      points?: { show: boolean; size: number; filter: (u: { data: unknown[] }, i: number) => number[] }
+    }>
     scales: { y: { range: (u: unknown, min: number, max: number) => [number, number] } }
     axes: unknown[]
     legend: { show: boolean }
@@ -120,6 +125,27 @@ describe('MetricChart', () => {
     // The y axis starts at zero and ends at a tidy number above the data.
     expect(u.opts.scales.y.range(null, 0, 2)).toEqual([0, 2.5])
     expect(u.opts.scales.y.range(null, 0, 0)).toEqual([0, 1])
+  })
+
+  it('draws a sample with no neighbour as a point, and hides the crosshair while the pointer is away', async () => {
+    mount()
+    await nextTick()
+    const u = created()[0]!
+    const pts = u.opts.series[1]!.points!
+    expect(pts.show).toBe(true)
+    expect(pts.size).toBeGreaterThanOrEqual(4)
+    // [1, null, 2, 3, null, 4]: the first and the last stand alone.
+    expect(pts.filter({ data: [[], [1, null, 2, 3, null, 4]] }, 1)).toEqual([0, 5])
+    // The cursor hook switches the crosshair on only while the pointer is over the plot.
+    const hook = (u.opts as unknown as { hooks: { setCursor: Array<(p: unknown) => void> } }).hooks
+      .setCursor[0]!
+    const over = document.createElement('div')
+    hook({ over, cursor: { left: -10, idx: null }, width: 400 })
+    expect(over.classList.contains('on')).toBe(false)
+    hook({ over, cursor: { left: 40, idx: 1 }, width: 400, valToPos: () => 5 })
+    expect(over.classList.contains('on')).toBe(true)
+    hook({ over, cursor: { left: -10, idx: null }, width: 400 })
+    expect(over.classList.contains('on')).toBe(false)
   })
 
   it('names itself for assistive technology and draws nothing but a message when there is no data', async () => {

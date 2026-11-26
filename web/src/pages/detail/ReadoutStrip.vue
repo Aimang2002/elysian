@@ -43,61 +43,95 @@ const enabled = computed(() => props.unit.unit.spec.enabled === true)
 
 <template>
   <Card :aria-label="t('detail.readouts')" class="strip" data-readouts>
-    <div class="cell" data-cell="state">
-      <Eyebrow tone="muted" small>{{ codes.state }}</Eyebrow>
-      <span class="value" :class="`tone-${p.tone}`">{{ t(p.label) }}</span>
-      <span class="sub">{{ health }}</span>
-    </div>
-    <div class="cell" data-cell="uptime">
-      <Eyebrow tone="muted" small>{{ codes.uptime }}</Eyebrow>
-      <span class="value">{{ running ? formatSpan((now - started!) / 1000, t) : '—' }}</span>
-      <span class="sub">{{
-        started
-          ? t('detail.sub.since', { time: formatPoint(s.started_at, t, now) })
-          : t('detail.sub.notRunning')
-      }}</span>
-    </div>
-    <div class="cell" data-cell="id">
-      <Eyebrow tone="muted" small>{{ id.code }}</Eyebrow>
-      <span class="value mono">{{ id.value }}</span>
-      <span class="sub">{{ id.sub }}</span>
-    </div>
-    <div class="cell" data-cell="restarts">
-      <Eyebrow tone="muted" small>{{ codes.restarts }}</Eyebrow>
-      <span class="value mono">{{ s.restarts }}</span>
-      <span class="sub">{{ t('detail.sub.restarts') }}</span>
-    </div>
-    <div class="cell" data-cell="boot">
-      <Eyebrow tone="muted" small>{{ codes.boot }}</Eyebrow>
-      <span class="value boot"
-        ><BootToggle :unit="unit" /><span>{{
-          enabled ? t('detail.sub.bootOn') : t('detail.sub.bootOff')
-        }}</span></span
-      >
-      <span class="sub">{{
-        setting
-          ? t('detail.sub.bootSetting', { kind: bootSettingLabel(setting.kind, t, te), value: setting.value })
-          : ' '
-      }}</span>
+    <div class="cells">
+      <div class="cell" data-cell="state">
+        <Eyebrow tone="muted" small>{{ codes.state }}</Eyebrow>
+        <span class="value" :class="`tone-${p.tone}`">{{ t(p.label) }}</span>
+        <span class="sub">{{ health }}</span>
+      </div>
+      <div class="cell" data-cell="uptime">
+        <Eyebrow tone="muted" small>{{ codes.uptime }}</Eyebrow>
+        <span class="value">{{ running ? formatSpan((now - started!) / 1000, t) : '—' }}</span>
+        <span class="sub">{{
+          started
+            ? t('detail.sub.since', { time: formatPoint(s.started_at, t, now) })
+            : t('detail.sub.notRunning')
+        }}</span>
+      </div>
+      <div class="cell" data-cell="id">
+        <Eyebrow tone="muted" small>{{ id.code }}</Eyebrow>
+        <span class="value mono">{{ id.value }}</span>
+        <span class="sub">{{ id.sub }}</span>
+      </div>
+      <div class="cell" data-cell="restarts">
+        <Eyebrow tone="muted" small>{{ codes.restarts }}</Eyebrow>
+        <span class="value mono">{{ s.restarts }}</span>
+        <span class="sub">{{ t('detail.sub.restarts') }}</span>
+      </div>
+      <div class="cell" data-cell="boot">
+        <Eyebrow tone="muted" small>{{ codes.boot }}</Eyebrow>
+        <span class="value boot"
+          ><BootToggle :unit="unit" /><span>{{
+            enabled ? t('detail.sub.bootOn') : t('detail.sub.bootOff')
+          }}</span></span
+        >
+        <span class="sub">{{
+          setting
+            ? t('detail.sub.bootSetting', {
+                kind: bootSettingLabel(setting.kind, t, te),
+                value: setting.value,
+              })
+            : ' '
+        }}</span>
+      </div>
     </div>
   </Card>
 </template>
 
 <style scoped>
+/* The layout follows the card's own width, not the window's: five equal
+   columns from 600px, otherwise two columns with the boot cell across. */
 .strip {
+  container-type: inline-size;
+  container-name: strip;
+}
+.cells {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 .cell {
   display: flex;
   flex-direction: column;
   gap: 6px;
   min-width: 0;
-  padding: 16px 20px;
+  padding: 12px 16px;
   border-right: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+}
+.cell:nth-child(2n) {
+  border-right: 0;
 }
 .cell:last-child {
+  grid-column: 1 / -1;
+  border-bottom: 0;
   border-right: 0;
+}
+@container strip (min-width: 600px) {
+  .cells {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
+  .cell {
+    padding: 14px 16px;
+    border-bottom: 0;
+    border-right: 1px solid var(--line);
+  }
+  .cell:nth-child(2n) {
+    border-right: 1px solid var(--line);
+  }
+  .cell:last-child {
+    grid-column: auto;
+    border-right: 0;
+  }
 }
 .value {
   font-size: 18px;
@@ -109,9 +143,11 @@ const enabled = computed(() => props.unit.unit.spec.enabled === true)
 }
 .boot {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 10px;
+  gap: 6px 10px;
   font-size: 16px;
+  white-space: nowrap;
 }
 .sub {
   min-height: 18px;
@@ -130,21 +166,5 @@ const enabled = computed(() => props.unit.unit.spec.enabled === true)
 .tone-muted,
 .tone-unknown {
   color: var(--text-2);
-}
-@media (max-width: 767px) {
-  .strip {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  .cell {
-    padding: 12px 16px;
-    border-bottom: 1px solid var(--line);
-  }
-  .cell:nth-child(2n) {
-    border-right: 0;
-  }
-  .cell:last-child {
-    grid-column: 1 / -1;
-    border-bottom: 0;
-  }
 }
 </style>

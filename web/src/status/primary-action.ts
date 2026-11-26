@@ -11,13 +11,18 @@ export interface ActionChoice {
   primary: ActionKind | null
   /** At most one more button; everything else goes into the "more" menu. */
   secondary: ActionKind | null
+  /**
+   * How the primary button looks: `solid` (ink) only for a unit that needs
+   * attention, `outline` for every other direct action (design guide 8).
+   */
+  emphasis: 'solid' | 'outline'
 }
 
 export interface ActionInput extends PresentInput {
   capabilities: readonly string[]
 }
 
-const NONE: ActionChoice = { primary: null, secondary: null }
+const NONE: ActionChoice = { primary: null, secondary: null, emphasis: 'outline' }
 
 /**
  * Which buttons a unit gets, by its presented state:
@@ -25,9 +30,12 @@ const NONE: ActionChoice = { primary: null, secondary: null }
  * - should_run → start; should_stop → stop; unhealthy → restart;
  * - flapping → view logs, with restart as the secondary button;
  * - the container is missing (or another reason of its own) → details;
+ *   all of these need attention and get a solid primary button;
+ * - a paused unit (手动暂停) offers start, as an outline button;
  * - healthy, completed, in progress and unknown units get none: quiet rows
- *   stay quiet. A paused or not-enabled unit offers start, for the places
- *   (list, detail) that show an action for every row.
+ *   stay quiet. A unit that is not enabled and stopped (未启用) is a normal
+ *   state, not a problem: it gets no direct button either; starting it is
+ *   in the "more" menu.
  *
  * When the capability behind the choice is missing, the unit page opens
  * instead, so a row in trouble never ends up without a way forward.
@@ -35,23 +43,24 @@ const NONE: ActionChoice = { primary: null, secondary: null }
 export function primaryActions(u: ActionInput): ActionChoice {
   const caps = new Set<string>(u.capabilities)
   const run = (kind: 'start' | 'stop' | 'restart'): ActionKind => (caps.has(kind) ? kind : 'detail')
-  switch (present(u).key) {
+  const p = present(u)
+  const solid = (c: Omit<ActionChoice, 'emphasis'>): ActionChoice => ({ ...c, emphasis: 'solid' })
+  switch (p.key) {
     case 'should_run':
-      return { primary: run('start'), secondary: null }
+      return solid({ primary: run('start'), secondary: null })
     case 'should_stop':
-      return { primary: run('stop'), secondary: null }
+      return solid({ primary: run('stop'), secondary: null })
     case 'unhealthy':
-      return { primary: run('restart'), secondary: null }
+      return solid({ primary: run('restart'), secondary: null })
     case 'flapping':
-      return {
+      return solid({
         primary: caps.has('logs') ? 'logs' : 'detail',
         secondary: caps.has('restart') ? 'restart' : null,
-      }
+      })
     case 'reason':
-      return { primary: 'detail', secondary: null }
+      return solid({ primary: 'detail', secondary: null })
     case 'held':
-    case 'disabled':
-      return caps.has('start') ? { primary: 'start', secondary: null } : NONE
+      return caps.has('start') ? { primary: 'start', secondary: null, emphasis: 'outline' } : NONE
     default:
       return NONE
   }

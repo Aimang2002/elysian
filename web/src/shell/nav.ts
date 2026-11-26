@@ -47,3 +47,13 @@ export function navOf(routeName: unknown): NavName | null {
 export const tabNames: readonly NavName[] = ['overview', 'units', 'jobs']
 /** Entries inside the "more" sheet (the account is added by the sheet itself). */
 export const moreNames: readonly NavName[] = ['inbox', 'boots', 'settings']
+
+/** The nav group of a page: where its crumb starts. */
+export function groupOf(name: NavName): NavGroup['group'] {
+  return navGroups.find((g) => g.items.some((i) => i.name === name))!.group
+}
+
+/** The crumb of a page (design guide 4): its nav group and its own name, "概览 / 服务". */
+export function navCrumb(t: (key: string) => string, name: NavName, own?: string): string {
+  return `${t(`nav.group.${groupOf(name)}`)} / ${own ?? t(`nav.${name}`)}`
+}

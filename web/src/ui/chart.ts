@@ -5,6 +5,25 @@ export type ChartRange = '15m' | '1h' | '6h' | '24h'
 
 export const CHART_RANGES: readonly ChartRange[] = ['15m', '1h', '6h', '24h']
 
+/** Seconds between two time labels, and the window shown, by range (design guide 7.2: 5 min, 15 min, 1 h, 6 h). */
+export const RANGE_TICKS: Record<ChartRange, { step: number; window: number }> = {
+  '15m': { step: 300, window: 900 },
+  '1h': { step: 900, window: 3600 },
+  '6h': { step: 3600, window: 21600 },
+  '24h': { step: 21600, window: 86400 },
+}
+
+/**
+ * Indices of the values that stand alone (no neighbour on either side): a line
+ * cannot show them, so they are drawn as points.
+ */
+export function isolatedIndices(values: ReadonlyArray<number | null | undefined>): number[] {
+  const has = (i: number) => values[i] !== null && values[i] !== undefined
+  const out: number[] = []
+  for (let i = 0; i < values.length; i++) if (has(i) && !(i > 0 && has(i - 1)) && !has(i + 1)) out.push(i)
+  return out
+}
+
 /** The top of the y axis: the data maximum rounded up to a tidy number (1, 2, 2.5, 5 times a power of ten). */
 export function niceMax(max: number): number {
   if (!(max > 0)) return 1

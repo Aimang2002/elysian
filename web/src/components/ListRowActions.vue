@@ -23,7 +23,8 @@ const caps = computed(() => new Set(props.unit.capabilities))
 const active = computed(() =>
   ['running', 'starting', 'backoff', 'stopping'].includes(props.unit.status.phase),
 )
-const primary = computed(() => primaryActions(props.unit).primary)
+const choice = computed(() => primaryActions(props.unit))
+const primary = computed(() => choice.value.primary)
 
 const [node = '', provider = '', name = ''] = props.unit.id.split('/')
 const detail = (hash?: string) => ({
@@ -61,7 +62,7 @@ function main(kind: ActionKind): void {
     <NButton
       v-if="primary"
       size="small"
-      type="primary"
+      :type="choice.emphasis === 'solid' ? 'primary' : 'default'"
       :disabled="busy !== null"
       :loading="busy === primary"
       :data-action="primary"

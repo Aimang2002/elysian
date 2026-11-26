@@ -27,7 +27,10 @@ const caps = computed(() => new Set(props.unit.capabilities))
 const active = computed(() =>
   ['running', 'starting', 'backoff', 'stopping'].includes(props.unit.status.phase),
 )
-const primary = computed(() => primaryActions(props.unit).primary)
+const choice = computed(() => primaryActions(props.unit))
+// Only a unit that needs attention gets the solid button; for the others the same action is an outline.
+const primary = computed(() => choice.value.primary)
+const solid = computed(() => choice.value.emphasis === 'solid')
 
 // Start when it is not running, restart while it is, stop while it runs or
 // is meant to run.
@@ -85,7 +88,7 @@ const danger = {
       v-for="a in buttons"
       :key="a"
       :size="phone ? 'large' : 'medium'"
-      :type="a === primary ? 'primary' : 'default'"
+      :type="a === primary && solid ? 'primary' : 'default'"
       :style="a === 'stop' ? danger : undefined"
       :disabled="busy !== null"
       :loading="busy === a"

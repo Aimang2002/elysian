@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { fmt, niceMax, timeSplits, withUnit } from './chart'
+import { fmt, isolatedIndices, niceMax, timeSplits, withUnit } from './chart'
 
 describe('niceMax', () => {
   it('rounds the data maximum up to 1, 2, 2.5, 5 or 10 times a power of ten, with a little headroom', () => {
@@ -54,5 +54,17 @@ describe('number formats', () => {
   it('withUnit attaches the unit as the design shows it', () => {
     expect(withUnit(2.4, '%')).toBe('2.4%')
     expect(withUnit(412, 'MB')).toBe('412 MB')
+  })
+})
+
+describe('isolatedIndices', () => {
+  it('finds the values that no neighbour joins, so they can be drawn as points', () => {
+    expect(isolatedIndices([5])).toEqual([0])
+    expect(isolatedIndices([null, 5, null])).toEqual([1])
+    expect(isolatedIndices([1, 2, null, 3, null, null, 4, 5])).toEqual([3])
+    expect(isolatedIndices([1, 2, 3])).toEqual([])
+    expect(isolatedIndices([null, null])).toEqual([])
+    expect(isolatedIndices([])).toEqual([])
+    expect(isolatedIndices([7, null, 8])).toEqual([0, 2])
   })
 })

@@ -4,7 +4,7 @@
 // and a "more" menu), a batch bar while rows are selected. On a phone the
 // table becomes a list of the same lines as the overview's boards, with
 // the CPU curve.
-import { NButton, NDataTable, NInput, NSelect, NTag, type DataTableColumns } from 'naive-ui'
+import { NButton, NDataTable, NDrawer, NInput, NSelect, NTag, type DataTableColumns } from 'naive-ui'
 import { computed, h, onBeforeUnmount, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
@@ -17,6 +17,7 @@ import StateView from '@/components/StateView.vue'
 import SyncBadge from '@/components/SyncBadge.vue'
 import UnitLine from '@/components/UnitLine.vue'
 import { useNarrow } from '@/composables/useNarrow'
+import { navCrumb } from '@/shell/nav'
 import { unitRoute } from '@/router'
 import { rowMeta } from '@/status/describe'
 import { present, type Group } from '@/status/present'
@@ -73,6 +74,13 @@ const providerOptions = computed(() =>
 const syncOptions = computed(() => syncs.map((s) => ({ label: t(`present.group.${s}`), value: s })))
 const groupOptions = computed(() =>
   store.groups.map((g) => ({ label: g.title || g.name || t('common.ungrouped'), value: g.name })),
+)
+
+// On a phone the three selects live in a sheet behind one button; the button
+// says how many filters are active.
+const showFilters = ref(false)
+const activeFilters = computed(
+  () => [sync.value, provider.value, group.value].filter((v) => v !== null).length,
 )
 
 const rows = computed(() => {
@@ -185,7 +193,7 @@ const columns = computed<DataTableColumns<UnitView>>(() => [
 <template>
   <div class="list">
     <PageHead
-      :crumb="t('overview.crumb')"
+      :crumb="navCrumb(t, 'units')"
       :title="t('units.title')"
       :summary="t('units.count', { count: rows.length })"
     >
@@ -196,32 +204,82 @@ const columns = computed<DataTableColumns<UnitView>>(() => [
       </template>
     </PageHead>
 
-    <div class="filters">
-      <NSelect
-        v-model:value="sync"
-        :options="syncOptions"
-        clearable
-        :placeholder="t('units.filterSync')"
-        class="f-sync"
-        data-sync-filter
-      />
-      <NSelect
-        v-model:value="provider"
-        :options="providerOptions"
-        clearable
-        :placeholder="t('units.filterProvider')"
-        class="f-provider"
-        data-provider-filter
-      />
-      <NSelect
-        v-model:value="group"
-        :options="groupOptions"
-        clearable
-        :placeholder="t('units.filterGroup')"
-        class="f-group"
-      />
+    <div class="filters" :class="{ phone: narrow }">
+      <template v-if="!narrow">
+        <NSelect
+          v-model:value="sync"
+          :options="syncOptions"
+          clearable
+          :placeholder="t('units.filterSync')"
+          class="f-sync"
+          data-sync-filter
+        />
+        <NSelect
+          v-model:value="provider"
+          :options="providerOptions"
+          clearable
+          :placeholder="t('units.filterProvider')"
+          class="f-provider"
+          data-provider-filter
+        />
+        <NSelect
+          v-model:value="group"
+          :options="groupOptions"
+          clearable
+          :placeholder="t('units.filterGroup')"
+          class="f-group"
+        />
+      </template>
       <NInput v-model:value="q" clearable :placeholder="t('units.searchPlaceholder')" class="f-search" />
+      <button
+        v-if="narrow"
+        type="button"
+        class="filter-btn"
+        aria-haspopup="dialog"
+        data-filter-button
+        @click="showFilters = true"
+      >
+        {{ t('units.filters')
+        }}<span v-if="activeFilters" class="badge" data-filter-count>{{ activeFilters }}</span>
+      </button>
     </div>
+    <NDrawer v-if="narrow" v-model:show="showFilters" placement="bottom" height="auto" :auto-focus="false">
+      <div class="sheet" role="dialog" :aria-label="t('units.filters')" data-filter-sheet>
+        <span class="grab" aria-hidden="true" />
+        <label class="field"
+          ><span>{{ t('units.status') }}</span>
+          <NSelect
+            v-model:value="sync"
+            :options="syncOptions"
+            clearable
+            size="large"
+            :placeholder="t('units.filterSync')"
+            data-sync-filter
+        /></label>
+        <label class="field"
+          ><span>{{ t('units.provider') }}</span>
+          <NSelect
+            v-model:value="provider"
+            :options="providerOptions"
+            clearable
+            size="large"
+            :placeholder="t('units.filterProvider')"
+            data-provider-filter
+        /></label>
+        <label class="field"
+          ><span>{{ t('units.group') }}</span>
+          <NSelect
+            v-model:value="group"
+            :options="groupOptions"
+            clearable
+            size="large"
+            :placeholder="t('units.filterGroup')"
+        /></label>
+        <NButton type="primary" size="large" block @click="showFilters = false">{{
+          t('units.showResults', { count: rows.length })
+        }}</NButton>
+      </div>
+    </NDrawer>
 
     <StateView
       :loading="!store.loaded && store.loading"
@@ -353,13 +411,66 @@ const columns = computed<DataTableColumns<UnitView>>(() => [
 .lines :deep(.in-list:first-of-type) {
   border-top: 0;
 }
-@media (max-width: 767px) {
-  .filters > * {
-    flex: 1 1 140px;
-    width: auto;
-  }
-  .f-search {
-    flex-basis: 100%;
-  }
+.filters.phone {
+  flex-wrap: nowrap;
+}
+.filters.phone .f-search {
+  flex: 1 1 auto;
+  width: auto;
+  min-width: 0;
+}
+.filter-btn {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  height: var(--control-h);
+  padding: 0 16px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-weight: 500;
+  cursor: pointer;
+}
+.badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: var(--r-pill);
+  background: var(--accent);
+  color: var(--bg);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  line-height: 1;
+}
+.sheet {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 10px 16px calc(20px + env(safe-area-inset-bottom, 0px));
+  border-top: 1px solid var(--line-2);
+  border-radius: var(--r-lg) var(--r-lg) 0 0;
+  background: var(--pop);
+  color: var(--text);
+}
+.grab {
+  align-self: center;
+  width: 36px;
+  height: 4px;
+  border-radius: var(--r-pill);
+  background: var(--line-strong);
+}
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: var(--fs-sm);
+  color: var(--text-2);
 }
 </style>

@@ -10,8 +10,9 @@ import type { UnitView } from '@/api/types'
 import { useMetricRange, useMetrics } from '@/composables/useMetrics'
 import Card from '@/ui/Card.vue'
 import CardHead from '@/ui/CardHead.vue'
-import { CHART_RANGES, clock, fmt, type ChartRange } from '@/ui/chart'
+import { CHART_RANGES, RANGE_TICKS, clock, fmt, type ChartRange } from '@/ui/chart'
 import MetricChart from '@/ui/MetricChart.vue'
+import { formatPoint } from '@/utils/format'
 
 const props = defineProps<{ unit: UnitView }>()
 const { t } = useI18n()
@@ -63,6 +64,20 @@ const rows = computed(() => {
   return out
 })
 const hasRows = computed(() => rows.value.length > 0)
+
+// When the history covers less than 80% of the range, say where it begins, so
+// a chart that looks empty is not read as "the service did nothing".
+const historyNote = computed(() => {
+  const { times, values } = cpu.value
+  const at = values.findIndex((v) => v !== null)
+  if (at < 0) return ''
+  const first = times[at]!
+  const nowSec = Date.now() / 1000
+  if (nowSec - first >= RANGE_TICKS[range.value].window * 0.8) return ''
+  const d = new Date(first * 1000)
+  const sameDay = d.toDateString() === new Date().toDateString()
+  return t('metrics.since', { time: sameDay ? clock(first, false) : formatPoint(d.toISOString(), t) })
+})
 </script>
 
 <template>
@@ -97,6 +112,7 @@ const hasRows = computed(() => rows.value.length > 0)
 
     <p v-if="!supported" class="note" data-metrics-unsupported>{{ t('chart.unsupported') }}</p>
     <template v-else>
+      <p v-if="historyNote" class="history" data-history-note>{{ historyNote }}</p>
       <div class="charts">
         <section v-for="p in panels" :key="p.key" class="panel" :data-chart="p.key">
           <div class="panel-head">
@@ -168,6 +184,12 @@ const hasRows = computed(() => rows.value.length > 0)
 .table-toggle {
   border: 1px solid var(--line-2);
   height: 34px;
+}
+.history {
+  margin: 0;
+  padding: 8px 20px 0;
+  font-size: var(--fs-xs);
+  color: var(--text-3);
 }
 .charts {
   display: grid;
