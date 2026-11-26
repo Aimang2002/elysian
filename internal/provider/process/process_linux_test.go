@@ -1,6 +1,7 @@
 package process
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -418,7 +419,18 @@ func TestLogRotationAndFollow(t *testing.T) {
 			continue
 		}
 		if last != 0 && n != last+1 {
-			t.Fatalf("tick %d followed tick %d: lines lost across rotation", n, last)
+			// Copy-truncate can lose a write that lands between the rotation's
+			// last size check and the truncation (documented on
+			// RotateIfLarger); that line is then in no file. A line that is on
+			// disk but was not delivered is a follower bug.
+			for m := last + 1; m < n; m++ {
+				for _, f := range []string{logPath, logPath + ".1", logPath + ".2"} {
+					if b, err := os.ReadFile(f); err == nil && bytes.Contains(b, []byte(fmt.Sprintf("tick %d\n", m))) {
+						t.Fatalf("tick %d followed tick %d, but tick %d is in %s: the follower lost it", n, last, m, f)
+					}
+				}
+			}
+			t.Logf("tick %d followed tick %d: lost by the copy-truncate window, in no file", n, last)
 		}
 		last = n
 		if b, err := os.ReadFile(logPath + ".1"); err == nil && string(b) != lastCopy {

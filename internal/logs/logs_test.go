@@ -187,3 +187,28 @@ func TestRotateKeepsN(t *testing.T) {
 		t.Error("rotated a small file")
 	}
 }
+
+func TestRotateCopiesBytesAppendedDuringTheCopy(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "x.log")
+	if err := os.WriteFile(path, []byte("one\ntwo\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	n, err := copyFile(path, path+".1")
+	if err != nil || n != 8 {
+		t.Fatalf("copy %d %v", n, err)
+	}
+	// A write lands after the copy and before the truncation.
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = f.WriteString("three\n")
+	_ = f.Close()
+	if err := catchUp(path, path+".1", n); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(path + ".1"); string(b) != "one\ntwo\nthree\n" {
+		t.Fatalf("copy holds %q", b)
+	}
+}
