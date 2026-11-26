@@ -73,13 +73,21 @@
 
 - docker 服务的 Spec 是 `spec.docker.container`（容器名，创建后不可改）。容器是否存在是预检警告 `container_missing`，与可执行文件不存在一样只在授权之后计算。
 - 状态里的 `reason_code`（参数在 `reason_params`）说明观测到的状态：`container_missing`、`container_paused`、`docker_unavailable`（`cause`：`socket_missing`、`permission_denied`、`connection_refused`、`api_version_unsupported`、`timeout`、`other`；`detail` 是技术细节）、`oom_killed`。有原因码时界面只显示翻译后的文字，`message` 与 `detail` 只出现在详情页折叠的"技术细节"里。
-- 来源无法观测时 `provider_unavailable` 为真、`sync` 为 `unknown`（状态未知，不算漂移、不自动修复）。`sync` 为 `drifted` 时 `drift` 区分 `should_run`（应开未开）与 `should_stop`（不该运行却在运行）。`flapping` 标出频繁重启（默认 10 分钟内至少 3 次，`config.yaml` 的 `flapping.restarts` / `flapping.window`），`recent_restarts` 是窗口内的次数。`/overview` 的计数另有 `unknown`、`should_stop`、`flapping`。
+- 来源无法观测时 `provider_unavailable` 为真、`sync` 为 `unknown`（状态未知，不算漂移、不自动修复）。`sync` 为 `drifted` 时 `drift` 区分 `should_run`（应开未开）与 `should_stop`（不该运行却在运行）。`flapping` 标出频繁重启（默认 10 分钟内至少 3 次，`config.yaml` 的 `flapping.restarts` / `flapping.window`），`recent_restarts` 是窗口内的次数；来源不可用时 `flapping` 恒为假。`/overview` 的计数另有 `unknown`、`should_stop`、`flapping`。
+- 进程类服务启动或自动重启失败时，状态带 `reason_code: start_failed`（`cause`：`executable_missing`、`not_executable`、`workdir_missing`、`permission_denied`、`other`；`path`；`detail`）。
 - `attributes` 是只用于显示的容器信息（镜像、短 ID、创建时间、重启策略、网络模式、已发布端口、日志驱动），从不包含环境变量、挂载源路径或命令行。
 - `capability_notes` 说明某个能力为什么不可用，例如日志驱动不支持读取：`{capability: "logs", code: "log_driver_unsupported", params: {driver}}`。
 - **开机自启与外部设置**：`boot_setting` 存在时（docker 的重启策略），`enable` / `disable` 会同时修改外部设置（打开时取 `on_value`，关闭时取 `off_value`），客户端必须先确认并写明旧值和新值。外部被改过、与 `spec.enabled` 不一致时 `boot_mismatch` 为真；`POST .../actions/boot-push` 把外部设置改成与面板一致，`POST .../actions/boot-pull` 把面板的开机自启改成与外部一致，各自只改一边，都是 R2，都不会自动执行。
 - **删除语义由 Provider 声明**：`delete_stops` 为假时（docker），删除只移除面板里的配置，不停止也不删除容器（界面上叫"取消纳管"）；为真时（process）先停止再删除。
 - 自动修复对 docker 默认关闭（Docker 自己有重启策略）；新建 docker 服务从不启动或停止容器。
 - 读日志是 R0，日志里可能有隐私内容（例如聊天消息），脱敏在 M5。
+
+### 发现与收件箱（M2）
+
+- `GET /discovered` 返回未纳管、未忽略的对象（`items`）、每个支持发现的来源是否可用（`providers`，不可用时带与服务状态相同的原因码）和总数 `count`；`include_ignored=true` 时另带忽略列表 `ignored`。对象的 `attributes` 与服务状态的属性同一份白名单（不含环境变量、命令行、挂载源）。
+- 纳管一个对象（`POST /discovered/{provider}/{name}/adopt`）生成完整 Spec 并提交 `unit.apply` 任务；名称不合法或重名是 `validation_failed`，字段 `metadata.name`，代码 `invalid_name` / `duplicate`。纳管不改对象本身（容器的重启策略不变，`enabled` 由它推出）。
+- 忽略、取消忽略各是一个一步的任务（`discovered.ignore` / `discovered.unignore`）；批量纳管与批量忽略（`POST /discovered/adopt`、`POST /discovered/ignore`）是一个任务、每个对象一步。对象步骤用 `object`（`provider`、`name`）而不是 `unit` 标识，失败时带 `error_code`（`invalid_name`、`duplicate`、`not_found`、`already_adopted`、`ignored`、`failed`）与 `error_params`，一步失败不影响其余。
+- 收件箱的内容变化时发布 `discovered.changed`。
 
 ### 分组、批量操作与开机（M1）
 
@@ -122,6 +130,7 @@
 界面上显示的文字一律由客户端按稳定的代码加参数生成，服务器的 `message` 只是英文兜底，不直接展示给用户。
 
 - **字段错误** `details.fields[].code`（参数在 `params`）：`unknown_field`（`suggestion`）、`required`（`example`）、`type`（`expected`：string、string_list、map、scalar、integer、boolean、duration、size、mapping；`value`）、`one_of`（`values`）、`absolute_path`、`empty`、`invalid_name`（`value`）、`min`（`min`）、`range`（`min`、`max`）、`not_less`（`other`）、`unknown_ref`（`kind`：unit、runner、runtime、provider、probe、group；`value`；`known`）、`self_dependency`、`const`（`value`）、`duplicate`（`value`）、`invalid`（只有 `message` 可用）。
+- **对象步骤的错误** `steps[].error_code`（参数在 `error_params`）：`invalid_name`（`value`）、`duplicate`（`value`）、`not_found`、`already_adopted`（`unit`）、`ignored`、`failed`。
 - **系统创建的 Job** 带 `reason_code`（参数在 `reason_params`）：`auto_repair`（应运行但已停止）、`unhealthy`（`message`：健康检查输出）、`boot`（`session`）。人发起的 Job 只有自由文本 `reason`。
 - 新增代码时同时更新 `api/openapi.yaml`、本节和前端的 `zh-CN` 文案（`fieldError.*`、`jobs.reasonCode.*`）。
 
@@ -135,6 +144,7 @@
 | `unit.health_changed` | `from`、`to`、`message` |
 | `unit.sync_changed` | `from`、`to` |
 | `unit.spec_changed` | `change`：`added` / `updated` / `removed` |
+| `unit.status_changed` | 其它状态事实变化（原因码、开机设置或不一致、属性、能力、频繁重启）：`reason_code`、`boot_mismatch`，或 `flapping` |
 | `spec.invalid` | `file`、`errors`（同 `validation_failed` 的字段列表） |
 | `spec.problems_changed` | `problems`：当前全部无法加载的文件（同 `GET /overview` 的 `spec_problems`，可能为空）；`count` |
 | `job.started` / `job.finished` | `action`、`state`、`targets`，失败时 `error` |
@@ -143,6 +153,7 @@
 | `boot.updated` | 开机过程中某个服务的结果变化：`boot_id`、`ready`、`total`、`unit`、`outcome` |
 | `boot.settled` | `boot_id`、`total`、`ready`、`not_ready`、`failed`（同 `not_ready`，兼容 M0）、`duration_seconds` |
 | `groups.changed` | `name`、`change`：`put` / `delete` |
+| `discovered.changed` | 收件箱的对象、属性或来源可用性变化：`count`（未纳管且未忽略的总数）、`providers`（每个来源的数量） |
 | `auth.login` | `username`、`source` |
 | `auth.failed` | `username`、`source`、`locked`（是否因此被锁定） |
 | `stream.reset` | 只出现在 SSE 流里，不落库：`reason` |
@@ -160,6 +171,7 @@
 | `POST /units`、`PUT /units/{id}`、`DELETE /units/{id}` | R3 | | | ✓ |
 | `PUT /groups/{name}`、`DELETE /groups/{name}` | R2 | | ✓ | ✓ |
 | `POST .../actions/boot-push`、`.../actions/boot-pull` | R2 | | ✓ | ✓ |
+| `POST /discovered/...`（纳管、忽略、取消忽略，单个与批量） | R3 | | | ✓ |
 | `POST /dev/simulate-boot`（仅 `--dev`） | R3 | | | ✓ |
 | `GET/POST /tokens`、`DELETE /tokens/{id}` | forbidden | | | ✓（agent 不可） |
 | `GET /schemas/unit`、`GET /audit/jobs` | R0 | ✓ | ✓ | ✓ |

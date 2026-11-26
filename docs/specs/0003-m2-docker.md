@@ -221,6 +221,27 @@ M1 的删除是"先停止服务，再删除配置"，对进程类合理，对容
 - **频繁重启**：与 Provider 无关的标记 `flapping`：在 `flapping.window`（默认 10 分钟）内观测到至少 `flapping.restarts`（默认 3）次重启即为真，状态里同时给出 `recent_restarts` 与 `restart_window_seconds`；界面显示"频繁重启：10 分钟内 N 次"，并列入"需要处理"。管理器启动时已有的重启次数不算"最近"。
 - **原因码的参数**：`docker_unavailable` 带 `cause`（`socket_missing`、`permission_denied`、`connection_refused`、`api_version_unsupported`、`timeout`、`other`），界面据此说明原因；`detail` 只放在详情页折叠的"技术细节"里。有原因码时，界面只显示翻译后的文字，不显示服务器的英文 `message`。
 
+### 实现中的澄清（第二批，2026-11-26）
+
+第一批复验留下的四个小问题：
+
+- **频繁重启不戴"正常"**：界面上一个服务的状态标记按优先级取：状态未知 → 漂移（应开未开 / 不该运行却在运行）→ 频繁重启 → 进行中 / 手动暂停 → 正常。`sync` 为 `ok` 但 `flapping` 的服务显示警告色的"频繁重启"，不显示绿色的"正常"；总览的"正常"数字不含它，另有"频繁重启"数字（非零时显示）。接口的 `counts.ok` 仍按 `sync` 计数（包含频繁重启的），`counts.flapping` 单独给出；界面上的数字由客户端按上面的优先级从服务列表算出。
+- **来源不可用时不算频繁重启**：`provider_unavailable` 时 `flapping` 为假、`recent_restarts` 为 0（重启记录保留，来源恢复后重新计算）；这类服务只在横幅下，不论其它标记，都不进"需要处理"。
+- **进程启动失败的原因码**：进程类服务启动（或自动重启）失败时，状态带 `reason_code: start_failed`，参数 `cause`：`executable_missing`、`not_executable`、`workdir_missing`、`permission_denied`、`other`，另有 `path`（已知时）与 `detail`（原始错误，只在"技术细节"里显示）。
+- **时间线**：详情页时间线里每一种事件类型都有中文说明（有测试保证后端的每种事件类型都有文案）；`from` 与 `to` 相同的变化不显示，后端也不再发布这样的阶段、健康、状态事件。
+
+第二批（A9、A11）的接口细节：
+
+- **何时连接**：docker Provider 启用即连接并订阅事件（不再等第一个服务出现），发现不依赖已纳管的服务。测试一律给出临时 socket 路径；测试二进制里若要连接默认的 `/var/run/docker.sock`，立即失败。
+- **发现结果**（`Discovered`）：`provider`、`name`（容器名）、`ref`（`{container}`）、`phase`、`suggested`（Spec 片段：`enabled` 与 `docker.container`）、`suggested_name`（容器名转小写；不合法时照样给出，由纳管时报字段错误）、`attributes`（与详情面板同一份白名单：`image`、`state`、`ports`、`restart_policy`、`log_driver`、`container_id`）。
+- **`GET /discovered`**：返回 `items`（未纳管、未忽略的对象，按名称排序）、`providers`（每个支持发现的来源是否可用；不可用时带 `reason_code` / `reason_params`，与服务状态的原因码相同）、`count`；`include_ignored=true` 时另返回 `ignored`（忽略列表的每一条：`provider`、`name`、`ignored_at`、`ignored_by`，对象仍存在时带 `present: true` 与 `attributes`）。`provider` 参数只看某个来源。
+- **纳管一个**（`POST /discovered/{provider}/{name}/adopt`）：请求体可带 `name`、`title`、`group`、`enabled`、`protected`、`reason`，缺省取 `suggested_name` 与 `suggested`。服务器据此生成完整 Spec，提交现有的 `unit.apply` 任务（同样支持 `dry_run`、`Idempotency-Key`，审计记录完整 Spec）。名称不合法返回 `validation_failed`，字段 `metadata.name`、代码 `invalid_name`；与现有服务重名返回 `validation_failed`，字段 `metadata.name`、代码 `duplicate`。对象不在收件箱里返回 `not_found`；已忽略的对象返回 `conflict`（先取消忽略）。纳管不向 Docker 发任何写请求。
+- **忽略 / 取消忽略一个**：各是一个任务（`discovered.ignore`、`discovered.unignore`），一步，R3。
+- **批量**（`POST /discovered/adopt`、`POST /discovered/ignore`）：请求体 `items`（每项 `provider`、`name`，纳管时可带与单个纳管相同的覆盖字段）、`reason`、`dry_run`。一个任务（`discovered.adopt` / `discovered.ignore`），每个对象一步；步骤用 `object`（`provider`、`name`）标识，纳管的步骤另带它要写入的 `spec`。某一步失败（名称不合法、重名、对象已消失、已纳管、已忽略）不影响其余，失败的步骤带 `error_code`（`invalid_name`、`duplicate`、`not_found`、`already_adopted`、`ignored`、`failed`）与 `error_params`，结束时 `summary` 汇总。任务的 `objects` 列出全部对象，`targets` 列出成功创建的服务。
+- **忽略列表**存 SQLite 表 `discovered_ignored`（`provider`、`name`、`ignored_at`、`actor`），按 Provider 与对象名匹配，所以删除后同名重建仍被忽略。
+- **事件 `discovered.changed`**：收件箱内容（对象集合、它们的属性与状态、来源是否可用）变化时发布，载荷 `count`（未纳管且未忽略的总数）、`providers`（每个来源的数量）。界面据此刷新导航角标和收件箱，不轮询。
+
+
 ---
 
 ## 4. 设计：B 部署与接入

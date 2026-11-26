@@ -33,6 +33,7 @@ tags:
   - name: records
   - name: groups
   - name: dev
+  - name: discovery
 paths:
   /healthz:
     get:
@@ -936,6 +937,147 @@ paths:
                   groups: {type: array, items: {$ref: "#/components/schemas/AuditJobGroup"}}
                   next_cursor: {type: string}
         "401": {$ref: "#/components/responses/Error"}
+  /discovered:
+    get:
+      operationId: listDiscovered
+      tags: [discovery]
+      summary: The inbox of unmanaged objects
+      description: |
+        Objects found by discovering providers (docker: every container, exited ones included)
+        that are neither managed (no unit references them: same provider, same `ref`) nor
+        ignored. `providers` says for each discovering provider whether it could be asked;
+        an unavailable provider carries the same reason_code as unit status
+        (docker_unavailable with params.cause), so clients can say why the list is empty.
+        With `include_ignored=true` the response also lists the ignore list.
+      x-ops-risk: R0
+      parameters:
+        - {name: provider, in: query, schema: {type: string}}
+        - {name: include_ignored, in: query, schema: {type: boolean, default: false}}
+      responses:
+        "200":
+          description: The inbox.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/DiscoveredList"}
+        "401": {$ref: "#/components/responses/Error"}
+  /discovered/{provider}/{name}/adopt:
+    post:
+      operationId: adoptDiscovered
+      tags: [discovery]
+      summary: Adopt one object as a unit
+      description: |
+        Builds a unit from the object's `suggested` spec fragment and the overrides in the body
+        (name defaults to `suggested_name`, enabled to `suggested.enabled`) and submits it as a
+        `unit.apply` job: the same validation, `dry_run`, `Idempotency-Key`, `reason` and audit
+        (with the complete resulting spec) as creating a unit. Adopting never changes the
+        object (no write request reaches Docker). Errors: `validation_failed` with field
+        `metadata.name` and code `invalid_name` (not a valid unit name) or `duplicate` (a unit
+        of that name exists); `not_found` when the object is not in the inbox; `conflict` when
+        it is ignored.
+      x-ops-risk: R3
+      parameters:
+        - {$ref: "#/components/parameters/Provider"}
+        - {$ref: "#/components/parameters/Name"}
+        - {$ref: "#/components/parameters/DryRun"}
+        - {$ref: "#/components/parameters/IdempotencyKey"}
+        - {$ref: "#/components/parameters/Reason"}
+      requestBody:
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/AdoptRequest"}
+      responses:
+        "202": {$ref: "#/components/responses/Job"}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}
+        "422": {$ref: "#/components/responses/Error"}
+  /discovered/{provider}/{name}/ignore:
+    post:
+      operationId: ignoreDiscovered
+      tags: [discovery]
+      summary: Ignore one object
+      description: |
+        A `discovered.ignore` job with one step adds the object to the ignore list (stored
+        by provider and name, so an object recreated with the same name stays ignored).
+        Ignoring an object that is not currently discovered is allowed.
+      x-ops-risk: R3
+      parameters:
+        - {$ref: "#/components/parameters/Provider"}
+        - {$ref: "#/components/parameters/Name"}
+        - {$ref: "#/components/parameters/DryRun"}
+        - {$ref: "#/components/parameters/IdempotencyKey"}
+        - {$ref: "#/components/parameters/Reason"}
+      responses:
+        "202": {$ref: "#/components/responses/Job"}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+  /discovered/{provider}/{name}/unignore:
+    post:
+      operationId: unignoreDiscovered
+      tags: [discovery]
+      summary: Take one object off the ignore list
+      description: A `discovered.unignore` job with one step; the object reappears in the inbox if it exists.
+      x-ops-risk: R3
+      parameters:
+        - {$ref: "#/components/parameters/Provider"}
+        - {$ref: "#/components/parameters/Name"}
+        - {$ref: "#/components/parameters/DryRun"}
+        - {$ref: "#/components/parameters/IdempotencyKey"}
+        - {$ref: "#/components/parameters/Reason"}
+      responses:
+        "202": {$ref: "#/components/responses/Job"}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+  /discovered/adopt:
+    post:
+      operationId: adoptDiscoveredBatch
+      tags: [discovery]
+      summary: Adopt several objects
+      description: |
+        One `discovered.adopt` job with one step per object (`step.object`, and `step.spec`,
+        the unit the step writes). A failing step does not stop the others; it carries
+        `error_code` (invalid_name, duplicate, not_found, already_adopted, ignored, failed) and
+        `error_params`. `summary` counts the steps when the job ends; `targets` lists the units
+        created. Adopting never changes the objects.
+      x-ops-risk: R3
+      parameters:
+        - {$ref: "#/components/parameters/DryRun"}
+        - {$ref: "#/components/parameters/IdempotencyKey"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/BatchAdoptRequest"}
+      responses:
+        "202": {$ref: "#/components/responses/Job"}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+  /discovered/ignore:
+    post:
+      operationId: ignoreDiscoveredBatch
+      tags: [discovery]
+      summary: Ignore several objects
+      description: One `discovered.ignore` job with one step per object; a failing step does not stop the others.
+      x-ops-risk: R3
+      parameters:
+        - {$ref: "#/components/parameters/DryRun"}
+        - {$ref: "#/components/parameters/IdempotencyKey"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/BatchIgnoreRequest"}
+      responses:
+        "202": {$ref: "#/components/responses/Job"}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
 components:
   securitySchemes:
     session:
@@ -1105,7 +1247,9 @@ components:
             socket_missing, permission_denied, connection_refused, api_version_unsupported,
             timeout, other; params.detail is technical detail for a disclosure, not for the main
             text), oom_killed
-            (the last exit was an out-of-memory kill).
+            (the last exit was an out-of-memory kill), start_failed (a process unit could not be
+            started; params.cause is one of executable_missing, not_executable, workdir_missing,
+            permission_denied, other; params.path when known; params.detail technical detail).
         reason_params: {type: object, additionalProperties: {type: string}}
         provider_unavailable:
           type: boolean
@@ -1120,7 +1264,7 @@ components:
           type: boolean
           description: >-
             The unit restarted at least flapping.restarts times (default 3) within flapping.window
-            (default 10m), whatever its current phase.
+            (default 10m), whatever its current phase. Always false while provider_unavailable.
         recent_restarts: {type: integer, description: Restarts observed within restart_window_seconds.}
         restart_window_seconds: {type: integer, description: The flapping window, for display.}
         boot_setting:
@@ -1178,6 +1322,89 @@ components:
         dry_run: {type: boolean}
         enable_boot: {type: boolean, description: "start only: also set spec.enabled to true (the job is then at least R2)."}
         disable_boot: {type: boolean, description: "stop only: also set spec.enabled to false."}
+    ObjectRef:
+      type: object
+      required: [provider, name]
+      properties:
+        provider: {type: string}
+        name: {type: string, description: "The provider's own name of the object (docker: the container name)."}
+    Discovered:
+      type: object
+      required: [provider, name, ref, phase, suggested, suggested_name, attributes]
+      properties:
+        provider: {type: string}
+        name: {type: string}
+        title: {type: string}
+        ref: {type: object, additionalProperties: true, description: "What a unit stores to reference the object (docker: {container})."}
+        phase: {$ref: "#/components/schemas/Phase"}
+        suggested:
+          type: object
+          additionalProperties: true
+          description: "Spec fragment the provider suggests (docker: enabled from the restart policy, docker.container)."
+        suggested_name: {type: string, description: The default unit name (the object name in lower case); may be invalid, which adopting then reports.}
+        attributes:
+          type: object
+          additionalProperties: {type: string}
+          description: >-
+            Display-only facts, same whitelist as unit status attributes (docker: image, state,
+            ports, restart_policy, log_driver, container_id). Clients show keys they have no
+            label for as they are.
+    IgnoredObject:
+      type: object
+      required: [provider, name, ignored_at, present]
+      properties:
+        provider: {type: string}
+        name: {type: string}
+        ignored_at: {type: string, format: date-time}
+        ignored_by: {type: string, description: "kind:id of the principal."}
+        present: {type: boolean, description: The object currently exists.}
+        attributes: {type: object, additionalProperties: {type: string}}
+    DiscoveryProvider:
+      type: object
+      required: [provider, available, count]
+      properties:
+        provider: {type: string}
+        available: {type: boolean}
+        count: {type: integer, description: Objects of this provider in the inbox.}
+        reason_code: {type: string, description: Why it is unavailable (same codes as unit status, e.g. docker_unavailable).}
+        reason_params: {type: object, additionalProperties: {type: string}}
+    DiscoveredList:
+      type: object
+      required: [items, providers, count]
+      properties:
+        items: {type: array, items: {$ref: "#/components/schemas/Discovered"}}
+        providers: {type: array, items: {$ref: "#/components/schemas/DiscoveryProvider"}}
+        count: {type: integer}
+        ignored: {type: array, items: {$ref: "#/components/schemas/IgnoredObject"}, description: Only with include_ignored=true.}
+    AdoptRequest:
+      type: object
+      properties:
+        name: {type: string, description: Unit name (default suggested_name).}
+        title: {type: string}
+        group: {type: string}
+        enabled: {type: boolean, description: "Start on boot (default suggested.enabled: for docker, whether the restart policy is not \"no\")."}
+        protected: {type: boolean}
+        reason: {type: string, maxLength: 500}
+    BatchAdoptRequest:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          minItems: 1
+          items:
+            allOf:
+              - {$ref: "#/components/schemas/ObjectRef"}
+              - {$ref: "#/components/schemas/AdoptRequest"}
+        reason: {type: string, maxLength: 500}
+        dry_run: {type: boolean}
+    BatchIgnoreRequest:
+      type: object
+      required: [items]
+      properties:
+        items: {type: array, minItems: 1, items: {$ref: "#/components/schemas/ObjectRef"}}
+        reason: {type: string, maxLength: 500}
+        dry_run: {type: boolean}
     BatchRequest:
       type: object
       required: [action, targets]
@@ -1214,9 +1441,10 @@ components:
         risk: {$ref: "#/components/schemas/Risk"}
     PlanStep:
       type: object
-      required: [unit, action]
+      required: [action]
       properties:
-        unit: {type: string}
+        unit: {type: string, description: The unit of a unit step.}
+        object: {$ref: "#/components/schemas/ObjectRef"}
         action: {type: string}
         wait_for:
           type: array
@@ -1239,9 +1467,17 @@ components:
         confirm_required: {type: array, items: {type: string}, description: Protected units that need confirmation.}
     JobStep:
       type: object
-      required: [unit, action, layer, state]
+      required: [action, layer, state]
       properties:
-        unit: {type: string}
+        unit: {type: string, description: The unit of a unit step.}
+        object: {$ref: "#/components/schemas/ObjectRef"}
+        spec: {type: object, additionalProperties: true, description: The unit a discovered.adopt step writes.}
+        error_code:
+          type: string
+          description: >-
+            Stable code of a failed object step: invalid_name (params.value), duplicate
+            (params.value), not_found, already_adopted (params.unit), ignored, failed.
+        error_params: {type: object, additionalProperties: {type: string}}
         action: {type: string}
         layer: {type: integer}
         state: {type: string, enum: [pending, running, succeeded, failed, skipped]}
@@ -1260,7 +1496,8 @@ components:
       required: [id, action, targets, principal, state, created_at]
       properties:
         id: {type: string}
-        action: {type: string, enum: [unit.start, unit.stop, unit.restart, unit.apply, unit.delete, unit.enable, unit.disable, unit.boot_push, unit.boot_pull, boot.start]}
+        action: {type: string, enum: [unit.start, unit.stop, unit.restart, unit.apply, unit.delete, unit.enable, unit.disable, unit.boot_push, unit.boot_pull, boot.start, discovered.adopt, discovered.ignore, discovered.unignore]}
+        objects: {type: array, items: {$ref: "#/components/schemas/ObjectRef"}, description: The objects of a discovered.* job.}
         summary:
           type: object
           description: Step counts, set when the job ends.

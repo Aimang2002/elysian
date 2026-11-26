@@ -92,6 +92,11 @@ local/systemd-user/bticket-monitor
 - **纳管**：生成一份 Spec，进入主列表，参与期望状态和批量操作。
 - **忽略**：不再提示（例如 ddns-go、redis、tomcat9）。
 
+- 收件箱 = 来源列出的全部对象（docker 含已退出的容器）− 已纳管的（同一 Provider、同一引用，例如同一容器名）− 已忽略的。发现的时机：来源启用后立即、来源报告对象创建 / 删除 / 改名 / 状态变化时、以及每 `providers.<来源>.discover_interval`（默认 60 秒）兜底一次；来源不可用时收件箱说明原因而不是显示为空。
+- 每个对象带 Provider 无关的 `suggested`（建议的 Spec 片段，docker 是容器名引用和由重启策略推出的 `enabled`）、`suggested_name`（对象名转小写）和只用于显示的 `attributes`（与详情面板同一份白名单）。
+- 纳管 = 用建议加上用户的覆盖（名称、标题、分组、开机自启、受保护）生成一份 Spec，走普通的 `unit.apply` 任务；不改对象本身。名称不合法或重名时在名称字段报错，不静默改名。批量纳管、批量忽略是一个任务、每个对象一步，部分失败不影响其余。
+- 忽略按 Provider 与对象名记在 SQLite，对象删除后同名重建仍被忽略；可取消忽略。取消纳管后对象回到收件箱；改名等同于旧对象消失、新对象出现。
+
 `process` Provider 的对象由用户直接创建，天然是纳管状态。
 
 ### 3.3 状态模型
@@ -336,7 +341,8 @@ Provider 在启动时向注册表登记。核心对 Provider 的调用都带超�
 - **开机自启 = 容器的重启策略**：纳管不改容器；面板里切换开关时同步修改重启策略（开→本来非 `no` 则不变，否则 `unless-stopped`；关→`no`），界面先确认并写明旧值和新值。外部改了策略导致不一致时状态带 `boot_mismatch`，由用户选"以面板为准"或"以容器为准"，不自动修复。
 - **删除 = 取消纳管**：只移除面板里的配置，不停止、不删除容器（Provider 通过 `DeletePolicy` 声明）。
 - 日志支持尾部与跟随（有无 TTY 两种流格式），断线后按最后一行的时间戳续接、去掉重复；日志驱动不可读时不提供日志能力并说明原因。资源统计用单次统计接口，CPU 按 Docker 的公式由相邻两次采样计算。
-- 预留：按 Compose 项目聚合成一个逻辑 Unit；发现与"未纳管"收件箱在 M2 第二批。
+- 实现 `Discoverer`：Provider 启用即连接并订阅事件（不等第一个服务），列出全部容器并逐个查看白名单字段；容器的创建、删除、改名和状态事件都会触发一次发现（见 3.2）。
+- 预留：按 Compose 项目聚合成一个逻辑 Unit。
 
 ### 6.4 systemd
 
@@ -422,12 +428,16 @@ Probe 是独立扩展点，接口只有一个 `Check(ctx) Result`。内置：
 
 ```text
 unit.phase_changed   unit.health_changed   unit.sync_changed
-unit.spec_changed    spec.invalid          spec.problems_changed
-job.started          job.finished          boot.started  boot.settled
+unit.spec_changed    unit.status_changed   spec.invalid
+spec.problems_changed                      job.started   job.updated   job.finished
+groups.changed       discovered.changed
+boot.started         boot.updated          boot.settled
 auth.login           auth.failed
 ```
 
 `spec.invalid` 表示 `units.d/` 下某个文件校验失败（原有服务不受影响），载荷里带文件名和逐字段的错误。`spec.problems_changed` 在加载失败的文件集合发生任何变化时发布（文件变为无效、修好、或无效文件被删除），载荷是当前完整的问题列表，客户端用它替换已显示的错误，不会留下过期的提示。
+
+`discovered.changed` 在收件箱内容（对象集合、属性与状态、来源可用性）变化时发布，载荷是当前数量，前端据此刷新导航角标与收件箱。阶段、健康、状态事件只在值真的变化时发布（`from` 与 `to` 不同）。
 
 订阅者：SSE 推送、事件落库（历史时间线）、通知路由、指标。新增订阅者不影响发布方。
 
@@ -460,7 +470,7 @@ Notifier 接口 `Send(ctx, Message)`，只负责"把一条消息送到某个渠�
 | 分组定义 | `groups.d/*.yaml` | 同上；与 Unit 分开，删分组不动 Unit |
 | 全局配置 | `config.yaml` | 监听地址、Provider 开关、通知渠道 |
 | 密钥 | `secrets.yaml`（权限 600） | 与 Spec 分离；Spec 里用 `secret://名字` 引用，API 永不返回明文 |
-| 事件、Job、审计、会话、开机记录、忽略列表、Unit 的当前意图 | `data/ops.db`（SQLite） | 需要查询和保留策略；意图在新的一次开机时清空，回到 Spec 的 `enabled` |
+| 事件、Job、审计、会话、开机记录、忽略列表、Unit 的当前意图 | `data/ops.db`（SQLite） | 需要查询和保留策略；意图在新的一次开机时清空，回到 Spec 的 `enabled`；忽略列表（表 `discovered_ignored`：Provider、对象名、时间、操作人）按名字匹配，同名重建仍忽略 |
 | 进程运行态（pid、启动时间） | `run/*.json` | 管理器重启后接管用，必须在数据库不可用时也能读 |
 
 规则：
@@ -498,7 +508,9 @@ Notifier 接口 `Send(ctx, Message)`，只负责"把一条消息送到某个渠�
 | GET | `/units/{id}/logs` | 日志；`follow=1` 时为 SSE 流 |
 | GET | `/units/{id}/stats` | 资源曲线 |
 | GET | `/units/{id}/events` | 该 Unit 的历史时间线 |
-| GET | `/discovered` | 未纳管收件箱；`POST .../adopt`、`POST .../ignore` |
+| GET | `/discovered` | 未纳管收件箱（可按 Provider 筛选、带 `include_ignored`），附各来源是否可用 |
+| POST | `/discovered/{provider}/{name}/{adopt\|ignore\|unignore}` | 纳管（生成 Spec，走 `unit.apply`）、忽略、取消忽略一个对象（R3） |
+| POST | `/discovered/adopt`、`/discovered/ignore` | 批量纳管 / 忽略：一个任务、每个对象一步，部分失败不影响其余（R3） |
 | GET | `/groups`、`/providers`、`/nodes` | 分组、Provider 及其表单 Schema、节点 |
 | GET | `/jobs`、`/jobs/{id}` | 任务列表与进度 |
 | GET | `/boots`、`/boots/{id}` | 开机会话 |
@@ -567,7 +579,7 @@ Vue 3 + TypeScript + Vite + Pinia + Vue Router + Naive UI。构建产物内嵌�
 | **批量预览与结果**（对话框） | 预览是服务器演练出的计划：分批的执行顺序、被跳过的服务及原因、受保护服务逐个输入名称；执行后实时显示每一步，结束时给出成功、失败、跳过的数量，失败的可点进详情 |
 | **服务详情** | 状态、操作按钮（启停时可顺带改开机自启）、开机自启开关、"需重启才生效"提示与立即重启、`links` 快捷入口、实时日志、资源小图、历史时间线、只读配置；编辑 / 复制 / 删除入口；docker 服务的详情面板（`registerPanel('docker')`）显示镜像、短 ID、创建时间、运行时长、重启策略、网络模式、端口、日志驱动，"开机行为与容器重启策略不一致"的横幅及"以面板为准 / 以容器为准"两个按钮；删除在 docker 上叫"取消纳管"；开关开机自启会修改外部设置时先确认并写明旧值和新值；能力不可用时说明原因（例如日志驱动不可读）；总览在无法连接 Docker 时直接说明原因 |
 | **新建 / 编辑 / 复制服务** | 先选 Provider 模板（新建），再在表单与 YAML 之间切换编辑（互相转换，表单不认识的字段原样保留）；保存前先演练，弹出预检结果（字段错误标在字段下、警告、影响），确认后"保存"或"保存并重启" |
-| **未纳管** | 发现的容器和 systemd 单元，逐个或批量纳管/忽略 |
+| **未纳管** | 导航上有数量角标（随 `discovered.changed` 实时更新）；表格列为名称、来源和按 `attributes` 渲染的各列（镜像、状态、端口、重启策略……，不按来源写死），可多选批量纳管或忽略；纳管对话框有名称、标题、分组、开机自启（已按对象当前设置预选，注明"不会修改容器"）、受保护，名称不合法或重名时在字段下报错；底部折叠的"已忽略"区可取消忽略；空、加载中、出错、来源不可用（说明原因）四种状态；新建服务页对 docker 提供"纳管已有容器"入口 |
 | **任务** | 进行中和历史 Job（每个页面都实时更新）；任务详情显示每一步的状态、层次和错误 |
 | **开机记录** | 历次开机列表（结论、是否模拟）；单次开机页列出每个服务的拉起和就绪时间（相对开机时刻）与时间条，未就绪的排在最前并写明原因 |
 | **设置** | 分组管理（新建、改标题和说明、拖动或上下按钮排序、删除；列出被引用但未定义的分组名）、令牌、修改口令；通知渠道、Provider 开关在后续阶段 |

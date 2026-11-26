@@ -84,7 +84,8 @@ OPS_HOME=$PWD/.dev ./bin/ops logs -f some-unit
   ```
 
   开发实例的 `.dev/config.yaml` 里写 `providers: {docker: {socket: /绝对路径/.dev/docker.sock}}`。演示服务用 `testdata/demo/docker-units.yaml.in`（同样经 `sed` 替换 `@REPO@` 后 `ops apply -f`）。
-- **控制命令**：`./bin/fake-docker ctl -control .dev/fake-docker.ctl <命令>`，命令有 `list`、`health 名字 healthy|unhealthy|starting|none`、`exit 名字 退出码`、`oom 名字`、`start 名字`、`stop 名字`、`pause` / `unpause 名字`、`policy 名字 no|always|unless-stopped|on-failure`（模拟外部 `docker update`）、`remove 名字` / `restore 名字`、`crashloop 名字 on|off`、`log 名字 文字`、`cut-logs`、`drop-events`、`version 最高 最低`。按 `.dev/fake-docker.pid` 结束它就是"Docker 不可用"，再起一个就是恢复。
+- **控制命令**：`./bin/fake-docker ctl -control .dev/fake-docker.ctl <命令>`，命令有 `list`、`health 名字 healthy|unhealthy|starting|none`、`exit 名字 退出码`、`oom 名字`、`start 名字`、`stop 名字`、`pause` / `unpause 名字`、`policy 名字 no|always|unless-stopped|on-failure`（模拟外部 `docker update`）、`remove 名字` / `restore 名字`、`crashloop 名字 on|off`、`log 名字 文字`、`cut-logs`、`drop-events`、`version 最高 最低`，以及 `create 名字 [--policy 策略] [--state running|exited|created] [--image 镜像]`（出现一个新容器，发出 create 事件）、`rename 旧名 新名`（发出 rename 事件）、`down` / `up`（守护进程拒绝连接 / 恢复，容器状态保留）。`down` 就是"Docker 不可用"，不需要结束进程；按 `.dev/fake-docker.pid` 结束它会丢掉运行时的改动。
+- **演示容器**里除了 `demo-docker-*`（由 `.dev/docker-units.yaml` 纳管），还有两个不纳管的：`inbox-cache`（运行中，重启策略 `unless-stopped`）和 `Inbox-Backup`（已退出，策略 `no`，名字带大写字母，纳管时默认名转小写），首次打开"未纳管"页就不是空的。
 - 演示容器：`demo-docker-web`（运行、`unless-stopped`、发布端口）、`demo-docker-worker`（运行、`no`）、`demo-docker-health`（带健康检查）、`demo-docker-crashy`（反复重启，次数上升）、`demo-docker-done`（退出 0）、`demo-docker-killed`（退出 137）、`demo-docker-oom`（OOM）、`demo-docker-paused`（暂停）、`demo-docker-nolog`（日志驱动 `none`）、`demo-docker-tty`（TTY）；`demo-docker-gone` 故意不存在。每个容器的环境变量、命令行和挂载里都有假密钥 `fake-secret-7f3a9c41-not-a-real-key`，用来证明它不会出现在任何接口、日志、事件或数据库里。
 
 ### 对真实 Docker 只做只读核对
