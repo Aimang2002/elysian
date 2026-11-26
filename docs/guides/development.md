@@ -233,6 +233,18 @@ npm 镜像配置在用户级 `~/.npmrc`，仓库里不提交 `.npmrc`。
 - `src/shell/`：`AppLayout`（路由里的布局）、`TopBar`、`SideNav`、`TabBar`、`MoreSheet`、`Atmosphere`（在 `App.vue` 里画一次，登录页也有）、`OrbitLogo`、`LivePill`、`ThemeToggle`、`AccountMenu`。导航的编号和分组在 `shell/nav.ts`，新页面接在后面，不重排。
 - 总览专属的组件在 `src/pages/overview/`（`StatusCard`、`AttentionCard`、`AttentionRow`、`SourceBoard`、`verdict.ts`）。
 
+### 图表与资源数据
+
+- `src/ui/MetricChart.vue` 是页面使用的唯一图表组件（ADR-0012），uPlot 只在它里面出现。属性：`series`（`times` 秒数组和同长的 `values`，`null` 表示没有样本，线在那里断开）、`unit`（`%` 或 `MB`）、`label`（无障碍名称）、`range`（决定横轴标签间隔）。颜色从令牌读取（`--series-1` 等），主题切换时原地重绘、不重建；尺寸由 `ResizeObserver` 跟随；数据更新只 `setData`；没有数据时显示说明、不画空坐标。提示框是自己写的 HTML。比例、刻度、格式的纯函数在 `ui/chart.ts`。uPlot 需要 canvas，happy-dom 没有，所以 `MetricChart.test.ts` 用记录器替换它（创建、数据更新不重建、主题重绘、卸载后无残留监听、尺寸跟随），挂载真实页面的测试用 `test/uplot.ts`。
+- 数据：`stores/metrics.ts` 按服务和范围存 `GET /units/{id}/stats?range=` 的结果；`composables/useMetrics.ts` 在页面里加载并按范围刷新（15 分钟、1 小时每 10 秒，6 小时、24 小时每分钟，页面隐藏时暂停）；`useMetricRange` 把所选范围记在 `localStorage`（`ops.metricRange`）。`utils/metrics.ts` 把样本变成序列：相邻样本相隔超过一个半粒度时插入一个 `null`，所以停止和重启在图上是断开，不是连线。
+- 一个来源要有资源曲线，它的服务需要有 `stats` 能力；没有的服务，资源卡写明"这个来源不报告资源使用"。
+
+### 服务页与服务列表的组件
+
+- `pages/UnitDetailPage.vue` 只组合 `PageHead`、`pages/detail/` 下的 `HeadActions`、`ReadoutStrip`、`MetricsCard`、`LogsCard` 和面板注册表里的来源专属面板（放在 `Card` 里）。来源专属面板用 `ui/FactList.vue` 画"标签 / 值"行。
+- 服务列表的表格行和手机上的行：`components/ListRowActions.vue`（一个主操作加"更多"）和 `components/UnitLine.vue`（与总览板块行是同一个组件）。
+- 日志区是 `components/LogViewer.vue`（深色终端面板，`--terminal-bg`、`--terminal-text`、`--terminal-dim`），暂停和"FOLLOW"指示在 `LogsCard` 的卡片头里。
+
 ### 状态呈现与主操作
 
 - `src/status/present.ts` 的 `present(unit)` 是界面上状态的唯一来源：颜色（`ok` / `warn` / `danger` / `busy` / `muted` / `unknown`）、标签（i18n 键 `present.label.<key>`）、所属分组（`ok` / `attention` / `busy` / `held` / `unknown`，总览读数和列表筛选用它）、严重程度。**页面不自己判断状态**；新增一种状态：在 `present.ts` 和设计规范第 5 节的表里加一行，补测试。`phaseTone`、`healthLook`（阶段和健康的文字行）也在这个文件里。

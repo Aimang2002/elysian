@@ -36,6 +36,19 @@ describe('Sparkline', () => {
     expect(pts[3]!.startsWith('96.0,')).toBe(true)
   })
 
+  it('is drawn at the size it is given, with a viewBox of the same size (a phone row: 56x20)', () => {
+    const svg = render({ values: [1, 5, 3], width: 56, height: 20 })
+    expect(svg.getAttribute('viewBox')).toBe('0 0 56 20')
+    expect(svg.getAttribute('width')).toBe('56')
+    expect(svg.getAttribute('height')).toBe('20')
+    const xs = svg
+      .querySelector('polyline')!
+      .getAttribute('points')!
+      .split(' ')
+      .map((p) => Number(p.split(',')[0]))
+    expect(xs[xs.length - 1]).toBe(56)
+  })
+
   it('draws higher values higher, with the top of the scale at the highest value', () => {
     const [a, b, c] = y(
       render({ values: [0, 10, 20] })

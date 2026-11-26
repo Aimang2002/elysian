@@ -1,7 +1,9 @@
 <script setup lang="ts">
-// Live log view: virtual scrolling, pause/resume, filtering and ANSI
-// colours. The buffer lives in the logs store.
-import { NButton, NInput, NSpace, NSwitch, NTag, NVirtualList } from 'naive-ui'
+// Live log view: virtual scrolling on the terminal background (the same dark
+// panel in both themes), a time column, filtering and ANSI colours. The
+// pause control and the follow indicator are in the logs card's head; the
+// buffer lives in the logs store.
+import { NInput, NSwitch, NTag, NVirtualList } from 'naive-ui'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
@@ -19,12 +21,21 @@ const list = ref<InstanceType<typeof NVirtualList> | null>(null)
 store.state(props.unitId)
 const st = computed(() => store.byUnit[props.unitId] ?? store.state(props.unitId))
 
+const pad = (n: number) => String(n).padStart(2, '0')
+function clock(iso: string | undefined): string {
+  if (!iso) return ''
+  const d = new Date(iso)
+  return Number.isNaN(d.getTime()) || d.getFullYear() < 2000
+    ? ''
+    : `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`
+}
+
 // Parse each line once; lines are immutable once received.
-const parsed = new WeakMap<LogLine, { plain: string; segments: AnsiSegment[] }>()
+const parsed = new WeakMap<LogLine, { plain: string; segments: AnsiSegment[]; time: string }>()
 function view(l: LogLine) {
   let v = parsed.get(l)
   if (!v) {
-    v = { plain: stripAnsi(l.text).toLowerCase(), segments: parseAnsi(l.text) }
+    v = { plain: stripAnsi(l.text).toLowerCase(), segments: parseAnsi(l.text), time: clock(l.time) }
     parsed.set(l, v)
   }
   return v
@@ -32,14 +43,14 @@ function view(l: LogLine) {
 
 const rows = computed(() => {
   const f = filter.value.trim().toLowerCase()
-  const out: { key: number; segments: AnsiSegment[]; gap?: boolean }[] = []
+  const out: { key: number; segments: AnsiSegment[]; time: string; gap?: boolean }[] = []
   st.value.lines.forEach((l, i) => {
     if (l.gap) {
-      out.push({ key: i, segments: [], gap: true }) // always shown, even when filtering
+      out.push({ key: i, segments: [], time: '', gap: true }) // always shown, even when filtering
       return
     }
     const v = view(l)
-    if (!f || v.plain.includes(f)) out.push({ key: i, segments: v.segments })
+    if (!f || v.plain.includes(f)) out.push({ key: i, segments: v.segments, time: v.time })
   })
   return out
 })
@@ -50,44 +61,42 @@ function scrollToEnd(): void {
 }
 
 watch(() => rows.value.length, scrollToEnd)
+// The follow switch is the one place that says whether the view sticks to the end.
+defineExpose({ follow })
 onMounted(() => store.follow(props.unitId))
 onBeforeUnmount(() => store.stop(props.unitId))
 </script>
 
 <template>
-  <div class="logs">
-    <NSpace class="toolbar" align="center" :size="8">
-      <NButton size="small" @click="store.setPaused(unitId, !st.paused)">
-        {{ st.paused ? t('logs.resume') : t('logs.pause') }}
-      </NButton>
+  <div class="logs" data-log-viewer>
+    <div class="toolbar">
+      <NInput v-model:value="filter" size="small" clearable :placeholder="t('logs.search')" class="filter" />
+      <span v-if="filter" class="count">{{ t('logs.matches', { count: rows.length }) }}</span>
       <NTag v-if="st.paused && st.held.length" size="small" type="warning">
         {{ t('logs.held', { count: st.held.length }) }}
       </NTag>
-      <NInput
-        v-model:value="filter"
-        size="small"
-        clearable
-        :placeholder="t('logs.search')"
-        style="width: 200px"
-      />
-      <span v-if="filter" class="tone-muted">{{ t('logs.matches', { count: rows.length }) }}</span>
+      <NTag v-if="st.status === 'error'" size="small" type="error">{{ t('logs.disconnected') }}</NTag>
       <span class="follow">
         <NSwitch v-model:value="follow" size="small" />
         {{ t('logs.follow') }}
       </span>
-      <NTag v-if="st.status === 'error'" size="small" type="error">{{ t('logs.disconnected') }}</NTag>
-    </NSpace>
-    <div v-if="rows.length === 0" class="empty tone-muted">{{ t('logs.empty') }}</div>
-    <NVirtualList v-else ref="list" class="viewport mono" :items="rows" :item-size="20" key-field="key">
-      <template #default="{ item }">
-        <div v-if="item.gap" class="line gap tone-warn" data-log-gap>{{ t('logs.gap') }}</div>
-        <div v-else class="line">
-          <span v-for="(seg, i) in item.segments" :key="i" :class="ansiClasses(seg.style)">{{
-            seg.text
-          }}</span>
-        </div>
-      </template>
-    </NVirtualList>
+    </div>
+    <div class="terminal">
+      <div v-if="rows.length === 0" class="empty">{{ t('logs.empty') }}</div>
+      <NVirtualList v-else ref="list" class="viewport mono" :items="rows" :item-size="22" key-field="key">
+        <template #default="{ item }">
+          <div v-if="item.gap" class="line gap" data-log-gap>{{ t('logs.gap') }}</div>
+          <div v-else class="line">
+            <span class="time">{{ item.time }}</span>
+            <span class="text"
+              ><span v-for="(seg, i) in item.segments" :key="i" :class="ansiClasses(seg.style)">{{
+                seg.text
+              }}</span></span
+            >
+          </div>
+        </template>
+      </NVirtualList>
+    </div>
   </div>
 </template>
 
@@ -95,35 +104,79 @@ onBeforeUnmount(() => store.stop(props.unitId))
 .logs {
   display: flex;
   flex-direction: column;
-  gap: 8px;
 }
-.gap {
-  font-style: italic;
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--line);
+}
+.filter {
+  width: 200px;
+}
+.count {
+  font-size: var(--fs-xs);
+  color: var(--text-3);
 }
 .follow {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  font-size: 13px;
+  margin-left: auto;
+  font-size: var(--fs-sm);
+  color: var(--text-2);
+}
+.terminal {
+  background: var(--terminal-bg);
+  color: var(--terminal-text);
 }
 .viewport {
-  height: 60vh;
-  min-height: 240px;
-  border: 1px solid var(--ops-border);
-  border-radius: 6px;
-  background: var(--ops-surface);
+  height: 320px;
   font-size: 12.5px;
+  background: transparent;
+}
+.viewport :deep(.n-scrollbar-rail) {
+  --n-scrollbar-color: var(--terminal-dim);
 }
 .line {
-  height: 20px;
-  line-height: 20px;
-  padding: 0 8px;
+  display: flex;
+  gap: 14px;
+  height: 22px;
+  padding: 0 16px;
+  line-height: 22px;
   white-space: pre;
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.time {
+  flex: none;
+  color: var(--terminal-dim);
+}
+.gap {
+  font-style: italic;
+  color: var(--warn);
+}
 .empty {
-  padding: 32px;
-  text-align: center;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 320px;
+  color: var(--terminal-dim);
+  font-size: var(--fs-sm);
+}
+@media (max-width: 767px) {
+  .filter {
+    width: 100%;
+  }
+  .follow {
+    margin-left: 0;
+  }
 }
 </style>

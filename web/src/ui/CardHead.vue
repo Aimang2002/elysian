@@ -11,13 +11,15 @@ withDefaults(
     titleId?: string
     tone?: 'default' | 'warn' | 'danger'
     compact?: boolean
+    /** On a phone the right side goes on a row of its own under the title. */
+    stack?: boolean
   }>(),
   { code: undefined, titleId: undefined, tone: 'default' },
 )
 </script>
 
 <template>
-  <header class="head" :class="[`head-${tone}`, { compact }]">
+  <header class="head" :class="[`head-${tone}`, { compact, stack }]">
     <Eyebrow v-if="code" small class="code">{{ code }}</Eyebrow>
     <h2 :id="titleId" class="title">{{ title }}</h2>
     <div class="right"><slot /></div>
@@ -59,6 +61,16 @@ withDefaults(
   color: var(--text-3);
 }
 @media (max-width: 767px) {
+  .stack {
+    flex-wrap: wrap;
+    padding-bottom: 10px;
+    padding-top: 10px;
+  }
+  .stack .right {
+    flex: 1 1 100%;
+    margin-left: 0;
+    justify-content: space-between;
+  }
   .head {
     min-height: 46px;
     padding: 0 16px;

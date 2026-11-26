@@ -5,16 +5,7 @@
 // The inputs are the backend's independent facts: sync, drift, flapping,
 // phase, health, reason_code, provider_unavailable (and whether the unit is
 // enabled). Nothing here looks at the provider type.
-import type { Component } from 'vue'
-import {
-  EllipseOutline,
-  HelpCircleOutline,
-  HourglassOutline,
-  RemoveCircleOutline,
-  WarningOutline,
-} from '@vicons/ionicons5'
-
-import type { Health, Phase, UnitStatus, UnitView } from '@/api/types'
+import type { Phase, UnitStatus, UnitView } from '@/api/types'
 
 /** The six status colours of the design (tokens: --ok, --warn, --danger, --busy, --muted, --unknown). */
 export type Tone = 'ok' | 'warn' | 'danger' | 'busy' | 'muted' | 'unknown'
@@ -157,7 +148,7 @@ export function countGroups(units: readonly PresentInput[]): Record<Group, numbe
   return c
 }
 
-/** Colour of a process phase, for the secondary status line (phase and health as text). */
+/** Colour of a process phase. */
 export const phaseTone: Record<Phase, Tone> = {
   unknown: 'muted',
   stopped: 'muted',
@@ -167,13 +158,4 @@ export const phaseTone: Record<Phase, Tone> = {
   backoff: 'warn',
   exited: 'muted',
   failed: 'danger',
-}
-
-/** Icon and colour of a health result, for the secondary status line. */
-export const healthLook: Record<Health, { icon: Component; tone: Tone }> = {
-  disabled: { icon: RemoveCircleOutline, tone: 'muted' },
-  unknown: { icon: HelpCircleOutline, tone: 'muted' },
-  starting: { icon: HourglassOutline, tone: 'busy' },
-  healthy: { icon: EllipseOutline, tone: 'ok' },
-  unhealthy: { icon: WarningOutline, tone: 'danger' },
 }

@@ -1,7 +1,9 @@
 <script setup lang="ts">
 // The mini CPU curve of a row (ADR-0012): one <svg>, one <polyline> per
-// unbroken run of values. No axes, grid or tooltip. The size is set by CSS
-// (96x24, 56x20 on a phone); the stroke keeps its width when it scales.
+// unbroken run of values (a lone value is a small circle). No axes, grid or
+// tooltip. The size is the caller's (96x24, 56x20 on a phone), so nothing is
+// stretched.
+
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 
@@ -13,14 +15,17 @@ const props = withDefaults(
     values?: ReadonlyArray<number | null> | null
     /** `accent` for rows that are fine; a status tone for rows in that state. */
     tone?: 'accent' | Tone
+    /** Size in px: 96x24, on a phone 56x20. */
+    width?: number
+    height?: number
   }>(),
-  { values: null, tone: 'accent' },
+  { values: null, tone: 'accent', width: 96, height: 24 },
 )
 const { t } = useI18n()
 
-const W = 96
-const H = 24
 const PAD = 2
+const W = computed(() => props.width)
+const H = computed(() => props.height)
 
 const present = computed(() => (props.values ?? []).filter((v): v is number => v !== null))
 const max = computed(() => present.value.reduce((a, b) => Math.max(a, b), 0))
@@ -37,7 +42,7 @@ const runs = computed<Run[]>(() => {
   if (present.value.length === 0 || vals.length < 2) return []
   // A fixed floor keeps a near-idle process flat instead of magnifying noise.
   const ceil = Math.max(10, max.value)
-  const step = W / (vals.length - 1)
+  const step = W.value / (vals.length - 1)
   const out: Run[] = []
   let cur: Array<[string, string]> = []
   const flush = () => {
@@ -47,7 +52,7 @@ const runs = computed<Run[]>(() => {
   }
   vals.forEach((v, i) => {
     if (v === null) return flush()
-    const y = H - PAD - (Math.min(v, ceil) / ceil) * (H - 2 * PAD)
+    const y = H.value - PAD - (Math.min(v, ceil) / ceil) * (H.value - 2 * PAD)
     cur.push([(i * step).toFixed(1), y.toFixed(1)])
   })
   flush()
@@ -66,13 +71,14 @@ const label = computed(() =>
   <svg
     class="spark"
     :class="`spark-${colour}`"
-    :viewBox="`0 0 ${W} ${H}`"
-    preserveAspectRatio="none"
+    :width="width"
+    :height="height"
+    :viewBox="`0 0 ${width} ${height}`"
     role="img"
     :aria-label="label"
     data-sparkline
   >
-    <polyline v-if="flat" :points="`0,${H - 1} ${W},${H - 1}`" />
+    <polyline v-if="flat" :points="`0,${height - 1} ${width},${height - 1}`" />
     <template v-for="(r, i) in runs" :key="i">
       <polyline v-if="'points' in r" :points="r.points" />
       <circle v-else :cx="r.cx" :cy="r.cy" r="1.6" class="dot" />
@@ -84,8 +90,6 @@ const label = computed(() =>
 .spark {
   display: block;
   flex: none;
-  width: var(--spark-w, 96px);
-  height: var(--spark-h, 24px);
   overflow: visible;
 }
 .spark polyline {
@@ -94,7 +98,6 @@ const label = computed(() =>
   stroke-width: 1.4;
   stroke-linejoin: round;
   stroke-linecap: round;
-  vector-effect: non-scaling-stroke;
 }
 .spark circle {
   fill: var(--accent);
@@ -131,11 +134,5 @@ const label = computed(() =>
 .spark-muted circle,
 .spark-unknown circle {
   fill: var(--line-2);
-}
-@media (max-width: 767px) {
-  .spark {
-    width: var(--spark-w, 56px);
-    height: var(--spark-h, 20px);
-  }
 }
 </style>

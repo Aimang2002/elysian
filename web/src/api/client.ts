@@ -119,8 +119,10 @@ export const api = {
     request<Page<OpsEvent>>('GET', `${unitPath(id)}/events`, { query: { cursor, limit } }),
   unitLogs: (id: string, tail = 200) =>
     request<{ lines: LogLine[] }>('GET', `${unitPath(id)}/logs`, { query: { tail } }),
-  unitStats: (id: string) =>
-    request<{ interval: string; samples: StatsSample[] }>('GET', `${unitPath(id)}/stats`),
+  unitStats: (id: string, range?: '15m' | '1h' | '6h' | '24h') =>
+    request<{ range: string; interval: string; samples: StatsSample[] }>('GET', `${unitPath(id)}/stats`, {
+      query: { range },
+    }),
 
   overview: () => request<Overview>('GET', '/overview'),
   listJobs: (cursor?: string, limit = 50) => request<Page<Job>>('GET', '/jobs', { query: { cursor, limit } }),

@@ -1,0 +1,45 @@
+// Pure helpers of MetricChart: scale, tick positions and number formats.
+
+/** The time ranges of the resource charts. */
+export type ChartRange = '15m' | '1h' | '6h' | '24h'
+
+export const CHART_RANGES: readonly ChartRange[] = ['15m', '1h', '6h', '24h']
+
+/** The top of the y axis: the data maximum rounded up to a tidy number (1, 2, 2.5, 5 times a power of ten). */
+export function niceMax(max: number): number {
+  if (!(max > 0)) return 1
+  const v = max * 1.02
+  const p = 10 ** Math.floor(Math.log10(v))
+  const n = v / p
+  return (n <= 1 ? 1 : n <= 2 ? 2 : n <= 2.5 ? 2.5 : n <= 5 ? 5 : 10) * p
+}
+
+/**
+ * Time labels at multiples of `step` seconds in local time between min and
+ * max (seconds since the epoch). `offset` is local time minus UTC, in seconds.
+ */
+export function timeSplits(min: number, max: number, step: number, offset: number): number[] {
+  const out: number[] = []
+  for (let k = Math.ceil((min + offset) / step); k * step - offset <= max; k++) out.push(k * step - offset)
+  return out
+}
+
+const pad = (n: number) => String(n).padStart(2, '0')
+
+/** Local HH:MM, or HH:MM:SS. */
+export function clock(sec: number, withSeconds = false): string {
+  const d = new Date(sec * 1000)
+  const hm = `${pad(d.getHours())}:${pad(d.getMinutes())}`
+  return withSeconds ? `${hm}:${pad(d.getSeconds())}` : hm
+}
+
+/** 12.5, 3, 412: one decimal below 100 when there is a fraction. */
+export function fmt(v: number): string {
+  const r = Math.round(v * 10) / 10
+  return r >= 100 || Number.isInteger(r) ? String(Math.round(v)) : r.toFixed(1)
+}
+
+/** A value with its unit: `2.4%`, `412 MB`. */
+export function withUnit(v: number, unit: '%' | 'MB'): string {
+  return unit === '%' ? `${fmt(v)}%` : `${fmt(v)} MB`
+}

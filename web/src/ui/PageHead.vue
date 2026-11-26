@@ -8,7 +8,11 @@ defineProps<{ crumb?: string; title: string; summary?: string }>()
   <div class="pagehead">
     <div class="text">
       <span v-if="crumb" class="crumb">{{ crumb }}</span>
-      <h1 class="title">{{ title }}</h1>
+      <span v-if="$slots.aside" class="title-row"
+        ><h1 class="title">{{ title }}</h1>
+        <slot name="aside"
+      /></span>
+      <h1 v-else class="title">{{ title }}</h1>
       <span v-if="summary || $slots.summary" class="summary"
         ><slot name="summary">{{ summary }}</slot></span
       >
@@ -31,6 +35,12 @@ defineProps<{ crumb?: string; title: string; summary?: string }>()
   flex-direction: column;
   gap: 4px;
   min-width: 0;
+}
+.title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
 }
 .crumb {
   font-size: var(--fs-xs);

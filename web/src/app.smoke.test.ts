@@ -9,6 +9,8 @@ import { createPinia } from 'pinia'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { createApp, nextTick, type App as VueApp } from 'vue'
 
+vi.mock('uplot', async () => await import('@/test/uplot'))
+
 import type { UnitView } from '@/api/types'
 import { FakeEventSource, jsonResponse } from '@/test/fakes'
 import fixture from '@/test/fixtures/schemas.json'
@@ -154,6 +156,8 @@ const brokenEvents = [
   },
 ]
 let listDocker = false
+// The ranges asked of /units/{id}/stats.
+const statsRequests: string[] = []
 // Near-hour CPU curves served by /stats/sparklines (units without an entry have no samples).
 const sparklines: Record<string, Array<number | null>> = {
   'local/process/web': Array.from({ length: 24 }, (_, i) => (i === 3 ? null : 2 + (i % 5))),
@@ -385,6 +389,21 @@ async function fakeFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
   if (path === '/api/v1/providers') return jsonResponse(200, { items: fixture.providers })
   if (path === '/api/v1/nodes') return jsonResponse(200, { items: [{ name: 'shine', self: true }] })
   if (path === '/api/v1/healthz') return jsonResponse(200, { status: 'ok', version: 'v0.4.1-3-gabcdef' })
+  if (path?.startsWith('/api/v1/units/') && path.endsWith('/stats')) {
+    const range = new URL(url, 'http://x').searchParams.get('range') ?? '1h'
+    statsRequests.push(range)
+    const minute = range === '6h' || range === '24h'
+    const step = minute ? 60 : 10
+    // 30 points ending now; the unit "web" has a gap of three missing points in the middle.
+    const samples = Array.from({ length: 30 }, (_, i) => ({
+      time: new Date(Date.now() - (29 - i) * step * 1000).toISOString(),
+      cpu_seconds: i,
+      cpu_percent: 2 + (i % 5),
+      rss_bytes: (400 + i) * 1048576,
+      processes: 1,
+    })).filter((_, i) => !path.endsWith('/web/stats') || i < 12 || i > 14)
+    return jsonResponse(200, { range, interval: minute ? '1m' : '10s', samples })
+  }
   if (path === '/api/v1/stats/sparklines')
     return jsonResponse(200, { window: '1h', points: 24, units: sparklines })
   if (path === '/api/v1/discovered') return jsonResponse(200, inbox)
@@ -1255,8 +1274,11 @@ describe('app shell', () => {
       ).toBe(true)
     }
     // Deleting a docker unit is "取消纳管" and says the container stays.
-    expect(root.querySelector('[data-delete]')!.textContent).toContain('取消纳管')
-    root.querySelector<HTMLButtonElement>('[data-delete]')!.click()
+    // Delete (unregister here) is in the "more" menu of the page head.
+    root.querySelector<HTMLButtonElement>('[data-more-actions]')!.click()
+    await settle()
+    expect(document.querySelector('[data-delete]')!.textContent).toContain('取消纳管')
+    document.querySelector<HTMLElement>('[data-delete]')!.click()
     await settle()
     expect(document.querySelector('[data-delete-text]')!.textContent).toContain('不会被停止或删除')
     document.querySelector<HTMLElement>('.n-card-header__close')?.click()
@@ -1431,7 +1453,9 @@ describe('app shell', () => {
     const { router } = await import('@/router')
     await router.push('/units/local/docker/web2')
     await settle()
-    root.querySelector<HTMLButtonElement>('[data-delete]')!.click()
+    root.querySelector<HTMLButtonElement>('[data-more-actions]')!.click()
+    await settle()
+    document.querySelector<HTMLElement>('[data-delete]')!.click()
     await settle()
     document.querySelector<HTMLButtonElement>('[data-delete-confirm]')!.click()
     await settle()
@@ -1602,6 +1626,173 @@ describe('app shell', () => {
     await settle()
     expect(router.currentRoute.value.name).toBe('inbox')
     expect(router.currentRoute.value.query.provider).toBe('docker')
+  })
+
+  it('rebuilds the service page: head with ID and actions, five readouts, resource card, logs and source cards', async () => {
+    const { router } = await import('@/router')
+    const { useUnitsStore } = await import('@/stores/units')
+    listDocker = true
+    await useUnitsStore().resync()
+    await router.push('/units/local/docker/box')
+    await settle()
+    expect(root.querySelector('.pagehead .crumb')!.textContent).toBe('服务 / Docker 容器')
+    expect(root.querySelector('.pagehead .id')!.textContent).toBe('local/docker/box')
+    expect(root.querySelector('[data-detail-summary]')!.textContent).toContain('运行中')
+    // Five readouts: state, uptime, container id (a docker unit has no pid), restarts, boot.
+    const cells = [...root.querySelectorAll('[data-readouts] [data-cell]')]
+    expect(cells.map((c) => c.getAttribute('data-cell'))).toEqual([
+      'state',
+      'uptime',
+      'id',
+      'restarts',
+      'boot',
+    ])
+    expect(cells[2]!.textContent).toContain('abcdef123456')
+    expect(cells[4]!.querySelector('[data-boot-toggle]')).not.toBeNull()
+    // Source card: the container facts in rows, the unregister note, the technical details folded.
+    const source = root.querySelector('[data-source-card]')!
+    expect(source.querySelector('[data-attr="image"]')!.textContent).toBe('nginx:alpine')
+    expect(source.querySelector('[data-unregister-note]')).not.toBeNull()
+    // Logs card: this container has no log capability (log driver "none"), so events and config only.
+    expect(
+      [...root.querySelectorAll('[data-logs-card] [role="tab"]')].map((t) => t.textContent!.trim()),
+    ).toEqual(['事件', '配置'])
+    // Head actions: a running unit restarts or stops; delete lives in the more menu.
+    const acts = [...root.querySelectorAll('.head-actions [data-action]')].map((b) =>
+      b.getAttribute('data-action'),
+    )
+    expect(acts).toEqual(['restart', 'stop'])
+    root.querySelector<HTMLButtonElement>('[data-more-actions]')!.click()
+    await settle()
+    expect(
+      [...document.querySelectorAll('.n-dropdown-option-body')].map((o) => o.textContent!.trim()),
+    ).toEqual(['编辑', '复制为新服务', '取消纳管'])
+    document.body.click()
+    await settle()
+  })
+
+  it('shows CPU and memory as two charts with the range control, remembers the range and offers a table', async () => {
+    const { router } = await import('@/router')
+    await router.push('/units/local/docker/box')
+    await settle()
+    const card = root.querySelector('[data-metrics-card]')!
+    expect(card.querySelector('.code, [class*="eyebrow"]')!.textContent).toBe('METRICS')
+    const ranges = [...card.querySelectorAll('[data-range]')]
+    expect(ranges.map((r) => r.textContent!.trim())).toEqual(['15 分钟', '1 小时', '6 小时', '24 小时'])
+    // Default: one hour, from the fine buffer; pressed state for assistive technology.
+    expect(ranges.map((r) => r.getAttribute('aria-pressed'))).toEqual(['false', 'true', 'false', 'false'])
+    expect(statsRequests.at(-1)).toBe('1h')
+    // Two charts, one series each; the newest values are shown with their unit.
+    const charts = [...card.querySelectorAll('[data-chart]')]
+    expect(charts.map((c) => c.getAttribute('data-chart'))).toEqual(['cpu', 'memory'])
+    expect(charts[0]!.querySelector('[data-now]')!.textContent).toBe('6%')
+    expect(charts[1]!.querySelector('[data-now]')!.textContent).toBe('429 MB')
+    expect(charts[0]!.querySelector('[data-metric-chart]')!.getAttribute('aria-label')).toContain('CPU 占用')
+    // 6 hours asks for the minute buffer and is remembered.
+    card.querySelector<HTMLButtonElement>('[data-range="6h"]')!.click()
+    await settle()
+    expect(statsRequests.at(-1)).toBe('6h')
+    expect(localStorage.getItem('ops.metricRange')).toBe('6h')
+    expect(card.querySelector('[data-range="6h"]')!.getAttribute('aria-pressed')).toBe('true')
+    // The table lists the points of the range.
+    expect(card.querySelector('[data-metrics-table]')).toBeNull()
+    card.querySelector<HTMLButtonElement>('[data-table-toggle]')!.click()
+    await settle()
+    const rows = card.querySelectorAll('[data-metrics-table] tbody tr')
+    expect(rows).toHaveLength(30)
+    expect(card.querySelector('[data-metrics-table] thead')!.textContent).toContain('CPU（%）')
+    card.querySelector<HTMLButtonElement>('[data-table-toggle]')!.click()
+    card.querySelector<HTMLButtonElement>('[data-range="1h"]')!.click()
+    await settle()
+    listDocker = false
+    const { useUnitsStore } = await import('@/stores/units')
+    await useUnitsStore().resync()
+  })
+
+  it('has a log tab with a follow indicator and a pause control, and #logs focuses the logs card', async () => {
+    const { router } = await import('@/router')
+    await router.push('/units/local/process/web#logs')
+    await settle()
+    const card = root.querySelector('[data-logs-card]')!
+    expect([...card.querySelectorAll('[role="tab"]')].map((t) => t.textContent!.trim())).toEqual([
+      '日志',
+      '事件',
+      '配置',
+    ])
+    expect(card.querySelector('[data-tab="logs"]')!.getAttribute('aria-selected')).toBe('true')
+    expect(card.querySelector('[data-follow-indicator]')).not.toBeNull()
+    const pause = card.querySelector<HTMLButtonElement>('[data-log-pause]')!
+    expect(pause.textContent!.trim()).toBe('暂停')
+    pause.click()
+    await settle()
+    expect(pause.getAttribute('aria-pressed')).toBe('true')
+    expect(pause.textContent!.trim()).toBe('继续')
+    expect(card.querySelector('[data-follow-indicator]')!.textContent).toContain('PAUSED')
+    pause.click()
+    await settle()
+    // The overview's 查看日志 link (#logs) brought the card into view and focused it.
+    expect(document.activeElement?.id).toBe('logs')
+    // A unit that does not report resource usage says so instead of drawing empty axes.
+    expect(root.querySelector('[data-metrics-unsupported]')).not.toBeNull()
+    expect(root.querySelector('[data-metric-chart]')).toBeNull()
+  })
+
+  it('rebuilds the service list: table in a card, source code, one primary action and a more menu per row', async () => {
+    const { router } = await import('@/router')
+    await router.push('/units')
+    await settle()
+    expect(root.querySelector('.pagehead h1')!.textContent).toBe('服务')
+    const table = root.querySelector('[data-unit-table]')!
+    expect(
+      [...table.querySelectorAll('thead th')].map((th) => th.textContent!.trim()).filter(Boolean),
+    ).toEqual(['状态', '名称', '来源', '分组', '开机自启', '说明'])
+    expect(table.querySelector('[data-provider-cell="process"]')!.textContent).toBe('PROC')
+    // A unit that should run but does not has its primary action; the one that is fine has none.
+    const rows = [...table.querySelectorAll('tbody tr')]
+    const down = rows.find((r) => r.textContent!.includes('down'))!
+    const web = rows.find((r) => r.textContent!.includes('web'))!
+    expect(down.querySelector('[data-primary-action]')!.textContent!.trim()).toBe('启动')
+    expect(web.querySelector('[data-primary-action]')).toBeNull()
+    expect(web.querySelector('[data-row-more]')).not.toBeNull()
+    // The primary action goes through the same flow as everywhere: it posts the job.
+    const before = requests.length
+    down.querySelector<HTMLButtonElement>('[data-primary-action]')!.click()
+    await settle()
+    expect(
+      requests
+        .slice(before)
+        .some((r) => r.method === 'POST' && r.url.endsWith('/units/local/process/down/actions/start')),
+    ).toBe(true)
+    // The status filter offers the five groups of the overview readouts and honours ?sync=.
+    await router.push('/units?sync=attention')
+    await settle()
+    expect([...root.querySelectorAll('[data-unit-table] tbody tr')]).toHaveLength(1)
+    expect(root.querySelector('[data-unit-table]')!.textContent).toContain('down')
+    await router.push('/units')
+    await settle()
+  })
+
+  it('shows the service list as lines with curves on a phone', async () => {
+    const { router } = await import('@/router')
+    const happy = (
+      window as unknown as { happyDOM?: { setViewport(v: { width: number; height: number }): void } }
+    ).happyDOM
+    happy?.setViewport({ width: 375, height: 800 })
+    await router.push('/')
+    await settle()
+    await router.push('/units')
+    await settle()
+    expect(root.querySelector('[data-unit-table]')).toBeNull()
+    const lines = [...root.querySelectorAll('[data-unit-lines] [data-unit-row]')]
+    expect(lines.map((l) => l.getAttribute('data-unit-row'))).toEqual([
+      'local/process/down',
+      'local/process/web',
+    ])
+    expect(lines[1]!.querySelector('[data-sparkline]')).not.toBeNull()
+    expect(lines[0]!.getAttribute('data-state')).toBe('should_run')
+    happy?.setViewport({ width: 1024, height: 768 })
+    await router.push('/')
+    await settle()
   })
 
   it('reported no errors after the M1 pages (batch 1 and 2)', () => {

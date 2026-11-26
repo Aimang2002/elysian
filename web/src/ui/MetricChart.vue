@@ -1,0 +1,349 @@
+<script setup lang="ts">
+// The resource chart of the service page (ADR-0012, design guide 7.2): one
+// series of one quantity on one y axis, drawn by uPlot. Colours and font
+// come from the design tokens; a theme change recolours the chart without
+// building it again, a size change resizes it, new data replaces the data
+// without building it again. A missing sample (null) breaks the line.
+// The tooltip is our own HTML, coloured by tokens, not uPlot's legend.
+import uPlot from 'uplot'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
+
+import { useTheme } from '@/theme/useTheme'
+
+import { clock, fmt, niceMax, timeSplits, withUnit, type ChartRange } from './chart'
+
+const props = withDefaults(
+  defineProps<{
+    /** Time in seconds since the epoch and one value per time; null means no sample. */
+    series: { times: number[]; values: Array<number | null> }
+    /** The unit shown on the axis and in the tooltip. */
+    unit: '%' | 'MB'
+    /** What the chart shows ("NapCat CPU"): its accessible name. */
+    label: string
+    /** The range shown, which sets how many time labels the axis has. */
+    range?: ChartRange
+    height?: number
+  }>(),
+  { range: '1h', height: 200 },
+)
+const { t } = useI18n()
+const { mode } = useTheme()
+
+const host = ref<HTMLElement | null>(null)
+const tip = ref({ show: false, left: 0, top: 0, flip: false, time: '', value: '' })
+
+// Seconds between two time labels, and the window shown, by range
+// (design guide 7.2: 5 min, 15 min, 1 h, 6 h).
+const TICKS: Record<ChartRange, { step: number; window: number }> = {
+  '15m': { step: 300, window: 900 },
+  '1h': { step: 900, window: 3600 },
+  '6h': { step: 3600, window: 21600 },
+  '24h': { step: 21600, window: 86400 },
+}
+
+const hasData = computed(() => props.series.values.some((v) => v !== null))
+
+/** Colours read from the tokens; mutated in place on a theme change and read when drawing. */
+const colors = { line: '', fill: '', text: '', grid: '', cross: '', surface: '' }
+function readColors(): void {
+  const css = getComputedStyle(document.documentElement)
+  const v = (name: string) => css.getPropertyValue(name).trim()
+  colors.line = v('--series-1')
+  colors.fill = v('--series-1-fill')
+  colors.text = v('--text-3')
+  colors.grid = v('--line')
+  colors.cross = v('--line-strong')
+  colors.surface = v('--pop')
+}
+
+const withUnitText = (v: number) => withUnit(v, props.unit)
+
+function data(): uPlot.AlignedData {
+  return [props.series.times, props.series.values] as uPlot.AlignedData
+}
+
+let plot: uPlot | null = null
+let observer: ResizeObserver | null = null
+let removeTouch: (() => void) | null = null
+
+function xRange(): [number, number] {
+  const times = props.series.times
+  const end = times.length ? times[times.length - 1]! : Math.floor(Date.now() / 1000)
+  return [end - TICKS[props.range].window, end]
+}
+
+function options(width: number): uPlot.Options {
+  const font = '10.5px "JetBrains Mono", ui-monospace, monospace'
+  return {
+    width,
+    height: props.height,
+    legend: { show: false },
+    padding: [12, 8, 0, 0],
+    cursor: {
+      x: true,
+      y: false,
+      drag: { x: false, y: false, setScale: false },
+      points: {
+        size: 9,
+        width: 2,
+        stroke: () => colors.surface,
+        fill: () => colors.line,
+      },
+    },
+    scales: {
+      x: { time: true, range: () => xRange() },
+      y: { range: (_u, _min, max) => [0, niceMax(max)] },
+    },
+    axes: [
+      {
+        font,
+        stroke: () => colors.text,
+        grid: { show: false },
+        ticks: { show: false },
+        size: 26,
+        gap: 4,
+        splits: (_u, _i, min, max) =>
+          timeSplits(min, max, TICKS[props.range].step, new Date(min * 1000).getTimezoneOffset() * -60),
+        values: (_u, splits) => splits.map((s) => clock(s, false)),
+      },
+      {
+        font,
+        stroke: () => colors.text,
+        grid: { stroke: () => colors.grid, width: 1 },
+        ticks: { show: false },
+        size: 46,
+        gap: 6,
+        splits: (_u, _i, _min, max) => [0, max / 4, max / 2, (max * 3) / 4, max],
+        values: (_u, splits) => splits.map((s) => fmt(s)),
+      },
+    ],
+    series: [
+      {},
+      {
+        label: props.label,
+        stroke: () => colors.line,
+        fill: () => colors.fill,
+        width: 2,
+        spanGaps: false,
+        points: { show: false },
+      },
+    ],
+    hooks: { setCursor: [onCursor] },
+  }
+}
+
+function onCursor(u: uPlot): void {
+  const idx = u.cursor.idx
+  const v = idx == null ? null : (props.series.values[idx] ?? null)
+  if (idx == null || v === null || (u.cursor.left ?? -1) < 0) {
+    if (tip.value.show) tip.value = { ...tip.value, show: false }
+    return
+  }
+  const left = (u.cursor.left ?? 0) + u.over.offsetLeft
+  const top = u.valToPos(v, 'y') + u.over.offsetTop
+  const wide = props.range === '6h' || props.range === '24h'
+  tip.value = {
+    show: true,
+    left,
+    top,
+    flip: left > u.width * 0.6,
+    time: clock(props.series.times[idx]!, !wide),
+    value: withUnitText(v),
+  }
+}
+
+/** Dragging a finger along the chart moves the cursor like a mouse does. */
+function bindTouch(u: uPlot): () => void {
+  const over = u.over
+  const move = (e: PointerEvent) => {
+    if (e.pointerType !== 'touch') return
+    const r = over.getBoundingClientRect()
+    u.setCursor({ left: e.clientX - r.left, top: e.clientY - r.top })
+  }
+  const leave = (e: PointerEvent) => {
+    if (e.pointerType === 'touch') u.setCursor({ left: -10, top: -10 })
+  }
+  over.addEventListener('pointermove', move)
+  over.addEventListener('pointerdown', move)
+  over.addEventListener('pointerup', leave)
+  over.addEventListener('pointercancel', leave)
+  return () => {
+    over.removeEventListener('pointermove', move)
+    over.removeEventListener('pointerdown', move)
+    over.removeEventListener('pointerup', leave)
+    over.removeEventListener('pointercancel', leave)
+  }
+}
+
+function build(): void {
+  const el = host.value
+  if (!el || plot || !hasData.value) return
+  readColors()
+  const width = Math.max(120, Math.floor(el.clientWidth))
+  plot = new uPlot(options(width), data(), el)
+  removeTouch = bindTouch(plot)
+  // The monospace font may arrive after the first draw.
+  void document.fonts?.ready.then(() => plot?.redraw())
+}
+
+onMounted(() => {
+  build()
+  if (typeof ResizeObserver !== 'undefined' && host.value) {
+    observer = new ResizeObserver((entries) => {
+      const w = Math.floor(entries[0]?.contentRect.width ?? 0)
+      if (w <= 0) return
+      if (plot) plot.setSize({ width: w, height: props.height })
+      else build()
+    })
+    observer.observe(host.value)
+  }
+})
+
+// New data: replace it, keep the chart. The first data builds it.
+watch(
+  () => props.series,
+  () => {
+    if (!plot) return void nextTick(build)
+    plot.setData(data(), true)
+  },
+)
+// A range change moves the window and the labels.
+watch(
+  () => props.range,
+  () => plot?.setData(data(), true),
+)
+// A theme change recolours the chart in place.
+watch(
+  mode,
+  () => {
+    readColors()
+    plot?.redraw(false, false)
+  },
+  { flush: 'post' },
+)
+
+onBeforeUnmount(() => {
+  observer?.disconnect()
+  observer = null
+  removeTouch?.()
+  removeTouch = null
+  plot?.destroy()
+  plot = null
+})
+</script>
+
+<template>
+  <div class="metric" role="img" :aria-label="label" data-metric-chart>
+    <div v-show="hasData" ref="host" class="plot" :style="{ height: `${height}px` }" />
+    <p v-if="!hasData" class="nodata" :style="{ minHeight: `${height}px` }" data-chart-empty>
+      {{ t('chart.noData') }}
+    </p>
+    <div
+      v-if="tip.show"
+      class="tip"
+      :class="{ flip: tip.flip }"
+      :style="{ left: `${tip.left}px`, top: `${tip.top}px` }"
+      data-chart-tip
+    >
+      <span class="tip-time">{{ tip.time }}</span>
+      <b class="tip-value">{{ tip.value }}</b>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.metric {
+  position: relative;
+  min-width: 0;
+}
+.plot {
+  min-width: 0;
+}
+.nodata {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin: 0;
+  padding: 0 16px;
+  text-align: center;
+  font-size: var(--fs-sm);
+  color: var(--text-3);
+}
+/* The few rules uPlot needs (its own stylesheet is not used: it carries
+   colours of its own). */
+.plot :deep(.uplot) {
+  width: min-content;
+  line-height: 1.5;
+}
+.plot :deep(.u-wrap) {
+  position: relative;
+  user-select: none;
+}
+.plot :deep(.u-over),
+.plot :deep(.u-under) {
+  position: absolute;
+}
+.plot :deep(.u-over) {
+  touch-action: pan-y;
+}
+.plot :deep(.u-under) {
+  overflow: hidden;
+}
+.plot :deep(canvas) {
+  display: block;
+  position: relative;
+  width: 100%;
+  height: 100%;
+}
+.plot :deep(.u-cursor-x),
+.plot :deep(.u-cursor-y) {
+  position: absolute;
+  left: 0;
+  top: 0;
+  pointer-events: none;
+  will-change: transform;
+}
+/* The crosshair: a dashed vertical line. */
+.plot :deep(.u-hz .u-cursor-x) {
+  height: 100%;
+  border-right: 1px dashed var(--line-strong);
+}
+.plot :deep(.u-cursor-pt) {
+  position: absolute;
+  pointer-events: none;
+  border-radius: 50%;
+  will-change: transform;
+}
+.plot :deep(.u-select) {
+  display: none;
+}
+.tip {
+  position: absolute;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 6px 10px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--r-md);
+  background: var(--pop);
+  box-shadow: var(--shadow-pop);
+  color: var(--text);
+  font-size: var(--fs-xs);
+  white-space: nowrap;
+  pointer-events: none;
+  transform: translate(12px, -110%);
+}
+.tip.flip {
+  transform: translate(calc(-100% - 12px), -110%);
+}
+.tip-time {
+  color: var(--text-3);
+  font-family: var(--font-mono);
+}
+.tip-value {
+  font-family: var(--font-mono);
+  font-weight: 600;
+}
+</style>
