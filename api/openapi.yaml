@@ -423,7 +423,11 @@ paths:
       operationId: enableUnit
       tags: [actions]
       summary: Turn on start-on-boot
-      description: Sets spec.enabled to true (written to the unit's file). Does not start or stop the process; use the start action for that.
+      description: >-
+        Sets spec.enabled to true (written to the unit's file). Does not start or stop anything.
+        When the provider mirrors start-on-boot into the external system (status.boot_setting is
+        present, for example a docker container's restart policy), that setting is changed too:
+        status.boot_setting.on_value is the value it will get. Clients must confirm this first.
       x-ops-risk: R2
       parameters:
         - {$ref: "#/components/parameters/DryRun"}
@@ -462,6 +466,63 @@ paths:
         "403": {$ref: "#/components/responses/Error"}
         "404": {$ref: "#/components/responses/Error"}
         "409": {$ref: "#/components/responses/Error"}
+  /units/{node}/{provider}/{name}/actions/boot-push:
+    parameters:
+      - {$ref: "#/components/parameters/Node"}
+      - {$ref: "#/components/parameters/Provider"}
+      - {$ref: "#/components/parameters/Name"}
+    post:
+      operationId: bootPushUnit
+      x-ops-planned: true
+      tags: [actions]
+      summary: Resolve a boot mismatch in favour of the panel
+      description: >-
+        Changes the external boot setting (status.boot_setting, for example a docker container's
+        restart policy) to match spec.enabled. spec.enabled is not changed. Only for units whose
+        provider mirrors start-on-boot; unsupported otherwise.
+      x-ops-risk: R2
+      parameters:
+        - {$ref: "#/components/parameters/DryRun"}
+        - {$ref: "#/components/parameters/IdempotencyKey"}
+      requestBody:
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/ActionRequest"}
+      responses:
+        "202": {$ref: "#/components/responses/Job"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}
+        "501": {$ref: "#/components/responses/Error"}
+  /units/{node}/{provider}/{name}/actions/boot-pull:
+    parameters:
+      - {$ref: "#/components/parameters/Node"}
+      - {$ref: "#/components/parameters/Provider"}
+      - {$ref: "#/components/parameters/Name"}
+    post:
+      operationId: bootPullUnit
+      x-ops-planned: true
+      tags: [actions]
+      summary: Resolve a boot mismatch in favour of the external system
+      description: >-
+        Sets spec.enabled from the external boot setting (status.boot_setting.enabled). The
+        external system is not changed. Only for units whose provider mirrors start-on-boot.
+      x-ops-risk: R2
+      parameters:
+        - {$ref: "#/components/parameters/DryRun"}
+        - {$ref: "#/components/parameters/IdempotencyKey"}
+      requestBody:
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/ActionRequest"}
+      responses:
+        "202": {$ref: "#/components/responses/Job"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}
+        "501": {$ref: "#/components/responses/Error"}
   /schemas/unit:
     get:
       operationId: getUnitSchema
@@ -1029,7 +1090,48 @@ components:
         restart_required:
           type: boolean
           description: The unit is running with an older version of its process-affecting configuration; a restart applies the saved spec. Which fields count is decided by the provider.
-        message: {type: string}
+        message: {type: string, description: Free-text detail (English); prefer reason_code for display.}
+        reason_code:
+          type: string
+          description: >-
+            Stable code explaining the observed state; clients localise it with reason_params.
+            container_missing (the referenced container does not exist; params.container),
+            container_paused (the container is paused), docker_unavailable (the Docker daemon
+            cannot be reached or does not support the API version; params.detail), oom_killed
+            (the last exit was an out-of-memory kill).
+        reason_params: {type: object, additionalProperties: {type: string}}
+        boot_setting:
+          type: object
+          description: >-
+            Present when the provider mirrors start-on-boot into the external system (a docker
+            container's restart policy, later a systemd unit's enablement).
+          required: [kind, value, enabled, on_value, off_value]
+          properties:
+            kind: {type: string, description: "What the setting is, for display: restart_policy."}
+            value: {type: string, description: "Current value, for example unless-stopped."}
+            enabled: {type: boolean, description: The current value starts the unit at boot.}
+            on_value: {type: string, description: The value turning start-on-boot on would set.}
+            off_value: {type: string, description: The value turning start-on-boot off would set.}
+        boot_mismatch:
+          type: boolean
+          description: spec.enabled disagrees with boot_setting.enabled (changed outside the panel). Resolve with the boot-push or boot-pull action; never repaired automatically.
+        attributes:
+          type: object
+          additionalProperties: {type: string}
+          description: >-
+            Display-only facts from the provider (docker: image, container_id, created,
+            restart_policy, network_mode, ports, log_driver). Never contains environment
+            variables, mount sources or command lines.
+        capability_notes:
+          type: array
+          description: Why a capability the provider normally has is not offered for this unit.
+          items:
+            type: object
+            required: [capability, code]
+            properties:
+              capability: {$ref: "#/components/schemas/Capability"}
+              code: {type: string, description: "log_driver_unsupported (params.driver)."}
+              params: {type: object, additionalProperties: {type: string}}
         observed_at: {type: string, format: date-time}
     UnitView:
       type: object
@@ -1040,6 +1142,11 @@ components:
         status: {$ref: "#/components/schemas/Status"}
         capabilities: {type: array, items: {$ref: "#/components/schemas/Capability"}}
         auto_repair: {type: boolean}
+        delete_stops:
+          type: boolean
+          description: >-
+            Deleting the unit stops it first (process). False means deleting only removes the
+            panel's configuration and leaves the object as it is (docker: "取消纳管").
     ActionRequest:
       type: object
       properties:
@@ -1130,7 +1237,7 @@ components:
       required: [id, action, targets, principal, state, created_at]
       properties:
         id: {type: string}
-        action: {type: string, enum: [unit.start, unit.stop, unit.restart, unit.apply, unit.delete, unit.enable, unit.disable, boot.start]}
+        action: {type: string, enum: [unit.start, unit.stop, unit.restart, unit.apply, unit.delete, unit.enable, unit.disable, unit.boot_push, unit.boot_pull, boot.start]}
         summary:
           type: object
           description: Step counts, set when the job ends.

@@ -69,6 +69,17 @@
 - 新建、修改、删除的 Job 里保存 `spec_before` 和 `spec`，审计记录的 `details` 里也有变更前后的完整配置。
 - `GET /audit/jobs` 按 Job 归并审计记录；`GET /audit?job_id=` 取一个 Job 的全部记录。
 
+### Docker（M2）
+
+- docker 服务的 Spec 是 `spec.docker.container`（容器名，创建后不可改）。容器是否存在是预检警告 `container_missing`，与可执行文件不存在一样只在授权之后计算。
+- 状态里的 `reason_code`（参数在 `reason_params`）说明观测到的状态：`container_missing`、`container_paused`、`docker_unavailable`、`oom_killed`。界面按代码翻译，`message` 只是英文兜底。
+- `attributes` 是只用于显示的容器信息（镜像、短 ID、创建时间、重启策略、网络模式、已发布端口、日志驱动），从不包含环境变量、挂载源路径或命令行。
+- `capability_notes` 说明某个能力为什么不可用，例如日志驱动不支持读取：`{capability: "logs", code: "log_driver_unsupported", params: {driver}}`。
+- **开机自启与外部设置**：`boot_setting` 存在时（docker 的重启策略），`enable` / `disable` 会同时修改外部设置（打开时取 `on_value`，关闭时取 `off_value`），客户端必须先确认并写明旧值和新值。外部被改过、与 `spec.enabled` 不一致时 `boot_mismatch` 为真；`POST .../actions/boot-push` 把外部设置改成与面板一致，`POST .../actions/boot-pull` 把面板的开机自启改成与外部一致，各自只改一边，都是 R2，都不会自动执行。
+- **删除语义由 Provider 声明**：`delete_stops` 为假时（docker），删除只移除面板里的配置，不停止也不删除容器（界面上叫"取消纳管"）；为真时（process）先停止再删除。
+- 自动修复对 docker 默认关闭（Docker 自己有重启策略）；新建 docker 服务从不启动或停止容器。
+- 读日志是 R0，日志里可能有隐私内容（例如聊天消息），脱敏在 M5。
+
 ### 分组、批量操作与开机（M1）
 
 - **分组**是 `groups.d/<name>.yaml` 里的声明式对象（`kind: Group`，`metadata.title`、`spec.order`、`spec.description`）。`PUT /groups/{name}` 写定义、`DELETE /groups/{name}` 删定义，都不改任何服务。`GET /groups` 的顺序：已定义的按 `order`、再按名称；随后是服务引用了但没有定义的（`defined: false`，按名称）；最后是未分组（名称为空）。手改 `groups.d/` 下的文件在下次读取时生效（不推送事件）；通过接口修改时推送 `groups.changed`。
@@ -147,6 +158,7 @@
 | `POST .../actions/enable`、`.../actions/disable`；启停时带 `enable_boot` / `disable_boot` | R2 | | ✓ | ✓ |
 | `POST /units`、`PUT /units/{id}`、`DELETE /units/{id}` | R3 | | | ✓ |
 | `PUT /groups/{name}`、`DELETE /groups/{name}` | R2 | | ✓ | ✓ |
+| `POST .../actions/boot-push`、`.../actions/boot-pull` | R2 | | ✓ | ✓ |
 | `POST /dev/simulate-boot`（仅 `--dev`） | R3 | | | ✓ |
 | `GET/POST /tokens`、`DELETE /tokens/{id}` | forbidden | | | ✓（agent 不可） |
 | `GET /schemas/unit`、`GET /audit/jobs` | R0 | ✓ | ✓ | ✓ |

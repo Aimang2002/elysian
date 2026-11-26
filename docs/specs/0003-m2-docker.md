@@ -204,6 +204,16 @@ M1 的删除是"先停止服务，再删除配置"，对进程类合理，对容
 
 服务停止后，状态里的"健康"一栏仍显示上一次的结果。停止后应清除为"未启用 / 未知"，重新启动后重新开始计算。适用于所有 Provider。
 
+### 实现中的澄清（第一批，2026-11-26）
+
+- **接口形态**：Observation 增加 `reason_code` / `reason_params`、`boot_setting`（`kind`、`value`、`enabled`、`on_value`、`off_value`，Provider 无关，systemd 复用）、`attributes`、`capability_notes`；状态增加 `boot_mismatch`（由核心比较 `spec.enabled` 与 `boot_setting.enabled` 得出）；服务视图增加 `delete_stops`。
+- **两个同步操作**是 `unit.boot_push`（`POST .../actions/boot-push`，改外部设置，面板为准）与 `unit.boot_pull`（`POST .../actions/boot-pull`，改 `spec.enabled`，外部为准），都是 R2。`enable` / `disable` 对实现了 `BootToggler` 的 Provider 同时改外部设置（A6.2）。
+- **按状态收窄能力**：Observation 带不可用的能力（不出 API），核心在每次观测后重算能力集合；暂停与容器不存在时去掉启动（暂停时）或启动、停止、重启（不存在时）；日志驱动不可读时去掉日志并写入 `capability_notes`。
+- **容器自己的健康检查**：Spec 没配 `health` 时，Observation 带的容器健康值作为健康；Spec 配了时以 Spec 为准。
+- **删除语义**：新增可选接口，Provider 声明删除前是否先停止；默认先停止，docker 声明不停止。
+- **预检的影响**：自动修复为关的 Provider（docker）新建服务时，影响写"创建后不启动也不停止"，不再是"创建并启动"。
+- **固定的 API 版本**是 `v1.44`（服务器上的守护进程支持 1.40–1.54）。
+
 ---
 
 ## 4. 设计：B 部署与接入
