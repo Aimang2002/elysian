@@ -6,10 +6,13 @@ package webui
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"embed"
+	"encoding/base64"
 	"io/fs"
 	"net/http"
 	"path"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -26,10 +29,44 @@ func Handler() http.Handler {
 	if err != nil {
 		panic(err) // the embed directive guarantees the directory
 	}
-	return handler{files: sub}
+	return newHandler(sub)
 }
 
-type handler struct{ files fs.FS }
+func newHandler(files fs.FS) handler {
+	h := handler{files: files}
+	h.csp = contentSecurityPolicy(h.index())
+	return h
+}
+
+type handler struct {
+	files fs.FS
+	// csp is the Content-Security-Policy header, computed once from the
+	// served index.html.
+	csp string
+}
+
+// inlineScript matches classic inline scripts (no src attribute) of an HTML
+// page. The theme script in index.html is the only one the app ships.
+var inlineScript = regexp.MustCompile(`(?is)<script(?:\s[^>]*)?>(.*?)</script>`)
+var srcAttr = regexp.MustCompile(`(?i)\ssrc\s*=`)
+
+// contentSecurityPolicy builds the page's CSP. Scripts come from the page's
+// own origin only, plus the inline scripts that index.html actually
+// contains, allowed by their SHA-256 hash: the script that sets the theme
+// before the first paint cannot be a file without a flash, and
+// 'unsafe-inline' is never allowed for scripts.
+func contentSecurityPolicy(index []byte) string {
+	script := "script-src 'self'"
+	for _, m := range inlineScript.FindAllSubmatch(index, -1) {
+		tag := m[0][:bytes.IndexByte(m[0], '>')]
+		if srcAttr.Match(tag) {
+			continue
+		}
+		sum := sha256.Sum256(m[1])
+		script += " 'sha256-" + base64.StdEncoding.EncodeToString(sum[:]) + "'"
+	}
+	return "default-src 'self'; " + script + "; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-ancestors 'none'"
+}
 
 func (h handler) index() []byte {
 	b, err := fs.ReadFile(h.files, "index.html")
@@ -39,12 +76,12 @@ func (h handler) index() []byte {
 	return b
 }
 
-func setHeaders(w http.ResponseWriter) {
+func (h handler) setHeaders(w http.ResponseWriter) {
 	hd := w.Header()
 	hd.Set("X-Content-Type-Options", "nosniff")
 	hd.Set("X-Frame-Options", "DENY")
 	hd.Set("Referrer-Policy", "same-origin")
-	hd.Set("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'")
+	hd.Set("Content-Security-Policy", h.csp)
 }
 
 func (h handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -53,7 +90,7 @@ func (h handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	setHeaders(w)
+	h.setHeaders(w)
 	name := strings.TrimPrefix(path.Clean("/"+r.URL.Path), "/")
 	if name != "" && name != "index.html" && !strings.HasPrefix(name, ".") {
 		if f, err := h.files.Open(name); err == nil {

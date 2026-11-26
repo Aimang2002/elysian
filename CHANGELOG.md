@@ -8,6 +8,7 @@
 
 - `GET /providers` 每项增加 `display`（`code`、`title`、`icon`、`order`），由 Provider 自己声明（`core.Displayer`）：docker 为 `DOCKER` / `Docker 容器`，process 为 `PROC` / `程序与脚本`；没有声明的 Provider 取默认值。新增来源后总览自动出现对应板块。
 - `GET /stats/sparklines`（R0）：所有服务近一小时的 CPU 迷你曲线，24 段、每段 150 秒平均，空段为 `null`。
+- 面板的内容安全策略：`index.html` 的内联主题脚本（在应用加载前设置白天/夜间主题，避免闪烁）通过它的 SHA-256 哈希放行（服务器从构建出的页面现算），脚本不允许 `unsafe-inline`；增加 `font-src 'self'`。
 
 ### 新增（M2 第一批）
 
