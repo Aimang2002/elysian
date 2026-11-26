@@ -456,6 +456,9 @@ export default {
     clear: '清除选择',
   },
   groups: {
+    pick: '选择分组，或输入新名称',
+    newOption: '新建分组 {name}',
+    willCreate: '将新建分组"{name}"——确认不是已有分组的笔误',
     title: '分组管理',
     hint: '分组决定总览页的卡片和顺序；删除分组只删除定义，不会修改任何服务。',
     empty: '还没有定义分组。服务引用的分组名照样有效，会排在已定义的分组之后。',
@@ -501,7 +504,7 @@ export default {
     readyAt: '就绪',
     offset: '+{duration}',
     reason: {
-      start_failed: '启动失败：{error}',
+      start_failed: '启动失败，原因见技术细节',
       dependency_failed: '依赖的 {unit} 没有起来，已跳过',
       not_ready: '到时仍未就绪（阶段 {phase}，健康 {health}）',
       provider_unavailable: '到时仍无法连接来源（{detail}）',

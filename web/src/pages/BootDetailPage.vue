@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // One boot: every tracked unit with when it was started and became ready,
 // or why not; units that did not come up are listed first.
-import { NAlert, NButton, NCard, NTag } from 'naive-ui'
+import { NAlert, NButton, NCard, NCollapse, NCollapseItem, NTag } from 'naive-ui'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { RouterLink } from 'vue-router'
@@ -142,6 +142,11 @@ onBeforeUnmount(() => stop?.())
             <div v-if="u.reason_code" class="tone-danger reason" data-boot-reason>
               {{ bootReasonText(u, t, te) }}
             </div>
+            <NCollapse v-if="u.reason_params?.detail" class="technical" :data-boot-technical="u.unit">
+              <NCollapseItem :title="t('detail.facts.technical')" name="t">
+                <pre class="mono tech-text">{{ u.reason_params.detail }}</pre>
+              </NCollapseItem>
+            </NCollapse>
           </div>
         </NCard>
       </template>
@@ -150,6 +155,15 @@ onBeforeUnmount(() => stop?.())
 </template>
 
 <style scoped>
+.technical {
+  margin-top: 4px;
+}
+.tech-text {
+  white-space: pre-wrap;
+  word-break: break-all;
+  font-size: 12px;
+  margin: 0;
+}
 .title {
   display: flex;
   align-items: center;

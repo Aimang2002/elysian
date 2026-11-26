@@ -14,6 +14,7 @@ import type { Discovered } from '@/api/types'
 import AdoptDialog from '@/components/AdoptDialog.vue'
 import ObjectJobDialog from '@/components/ObjectJobDialog.vue'
 import StateView from '@/components/StateView.vue'
+import { useNarrow } from '@/composables/useNarrow'
 import { useDiscoveryStore } from '@/stores/discovery'
 import { errorMessage } from '@/utils/errors'
 import { formatTime } from '@/utils/format'
@@ -21,6 +22,10 @@ import { statusReasonText } from '@/utils/messages'
 import { phaseTone } from '@/utils/status'
 
 const store = useDiscoveryStore()
+// Phones get cards (like the unit list); below 1280px only the main
+// attribute columns are shown (the rest stay in the tooltip-free detail).
+const narrow = useNarrow()
+const compact = useNarrow('(max-width: 1279px)')
 const message = useMessage()
 const route = useRoute()
 const { t, te } = useI18n()
@@ -31,7 +36,7 @@ const key = (d: { provider: string; name: string }) => `${d.provider}/${d.name}`
 
 // Attribute columns: the union of the keys present, known ones first.
 // "state" repeats the phase column in the provider's own words.
-const preferred = ['image', 'ports', 'restart_policy', 'log_driver']
+const preferred = ['image', 'restart_policy', 'ports', 'log_driver']
 const attrKeys = computed(() => {
   const seen = new Set<string>()
   for (const d of rows.value) for (const k of Object.keys(d.attributes ?? {})) if (k !== 'state') seen.add(k)
@@ -39,6 +44,10 @@ const attrKeys = computed(() => {
   const rest = [...seen].filter((k) => !preferred.includes(k)).sort()
   return [...known, ...rest]
 })
+// The first two attribute columns always show; the others only on wide
+// screens, so the actions never get squeezed.
+const mainKeys = computed(() => attrKeys.value.slice(0, 2))
+const shownKeys = computed(() => (compact.value ? mainKeys.value : attrKeys.value))
 const attrLabel = (k: string) => (te(`inbox.attr.${k}`) ? t(`inbox.attr.${k}`) : k)
 const providerLabel = (p: string) => (te(`providerKind.${p}`) ? t(`providerKind.${p}`) : p)
 
@@ -90,6 +99,9 @@ async function unignore(d: { provider: string; name: string }): Promise<void> {
   }
 }
 
+// Table rules as in the unit list: no breaks inside words (cells are one
+// line and end in "…" with the full value in a tooltip), headers on one
+// line, full button labels in a column pinned to the right.
 const columns = computed<DataTableColumns<Discovered>>(() => [
   {
     key: 'select',
@@ -110,13 +122,15 @@ const columns = computed<DataTableColumns<Discovered>>(() => [
   {
     key: 'name',
     title: t('inbox.name'),
-    render: (d) => h('span', { class: 'mono', 'data-inbox-row': d.name }, d.name),
+    minWidth: 160,
+    ellipsis: { tooltip: true },
+    render: (d) => h('span', { class: 'mono strong', 'data-inbox-row': d.name }, d.name),
   },
-  { key: 'provider', title: t('inbox.source'), width: 80, render: (d) => providerLabel(d.provider) },
+  { key: 'provider', title: t('inbox.source'), width: 76, render: (d) => providerLabel(d.provider) },
   {
     key: 'phase',
     title: t('inbox.state'),
-    width: 90,
+    width: 84,
     render: (d) =>
       h(
         'span',
@@ -124,27 +138,35 @@ const columns = computed<DataTableColumns<Discovered>>(() => [
         te(`phase.${d.phase}`) ? t(`phase.${d.phase}`) : d.phase,
       ),
   },
-  ...attrKeys.value.map((k) => ({
+  ...shownKeys.value.map((k) => ({
     key: `attr:${k}`,
     title: attrLabel(k),
+    minWidth: k === 'image' ? 150 : 110,
+    ellipsis: { tooltip: true },
     render: (d: Discovered) =>
       h('span', { class: 'mono small', 'data-attr-cell': k }, d.attributes?.[k] ?? ''),
   })),
   {
     key: 'actions',
-    title: t('inbox.actions'),
-    width: 150,
+    title: '',
+    width: 172,
+    fixed: 'right' as const,
     render: (d) =>
       h('div', { class: 'row-actions' }, [
-        h(NButton, { size: 'tiny', type: 'primary', onClick: () => openAdopt(d), 'data-adopt': d.name }, () =>
-          t('inbox.adopt'),
+        h(
+          NButton,
+          { size: 'small', type: 'primary', onClick: () => openAdopt(d), 'data-adopt': d.name },
+          () => t('inbox.adopt'),
         ),
-        h(NButton, { size: 'tiny', onClick: () => void ignore(d), 'data-ignore': d.name }, () =>
+        h(NButton, { size: 'small', onClick: () => void ignore(d), 'data-ignore': d.name }, () =>
           t('inbox.ignore'),
         ),
       ]),
   },
 ])
+const scrollX = computed(
+  () => 40 + 160 + 76 + 84 + shownKeys.value.reduce((n, k) => n + (k === 'image' ? 150 : 110), 0) + 172,
+)
 
 onMounted(() => void store.load())
 </script>
@@ -184,16 +206,44 @@ onMounted(() => void store.load())
       :empty-text="store.unavailable.length ? t('inbox.unavailableEmpty') : t('inbox.empty')"
       @retry="store.load()"
     >
-      <div class="table-wrap">
-        <NDataTable
-          :columns="columns"
-          :data="rows"
-          :row-key="key"
-          size="small"
-          :scroll-x="720"
-          :bordered="false"
-        />
+      <!-- Phones: one card per object (name, state, main attributes, actions). -->
+      <div v-if="narrow" class="cards">
+        <div v-for="d in rows" :key="key(d)" class="card" :data-inbox-card="d.name">
+          <div class="card-head">
+            <NCheckbox
+              :checked="selected.has(key(d))"
+              :data-select="d.name"
+              @update:checked="(v: boolean) => toggle(d, v)"
+            />
+            <span class="mono strong one-line" :title="d.name" :data-inbox-row="d.name">{{ d.name }}</span>
+            <span class="state" :class="`tone-${phaseTone[d.phase]}`">{{
+              te(`phase.${d.phase}`) ? t(`phase.${d.phase}`) : d.phase
+            }}</span>
+          </div>
+          <div v-for="k in mainKeys" :key="k" class="card-attr">
+            <span class="tone-muted label">{{ attrLabel(k) }}</span>
+            <span class="mono one-line" :title="d.attributes?.[k]" :data-attr-cell="k">{{
+              d.attributes?.[k]
+            }}</span>
+          </div>
+          <div class="card-actions">
+            <NButton size="small" type="primary" :data-adopt="d.name" @click="openAdopt(d)">{{
+              t('inbox.adopt')
+            }}</NButton>
+            <NButton size="small" :data-ignore="d.name" @click="ignore(d)">{{ t('inbox.ignore') }}</NButton>
+          </div>
+        </div>
       </div>
+      <NDataTable
+        v-else
+        :columns="columns"
+        :data="rows"
+        :row-key="key"
+        size="small"
+        :scroll-x="scrollX"
+        :bordered="false"
+        class="inbox-table"
+      />
     </StateView>
     <p v-if="store.inbox && rows.length === 0 && !store.unavailable.length" class="tone-muted">
       {{ t('inbox.emptyHint') }}
@@ -242,12 +292,67 @@ onMounted(() => void store.load())
   flex-wrap: wrap;
   margin-bottom: 8px;
 }
-.table-wrap {
-  overflow-x: auto;
-}
 .row-actions {
   display: flex;
   gap: 6px;
+  white-space: nowrap;
+}
+:deep(.inbox-table th) {
+  white-space: nowrap;
+}
+:deep(.inbox-table td) {
+  word-break: normal;
+  overflow-wrap: normal;
+}
+.strong {
+  font-weight: 600;
+}
+.one-line {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cards {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.card {
+  border: 1px solid var(--ops-border);
+  border-radius: 8px;
+  padding: 10px 12px;
+  background: var(--ops-surface);
+}
+.card-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.card-head .one-line {
+  flex: 1;
+}
+.state {
+  white-space: nowrap;
+  font-size: 13px;
+}
+.card-attr {
+  display: flex;
+  gap: 8px;
+  font-size: 13px;
+  margin-top: 4px;
+}
+.card-attr .label {
+  flex: none;
+  white-space: nowrap;
+}
+.card-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
+}
+.card-actions > * {
+  flex: 1;
 }
 .small {
   font-size: 12px;

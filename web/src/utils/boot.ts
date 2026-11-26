@@ -11,6 +11,9 @@ export function bootReasonText(u: BootUnit, t: T, te: Te): string {
   const p: Record<string, string> = { ...(u.reason_params ?? {}) }
   if (p.phase && te(`phase.${p.phase}`)) p.phase = t(`phase.${p.phase}`)
   if (p.health && te(`health.${p.health}`)) p.health = t(`health.${p.health}`)
+  // start_failed: the same causes as unit status, never the raw error.
+  if (code === 'start_failed' && p.cause && te(`reason.start_failed_${p.cause}`))
+    return t(`reason.start_failed_${p.cause}`, p)
   return te(`bootRec.reason.${code}`) ? t(`bootRec.reason.${code}`, p) : code
 }
 

@@ -271,7 +271,11 @@ const boots = {
         outcome: 'failed',
         started_at: hourAgo(),
         reason_code: 'start_failed',
-        reason_params: { error: 'spawn failed' },
+        reason_params: {
+          cause: 'not_executable',
+          path: '/srv/app/run.sh',
+          detail: '/srv/app/run.sh is not an executable file',
+        },
       },
       {
         unit: 'local/process/demo-was-up',
@@ -1068,7 +1072,16 @@ describe('app shell', () => {
       '未拉起（已在运行）',
     )
     expect(root.querySelector('[data-boot-unit="local/process/web"]')!.textContent).not.toContain('拉起 —')
-    expect(rows[0]!.querySelector('[data-boot-reason]')!.textContent).toContain('启动失败：spawn failed')
+    expect(rows[0]!.querySelector('[data-boot-reason]')!.textContent).toContain(
+      '启动失败：/srv/app/run.sh 不是可执行文件（缺少执行权限）',
+    )
+    // The raw error only behind 技术细节 (collapsed).
+    expect(rows[0]!.querySelector('[data-boot-reason]')!.textContent).not.toContain(
+      'is not an executable file',
+    )
+    const tech = root.querySelector('[data-boot-technical="local/process/down"]')!
+    expect(tech.textContent).toContain('技术细节')
+    expect(tech.textContent).not.toContain('is not an executable file')
     expect(root.querySelector('[data-boot-verdict]')!.getAttribute('data-boot-verdict')).toBe('bad')
   })
 
@@ -1314,6 +1327,39 @@ describe('app shell', () => {
       .map((r) => JSON.parse(r.body ?? '{}'))
     expect(sent.at(-1)).toMatchObject({ name: 'backup', enabled: false, protected: false })
     expect(document.body.textContent).toContain('已纳管：backup')
+  })
+
+  it('renders the inbox as cards at phone width, with full button labels', async () => {
+    const { router } = await import('@/router')
+    const happy = (
+      window as unknown as { happyDOM?: { setViewport(v: { width: number; height: number }): void } }
+    ).happyDOM
+    happy?.setViewport({ width: 375, height: 800 })
+    await router.push('/')
+    await settle()
+    await router.push('/inbox')
+    await settle()
+    const card = root.querySelector('[data-inbox-card="Inbox-Backup"]')
+    expect(card).not.toBeNull()
+    expect(root.querySelector('[data-inbox] table')).toBeNull()
+    expect(card!.querySelector('[data-adopt="Inbox-Backup"]')!.textContent).toBe('纳管…')
+    expect(card!.querySelector('[data-attr-cell="image"]')!.getAttribute('title')).toBe('fake/backup:2')
+    expect(card!.textContent).toContain('重启策略')
+    happy?.setViewport({ width: 1024, height: 768 })
+    await router.push('/')
+    await settle()
+    await router.push('/inbox')
+    await settle()
+    expect(root.querySelector('[data-inbox] table')).not.toBeNull()
+  })
+
+  it('offers the existing groups in the adopt dialog and flags a new one', async () => {
+    root.querySelector<HTMLButtonElement>('[data-adopt="inbox-cache"]')!.click()
+    await settle()
+    const dlg = document.querySelector('[data-adopt-dialog]')!
+    expect(dlg.querySelector('[data-group-picker]')).not.toBeNull()
+    document.querySelector<HTMLElement>('[data-adopt-dialog] .n-card-header__close')?.click()
+    await settle()
   })
 
   it('adopts a selection as one job and shows the partial failure', async () => {

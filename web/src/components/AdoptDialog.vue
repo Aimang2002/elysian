@@ -4,13 +4,14 @@
 // setting; adopting never changes the object) and protected. Problems with
 // the name come back as field errors and are shown under the field; the
 // name is never changed silently.
-import { NAlert, NAutoComplete, NButton, NForm, NFormItem, NInput, NModal, NSwitch } from 'naive-ui'
+import { NAlert, NButton, NForm, NFormItem, NInput, NModal, NSwitch } from 'naive-ui'
 import { computed, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import { api } from '@/api/client'
 import { ApiError } from '@/api/http'
 import type { Discovered, FieldError } from '@/api/types'
+import GroupPicker from '@/components/GroupPicker.vue'
 import { useUnitsStore } from '@/stores/units'
 import { errorMessage } from '@/utils/errors'
 import { fieldErrorText } from '@/utils/messages'
@@ -25,13 +26,7 @@ const fieldErrors = ref<Record<string, string>>({})
 const error = ref('')
 const busy = ref(false)
 
-const groupOptions = computed(() => {
-  const q = form.group.trim()
-  return units.groups
-    .map((g) => g.name)
-    .filter((n) => n && n.includes(q))
-    .map((n) => ({ label: n, value: n }))
-})
+const groupNames = computed(() => units.groups.map((g) => g.name).filter(Boolean))
 const policy = computed(() => props.item?.attributes?.restart_policy ?? '')
 
 watch(
@@ -113,7 +108,7 @@ async function submit(): Promise<void> {
         :feedback="fieldErrors.group"
         :validation-status="fieldErrors.group ? 'error' : undefined"
       >
-        <NAutoComplete v-model:value="form.group" :options="groupOptions" data-adopt-group />
+        <GroupPicker v-model:value="form.group" :groups="groupNames" data-adopt-group />
       </NFormItem>
       <NFormItem :label="t('inbox.dialog.enabled')" :show-feedback="false">
         <NSwitch v-model:value="form.enabled" data-adopt-enabled />
