@@ -159,8 +159,10 @@ const columns = computed<DataTableColumns<Discovered>>(() => [
         h(NButton, { size: 'small', onClick: () => openAdopt(d), 'data-adopt': d.name }, () =>
           t('inbox.adopt'),
         ),
-        h(NButton, { size: 'small', onClick: () => void ignore(d), 'data-ignore': d.name }, () =>
-          t('inbox.ignore'),
+        h(
+          NButton,
+          { size: 'small', quaternary: true, onClick: () => void ignore(d), 'data-ignore': d.name },
+          () => t('inbox.ignore'),
         ),
       ]),
   },
@@ -228,7 +230,7 @@ onMounted(() => void store.load())
           </div>
           <div class="card-actions">
             <NButton :data-adopt="d.name" @click="openAdopt(d)">{{ t('inbox.adopt') }}</NButton>
-            <NButton :data-ignore="d.name" @click="ignore(d)">{{ t('inbox.ignore') }}</NButton>
+            <NButton quaternary :data-ignore="d.name" @click="ignore(d)">{{ t('inbox.ignore') }}</NButton>
           </div>
         </div>
       </Card>
@@ -301,9 +303,10 @@ onMounted(() => void store.load())
   flex-wrap: wrap;
   gap: 8px;
 }
-.row-actions {
+:deep(.row-actions) {
   display: flex;
-  gap: 6px;
+  align-items: center;
+  gap: 8px;
   white-space: nowrap;
 }
 .table :deep(.n-data-table-th) {

@@ -342,3 +342,19 @@ func TestDisplayOf(t *testing.T) {
 		}
 	}
 }
+
+func TestAllActionsIsComplete(t *testing.T) {
+	// Every action that has a risk entry is listed; the list has no duplicates.
+	seen := map[Action]bool{}
+	for _, a := range AllActions() {
+		if seen[a] {
+			t.Errorf("%s listed twice", a)
+		}
+		seen[a] = true
+	}
+	for _, a := range []Action{ActionStart, ActionStop, ActionRestart, ActionApply, ActionDelete, ActionEnable, ActionDisable, ActionBootPush, ActionBootPull, ActionBootStart, ActionAdopt, ActionIgnore, ActionUnignore} {
+		if !seen[a] {
+			t.Errorf("%s missing from AllActions", a)
+		}
+	}
+}

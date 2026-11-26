@@ -15,7 +15,7 @@ import CardHead from '@/ui/CardHead.vue'
 import FactList, { type Fact } from '@/ui/FactList.vue'
 import PageHead from '@/ui/PageHead.vue'
 import { formatTime } from '@/utils/format'
-import { jobErrorText, jobReason, skipText, stepErrorText } from '@/utils/messages'
+import { jobActionLabel, jobErrorText, jobReason, skipText, stepErrorText } from '@/utils/messages'
 
 const props = defineProps<{ id: string }>()
 const store = useJobsStore()
@@ -48,9 +48,7 @@ function jobLabel(j: Job): string {
     return t('edit.unregister')
   return actionLabel(j.action)
 }
-function actionLabel(a: string): string {
-  return te(`jobs.actions.${a}`) ? t(`jobs.actions.${a}`) : a
-}
+const actionLabel = (a: string): string => jobActionLabel(a, t, te)
 function effectText(code: string): string {
   return te(`preflight.effect.${code}`) ? t(`preflight.effect.${code}`) : code
 }
@@ -60,6 +58,7 @@ const facts = computed<Fact[]>(() => {
   if (!j) return []
   const out: Fact[] = [
     { key: 'action', label: t('jobs.action'), value: jobLabel(j), mono: false },
+    { key: 'rawAction', label: t('jobs.rawAction'), value: j.action },
     { key: 'state', label: t('jobs.state'), value: t(`jobs.states.${j.state}`), mono: false },
     {
       key: 'principal',

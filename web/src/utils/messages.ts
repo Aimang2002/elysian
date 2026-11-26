@@ -95,3 +95,9 @@ export function capabilityNoteText(
 export function bootSettingLabel(kind: string, t: T, te: Te): string {
   return te(`bootSetting.${kind}`) ? t(`bootSetting.${kind}`) : kind
 }
+
+/** The name of a job action in the user's language ("unit.stop" → 停止); the raw name only when there is none. */
+export function jobActionLabel(action: string, t: T, te: Te): string {
+  const key = `jobs.actions.${action.replace(/\./g, '_')}`
+  return te(key) ? t(key) : action
+}

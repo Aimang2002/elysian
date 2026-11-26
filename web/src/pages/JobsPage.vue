@@ -13,7 +13,7 @@ import { useJobsStore } from '@/stores/jobs'
 import Card from '@/ui/Card.vue'
 import PageHead from '@/ui/PageHead.vue'
 import { formatTime, unitName } from '@/utils/format'
-import { jobErrorText, jobReason } from '@/utils/messages'
+import { jobActionLabel, jobErrorText, jobReason } from '@/utils/messages'
 
 const store = useJobsStore()
 const phone = usePhone()
@@ -36,9 +36,10 @@ function jobLabel(j: Job): string {
     return t('edit.unregister')
   return actionLabel(j.action)
 }
-function actionLabel(a: string): string {
-  return te(`jobs.actions.${a}`) ? t(`jobs.actions.${a}`) : a
-}
+const actionLabel = (a: string): string => jobActionLabel(a, t, te)
+
+const names = (j: Job): string =>
+  (j.targets.length ? j.targets.map(unitName) : (j.objects ?? []).map((o) => o.name)).join(', ')
 
 const columns = computed<DataTableColumns<Job>>(() => [
   {
@@ -73,15 +74,29 @@ const columns = computed<DataTableColumns<Job>>(() => [
         formatTime(j.created_at),
       ),
   },
-  { title: t('jobs.action'), key: 'action', width: 110, render: (j) => jobLabel(j) },
+  {
+    title: t('jobs.action'),
+    key: 'action',
+    width: 130,
+    // The raw action name is for the tooltip (and the job's own page).
+    render: (j) => h('span', { title: j.action }, jobLabel(j)),
+  },
   {
     title: t('jobs.targets'),
     key: 'targets',
-    minWidth: 220,
-    ellipsis: { tooltip: true },
-    // discovered.* jobs name objects; an adopt job also lists the units it created.
+    // discovered.* jobs name objects; an adopt job also lists the units it created. Who did it and
+    // why go on a second line, so the table needs no sideways scrolling at 1024px.
     render: (j) =>
-      (j.targets.length ? j.targets.map(unitName) : (j.objects ?? []).map((o) => o.name)).join(', '),
+      h('div', { class: 'targets' }, [
+        h('div', { class: 'names', title: names(j) }, names(j)),
+        h(
+          'div',
+          { class: 'who' },
+          [`${j.principal.kind}:${j.principal.name ?? j.principal.id}`, jobReason(j, t, te)]
+            .filter(Boolean)
+            .join(' · '),
+        ),
+      ]),
   },
   {
     title: t('jobs.state'),
@@ -91,19 +106,6 @@ const columns = computed<DataTableColumns<Job>>(() => [
       h(NTag, { size: 'small', type: stateType[j.state], bordered: false }, () =>
         t(`jobs.states.${j.state}`),
       ),
-  },
-  {
-    title: t('jobs.principal'),
-    key: 'principal',
-    width: 160,
-    render: (j) => `${j.principal.kind}:${j.principal.name ?? j.principal.id}`,
-  },
-  {
-    title: t('jobs.reason'),
-    key: 'reason',
-    minWidth: 200,
-    ellipsis: { tooltip: true },
-    render: (j) => jobReason(j, t, te),
   },
 ])
 
@@ -145,7 +147,7 @@ onMounted(() => void store.load())
           :row-key="(j: Job) => j.id"
           size="small"
           :bordered="false"
-          :scroll-x="900"
+          table-layout="fixed"
         />
       </Card>
       <NButton v-if="store.nextCursor" class="more" @click="store.loadMore()">{{
@@ -205,6 +207,18 @@ onMounted(() => void store.load())
 }
 .table :deep(.n-data-table-td) {
   padding: 10px 12px;
+}
+:deep(.targets .names) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+:deep(.targets .who) {
+  overflow: hidden;
+  font-size: var(--fs-xs);
+  color: var(--text-3);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 :deep(.step) {
   margin: 4px 0;

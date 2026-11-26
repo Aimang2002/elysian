@@ -218,9 +218,7 @@ onMounted(load)
           >{{ n }}</NTag
         >
       </div>
-      <NButton size="small" type="primary" data-group-create @click="openCreate()">{{
-        t('groups.create')
-      }}</NButton>
+      <NButton size="small" data-group-create @click="openCreate()">{{ t('groups.create') }}</NButton>
     </StateView>
 
     <NModal
