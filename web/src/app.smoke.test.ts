@@ -112,6 +112,47 @@ const dockerUnits = [
     true,
   ),
 ]
+// A process unit whose start failed (served with the docker units).
+const broken = unit('broken', 'drifted', 'failed')
+broken.capabilities = ['start', 'stop', 'restart', 'edit', 'delete']
+broken.status = {
+  ...broken.status,
+  drift: 'should_run',
+  reason_code: 'start_failed',
+  reason_params: {
+    cause: 'executable_missing',
+    path: '/srv/does-not-exist',
+    detail: 'executable /srv/does-not-exist: stat /srv/does-not-exist: no such file or directory',
+  },
+  message: 'executable /srv/does-not-exist: stat /srv/does-not-exist: no such file or directory',
+}
+dockerUnits.push(broken)
+const brokenEvents = [
+  {
+    id: 3,
+    type: 'unit.phase_changed',
+    version: 1,
+    time: '2026-01-01T00:00:03Z',
+    unit: broken.id,
+    data: { from: 'unknown', to: 'unknown', restarts: 0 },
+  },
+  {
+    id: 2,
+    type: 'unit.status_changed',
+    version: 1,
+    time: '2026-01-01T00:00:02Z',
+    unit: broken.id,
+    data: { reason_code: 'start_failed', boot_mismatch: false },
+  },
+  {
+    id: 1,
+    type: 'unit.phase_changed',
+    version: 1,
+    time: '2026-01-01T00:00:01Z',
+    unit: broken.id,
+    data: { from: 'stopped', to: 'failed', restarts: 0 },
+  },
+]
 let listDocker = false
 // The "down" unit carries a field no form knows (it must survive edits);
 // "web" runs with an older config and has links.
@@ -312,6 +353,7 @@ async function fakeFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
   }
   if (path === '/api/v1/units')
     return jsonResponse(200, { items: listDocker ? [...units, ...dockerUnits] : units })
+  if (path === `/api/v1/units/${broken.id}/events`) return jsonResponse(200, { items: brokenEvents })
   if (path?.startsWith('/api/v1/units/') && path.endsWith('/events')) return jsonResponse(200, { items: [] })
   if (path?.startsWith('/api/v1/units/local/docker/') && method === 'DELETE')
     return jsonResponse(202, job('queued', { action: 'unit.delete' }))
@@ -1030,7 +1072,7 @@ describe('app shell', () => {
     // (1) a running unit that should not run is never "应开未开".
     expect(root.querySelector('[data-tile="should_stop"]')!.textContent).toContain('不该运行却在运行')
     expect(root.querySelector('[data-tile="should_stop"] .num')!.textContent).toBe('1')
-    expect(root.querySelector('[data-tile="drifted"] .num')!.textContent).toBe('2') // down + gone, not worker
+    expect(root.querySelector('[data-tile="drifted"] .num')!.textContent).toBe('3') // down, gone, broken; not worker
     const rows = [...root.querySelectorAll('.rows .row')]
     const workerRow = rows.find((r) => r.querySelector('.name')!.textContent === 'worker')!
     expect(workerRow.textContent).toContain('不该运行却在运行')
@@ -1038,6 +1080,16 @@ describe('app shell', () => {
     // (4) a crash-looping unit is listed and tagged even while running.
     const crashy = rows.find((r) => r.querySelector('.name')!.textContent === 'crashy')!
     expect(crashy.querySelector('[data-flapping]')!.textContent).toContain('频繁重启：10 分钟内 4 次')
+    // ... and never wears the green "正常": its badge, its group chip and
+    // the tiles say 频繁重启 (web, box, web2 are 正常).
+    expect(crashy.querySelector('[data-state]')!.getAttribute('data-state')).toBe('flapping')
+    expect(root.querySelector('[data-chip-state="flapping"]')!.textContent).toContain('crashy')
+    expect(root.querySelector('[data-tile="flapping"] .num')!.textContent).toBe('1')
+    expect(root.querySelector('[data-tile="ok"] .num')!.textContent).toBe('3')
+    // A process start failure: localised cause and path, no raw error.
+    const brokenRow = rows.find((r) => r.querySelector('.name')!.textContent === 'broken')!
+    expect(brokenRow.textContent).toContain('启动失败：找不到可执行文件 /srv/does-not-exist')
+    expect(root.textContent).not.toContain('no such file')
     // (3) the localised reason only; never the server's English message.
     expect(root.textContent).toContain('容器 gone 不存在')
     expect(root.textContent).not.toContain('does not exist')
@@ -1045,8 +1097,10 @@ describe('app shell', () => {
     expect(root.querySelector('[data-provider-unreachable]')).toBeNull()
 
     // (2) Docker unreachable: "状态未知", one banner, units collapsed under it.
-    const saved = dockerUnits.slice(0, 2).map((u) => u.status)
-    for (const u of dockerUnits.slice(0, 2)) {
+    // crashy keeps its stale flapping flag: it still belongs under the banner.
+    const outage = [dockerUnits[0]!, dockerUnits[1]!, dockerUnits[4]!]
+    const saved = outage.map((u) => u.status)
+    for (const u of outage) {
       u.status = {
         ...u.status,
         sync: 'unknown',
@@ -1066,20 +1120,38 @@ describe('app shell', () => {
     expect(banners).toHaveLength(1)
     expect(banners[0]!.getAttribute('data-provider-unreachable')).toBe('docker')
     expect(banners[0]!.textContent).toContain('无法连接 Docker：连接被拒绝')
-    expect(banners[0]!.textContent).toContain('2 个服务')
-    expect(root.querySelector('[data-tile="unknown"] .num')!.textContent).toBe('2')
+    expect(banners[0]!.textContent).toContain('3 个服务')
+    expect(root.querySelector('[data-tile="unknown"] .num')!.textContent).toBe('3')
+    expect(root.querySelector('[data-tile="flapping"]')).toBeNull()
     expect(root.textContent).not.toContain('dial unix')
     const attention = [...root.querySelectorAll('.rows .name')].map((e) => e.textContent)
     expect(attention).not.toContain('box')
     expect(attention).not.toContain('web2')
+    expect(attention).not.toContain('crashy')
 
     // On the detail page: the localised cause; the raw detail stays folded away.
     await router.push('/units/local/docker/box')
     await settle()
     expect(root.textContent).toContain('连接被拒绝')
     expect(root.textContent).not.toContain('dial unix')
-    dockerUnits.slice(0, 2).forEach((u, i) => (u.status = saved[i]!))
+    outage.forEach((u, i) => (u.status = saved[i]!))
     listDocker = false
+  })
+
+  it('labels every timeline entry and hides no-op transitions', async () => {
+    const { router } = await import('@/router')
+    await router.push('/units/local/process/broken')
+    await settle()
+    const items = [...root.querySelectorAll('[data-event-type]')]
+    expect(items.map((e) => e.getAttribute('data-event-type'))).toEqual([
+      'unit.status_changed',
+      'unit.phase_changed',
+    ])
+    const text = items.map((e) => e.textContent).join('|')
+    expect(text).toContain('状态说明：启动失败')
+    expect(text).toContain('阶段：已停止 → 失败')
+    expect(text).not.toContain('unit.status_changed')
+    expect(text).not.toContain('未知 → 未知')
   })
 
   it('confirms an unregister with "已取消纳管", not "已提交删除"', async () => {

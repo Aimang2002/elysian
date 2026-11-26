@@ -23,11 +23,13 @@ const store = useUnitsStore()
 const message = useMessage()
 const { t, te } = useI18n()
 
-// Four tiles always; "不该运行却在运行" and "状态未知" only when non-zero.
+// Four tiles always; "不该运行却在运行", "频繁重启" and "状态未知" only
+// when non-zero.
 const tiles = computed<StateKey[]>(() => [
   'ok',
   'drifted',
   ...(store.counts.should_stop > 0 ? (['should_stop'] as const) : []),
+  ...(store.counts.flapping > 0 ? (['flapping'] as const) : []),
   'held',
   'converging',
   ...(store.counts.unknown > 0 ? (['unknown'] as const) : []),
@@ -275,7 +277,9 @@ function toggle(name: string): void {
                 t('groups.abnormal', { count: g.abnormal })
               }}</span>
               <span class="tone-muted">{{
-                t('overview.healthyCount', { count: g.units.filter((u) => u.status.sync === 'ok').length })
+                t('overview.healthyCount', {
+                  count: g.units.filter((u) => stateOf(u.status) === 'ok').length,
+                })
               }}</span>
             </div>
             <div v-if="!collapsed.has(g.name) && g.units.length" class="group-actions">
@@ -315,9 +319,12 @@ function toggle(name: string): void {
                   :class="`tone-${syncLook[stateOf(u.status)].tone}`"
                   >{{ t(`sync.${stateOf(u.status)}`) }}</span
                 >
-                <span v-if="u.status.flapping" class="chip-state tone-warn" data-chip-flapping>{{
-                  t('flapping.short')
-                }}</span>
+                <span
+                  v-if="u.status.flapping && stateOf(u.status) !== 'flapping'"
+                  class="chip-state tone-warn"
+                  data-chip-flapping
+                  >{{ t('flapping.short') }}</span
+                >
               </RouterLink>
             </div>
           </div>

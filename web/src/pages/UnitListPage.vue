@@ -28,7 +28,7 @@ const narrow = useNarrow()
 const compact = useNarrow('(max-width: 1199px)')
 const wide = computed(() => !compact.value)
 
-const syncs: StateKey[] = ['drifted', 'should_stop', 'converging', 'held', 'ok', 'unknown']
+const syncs: StateKey[] = ['drifted', 'should_stop', 'flapping', 'converging', 'held', 'ok', 'unknown']
 const sync = ref<StateKey | null>(
   syncs.includes(route.query.sync as StateKey) ? (route.query.sync as StateKey) : null,
 )

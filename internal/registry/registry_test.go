@@ -305,15 +305,24 @@ func TestFlappingAndDriftKinds(t *testing.T) {
 	if v, _ := us.Get(id); v.Status.Drift != core.DriftShouldRun {
 		t.Fatalf("stopped but should run: %+v", v.Status)
 	}
-	// A provider that cannot observe the unit: unknown, not drifted.
+	// A provider that cannot observe the unit: unknown, not drifted, and
+	// not flapping however it restarted before.
+	for n := 240; n <= 242; n++ {
+		clk.advance(10 * time.Second)
+		obs(n, core.PhaseRunning)
+	}
+	if v, _ := us.Get(id); !v.Status.Flapping {
+		t.Fatalf("three restarts: %+v", v.Status)
+	}
 	us.Observe(core.Observation{ID: id, Phase: core.PhaseUnknown, ProviderUnavailable: true, ObservedAt: clk.Now()})
-	if v, _ := us.Get(id); v.Status.Sync != core.SyncUnknown || v.Status.Drift != "" {
+	if v, _ := us.Get(id); v.Status.Sync != core.SyncUnknown || v.Status.Drift != "" || v.Status.Flapping || v.Status.RecentRestarts != 0 {
 		t.Fatalf("provider unavailable: %+v", v.Status)
 	}
 	// That observation has no counter (0); it must not reset the baseline,
-	// or the next real counter would count 239 restarts as just happened.
-	clk.advance(time.Minute)
-	if s := obs(240, core.PhaseRunning); s.RecentRestarts != 1 || s.Flapping {
+	// or the next real counter would count 242 restarts as just happened.
+	// The restarts from before the outage count again.
+	clk.advance(10 * time.Second)
+	if s := obs(243, core.PhaseRunning); s.RecentRestarts != 4 || !s.Flapping {
 		t.Fatalf("restarts after an unknown observation: %+v", s)
 	}
 }

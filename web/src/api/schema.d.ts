@@ -810,6 +810,144 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/discovered": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The inbox of unmanaged objects
+         * @description Objects found by discovering providers (docker: every container, exited ones included)
+         *     that are neither managed (no unit references them: same provider, same `ref`) nor
+         *     ignored. `providers` says for each discovering provider whether it could be asked;
+         *     an unavailable provider carries the same reason_code as unit status
+         *     (docker_unavailable with params.cause), so clients can say why the list is empty.
+         *     With `include_ignored=true` the response also lists the ignore list.
+         */
+        get: operations["listDiscovered"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/discovered/{provider}/{name}/adopt": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Adopt one object as a unit
+         * @description Builds a unit from the object's `suggested` spec fragment and the overrides in the body
+         *     (name defaults to `suggested_name`, enabled to `suggested.enabled`) and submits it as a
+         *     `unit.apply` job: the same validation, `dry_run`, `Idempotency-Key`, `reason` and audit
+         *     (with the complete resulting spec) as creating a unit. Adopting never changes the
+         *     object (no write request reaches Docker). Errors: `validation_failed` with field
+         *     `metadata.name` and code `invalid_name` (not a valid unit name) or `duplicate` (a unit
+         *     of that name exists); `not_found` when the object is not in the inbox; `conflict` when
+         *     it is ignored.
+         */
+        post: operations["adoptDiscovered"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/discovered/{provider}/{name}/ignore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Ignore one object
+         * @description A `discovered.ignore` job with one step adds the object to the ignore list (stored
+         *     by provider and name, so an object recreated with the same name stays ignored).
+         *     Ignoring an object that is not currently discovered is allowed.
+         */
+        post: operations["ignoreDiscovered"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/discovered/{provider}/{name}/unignore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Take one object off the ignore list
+         * @description A `discovered.unignore` job with one step; the object reappears in the inbox if it exists.
+         */
+        post: operations["unignoreDiscovered"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/discovered/adopt": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Adopt several objects
+         * @description One `discovered.adopt` job with one step per object (`step.object`, and `step.spec`,
+         *     the unit the step writes). A failing step does not stop the others; it carries
+         *     `error_code` (invalid_name, duplicate, not_found, already_adopted, ignored, failed) and
+         *     `error_params`. `summary` counts the steps when the job ends; `targets` lists the units
+         *     created. Adopting never changes the objects.
+         */
+        post: operations["adoptDiscoveredBatch"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/discovered/ignore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Ignore several objects
+         * @description One `discovered.ignore` job with one step per object; a failing step does not stop the others.
+         */
+        post: operations["ignoreDiscoveredBatch"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -923,7 +1061,7 @@ export interface components {
             restart_required?: boolean;
             /** @description Free-text detail (English); prefer reason_code for display. */
             message?: string;
-            /** @description Stable code explaining the observed state; clients localise it with reason_params. container_missing (the referenced container does not exist; params.container), container_paused (the container is paused), docker_unavailable (the Docker daemon cannot be reached or does not support the API version; params.cause is one of socket_missing, permission_denied, connection_refused, api_version_unsupported, timeout, other; params.detail is technical detail for a disclosure, not for the main text), oom_killed (the last exit was an out-of-memory kill). */
+            /** @description Stable code explaining the observed state; clients localise it with reason_params. container_missing (the referenced container does not exist; params.container), container_paused (the container is paused), docker_unavailable (the Docker daemon cannot be reached or does not support the API version; params.cause is one of socket_missing, permission_denied, connection_refused, api_version_unsupported, timeout, other; params.detail is technical detail for a disclosure, not for the main text), oom_killed (the last exit was an out-of-memory kill), start_failed (a process unit could not be started; params.cause is one of executable_missing, not_executable, workdir_missing, permission_denied, other; params.path when known; params.detail technical detail). */
             reason_code?: string;
             reason_params?: {
                 [key: string]: string;
@@ -935,7 +1073,7 @@ export interface components {
              * @enum {string}
              */
             drift?: "should_run" | "should_stop";
-            /** @description The unit restarted at least flapping.restarts times (default 3) within flapping.window (default 10m), whatever its current phase. */
+            /** @description The unit restarted at least flapping.restarts times (default 3) within flapping.window (default 10m), whatever its current phase. Always false while provider_unavailable. */
             flapping?: boolean;
             /** @description Restarts observed within restart_window_seconds. */
             recent_restarts?: number;
@@ -991,6 +1129,82 @@ export interface components {
             /** @description stop only: also set spec.enabled to false. */
             disable_boot?: boolean;
         };
+        ObjectRef: {
+            provider: string;
+            /** @description The provider's own name of the object (docker: the container name). */
+            name: string;
+        };
+        Discovered: {
+            provider: string;
+            name: string;
+            title?: string;
+            /** @description What a unit stores to reference the object (docker: {container}). */
+            ref: {
+                [key: string]: unknown;
+            };
+            phase: components["schemas"]["Phase"];
+            /** @description Spec fragment the provider suggests (docker: enabled from the restart policy, docker.container). */
+            suggested: {
+                [key: string]: unknown;
+            };
+            /** @description The default unit name (the object name in lower case); may be invalid */
+            suggested_name: string;
+            /** @description Display-only facts, same whitelist as unit status attributes (docker: image, state, ports, restart_policy, log_driver, container_id). Clients show keys they have no label for as they are. */
+            attributes: {
+                [key: string]: string;
+            };
+        };
+        IgnoredObject: {
+            provider: string;
+            name: string;
+            /** Format: date-time */
+            ignored_at: string;
+            /** @description kind:id of the principal. */
+            ignored_by?: string;
+            /** @description The object currently exists. */
+            present: boolean;
+            attributes?: {
+                [key: string]: string;
+            };
+        };
+        DiscoveryProvider: {
+            provider: string;
+            available: boolean;
+            /** @description Objects of this provider in the inbox. */
+            count: number;
+            /** @description Why it is unavailable (same codes as unit status */
+            reason_code?: string;
+            reason_params?: {
+                [key: string]: string;
+            };
+        };
+        DiscoveredList: {
+            items: components["schemas"]["Discovered"][];
+            providers: components["schemas"]["DiscoveryProvider"][];
+            count: number;
+            /** @description Only with include_ignored=true. */
+            ignored?: components["schemas"]["IgnoredObject"][];
+        };
+        AdoptRequest: {
+            /** @description Unit name (default suggested_name). */
+            name?: string;
+            title?: string;
+            group?: string;
+            /** @description Start on boot (default suggested.enabled: for docker, whether the restart policy is not "no"). */
+            enabled?: boolean;
+            protected?: boolean;
+            reason?: string;
+        };
+        BatchAdoptRequest: {
+            items: (components["schemas"]["ObjectRef"] & components["schemas"]["AdoptRequest"])[];
+            reason?: string;
+            dry_run?: boolean;
+        };
+        BatchIgnoreRequest: {
+            items: components["schemas"]["ObjectRef"][];
+            reason?: string;
+            dry_run?: boolean;
+        };
         BatchRequest: {
             /** @enum {string} */
             action: "start" | "stop" | "restart";
@@ -1024,7 +1238,9 @@ export interface components {
             risk: components["schemas"]["Risk"];
         };
         PlanStep: {
-            unit: string;
+            /** @description The unit of a unit step. */
+            unit?: string;
+            object?: components["schemas"]["ObjectRef"];
             action: string;
             wait_for?: {
                 unit?: string;
@@ -1041,7 +1257,18 @@ export interface components {
             confirm_required?: string[];
         };
         JobStep: {
-            unit: string;
+            /** @description The unit of a unit step. */
+            unit?: string;
+            object?: components["schemas"]["ObjectRef"];
+            /** @description The unit a discovered.adopt step writes. */
+            spec?: {
+                [key: string]: unknown;
+            };
+            /** @description Stable code of a failed object step: invalid_name (params.value), duplicate (params.value), not_found, already_adopted (params.unit), ignored, failed. */
+            error_code?: string;
+            error_params?: {
+                [key: string]: string;
+            };
             action: string;
             layer: number;
             /** @enum {string} */
@@ -1060,7 +1287,9 @@ export interface components {
         Job: {
             id: string;
             /** @enum {string} */
-            action: "unit.start" | "unit.stop" | "unit.restart" | "unit.apply" | "unit.delete" | "unit.enable" | "unit.disable" | "unit.boot_push" | "unit.boot_pull" | "boot.start";
+            action: "unit.start" | "unit.stop" | "unit.restart" | "unit.apply" | "unit.delete" | "unit.enable" | "unit.disable" | "unit.boot_push" | "unit.boot_pull" | "boot.start" | "discovered.adopt" | "discovered.ignore" | "discovered.unignore";
+            /** @description The objects of a discovered.* job. */
+            objects?: components["schemas"]["ObjectRef"][];
             /** @description Step counts, set when the job ends. */
             summary?: {
                 succeeded: number;
@@ -2506,6 +2735,166 @@ export interface operations {
                 };
             };
             401: components["responses"]["Error"];
+        };
+    };
+    listDiscovered: {
+        parameters: {
+            query?: {
+                provider?: string;
+                include_ignored?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The inbox. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DiscoveredList"];
+                };
+            };
+            401: components["responses"]["Error"];
+        };
+    };
+    adoptDiscovered: {
+        parameters: {
+            query?: {
+                /** @description Only plan; nothing is executed or stored. The job comes back with state `planned`, the ordered plan and the policy decision. */
+                dry_run?: components["parameters"]["DryRun"];
+                /** @description Why the change is made; recorded in the job and the audit log. */
+                reason?: components["parameters"]["Reason"];
+            };
+            header?: {
+                /** @description Repeating a request with the same key (per principal, for 24h) returns the original job instead of executing again. Reusing a key for a different request fails with idempotency_key_reused. */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                provider: components["parameters"]["Provider"];
+                name: components["parameters"]["Name"];
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["AdoptRequest"];
+            };
+        };
+        responses: {
+            202: components["responses"]["Job"];
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+            422: components["responses"]["Error"];
+        };
+    };
+    ignoreDiscovered: {
+        parameters: {
+            query?: {
+                /** @description Only plan; nothing is executed or stored. The job comes back with state `planned`, the ordered plan and the policy decision. */
+                dry_run?: components["parameters"]["DryRun"];
+                /** @description Why the change is made; recorded in the job and the audit log. */
+                reason?: components["parameters"]["Reason"];
+            };
+            header?: {
+                /** @description Repeating a request with the same key (per principal, for 24h) returns the original job instead of executing again. Reusing a key for a different request fails with idempotency_key_reused. */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                provider: components["parameters"]["Provider"];
+                name: components["parameters"]["Name"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            202: components["responses"]["Job"];
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+        };
+    };
+    unignoreDiscovered: {
+        parameters: {
+            query?: {
+                /** @description Only plan; nothing is executed or stored. The job comes back with state `planned`, the ordered plan and the policy decision. */
+                dry_run?: components["parameters"]["DryRun"];
+                /** @description Why the change is made; recorded in the job and the audit log. */
+                reason?: components["parameters"]["Reason"];
+            };
+            header?: {
+                /** @description Repeating a request with the same key (per principal, for 24h) returns the original job instead of executing again. Reusing a key for a different request fails with idempotency_key_reused. */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                provider: components["parameters"]["Provider"];
+                name: components["parameters"]["Name"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            202: components["responses"]["Job"];
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    adoptDiscoveredBatch: {
+        parameters: {
+            query?: {
+                /** @description Only plan; nothing is executed or stored. The job comes back with state `planned`, the ordered plan and the policy decision. */
+                dry_run?: components["parameters"]["DryRun"];
+            };
+            header?: {
+                /** @description Repeating a request with the same key (per principal, for 24h) returns the original job instead of executing again. Reusing a key for a different request fails with idempotency_key_reused. */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BatchAdoptRequest"];
+            };
+        };
+        responses: {
+            202: components["responses"]["Job"];
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+        };
+    };
+    ignoreDiscoveredBatch: {
+        parameters: {
+            query?: {
+                /** @description Only plan; nothing is executed or stored. The job comes back with state `planned`, the ordered plan and the policy decision. */
+                dry_run?: components["parameters"]["DryRun"];
+            };
+            header?: {
+                /** @description Repeating a request with the same key (per principal, for 24h) returns the original job instead of executing again. Reusing a key for a different request fails with idempotency_key_reused. */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BatchIgnoreRequest"];
+            };
+        };
+        responses: {
+            202: components["responses"]["Job"];
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
         };
     };
 }

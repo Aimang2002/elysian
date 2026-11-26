@@ -3,12 +3,16 @@ package process
 import (
 	"bufio"
 	"bytes"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/Aimang2002/operations/internal/core"
 )
 
 // baseEnv returns the manager's environment minus its own OPS_* variables.
@@ -101,16 +105,20 @@ func resolveExecutable(name, dir, path string) (string, error) {
 			return candidate, nil
 		}
 	}
-	return "", fmt.Errorf("executable %q not found in PATH %q", name, path)
+	return "", &startError{cause: core.StartCauseExecutableMissing, path: name, err: fmt.Errorf("executable %q not found in PATH %q", name, path)}
 }
 
 func executable(p string) error {
 	fi, err := os.Stat(p)
 	if err != nil {
-		return fmt.Errorf("executable %s: %w", p, err)
+		cause := core.StartCauseExecutableMissing
+		if errors.Is(err, fs.ErrPermission) {
+			cause = core.StartCausePermissionDenied
+		}
+		return &startError{cause: cause, path: p, err: fmt.Errorf("executable %s: %w", p, err)}
 	}
 	if fi.IsDir() || fi.Mode().Perm()&0o111 == 0 {
-		return fmt.Errorf("%s is not an executable file", p)
+		return &startError{cause: core.StartCauseNotExecutable, path: p, err: fmt.Errorf("%s is not an executable file", p)}
 	}
 	return nil
 }

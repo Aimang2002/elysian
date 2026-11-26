@@ -144,6 +144,18 @@ const (
 	ReasonContainerPaused   = "container_paused"   //
 	ReasonDockerUnavailable = "docker_unavailable" // detail
 	ReasonOOMKilled         = "oom_killed"         //
+	// ReasonStartFailed: a process could not be started; params cause
+	// (StartCause*), path (when known), detail (the raw error).
+	ReasonStartFailed = "start_failed"
+)
+
+// Causes of start_failed (reason param "cause").
+const (
+	StartCauseExecutableMissing = "executable_missing"
+	StartCauseNotExecutable     = "not_executable"
+	StartCauseWorkdirMissing    = "workdir_missing"
+	StartCausePermissionDenied  = "permission_denied"
+	StartCauseOther             = "other"
 )
 
 // BootSetting describes an external start-on-boot setting.

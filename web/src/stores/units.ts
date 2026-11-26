@@ -55,12 +55,14 @@ export const useUnitsStore = defineStore('units', () => {
   )
 
   /**
-   * Counts per shown state. drifted counts only "应开未开"; should_stop
-   * (running although it should not) and unknown (its provider cannot see
-   * it) have their own; flapping counts frequent restarts in any state.
+   * Counts per shown state (stateOf): drifted counts only "应开未开";
+   * should_stop, unknown and flapping have their own, so a flapping unit is
+   * never counted as "正常".
    */
+  const attention = new Set<StateKey>(['drifted', 'should_stop', 'converging', 'flapping'])
+
   const counts = computed(() => {
-    const c: Record<StateKey, number> & { total: number; flapping: number } = {
+    const c: Record<StateKey, number> & { total: number } = {
       ok: 0,
       converging: 0,
       drifted: 0,
@@ -72,17 +74,18 @@ export const useUnitsStore = defineStore('units', () => {
     }
     for (const u of Object.values(units.value)) {
       c[stateOf(u.status)]++
-      if (u.status.flapping) c.flapping++
       c.total++
     }
     return c
   })
 
-  /** Units that need attention: should run but do not, or are changing. */
+  /**
+   * Units that need attention: drifted, changing or flapping. Units whose
+   * provider cannot observe them are only under that provider's banner,
+   * whatever their other flags.
+   */
   const problems = computed(() =>
-    list.value.filter(
-      (u) => u.status.sync === 'drifted' || u.status.sync === 'converging' || u.status.flapping === true,
-    ),
+    list.value.filter((u) => !u.status.provider_unavailable && attention.has(stateOf(u.status))),
   )
 
   /** Units whose provider cannot observe them, by provider (one banner each). */
@@ -123,7 +126,7 @@ export const useUnitsStore = defineStore('units', () => {
       .sort((a, b) => rank(a) - rank(b))
       .map((g) => ({
         ...g,
-        abnormal: g.units.filter((u) => u.status.sync === 'drifted' || u.status.sync === 'converging').length,
+        abnormal: g.units.filter((u) => attention.has(stateOf(u.status))).length,
       }))
   })
 

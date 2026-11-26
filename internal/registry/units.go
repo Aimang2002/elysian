@@ -352,6 +352,12 @@ func (u *Units) pruneRestarts(e *entry, now time.Time) {
 	e.status.RecentRestarts = len(keep)
 	e.status.Flapping = len(keep) >= u.opts.FlapRestarts
 	e.status.RestartWindowSeconds = 0
+	if e.status.ProviderUnavailable {
+		// Nothing can be said about a unit its provider cannot observe;
+		// the log is kept and counts again once the provider is back.
+		e.status.RecentRestarts, e.status.Flapping = 0, false
+		return
+	}
 	if len(keep) > 0 {
 		e.status.RestartWindowSeconds = int(u.opts.FlapWindow / time.Second)
 	}

@@ -55,6 +55,20 @@ export function skipText(
   return te(`batch.skip.${code}`) ? t(`batch.skip.${code}`, p) : code
 }
 
+/**
+ * Why an object step (discovered.*) failed, in the user's language; other
+ * steps keep their error text.
+ */
+export function stepErrorText(
+  s: Pick<JobStep, 'error' | 'error_code' | 'error_params'>,
+  t: T,
+  te: Te,
+): string {
+  const code = s.error_code
+  if (code && te(`jobs.stepError.${code}`)) return t(`jobs.stepError.${code}`, s.error_params ?? {})
+  return s.error ?? ''
+}
+
 /** The observation reason of a unit's status, in the user's language. */
 export function statusReasonText(
   st: { reason_code?: string; reason_params?: Record<string, string> },

@@ -174,6 +174,40 @@ func TestStartFailureIsReported(t *testing.T) {
 	}
 }
 
+// TestStartFailureReasons: each kind of start failure carries the
+// start_failed reason with its cause; the raw error is only the detail.
+func TestStartFailureReasons(t *testing.T) {
+	e := newEnv(t)
+	p := e.provider()
+	dir := t.TempDir()
+	plain := filepath.Join(dir, "plain.sh")
+	if err := os.WriteFile(plain, []byte("#!/bin/sh\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, cause, path string
+		spec              map[string]any
+	}{
+		{"nopath", core.StartCauseExecutableMissing, "definitely-not-a-command", map[string]any{"command": []any{"definitely-not-a-command"}}},
+		{"noabs", core.StartCauseExecutableMissing, filepath.Join(dir, "gone"), map[string]any{"command": []any{filepath.Join(dir, "gone")}}},
+		{"noexec", core.StartCauseNotExecutable, plain, map[string]any{"command": []any{plain}}},
+		{"nodir", core.StartCauseWorkdirMissing, filepath.Join(dir, "nowhere"), map[string]any{"command": []any{"/bin/true"}, "cwd": filepath.Join(dir, "nowhere")}},
+	} {
+		ref := e.ref(tc.name, nil, tc.spec)
+		if err := p.Start(context.Background(), ref, core.StartOptions{}); err == nil {
+			t.Fatalf("%s: start succeeded", tc.name)
+		}
+		o, _ := p.Observe(context.Background(), ref)
+		if o.ReasonCode != core.ReasonStartFailed || o.ReasonParams["cause"] != tc.cause || o.ReasonParams["path"] != tc.path || o.ReasonParams["detail"] == "" {
+			t.Errorf("%s: reason %q %v", tc.name, o.ReasonCode, o.ReasonParams)
+		}
+		_ = p.Stop(context.Background(), ref, core.StopOptions{})
+		if o, _ := p.Observe(context.Background(), ref); o.ReasonCode != "" {
+			t.Errorf("%s: reason kept after stop: %q", tc.name, o.ReasonCode)
+		}
+	}
+}
+
 func readPid(t *testing.T, path string) int {
 	t.Helper()
 	var pid int

@@ -8,6 +8,7 @@ import {
   PauseCircle,
   RefreshCircle,
   RemoveCircleOutline,
+  RepeatOutline,
   WarningOutline,
 } from '@vicons/ionicons5'
 
@@ -17,10 +18,11 @@ import type { Health, Phase, Sync, UnitStatus } from '@/api/types'
 export type Tone = 'ok' | 'info' | 'warn' | 'danger' | 'muted'
 
 /**
- * The state a unit is shown in: its sync, except that a drifted unit that
- * runs although it should not is "should_stop" (never "应开未开").
+ * The state a unit is shown in (spec 0003, second batch), by priority:
+ * unknown, drifted ("应开未开") or should_stop ("不该运行却在运行"),
+ * flapping (never the green "正常"), converging / held, ok.
  */
-export type StateKey = Sync | 'should_stop'
+export type StateKey = Sync | 'should_stop' | 'flapping'
 
 export const syncLook: Record<StateKey, { icon: Component; tone: Tone }> = {
   ok: { icon: CheckmarkCircle, tone: 'ok' },
@@ -29,10 +31,13 @@ export const syncLook: Record<StateKey, { icon: Component; tone: Tone }> = {
   held: { icon: PauseCircle, tone: 'warn' },
   should_stop: { icon: WarningOutline, tone: 'warn' },
   unknown: { icon: HelpCircleOutline, tone: 'muted' },
+  flapping: { icon: RepeatOutline, tone: 'warn' },
 }
 
-export function stateOf(s: Pick<UnitStatus, 'sync' | 'drift'>): StateKey {
-  if (s.sync === 'drifted' && s.drift === 'should_stop') return 'should_stop'
+export function stateOf(s: Pick<UnitStatus, 'sync' | 'drift' | 'flapping'>): StateKey {
+  if (s.sync === 'unknown') return 'unknown'
+  if (s.sync === 'drifted') return s.drift === 'should_stop' ? 'should_stop' : 'drifted'
+  if (s.flapping) return 'flapping'
   return s.sync
 }
 

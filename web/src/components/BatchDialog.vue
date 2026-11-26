@@ -122,7 +122,7 @@ watch(
           </div>
           <div v-for="s in layer" :key="s.unit" class="step" :data-batch-step="s.unit" :data-state="s.state">
             <NTag size="small" :type="stepType[s.state]" :bordered="false">{{ stepState(s) }}</NTag>
-            <RouterLink :to="unitRoute(s.unit)" class="unit">{{ unitName(s.unit) }}</RouterLink>
+            <RouterLink :to="unitRoute(s.unit!)" class="unit">{{ unitName(s.unit!) }}</RouterLink>
             <span v-if="s.state === 'skipped' && s.skip_code" class="tone-muted reason">{{
               skipText(s, t, te, unitName)
             }}</span>
@@ -147,7 +147,7 @@ watch(
           <strong>{{ t('batch.summary', live.summary) }}</strong>
           <ul v-if="failedSteps.length" class="failed">
             <li v-for="s in failedSteps" :key="s.unit">
-              <RouterLink :to="unitRoute(s.unit)">{{ unitName(s.unit) }}</RouterLink>
+              <RouterLink :to="unitRoute(s.unit!)">{{ unitName(s.unit!) }}</RouterLink>
             </li>
           </ul>
           <RouterLink :to="{ name: 'job', params: { id: live.id } }" data-batch-job-link>{{
