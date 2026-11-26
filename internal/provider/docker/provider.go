@@ -207,7 +207,8 @@ func unavailable(id core.UnitID, now time.Time, err error) core.Observation {
 		detail = ue.detail
 	}
 	return core.Observation{ID: id, Phase: core.PhaseUnknown, ObservedAt: now, Message: "docker unavailable: " + detail,
-		ReasonCode: core.ReasonDockerUnavailable, ReasonParams: map[string]string{"detail": detail},
+		ProviderUnavailable: true,
+		ReasonCode:          core.ReasonDockerUnavailable, ReasonParams: map[string]string{"cause": classify(err), "detail": detail},
 		Unavailable: []core.Capability{core.CapStart, core.CapStop, core.CapRestart, core.CapLogs, core.CapStats, core.CapSetBoot}}
 }
 

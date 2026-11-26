@@ -43,10 +43,12 @@ type Config struct {
 	Reconcile ReconcileConfig           `yaml:"reconcile"`
 	Jobs      JobsConfig                `yaml:"jobs"`
 	Boot      BootConfig                `yaml:"boot"`
-	Logs      LogsConfig                `yaml:"logs"`
-	HTTP      HTTPConfig                `yaml:"http"`
-	Auth      AuthConfig                `yaml:"auth"`
-	Stats     StatsConfig               `yaml:"stats"`
+	// Flapping marks units that restart often (any provider).
+	Flapping FlappingConfig `yaml:"flapping"`
+	Logs     LogsConfig     `yaml:"logs"`
+	HTTP     HTTPConfig     `yaml:"http"`
+	Auth     AuthConfig     `yaml:"auth"`
+	Stats    StatsConfig    `yaml:"stats"`
 }
 
 // HTTPConfig tunes the HTTP server.
@@ -114,6 +116,13 @@ type JobsConfig struct {
 	HealthyWaitTimeout core.Duration `yaml:"healthy_wait_timeout"`
 }
 
+// FlappingConfig: at least Restarts restarts within Window make a unit
+// "flapping" (defaults 3 in 10m).
+type FlappingConfig struct {
+	Restarts int           `yaml:"restarts"`
+	Window   core.Duration `yaml:"window"`
+}
+
 // BootConfig tunes boot session tracking.
 type BootConfig struct {
 	// SettleTimeout ends a boot session even if some enabled units never
@@ -143,8 +152,9 @@ func Default(home string) Config {
 			IdempotencyTTL:     core.Duration(24 * time.Hour),
 			HealthyWaitTimeout: core.Duration(2 * time.Minute),
 		},
-		Boot: BootConfig{SettleTimeout: core.Duration(5 * time.Minute), StablePeriod: core.Duration(10 * time.Second)},
-		Logs: LogsConfig{RotateCheck: core.Duration(10 * time.Second)},
+		Boot:     BootConfig{SettleTimeout: core.Duration(5 * time.Minute), StablePeriod: core.Duration(10 * time.Second)},
+		Flapping: FlappingConfig{Restarts: 3, Window: core.Duration(10 * time.Minute)},
+		Logs:     LogsConfig{RotateCheck: core.Duration(10 * time.Second)},
 		HTTP: HTTPConfig{
 			MaxBodyBytes: 1 << 20, RateLimit: 20, RateBurst: 60,
 			ReadHeaderTimeout: core.Duration(10 * time.Second), ReadTimeout: core.Duration(30 * time.Second),
@@ -243,6 +253,9 @@ func (c Config) Validate() error {
 		if pc.Timeout.D() < 0 {
 			v.Add("providers."+kind+".timeout", "must not be negative")
 		}
+	}
+	if c.Flapping.Restarts < 1 || c.Flapping.Window.D() < time.Second {
+		v.Add("flapping", "restarts must be at least 1 and window at least 1s")
 	}
 	if c.Boot.StablePeriod.D() < 0 {
 		v.Add("boot.stable_period", "must not be negative")

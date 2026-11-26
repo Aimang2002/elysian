@@ -54,6 +54,7 @@ systemctl --user status ops
 
 - **`KillMode=process` 必须保留。** 被托管的服务虽然在独立会话里，仍在管理器的 cgroup 中；默认的 `control-group` 会让 systemd 在停止或重启 `ops` 时杀掉所有服务（违反 ADR-0006）。
 - 监听地址写在运行目录的 `config.yaml`（`listen: 127.0.0.1:7778`），也可以在单元里取消 `OPS_LISTEN` 那一行的注释。只监听本机。
+- "频繁重启"的判定阈值默认是 10 分钟内重启 3 次，可在 `config.yaml` 里调整（`flapping: {restarts: 3, window: 10m}`；`restarts` 至少为 1，`window` 至少 1 秒）。
 - 单元**永远不带 `--dev`**。`--dev` 打开模拟开机等开发用接口，只用于开发实例。
 - 用户单元默认在用户登录时才启动；要让它随开机启动而不必登录，需要为该用户开启 linger（`loginctl enable-linger <用户>`，需要管理员权限，按需由所有者决定）。
 

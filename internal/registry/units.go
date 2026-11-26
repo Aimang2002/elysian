@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strconv"
 	"sync"
+	"time"
 
 	"github.com/Aimang2002/operations/internal/core"
 	"github.com/Aimang2002/operations/internal/events"
@@ -38,6 +39,12 @@ type entry struct {
 	caps        core.CapabilitySet
 	autoRepair  bool
 	deleteStops bool
+	// restartLog holds the times of restarts observed within the flapping
+	// window; lastRestarts is the provider's counter at the last observation.
+	restartLog   []time.Time
+	lastRestarts int
+	seenRestarts bool
+	expiryArmed  bool
 	// specFP is the provider's fingerprint of the process-affecting part
 	// of the saved spec ("" when the provider does not track it).
 	specFP string
@@ -81,7 +88,11 @@ func statusFacts(s core.Status, caps core.CapabilitySet) string {
 		A  map[string]string
 		N  []core.CapabilityNote
 		C  core.CapabilitySet
-	}{s.ReasonCode, s.ReasonParams, s.BootSetting, s.BootMismatch, s.Attributes, s.CapabilityNotes, caps})
+		F  bool
+		RR int
+		D  string
+		PU bool
+	}{s.ReasonCode, s.ReasonParams, s.BootSetting, s.BootMismatch, s.Attributes, s.CapabilityNotes, caps, s.Flapping, s.RecentRestarts, s.Drift, s.ProviderUnavailable})
 	return string(b)
 }
 
@@ -93,12 +104,15 @@ func (e *entry) restartRequired() bool {
 
 // Options configures the unit table.
 type Options struct {
-	Node      string
-	Providers *core.Registry[core.Provider]
-	Bus       *events.Bus
-	Intents   core.IntentStore
-	Clock     core.Clock
-	Logger    *slog.Logger
+	// FlapRestarts within FlapWindow make a unit flapping (defaults 3, 10m).
+	FlapRestarts int
+	FlapWindow   time.Duration
+	Node         string
+	Providers    *core.Registry[core.Provider]
+	Bus          *events.Bus
+	Intents      core.IntentStore
+	Clock        core.Clock
+	Logger       *slog.Logger
 }
 
 // Units is the in-memory table of all units: desired state (spec, intent)
@@ -123,6 +137,12 @@ func NewUnits(opts Options, intents map[core.UnitID]core.Intent) *Units {
 	}
 	if intents == nil {
 		intents = map[core.UnitID]core.Intent{}
+	}
+	if opts.FlapRestarts <= 0 {
+		opts.FlapRestarts = 3
+	}
+	if opts.FlapWindow <= 0 {
+		opts.FlapWindow = 10 * time.Minute
 	}
 	return &Units{opts: opts, log: opts.Logger, entries: map[core.UnitID]*entry{}, byName: map[string]core.UnitID{}, intents: intents}
 }
@@ -245,7 +265,7 @@ func (u *Units) Upsert(unit core.Unit) (core.UnitID, bool) {
 	}
 	e.derive(false)
 	from := e.status.Sync
-	e.status.Sync = u.syncOf(e)
+	u.setSync(e)
 	to := e.status.Sync
 	u.mu.Unlock()
 	kind := core.SpecUpdated
@@ -289,9 +309,80 @@ func intentFor(enabled bool) core.Intent {
 
 func (u *Units) syncOf(e *entry) core.Sync {
 	return core.ComputeSync(core.SyncInput{
-		Enabled: e.unit.Spec.Enabled, Intent: e.status.Intent, Phase: e.status.Phase,
+		ProviderUnavailable: e.status.ProviderUnavailable,
+		Enabled:             e.unit.Spec.Enabled, Intent: e.status.Intent, Phase: e.status.Phase,
 		Health: e.status.Health, Completed: e.status.Completed,
 	})
+}
+
+// setSync computes sync and the drift kind.
+func (u *Units) setSync(e *entry) {
+	e.status.Sync = u.syncOf(e)
+	e.status.Drift = core.DriftOf(e.status.Sync, e.status.Intent)
+}
+
+// trackRestarts records restarts observed since the last observation and
+// updates the flapping flag. Restarts that happened before the manager
+// first saw the unit are not "recent".
+func (u *Units) trackRestarts(e *entry, restarts int, now time.Time) {
+	if e.seenRestarts && restarts > e.lastRestarts {
+		for i := 0; i < restarts-e.lastRestarts && i < 100; i++ {
+			e.restartLog = append(e.restartLog, now)
+		}
+	}
+	e.lastRestarts, e.seenRestarts = restarts, true
+	u.pruneRestarts(e, now)
+}
+
+func (u *Units) pruneRestarts(e *entry, now time.Time) {
+	keep := e.restartLog[:0]
+	for _, t := range e.restartLog {
+		if now.Sub(t) < u.opts.FlapWindow {
+			keep = append(keep, t)
+		}
+	}
+	e.restartLog = keep
+	e.status.RecentRestarts = len(keep)
+	e.status.Flapping = len(keep) >= u.opts.FlapRestarts
+	e.status.RestartWindowSeconds = 0
+	if len(keep) > 0 {
+		e.status.RestartWindowSeconds = int(u.opts.FlapWindow / time.Second)
+	}
+}
+
+// expireRestarts re-evaluates flapping when the oldest recent restart
+// leaves the window (a quiet unit gets no observation to do it).
+func (u *Units) expireRestarts(id core.UnitID) {
+	u.mu.Lock()
+	e, ok := u.entries[id]
+	if !ok {
+		u.mu.Unlock()
+		return
+	}
+	before := statusFacts(e.status, e.caps)
+	u.pruneRestarts(e, u.opts.Clock.Now())
+	changed := statusFacts(e.status, e.caps) != before
+	next := u.nextExpiry(e)
+	e.expiryArmed = next > 0
+	u.mu.Unlock()
+	if changed {
+		u.publish(core.Event{Type: core.EventUnitStatusChanged, Unit: id, Data: map[string]any{"flapping": false}})
+	}
+	if next > 0 {
+		u.opts.Clock.AfterFunc(next, func() { u.expireRestarts(id) })
+	}
+}
+
+// nextExpiry is when the oldest recent restart leaves the window (0: none).
+func (u *Units) nextExpiry(e *entry) time.Duration {
+	if len(e.restartLog) == 0 {
+		return 0
+	}
+	d := u.opts.FlapWindow - u.opts.Clock.Now().Sub(e.restartLog[0]) + time.Millisecond
+	if d <= 0 {
+		d = time.Millisecond
+	}
+	return d
 }
 
 // Observe records a provider observation.
@@ -311,15 +402,25 @@ func (u *Units) Observe(obs core.Observation) {
 	// A new process instance starts with unknown health (the previous
 	// instance's result says nothing about it); a stopped unit has none.
 	newInstance := obs.PID != 0 && (prev.PID != obs.PID || !prev.StartedAt.Equal(obs.StartedAt))
+	u.trackRestarts(e, obs.Restarts, obs.ObservedAt)
+	var armIn time.Duration
+	if !e.expiryArmed {
+		if armIn = u.nextExpiry(e); armIn > 0 {
+			e.expiryArmed = true
+		}
+	}
 	healthFrom, healthChanged := e.derive(newInstance)
 	healthTo, healthMsg := e.status.Health, e.status.HealthMessage
 	factsChanged := statusFacts(e.status, e.caps) != factsBefore
 	bootMismatch := e.status.BootMismatch
 	e.status.RestartRequired = e.restartRequired()
 	fromSync := e.status.Sync
-	e.status.Sync = u.syncOf(e)
+	u.setSync(e)
 	toSync := e.status.Sync
 	u.mu.Unlock()
+	if armIn > 0 {
+		u.opts.Clock.AfterFunc(armIn, func() { u.expireRestarts(obs.ID) })
+	}
 
 	changed := prev.Phase != obs.Phase || prev.PID != obs.PID || prev.Restarts != obs.Restarts ||
 		!prev.NextRestartAt.Equal(obs.NextRestartAt) || prev.Adopted != obs.Adopted || prev.Message != obs.Message
@@ -384,7 +485,7 @@ func (u *Units) SetHealth(id core.UnitID, h core.Health, message string) {
 	from := e.status.Health
 	e.status.Health, e.status.HealthMessage = h, message
 	fromSync := e.status.Sync
-	e.status.Sync = u.syncOf(e)
+	u.setSync(e)
 	toSync := e.status.Sync
 	u.mu.Unlock()
 	if from != h {
@@ -411,7 +512,7 @@ func (u *Units) SetIntent(ctx context.Context, id core.UnitID, intent core.Inten
 	e.status.Intent = intent
 	u.intents[id] = intent
 	fromSync := e.status.Sync
-	e.status.Sync = u.syncOf(e)
+	u.setSync(e)
 	toSync := e.status.Sync
 	u.mu.Unlock()
 	if u.opts.Intents != nil {

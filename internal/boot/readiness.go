@@ -45,7 +45,7 @@ func readiness(st core.Status, hasHealth bool, since, now time.Time, stable time
 // fail to start and whose dependencies did not fail is still not ready.
 func notReadyReason(st core.Status, hasHealth bool, since time.Time) (string, map[string]string) {
 	params := map[string]string{"phase": string(st.Phase), "health": string(st.Health)}
-	if st.ReasonCode == core.ReasonDockerUnavailable {
+	if st.ProviderUnavailable || st.ReasonCode == core.ReasonDockerUnavailable {
 		return core.BootProviderUnavailable, map[string]string{"detail": st.ReasonParams["detail"]}
 	}
 	fresh := since.IsZero() || !st.StartedAt.Before(since)

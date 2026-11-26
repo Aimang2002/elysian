@@ -124,7 +124,8 @@ func TestStateMapping(t *testing.T) {
 	// Daemon gone: unknown with docker_unavailable, not an error.
 	d.Close()
 	o, err := p.Observe(ctx, ref("u-running", "c-running"))
-	if err != nil || o.Phase != core.PhaseUnknown || o.ReasonCode != core.ReasonDockerUnavailable || o.ReasonParams["detail"] == "" {
+	if err != nil || o.Phase != core.PhaseUnknown || o.ReasonCode != core.ReasonDockerUnavailable || o.ReasonParams["detail"] == "" ||
+		o.ReasonParams["cause"] != "socket_missing" || !o.ProviderUnavailable {
 		t.Fatalf("daemon gone: %+v %v", o, err)
 	}
 }
@@ -149,7 +150,7 @@ func TestVersionOutsideRange(t *testing.T) {
 	d.Add(dockertest.Container{Name: "web", Status: "running"})
 	d.SetVersion("1.60", "1.50")
 	o, _ := p.Observe(context.Background(), ref("web", "web"))
-	if o.ReasonCode != core.ReasonDockerUnavailable || !strings.Contains(o.ReasonParams["detail"], "1.44") {
+	if o.ReasonCode != core.ReasonDockerUnavailable || !strings.Contains(o.ReasonParams["detail"], "1.44") || o.ReasonParams["cause"] != "api_version_unsupported" {
 		t.Fatalf("version range excluding 1.44: %+v", o)
 	}
 	if err := p.Start(context.Background(), ref("web", "web"), core.StartOptions{}); !core.IsCode(err, core.CodeProviderUnavailable) {

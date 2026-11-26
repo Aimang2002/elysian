@@ -205,8 +205,8 @@ func TestDockerUnavailableOnlyAffectsDockerUnits(t *testing.T) {
 	h.waitStatus("proc", "running", func(s core.Status) bool { return s.Phase == core.PhaseRunning && s.Sync == core.SyncOK })
 	d.Close()
 	st := h.waitDocker("c", "unavailable", func(s core.Status) bool { return s.ReasonCode == core.ReasonDockerUnavailable })
-	if st.Phase != core.PhaseUnknown {
-		t.Fatalf("phase %s", st.Phase)
+	if st.Phase != core.PhaseUnknown || st.Sync != core.SyncUnknown || st.Drift != "" {
+		t.Fatalf("an unobservable unit must be unknown, not drifted: %+v", st)
 	}
 	if v, _ := h.app.Units.Get(h.id("proc")); v.Status.Phase != core.PhaseRunning || v.Status.Sync != core.SyncOK {
 		t.Fatalf("process unit affected: %+v", v.Status)

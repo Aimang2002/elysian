@@ -228,6 +228,7 @@ func New(ctx context.Context, cfg config.Config, opts Options) (_ *App, err erro
 	}
 	a.Units = registry.NewUnits(registry.Options{
 		Node: cfg.Node, Providers: a.Providers, Bus: a.Bus, Intents: a.State, Clock: opts.Clock, Logger: opts.Logger,
+		FlapRestarts: cfg.Flapping.Restarts, FlapWindow: cfg.Flapping.Window.D(),
 	}, intents)
 	a.Health = probe.NewScheduler(a.Probes, a.Units, a.Units.InstanceState, opts.Clock, opts.Logger)
 	a.Jobs = jobs.New(jobs.Options{

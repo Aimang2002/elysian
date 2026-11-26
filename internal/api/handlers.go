@@ -161,11 +161,22 @@ type syncCounts struct {
 	Converging int `json:"converging"`
 	Drifted    int `json:"drifted"`
 	Held       int `json:"held"`
+	Unknown    int `json:"unknown"`
+	ShouldStop int `json:"should_stop"`
+	Flapping   int `json:"flapping"`
 }
 
-func (c *syncCounts) add(sy core.Sync) {
+func (c *syncCounts) add(st core.Status) {
 	c.Total++
-	switch sy {
+	if st.Drift == core.DriftShouldStop {
+		c.ShouldStop++
+	}
+	if st.Flapping {
+		c.Flapping++
+	}
+	switch st.Sync {
+	case core.SyncUnknown:
+		c.Unknown++
 	case core.SyncOK:
 		c.OK++
 	case core.SyncConverging:
@@ -221,7 +232,7 @@ func groups(views []registry.View, defs []core.Group) []group {
 			return vs[i].ID.String() < vs[j].ID.String()
 		})
 		for _, v := range vs {
-			g.Counts.add(v.Status.Sync)
+			g.Counts.add(v.Status)
 			g.Units = append(g.Units, v.ID.String())
 		}
 		out = append(out, *g)
@@ -263,7 +274,7 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request) error {
 	views := s.d.Units.List()
 	var counts syncCounts
 	for _, v := range views {
-		counts.add(v.Status.Sync)
+		counts.add(v.Status)
 	}
 	boot, err := s.d.State.LatestBoot(r.Context())
 	if err != nil {

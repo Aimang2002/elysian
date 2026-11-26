@@ -40,7 +40,37 @@ var Endpoints = []string{epVersion, epList, epInspect, epStart, epStop, epRestar
 
 // errUnavailable wraps failures to reach the daemon or to agree on the
 // API version: units are then unknown with docker_unavailable.
-type unavailableError struct{ detail string }
+type unavailableError struct{ detail, cause string }
+
+// Causes of docker_unavailable (reason param "cause").
+const (
+	causeSocketMissing      = "socket_missing"
+	causePermissionDenied   = "permission_denied"
+	causeConnectionRefused  = "connection_refused"
+	causeVersionUnsupported = "api_version_unsupported"
+	causeTimeout            = "timeout"
+	causeOther              = "other"
+)
+
+// classify names why the daemon could not be used.
+func classify(err error) string {
+	var ue *unavailableError
+	if errors.As(err, &ue) && ue.cause != "" {
+		return ue.cause
+	}
+	msg := err.Error()
+	switch {
+	case strings.Contains(msg, "no such file or directory"):
+		return causeSocketMissing
+	case strings.Contains(msg, "permission denied"):
+		return causePermissionDenied
+	case strings.Contains(msg, "connection refused"):
+		return causeConnectionRefused
+	case errors.Is(err, context.DeadlineExceeded), strings.Contains(msg, "timeout"), strings.Contains(msg, "deadline exceeded"):
+		return causeTimeout
+	}
+	return causeOther
+}
 
 func (e *unavailableError) Error() string { return "docker unavailable: " + e.detail }
 
@@ -135,7 +165,7 @@ func (c *client) version(ctx context.Context) (versionInfo, error) {
 		return versionInfo{}, &unavailableError{detail: "bad version response: " + err.Error()}
 	}
 	if !versionInRange(APIVersion, v.MinAPIVersion, v.APIVersion) {
-		return v, &unavailableError{detail: fmt.Sprintf("daemon supports API %s..%s, this panel needs %s", v.MinAPIVersion, v.APIVersion, APIVersion)}
+		return v, &unavailableError{cause: causeVersionUnsupported, detail: fmt.Sprintf("daemon supports API %s..%s, this panel needs %s", v.MinAPIVersion, v.APIVersion, APIVersion)}
 	}
 	return v, nil
 }

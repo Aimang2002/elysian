@@ -50,6 +50,15 @@ const (
 	SyncConverging Sync = "converging"
 	SyncDrifted    Sync = "drifted"
 	SyncHeld       Sync = "held"
+	// SyncUnknown: the provider cannot observe the unit right now; its
+	// state is not known (not drifted, never repaired).
+	SyncUnknown Sync = "unknown"
+)
+
+// Drift kinds of a drifted unit.
+const (
+	DriftShouldRun  = "should_run"  // should run but does not (or is unhealthy)
+	DriftShouldStop = "should_stop" // runs although it should not
 )
 
 // ExitReason explains how an instance ended.
@@ -100,6 +109,9 @@ type Observation struct {
 	RunsToCompletion bool      `json:"runs_to_completion,omitempty"`
 	Message          string    `json:"message,omitempty"`
 	ObservedAt       time.Time `json:"observed_at"`
+	// ProviderUnavailable: the provider cannot observe the unit right now
+	// (the state is unknown, sync is SyncUnknown).
+	ProviderUnavailable bool `json:"provider_unavailable,omitempty"`
 	// ReasonCode explains the observed state with a stable code (see the
 	// Reason* constants); ReasonParams carry its values. Message stays the
 	// English detail.
@@ -160,10 +172,17 @@ type Status struct {
 	Observation
 	Health Health `json:"health"`
 	// BootMismatch: spec.enabled disagrees with BootSetting.Enabled.
-	BootMismatch  bool   `json:"boot_mismatch,omitempty"`
-	HealthMessage string `json:"health_message,omitempty"`
-	Intent        Intent `json:"intent"`
-	Sync          Sync   `json:"sync"`
+	BootMismatch bool `json:"boot_mismatch,omitempty"`
+	// Drift tells drifted units apart (DriftShouldRun, DriftShouldStop).
+	Drift string `json:"drift,omitempty"`
+	// Flapping: at least the configured number of restarts within the
+	// window; RecentRestarts counts them, RestartWindowSeconds is the window.
+	Flapping             bool   `json:"flapping,omitempty"`
+	RecentRestarts       int    `json:"recent_restarts,omitempty"`
+	RestartWindowSeconds int    `json:"restart_window_seconds,omitempty"`
+	HealthMessage        string `json:"health_message,omitempty"`
+	Intent               Intent `json:"intent"`
+	Sync                 Sync   `json:"sync"`
 	// RestartRequired: the instance runs with an older process-affecting
 	// configuration than the saved spec.
 	RestartRequired bool `json:"restart_required"`
@@ -171,11 +190,13 @@ type Status struct {
 
 // SyncInput is everything ComputeSync looks at.
 type SyncInput struct {
-	Enabled   bool
-	Intent    Intent
-	Phase     Phase
-	Health    Health
-	Completed bool
+	// ProviderUnavailable: the provider cannot observe the unit.
+	ProviderUnavailable bool
+	Enabled             bool
+	Intent              Intent
+	Phase               Phase
+	Health              Health
+	Completed           bool
 }
 
 // ComputeSync derives sync from the three independent state dimensions:
@@ -188,6 +209,9 @@ type SyncInput struct {
 //     otherwise held when the unit is enabled (manually paused) and ok when
 //     it is not.
 func ComputeSync(in SyncInput) Sync {
+	if in.ProviderUnavailable {
+		return SyncUnknown
+	}
 	switch in.Phase {
 	case PhaseStarting, PhaseStopping, PhaseBackoff:
 		return SyncConverging
@@ -216,6 +240,18 @@ func ComputeSync(in SyncInput) Sync {
 		return SyncHeld
 	}
 	return SyncOK
+}
+
+// DriftOf tells the two kinds of drift apart: a drifted unit whose
+// intent is stopped runs although it should not.
+func DriftOf(sync Sync, intent Intent) string {
+	if sync != SyncDrifted {
+		return ""
+	}
+	if intent == IntentStopped {
+		return DriftShouldStop
+	}
+	return DriftShouldRun
 }
 
 // Active reports whether the phase means an instance exists or is about to.
