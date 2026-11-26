@@ -19,7 +19,7 @@ import { useUnitsStore } from '@/stores/units'
 const store = useUnitsStore()
 const route = useRoute()
 const router = useRouter()
-const { t } = useI18n()
+const { t, te } = useI18n()
 const narrow = useNarrow()
 // Below 1200px the pid and restart columns give way, so the actions stay
 // fully visible at 1024px without sideways scrolling.
@@ -30,12 +30,28 @@ const syncs: Sync[] = ['drifted', 'converging', 'held', 'ok']
 const sync = ref<Sync | null>(syncs.includes(route.query.sync as Sync) ? (route.query.sync as Sync) : null)
 const group = ref<string | null>(typeof route.query.group === 'string' ? route.query.group : null)
 const q = ref(typeof route.query.q === 'string' ? route.query.q : '')
+const provider = ref<string | null>(typeof route.query.provider === 'string' ? route.query.provider : null)
 
-watch([sync, group, q], () => {
+watch([sync, group, q, provider], () => {
   void router.replace({
-    query: { sync: sync.value ?? undefined, group: group.value ?? undefined, q: q.value || undefined },
+    query: {
+      sync: sync.value ?? undefined,
+      group: group.value ?? undefined,
+      q: q.value || undefined,
+      provider: provider.value ?? undefined,
+    },
   })
 })
+// Sources present in the unit list (process, docker, ...): data, not
+// hard-coded kinds.
+const providerOptions = computed(() =>
+  [...new Set(store.list.map((u) => u.unit.spec.provider))]
+    .sort()
+    .map((p) => ({ label: providerLabel(p), value: p })),
+)
+function providerLabel(p: string): string {
+  return te(`providerKind.${p}`) ? t(`providerKind.${p}`) : p
+}
 
 const syncOptions = computed(() => syncs.map((s) => ({ label: t(`sync.${s}`), value: s })))
 const groupOptions = computed(() =>
@@ -47,6 +63,7 @@ const rows = computed(() => {
   return store.list.filter(
     (u) =>
       (!sync.value || u.status.sync === sync.value) &&
+      (!provider.value || u.unit.spec.provider === provider.value) &&
       (group.value === null || (u.unit.metadata.group ?? '') === group.value) &&
       (!text || `${u.unit.metadata.name} ${u.unit.metadata.title ?? ''}`.toLowerCase().includes(text)),
   )
@@ -88,6 +105,11 @@ const columns = computed<DataTableColumns<UnitView>>(() => [
               t('restart.badge'),
             )
           : null,
+        u.status.boot_mismatch
+          ? h(NTag, { size: 'tiny', type: 'warning', bordered: false, 'data-mismatch-badge': u.id }, () =>
+              t('docker.mismatchBadge'),
+            )
+          : null,
       ]),
   },
   { title: t('boot.enabled'), key: 'enabled', width: 84, render: (u) => h(BootToggle, { unit: u }) },
@@ -96,6 +118,13 @@ const columns = computed<DataTableColumns<UnitView>>(() => [
     key: 'phase',
     minWidth: 130,
     render: (u) => h(StatusLine, { status: u.status }),
+  },
+  {
+    title: t('units.provider'),
+    key: 'provider',
+    width: 76,
+    render: (u: UnitView) =>
+      h('span', { 'data-provider-cell': u.unit.spec.provider }, providerLabel(u.unit.spec.provider)),
   },
   {
     title: t('units.group'),
@@ -146,6 +175,14 @@ const columns = computed<DataTableColumns<UnitView>>(() => [
           style="width: 150px"
         />
         <NSelect
+          v-model:value="provider"
+          :options="providerOptions"
+          clearable
+          :placeholder="t('units.filterProvider')"
+          style="width: 120px"
+          data-provider-filter
+        />
+        <NSelect
           v-model:value="group"
           :options="groupOptions"
           clearable
@@ -191,7 +228,7 @@ const columns = computed<DataTableColumns<UnitView>>(() => [
         :data="rows"
         :row-key="(u: UnitView) => u.id"
         size="small"
-        :scroll-x="wide ? 1080 : 900"
+        :scroll-x="wide ? 1160 : 980"
         :checked-row-keys="checked"
         @update:checked-row-keys="(keys: Array<string | number>) => (checked = keys.map(String))"
       />

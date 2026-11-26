@@ -15,7 +15,7 @@ import { mergeProviderSchema } from './schema'
 import UnitForm from './UnitForm.vue'
 
 const unitSchema = fixture.unit_schema as JsonSchema
-const process = fixture.providers[0]!
+const process = fixture.providers.find((p) => p.kind === 'process')!
 
 async function mount(
   schema: JsonSchema,

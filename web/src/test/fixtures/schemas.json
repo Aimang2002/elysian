@@ -1,6 +1,51 @@
 {
   "providers": [
     {
+      "auto_repair_default": false,
+      "capabilities": [
+        "delete",
+        "edit",
+        "logs",
+        "restart",
+        "set_boot",
+        "start",
+        "stats",
+        "stop"
+      ],
+      "kind": "docker",
+      "schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "docker": {
+            "additionalProperties": false,
+            "properties": {
+              "container": {
+                "description": "已有容器的名字（docker ps 的 NAMES 列）。面板只管理它的启停，不创建、不删除容器；创建后不能修改。",
+                "title": "容器名",
+                "type": "string",
+                "x-ops-immutable": true,
+                "x-ops-order": 10,
+                "x-ops-placeholder": "napcat"
+              }
+            },
+            "required": [
+              "container"
+            ],
+            "title": "Docker 容器",
+            "type": "object",
+            "x-ops-effect": "immediate"
+          }
+        },
+        "required": [
+          "docker"
+        ],
+        "title": "Docker 容器",
+        "type": "object"
+      },
+      "templates": []
+    },
+    {
       "auto_repair_default": true,
       "capabilities": [
         "delete",

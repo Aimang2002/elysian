@@ -340,7 +340,7 @@ export interface paths {
         put?: never;
         /**
          * Turn on start-on-boot
-         * @description Sets spec.enabled to true (written to the unit's file). Does not start or stop the process; use the start action for that.
+         * @description Sets spec.enabled to true (written to the unit's file). Does not start or stop anything. When the provider mirrors start-on-boot into the external system (status.boot_setting is present, for example a docker container's restart policy), that setting is changed too: status.boot_setting.on_value is the value it will get. Clients must confirm this first.
          */
         post: operations["enableUnit"];
         delete?: never;
@@ -367,6 +367,54 @@ export interface paths {
          * @description Sets spec.enabled to false. Does not stop a running process; a stopped, disabled unit shows as ok instead of held.
          */
         post: operations["disableUnit"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/units/{node}/{provider}/{name}/actions/boot-push": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                node: components["parameters"]["Node"];
+                provider: components["parameters"]["Provider"];
+                name: components["parameters"]["Name"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Resolve a boot mismatch in favour of the panel
+         * @description Changes the external boot setting (status.boot_setting, for example a docker container's restart policy) to match spec.enabled. spec.enabled is not changed. Only for units whose provider mirrors start-on-boot; unsupported otherwise.
+         */
+        post: operations["bootPushUnit"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/units/{node}/{provider}/{name}/actions/boot-pull": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                node: components["parameters"]["Node"];
+                provider: components["parameters"]["Provider"];
+                name: components["parameters"]["Name"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Resolve a boot mismatch in favour of the external system
+         * @description Sets spec.enabled from the external boot setting (status.boot_setting.enabled). The external system is not changed. Only for units whose provider mirrors start-on-boot.
+         */
+        post: operations["bootPullUnit"];
         delete?: never;
         options?: never;
         head?: never;
@@ -870,7 +918,41 @@ export interface components {
             runs_to_completion?: boolean;
             /** @description The unit is running with an older version of its process-affecting configuration; a restart applies the saved spec. Which fields count is decided by the provider. */
             restart_required?: boolean;
+            /** @description Free-text detail (English); prefer reason_code for display. */
             message?: string;
+            /** @description Stable code explaining the observed state; clients localise it with reason_params. container_missing (the referenced container does not exist; params.container), container_paused (the container is paused), docker_unavailable (the Docker daemon cannot be reached or does not support the API version; params.detail), oom_killed (the last exit was an out-of-memory kill). */
+            reason_code?: string;
+            reason_params?: {
+                [key: string]: string;
+            };
+            /** @description Present when the provider mirrors start-on-boot into the external system (a docker container's restart policy, later a systemd unit's enablement). */
+            boot_setting?: {
+                /** @description What the setting is, for display: restart_policy. */
+                kind: string;
+                /** @description Current value, for example unless-stopped. */
+                value: string;
+                /** @description The current value starts the unit at boot. */
+                enabled: boolean;
+                /** @description The value turning start-on-boot on would set. */
+                on_value: string;
+                /** @description The value turning start-on-boot off would set. */
+                off_value: string;
+            };
+            /** @description spec.enabled disagrees with boot_setting.enabled (changed outside the panel). Resolve with the boot-push or boot-pull action; never repaired automatically. */
+            boot_mismatch?: boolean;
+            /** @description Display-only facts from the provider (docker: image, container_id, created, restart_policy, network_mode, ports, log_driver). Never contains environment variables, mount sources or command lines. */
+            attributes?: {
+                [key: string]: string;
+            };
+            /** @description Why a capability the provider normally has is not offered for this unit. */
+            capability_notes?: {
+                capability: components["schemas"]["Capability"];
+                /** @description log_driver_unsupported (params.driver). */
+                code: string;
+                params?: {
+                    [key: string]: string;
+                };
+            }[];
             /** Format: date-time */
             observed_at: string;
         };
@@ -880,6 +962,8 @@ export interface components {
             status: components["schemas"]["Status"];
             capabilities: components["schemas"]["Capability"][];
             auto_repair: boolean;
+            /** @description Deleting the unit stops it first (process). False means deleting only removes the panel's configuration and leaves the object as it is (docker: "取消纳管"). */
+            delete_stops?: boolean;
         };
         ActionRequest: {
             reason?: string;
@@ -960,7 +1044,7 @@ export interface components {
         Job: {
             id: string;
             /** @enum {string} */
-            action: "unit.start" | "unit.stop" | "unit.restart" | "unit.apply" | "unit.delete" | "unit.enable" | "unit.disable" | "boot.start";
+            action: "unit.start" | "unit.stop" | "unit.restart" | "unit.apply" | "unit.delete" | "unit.enable" | "unit.disable" | "unit.boot_push" | "unit.boot_pull" | "boot.start";
             /** @description Step counts, set when the job ends. */
             summary?: {
                 succeeded: number;
@@ -1130,7 +1214,7 @@ export interface components {
             ready_at?: string;
             /** @enum {string} */
             outcome: "pending" | "ready" | "failed";
-            /** @description Why a unit is not ready: start_failed (params.error), dependency_failed (params.unit), still_starting (its health check was still in start_period or had no result yet at the settle timeout; params.health), unstable (no health check and it did not stay running for boot.stable_period, e.g. it crashed; params.phase, params.restarts), not_ready (any other state at the settle timeout; params.phase, params.health). Readiness only counts state observed after this boot started the unit. */
+            /** @description Why a unit is not ready: start_failed (params.error), dependency_failed (params.unit), still_starting (its health check was still in start_period or had no result yet at the settle timeout; params.health), unstable (no health check and it did not stay running for boot.stable_period, e.g. it crashed; params.phase, params.restarts), not_ready (any other state at the settle timeout; params.phase, params.health), provider_unavailable (the provider, for example the Docker daemon, was still unreachable; params.detail). Readiness only counts state observed after this boot started the unit. */
             reason_code?: string;
             reason_params?: {
                 [key: string]: string;
@@ -1844,6 +1928,68 @@ export interface operations {
             403: components["responses"]["Error"];
             404: components["responses"]["Error"];
             409: components["responses"]["Error"];
+        };
+    };
+    bootPushUnit: {
+        parameters: {
+            query?: {
+                /** @description Only plan; nothing is executed or stored. The job comes back with state `planned`, the ordered plan and the policy decision. */
+                dry_run?: components["parameters"]["DryRun"];
+            };
+            header?: {
+                /** @description Repeating a request with the same key (per principal, for 24h) returns the original job instead of executing again. Reusing a key for a different request fails with idempotency_key_reused. */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                node: components["parameters"]["Node"];
+                provider: components["parameters"]["Provider"];
+                name: components["parameters"]["Name"];
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["ActionRequest"];
+            };
+        };
+        responses: {
+            202: components["responses"]["Job"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+            501: components["responses"]["Error"];
+        };
+    };
+    bootPullUnit: {
+        parameters: {
+            query?: {
+                /** @description Only plan; nothing is executed or stored. The job comes back with state `planned`, the ordered plan and the policy decision. */
+                dry_run?: components["parameters"]["DryRun"];
+            };
+            header?: {
+                /** @description Repeating a request with the same key (per principal, for 24h) returns the original job instead of executing again. Reusing a key for a different request fails with idempotency_key_reused. */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                node: components["parameters"]["Node"];
+                provider: components["parameters"]["Provider"];
+                name: components["parameters"]["Name"];
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["ActionRequest"];
+            };
+        };
+        responses: {
+            202: components["responses"]["Job"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+            501: components["responses"]["Error"];
         };
     };
     getUnitSchema: {

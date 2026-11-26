@@ -17,7 +17,8 @@ import StatusLine from '@/components/StatusLine.vue'
 import SyncBadge from '@/components/SyncBadge.vue'
 import UnitActions from '@/components/UnitActions.vue'
 import YamlView from '@/components/YamlView.vue'
-import { panelFor } from '@/panels/registry'
+import { panelFor } from '@/panels'
+import { capabilityNoteText } from '@/utils/messages'
 import { useUnitsStore } from '@/stores/units'
 
 const props = defineProps<{ node: string; provider: string; name: string }>()
@@ -136,7 +137,7 @@ watch(
                 data-delete
                 @click="askDelete = true"
               >
-                {{ t('edit.delete') }}
+                {{ unit.delete_stops === false ? t('edit.unregister') : t('edit.delete') }}
               </NButton>
             </NSpace>
           </div>
@@ -158,20 +159,33 @@ watch(
         <NModal
           :show="askDelete"
           preset="card"
-          :title="t('edit.deleteTitle')"
+          :title="unit.delete_stops === false ? t('edit.unregisterTitle') : t('edit.deleteTitle')"
           style="max-width: 440px"
           @close="askDelete = false"
         >
-          <p>{{ t('edit.deleteText') }}</p>
+          <p data-delete-text>
+            {{ unit.delete_stops === false ? t('edit.unregisterText') : t('edit.deleteText') }}
+          </p>
           <template #footer>
             <NSpace justify="end">
               <NButton @click="askDelete = false">{{ t('common.cancel') }}</NButton>
               <NButton type="error" :loading="deleting" data-delete-confirm @click="remove">{{
-                t('edit.delete')
+                unit.delete_stops === false ? t('edit.unregister') : t('edit.delete')
               }}</NButton>
             </NSpace>
           </template>
         </NModal>
+        <NAlert
+          v-if="unit.status.capability_notes?.length"
+          type="info"
+          class="block"
+          :show-icon="true"
+          data-capability-notes
+        >
+          <div v-for="(n, i) in unit.status.capability_notes" :key="i">
+            {{ capabilityNoteText(n, t, te) }}
+          </div>
+        </NAlert>
         <div class="grid">
           <NCard size="small" class="facts">
             <component :is="panel" :unit="unit" />

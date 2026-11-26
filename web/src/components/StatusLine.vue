@@ -5,16 +5,19 @@ import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import type { UnitStatus } from '@/api/types'
+import { statusReasonText } from '@/utils/messages'
 import { healthLook, phaseTone } from '@/utils/status'
 
 const props = defineProps<{ status: UnitStatus }>()
-const { t } = useI18n()
+const { t, te } = useI18n()
+const reason = computed(() => statusReasonText(props.status, t, te))
 const health = computed(() => healthLook[props.status.health])
 </script>
 
 <template>
   <span class="line">
     <span :class="`tone-${phaseTone[status.phase]}`">{{ t(`phase.${status.phase}`) }}</span>
+    <span v-if="reason" class="tone-warn reason" data-reason>{{ reason }}</span>
     <span v-if="status.health !== 'disabled'" class="health" :class="`tone-${health.tone}`">
       <NIcon :component="health.icon" :size="13" aria-hidden="true" />
       {{ t(`health.${status.health}`) }}

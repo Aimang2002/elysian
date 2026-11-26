@@ -49,7 +49,7 @@ export interface BatchTargets {
 }
 export type BatchAction = 'start' | 'stop' | 'restart'
 
-export type UnitAction = 'start' | 'stop' | 'restart' | 'enable' | 'disable'
+export type UnitAction = 'start' | 'stop' | 'restart' | 'enable' | 'disable' | 'boot-push' | 'boot-pull'
 
 /** A JSON Schema node as served by the API (with x-ops-* annotations). */
 export type JsonSchema = { [key: string]: unknown }

@@ -6,9 +6,11 @@ import { useI18n } from 'vue-i18n'
 
 import type { UnitView } from '@/api/types'
 import { formatTime, relativeTime } from '@/utils/format'
+import { statusReasonText } from '@/utils/messages'
 
 const props = defineProps<{ unit: UnitView }>()
-const { t } = useI18n()
+const { t, te } = useI18n()
+const reason = computed(() => statusReasonText(s.value, t, te))
 const s = computed(() => props.unit.status)
 
 const exitText = computed(() => {
@@ -51,6 +53,11 @@ const exitText = computed(() => {
     <NDescriptionsItem v-if="s.health_message" :label="t('detail.facts.health')">{{
       s.health_message
     }}</NDescriptionsItem>
-    <NDescriptionsItem v-if="s.message" :label="t('detail.facts.message')">{{ s.message }}</NDescriptionsItem>
+    <NDescriptionsItem v-if="reason" :label="t('detail.facts.reason')">
+      <span data-status-reason>{{ reason }}</span>
+    </NDescriptionsItem>
+    <NDescriptionsItem v-else-if="s.message" :label="t('detail.facts.message')">{{
+      s.message
+    }}</NDescriptionsItem>
   </NDescriptions>
 </template>

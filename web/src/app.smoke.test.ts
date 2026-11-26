@@ -32,6 +32,79 @@ function unit(name: string, sync: UnitView['status']['sync'], phase: UnitView['s
 
 const units = [unit('down', 'drifted', 'stopped'), unit('web', 'ok', 'running')]
 units[1]!.unit.spec.protected = true
+
+// Docker units (served by their own routes; not in the main list so the
+// earlier tests keep their counts).
+function dockerUnit(name: string, extra: Partial<UnitView['status']>, enabled: boolean): UnitView {
+  return {
+    id: `local/docker/${name}`,
+    unit: {
+      metadata: { name, group: 'containers' },
+      spec: { provider: 'docker', enabled, docker: { container: name } },
+    },
+    status: {
+      phase: 'running',
+      health: 'disabled',
+      intent: 'running',
+      sync: 'ok',
+      restarts: 0,
+      observed_at: '2026-01-01T00:00:00Z',
+      ...extra,
+    },
+    capabilities: ['start', 'stop', 'restart', 'stats', 'set_boot', 'edit', 'delete'],
+    auto_repair: false,
+    delete_stops: false,
+  } as UnitView
+}
+const dockerUnits = [
+  dockerUnit(
+    'box',
+    {
+      boot_setting: {
+        kind: 'restart_policy',
+        value: 'no',
+        enabled: false,
+        on_value: 'unless-stopped',
+        off_value: 'no',
+      },
+      boot_mismatch: true,
+      attributes: {
+        image: 'nginx:alpine',
+        container_id: 'abcdef123456',
+        restart_policy: 'no',
+        ports: '0.0.0.0:8080→80/tcp',
+        log_driver: 'none',
+      },
+      capability_notes: [{ capability: 'logs', code: 'log_driver_unsupported', params: { driver: 'none' } }],
+      started_at: new Date(Date.now() - 3600_000).toISOString(),
+    },
+    true,
+  ),
+  dockerUnit(
+    'web2',
+    {
+      boot_setting: {
+        kind: 'restart_policy',
+        value: 'unless-stopped',
+        enabled: true,
+        on_value: 'unless-stopped',
+        off_value: 'no',
+      },
+    },
+    true,
+  ),
+  dockerUnit(
+    'gone',
+    {
+      phase: 'unknown',
+      sync: 'drifted',
+      reason_code: 'container_missing',
+      reason_params: { container: 'gone' },
+    },
+    true,
+  ),
+]
+let listDocker = false
 // The "down" unit carries a field no form knows (it must survive edits);
 // "web" runs with an older config and has links.
 units[0]!.unit.spec = {
@@ -229,7 +302,11 @@ async function fakeFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
       )
     return jsonResponse(202, job('queued'))
   }
-  if (path === '/api/v1/units') return jsonResponse(200, { items: units })
+  if (path === '/api/v1/units')
+    return jsonResponse(200, { items: listDocker ? [...units, ...dockerUnits] : units })
+  if (path?.startsWith('/api/v1/units/') && path.endsWith('/events')) return jsonResponse(200, { items: [] })
+  const du = dockerUnits.find((u) => path === `/api/v1/units/${u.id}`)
+  if (du) return jsonResponse(200, du)
   if (path === '/api/v1/units/local/process/down' && method === 'PUT') {
     const body = JSON.parse(String(init?.body ?? '{}')) as { spec?: { process?: Record<string, unknown> } }
     if (body.spec?.process?.comand)
@@ -858,6 +935,89 @@ describe('app shell', () => {
     await settle()
     expect(root.querySelector('[data-job-summary]')!.textContent).toContain('成功 0，失败 1，跳过 1')
     expect(root.querySelector('[data-skip-reason]')!.textContent).toContain('依赖的 down 未成功')
+  })
+
+  it('shows the docker panel with attributes, the boot mismatch and its two resolutions', async () => {
+    const { router } = await import('@/router')
+    listDocker = true
+    const { useUnitsStore } = await import('@/stores/units')
+    await useUnitsStore().resync()
+    await router.push('/units/local/docker/box')
+    await settle()
+    const panel = root.querySelector('[data-docker-panel]')!
+    expect(panel.querySelector('[data-attr="image"]')!.textContent).toBe('nginx:alpine')
+    expect(panel.querySelector('[data-attr="ports"]')!.textContent).toBe('0.0.0.0:8080→80/tcp')
+    expect(panel.textContent).not.toContain('OPS_FAKE_SECRET')
+    expect(root.querySelector('[data-capability-notes]')!.textContent).toContain('日志驱动 none 不支持读取')
+    expect(root.querySelector('[data-unregister-note]')!.textContent).toContain('不会停止或删除容器')
+    const banner = root.querySelector('[data-boot-mismatch]')!
+    expect(banner.textContent).toContain('开机行为与容器重启策略不一致')
+    for (const [btn, path, text] of [
+      ['[data-boot-push]', '/actions/boot-push', '从 no 改为 unless-stopped'],
+      ['[data-boot-pull]', '/actions/boot-pull', '容器的重启策略不变'],
+    ] as const) {
+      const before = requests.length
+      root.querySelector<HTMLButtonElement>(btn)!.click()
+      await settle()
+      expect(document.querySelector('[data-boot-sync-dialog]')!.textContent).toContain(text)
+      document.querySelector<HTMLButtonElement>('[data-boot-sync-confirm]')!.click()
+      await settle()
+      expect(
+        requests
+          .slice(before)
+          .some((r) => r.method === 'POST' && r.url.endsWith('/units/local/docker/box' + path)),
+      ).toBe(true)
+    }
+    // Deleting a docker unit is "取消纳管" and says the container stays.
+    expect(root.querySelector('[data-delete]')!.textContent).toContain('取消纳管')
+    root.querySelector<HTMLButtonElement>('[data-delete]')!.click()
+    await settle()
+    expect(document.querySelector('[data-delete-text]')!.textContent).toContain('不会被停止或删除')
+    document.querySelector<HTMLElement>('.n-card-header__close')?.click()
+    await settle()
+  })
+
+  it('asks before the boot switch changes a container restart policy, naming old and new', async () => {
+    const { router } = await import('@/router')
+    await router.push('/units/local/docker/web2')
+    await settle()
+    const before = requests.length
+    root.querySelector<HTMLElement>('[data-boot-toggle]')!.click()
+    await settle()
+    expect(requests.slice(before).some((r) => r.url.endsWith('/actions/disable'))).toBe(false)
+    expect(document.querySelector('[data-boot-confirm-dialog]')!.textContent).toContain(
+      '重启策略从 unless-stopped 改为 no',
+    )
+    document.querySelector<HTMLButtonElement>('[data-boot-confirm]')!.click()
+    await settle()
+    expect(
+      requests
+        .slice(before)
+        .some((r) => r.method === 'POST' && r.url.endsWith('/units/local/docker/web2/actions/disable')),
+    ).toBe(true)
+  })
+
+  it('filters the unit list by source and shows reasons and the mismatch badge', async () => {
+    const { router } = await import('@/router')
+    await router.push('/units?provider=docker')
+    await settle()
+    const cells = [...root.querySelectorAll('[data-provider-cell]')].map((e) =>
+      e.getAttribute('data-provider-cell'),
+    )
+    expect(cells).toEqual(['docker', 'docker', 'docker'])
+    expect(root.querySelector('[data-mismatch-badge="local/docker/box"]')).not.toBeNull()
+    expect(root.textContent).toContain('容器 gone 不存在')
+    // The overview says plainly when Docker cannot be reached.
+    dockerUnits[2]!.status.reason_code = 'docker_unavailable'
+    dockerUnits[2]!.status.reason_params = { detail: 'connection refused' }
+    const { useUnitsStore } = await import('@/stores/units')
+    await useUnitsStore().resync()
+    await router.push('/')
+    await settle()
+    expect(root.querySelector('[data-provider-unreachable]')!.textContent).toContain(
+      '无法连接 Docker：connection refused',
+    )
+    listDocker = false
   })
 
   it('reported no errors after the M1 pages (batch 1 and 2)', () => {

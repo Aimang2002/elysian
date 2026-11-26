@@ -221,6 +221,9 @@ export const useUnitsStore = defineStore('units', () => {
         scheduleRefresh(id)
         break
       }
+      case 'unit.status_changed':
+        if (id) scheduleRefresh(id)
+        break
       case 'spec.problems_changed':
         // The payload is the complete new set (possibly empty).
         if (Array.isArray(data.problems)) specProblems.value = data.problems as SpecProblem[]

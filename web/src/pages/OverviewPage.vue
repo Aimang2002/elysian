@@ -16,6 +16,7 @@ import { unitRoute } from '@/router'
 import { useUnitsStore } from '@/stores/units'
 import { errorMessage } from '@/utils/errors'
 import { formatDuration, formatTime } from '@/utils/format'
+import { statusReasonText } from '@/utils/messages'
 import { syncLook } from '@/utils/status'
 
 const store = useUnitsStore()
@@ -23,6 +24,16 @@ const message = useMessage()
 const { t, te } = useI18n()
 
 const tiles: Sync[] = ['ok', 'drifted', 'held', 'converging']
+
+// A source that cannot be reached (the Docker daemon) is said plainly, not
+// left as a list of unknown units.
+const unreachable = computed(() => [
+  ...new Set(
+    store.list
+      .filter((u) => u.status.reason_code?.endsWith('_unavailable'))
+      .map((u) => statusReasonText(u.status, t, te)),
+  ),
+])
 
 const startable = computed(() =>
   store.problems.filter(
@@ -153,6 +164,16 @@ function toggle(name: string): void {
           <span class="label">{{ t(`sync.${s}`) }}</span>
         </RouterLink>
       </section>
+
+      <NAlert
+        v-if="unreachable.length"
+        type="error"
+        class="block"
+        :show-icon="true"
+        data-provider-unreachable
+      >
+        <div v-for="m in unreachable" :key="m">{{ m }}</div>
+      </NAlert>
 
       <NAlert v-if="store.specProblems.length" type="error" class="block" :show-icon="true">
         {{ t('overview.specProblems', { count: store.specProblems.length }) }}

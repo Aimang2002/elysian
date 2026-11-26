@@ -54,3 +54,28 @@ export function skipText(
     p.capability = te(`capability.${p.capability}`) ? t(`capability.${p.capability}`) : p.capability
   return te(`batch.skip.${code}`) ? t(`batch.skip.${code}`, p) : code
 }
+
+/** The observation reason of a unit's status, in the user's language. */
+export function statusReasonText(
+  st: { reason_code?: string; reason_params?: Record<string, string> },
+  t: T,
+  te: Te,
+): string {
+  const code = st.reason_code
+  if (!code) return ''
+  return te(`reason.${code}`) ? t(`reason.${code}`, st.reason_params ?? {}) : code
+}
+
+/** Why a capability is withheld, in the user's language. */
+export function capabilityNoteText(
+  n: { capability: string; code: string; params?: Record<string, string> },
+  t: T,
+  te: Te,
+): string {
+  return te(`capNote.${n.code}`) ? t(`capNote.${n.code}`, n.params ?? {}) : n.code
+}
+
+/** The label of an external boot setting kind ("重启策略"). */
+export function bootSettingLabel(kind: string, t: T, te: Te): string {
+  return te(`bootSetting.${kind}`) ? t(`bootSetting.${kind}`) : kind
+}
