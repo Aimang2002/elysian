@@ -194,6 +194,12 @@ func (t *Tracker) Begin(ctx context.Context, session *core.BootSession, units *r
 	t.log.Info("boot.start submitted", "boot_id", session.ID, "job", j.ID, "units", len(targets))
 }
 
+// hasHealth: the unit has a health check, its own or the external
+// system's (a container HEALTHCHECK reported by the provider).
+func hasHealth(v registry.View) bool {
+	return v.Unit.Spec.Health != nil || v.Status.Health != core.HealthDisabled
+}
+
 // up reports whether a unit looks up (used to decide which units a resumed
 // session still has to start; readiness for the record is judged by
 // readiness).
@@ -403,7 +409,7 @@ func (t *Tracker) track(ctx context.Context, session core.BootSession, units *re
 		if inJob && (st == core.StepPending || (st != core.StepSkipped && u.StartedAt.IsZero())) {
 			return // this boot has not started it yet
 		}
-		ok, wait := readiness(v.Status, v.Unit.Spec.Health != nil, sinceOf(id), t.opts.Clock.Now(), t.opts.StablePeriod)
+		ok, wait := readiness(v.Status, hasHealth(v), sinceOf(id), t.opts.Clock.Now(), t.opts.StablePeriod)
 		if ok {
 			u.Outcome, u.ReadyAt, u.ReasonCode, u.ReasonParams = OutcomeReady, t.opts.Clock.Now(), "", nil
 			update(u)
@@ -544,7 +550,7 @@ func (t *Tracker) track(ctx context.Context, session core.BootSession, units *re
 				if u.ReasonCode == "" {
 					u.ReasonCode = core.BootNotReady
 					if v, ok := units.Get(id); ok {
-						u.ReasonCode, u.ReasonParams = notReadyReason(v.Status, v.Unit.Spec.Health != nil, sinceOf(id))
+						u.ReasonCode, u.ReasonParams = notReadyReason(v.Status, hasHealth(v), sinceOf(id))
 					}
 				}
 				update(u)

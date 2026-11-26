@@ -100,17 +100,67 @@ type Observation struct {
 	RunsToCompletion bool      `json:"runs_to_completion,omitempty"`
 	Message          string    `json:"message,omitempty"`
 	ObservedAt       time.Time `json:"observed_at"`
+	// ReasonCode explains the observed state with a stable code (see the
+	// Reason* constants); ReasonParams carry its values. Message stays the
+	// English detail.
+	ReasonCode   string            `json:"reason_code,omitempty"`
+	ReasonParams map[string]string `json:"reason_params,omitempty"`
+	// BootSetting is the external system's own start-on-boot setting when
+	// the provider mirrors spec.enabled into it (BootToggler).
+	BootSetting *BootSetting `json:"boot_setting,omitempty"`
+	// Attributes are display-only facts from the provider. They must
+	// never contain secrets (environment, mount sources, command lines).
+	Attributes map[string]string `json:"attributes,omitempty"`
+	// CapabilityNotes explain capabilities withheld for this unit.
+	CapabilityNotes []CapabilityNote `json:"capability_notes,omitempty"`
+	// Unavailable lists capabilities the current state does not allow (a
+	// paused or missing container cannot start); the core removes them.
+	Unavailable []Capability `json:"-"`
+	// ProviderHealth is a health result the external system reports
+	// itself (a container HEALTHCHECK); used when the spec has no health
+	// check. Empty when there is none.
+	ProviderHealth Health `json:"-"`
 	// RunFingerprint identifies the process-affecting configuration the
 	// running instance was started with (see ConfigFingerprinter); empty
 	// when unknown or not applicable.
 	RunFingerprint string `json:"-"`
 }
 
+// Stable observation reason codes.
+const (
+	ReasonContainerMissing  = "container_missing"  // container
+	ReasonContainerPaused   = "container_paused"   //
+	ReasonDockerUnavailable = "docker_unavailable" // detail
+	ReasonOOMKilled         = "oom_killed"         //
+)
+
+// BootSetting describes an external start-on-boot setting.
+type BootSetting struct {
+	// Kind names the setting for display ("restart_policy").
+	Kind string `json:"kind"`
+	// Value is the current value ("unless-stopped").
+	Value string `json:"value"`
+	// Enabled reports whether Value starts the unit at boot.
+	Enabled bool `json:"enabled"`
+	// OnValue and OffValue are what turning start-on-boot on or off sets.
+	OnValue  string `json:"on_value"`
+	OffValue string `json:"off_value"`
+}
+
+// CapabilityNote explains why a capability is withheld.
+type CapabilityNote struct {
+	Capability Capability        `json:"capability"`
+	Code       string            `json:"code"`
+	Params     map[string]string `json:"params,omitempty"`
+}
+
 // Status is the observed state of a unit combined with health, intent and
 // the derived sync.
 type Status struct {
 	Observation
-	Health        Health `json:"health"`
+	Health Health `json:"health"`
+	// BootMismatch: spec.enabled disagrees with BootSetting.Enabled.
+	BootMismatch  bool   `json:"boot_mismatch,omitempty"`
 	HealthMessage string `json:"health_message,omitempty"`
 	Intent        Intent `json:"intent"`
 	Sync          Sync   `json:"sync"`

@@ -2,6 +2,7 @@ package registry
 
 import (
 	"context"
+	"encoding/json"
 	"log/slog"
 	"reflect"
 	"sort"
@@ -21,19 +22,67 @@ type View struct {
 	Capabilities core.CapabilitySet `json:"capabilities"`
 	// AutoRepair is spec.auto_repair with the provider default applied.
 	AutoRepair bool `json:"auto_repair"`
+	// DeleteStops: deleting the unit stops it first (provider-declared).
+	DeleteStops bool `json:"delete_stops"`
 }
 
 // Ref returns the provider reference of the unit.
 func (v View) Ref() core.Ref { return v.Unit.Ref(v.ID.Node) }
 
 type entry struct {
-	unit       core.Unit
-	status     core.Status
-	caps       core.CapabilitySet
-	autoRepair bool
+	unit   core.Unit
+	status core.Status
+	// baseCaps are the provider's capabilities for the unit; caps are
+	// baseCaps minus what the current observation does not allow.
+	baseCaps    core.CapabilitySet
+	caps        core.CapabilitySet
+	autoRepair  bool
+	deleteStops bool
 	// specFP is the provider's fingerprint of the process-affecting part
 	// of the saved spec ("" when the provider does not track it).
 	specFP string
+}
+
+// derive recomputes what follows from spec and observation: capabilities,
+// boot mismatch and the health that is not set by the probe scheduler.
+// newInstance reports a different process instance than before. It
+// returns the previous health when health changed.
+func (e *entry) derive(newInstance bool) (healthFrom core.Health, healthChanged bool) {
+	e.caps = e.baseCaps.Without(e.status.Unavailable...)
+	bs := e.status.BootSetting
+	e.status.BootMismatch = bs != nil && bs.Enabled != e.unit.Spec.Enabled
+	up := e.status.Phase == core.PhaseRunning || e.status.Phase == core.PhaseStarting
+	from := e.status.Health
+	switch {
+	case e.unit.Spec.Health != nil:
+		// A stopped unit has no health; a new instance starts unknown.
+		if (!up || newInstance) && from != core.HealthUnknown {
+			e.status.Health, e.status.HealthMessage = core.HealthUnknown, ""
+		}
+	default:
+		want := core.HealthDisabled
+		if up && e.status.ProviderHealth != "" {
+			want = e.status.ProviderHealth
+		}
+		if from != want {
+			e.status.Health, e.status.HealthMessage = want, ""
+		}
+	}
+	return from, from != e.status.Health
+}
+
+// statusFacts is what unit.status_changed reports on.
+func statusFacts(s core.Status, caps core.CapabilitySet) string {
+	b, _ := json.Marshal(struct {
+		R  string
+		RP map[string]string
+		BS *core.BootSetting
+		BM bool
+		A  map[string]string
+		N  []core.CapabilityNote
+		C  core.CapabilitySet
+	}{s.ReasonCode, s.ReasonParams, s.BootSetting, s.BootMismatch, s.Attributes, s.CapabilityNotes, caps})
+	return string(b)
 }
 
 // restartRequired: the running instance was started with a different
@@ -79,7 +128,7 @@ func NewUnits(opts Options, intents map[core.UnitID]core.Intent) *Units {
 }
 
 func (u *Units) view(id core.UnitID, e *entry) View {
-	return View{ID: id, Unit: e.unit, Status: e.status, Capabilities: e.caps, AutoRepair: e.autoRepair}
+	return View{ID: id, Unit: e.unit, Status: e.status, Capabilities: e.caps, AutoRepair: e.autoRepair, DeleteStops: e.deleteStops}
 }
 
 // Node returns the node name of this table.
@@ -157,8 +206,10 @@ func (u *Units) Upsert(unit core.Unit) (core.UnitID, bool) {
 	caps := core.NewCapabilitySet()
 	autoRepair := false
 	specFP := ""
+	deleteStops := true
 	if p, ok := u.opts.Providers.Get(unit.Spec.Provider); ok {
 		caps = core.UnitCapabilities(p, unit.Ref(u.opts.Node))
+		deleteStops = core.StopsBeforeDelete(p)
 		if d, ok := p.(core.Defaulter); ok {
 			autoRepair = d.Defaults().AutoRepair
 		}
@@ -187,14 +238,12 @@ func (u *Units) Upsert(unit core.Unit) (core.UnitID, bool) {
 		u.mu.Unlock()
 		return id, false
 	}
-	e.unit, e.caps, e.autoRepair, e.specFP = unit, caps, autoRepair, specFP
+	e.unit, e.baseCaps, e.autoRepair, e.specFP, e.deleteStops = unit, caps, autoRepair, specFP, deleteStops
 	e.status.RestartRequired = e.restartRequired()
-	switch {
-	case unit.Spec.Health == nil:
-		e.status.Health, e.status.HealthMessage = core.HealthDisabled, ""
-	case e.status.Health == core.HealthDisabled || e.status.Health == "":
+	if unit.Spec.Health != nil && (e.status.Health == core.HealthDisabled || e.status.Health == "") {
 		e.status.Health = core.HealthUnknown
 	}
+	e.derive(false)
 	from := e.status.Sync
 	e.status.Sync = u.syncOf(e)
 	to := e.status.Sync
@@ -257,16 +306,15 @@ func (u *Units) Observe(obs core.Observation) {
 	if obs.ObservedAt.IsZero() {
 		obs.ObservedAt = u.opts.Clock.Now()
 	}
+	factsBefore := statusFacts(e.status, e.caps)
 	e.status.Observation = obs
-	// A new process instance starts with unknown health: the previous
-	// instance's result says nothing about it.
-	var healthReset *core.Health
-	if e.unit.Spec.Health != nil && (prev.PID != obs.PID || !prev.StartedAt.Equal(obs.StartedAt)) &&
-		obs.PID != 0 && e.status.Health != core.HealthUnknown {
-		from := e.status.Health
-		healthReset = &from
-		e.status.Health, e.status.HealthMessage = core.HealthUnknown, ""
-	}
+	// A new process instance starts with unknown health (the previous
+	// instance's result says nothing about it); a stopped unit has none.
+	newInstance := obs.PID != 0 && (prev.PID != obs.PID || !prev.StartedAt.Equal(obs.StartedAt))
+	healthFrom, healthChanged := e.derive(newInstance)
+	healthTo, healthMsg := e.status.Health, e.status.HealthMessage
+	factsChanged := statusFacts(e.status, e.caps) != factsBefore
+	bootMismatch := e.status.BootMismatch
 	e.status.RestartRequired = e.restartRequired()
 	fromSync := e.status.Sync
 	e.status.Sync = u.syncOf(e)
@@ -296,9 +344,16 @@ func (u *Units) Observe(obs core.Observation) {
 		u.log.Info("unit phase", "unit", obs.ID, "from", prev.Phase, "to", obs.Phase, "pid", obs.PID,
 			"adopted", obs.Adopted, "restarts", obs.Restarts, "message", obs.Message)
 	}
-	if healthReset != nil {
-		u.publish(core.Event{Type: core.EventUnitHealthChanged, Unit: obs.ID, Data: map[string]any{
-			"from": string(*healthReset), "to": string(core.HealthUnknown), "message": "new instance"}})
+	if healthChanged {
+		data := map[string]any{"from": string(healthFrom), "to": string(healthTo)}
+		if healthMsg != "" {
+			data["message"] = healthMsg
+		}
+		u.publish(core.Event{Type: core.EventUnitHealthChanged, Unit: obs.ID, Data: data})
+	}
+	if factsChanged {
+		u.publish(core.Event{Type: core.EventUnitStatusChanged, Unit: obs.ID, Data: map[string]any{
+			"reason_code": obs.ReasonCode, "boot_mismatch": bootMismatch}})
 	}
 	if fromSync != toSync {
 		u.publishSync(obs.ID, fromSync, toSync)

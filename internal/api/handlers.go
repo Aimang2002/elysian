@@ -536,6 +536,10 @@ func (s *Server) unitAction(action core.Action) handlerFunc {
 		if err := decodeJSON(r, &body, true); err != nil {
 			return err
 		}
+		if (action == core.ActionBootPush || action == core.ActionBootPull) && v.Status.BootSetting == nil {
+			return core.Errorf(core.CodeUnsupported, "unit %s has no external boot setting to sync", v.ID).
+				WithHint("only units whose provider mirrors start-on-boot (docker) support boot-push and boot-pull")
+		}
 		reason, err := reasonParam(r, body.Reason)
 		if err != nil {
 			return err

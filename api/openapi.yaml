@@ -473,7 +473,6 @@ paths:
       - {$ref: "#/components/parameters/Name"}
     post:
       operationId: bootPushUnit
-      x-ops-planned: true
       tags: [actions]
       summary: Resolve a boot mismatch in favour of the panel
       description: >-
@@ -502,7 +501,6 @@ paths:
       - {$ref: "#/components/parameters/Name"}
     post:
       operationId: bootPullUnit
-      x-ops-planned: true
       tags: [actions]
       summary: Resolve a boot mismatch in favour of the external system
       description: >-
@@ -1408,7 +1406,8 @@ components:
             still_starting (its health check was still in start_period or had no result yet at the
             settle timeout; params.health), unstable (no health check and it did not stay running
             for boot.stable_period, e.g. it crashed; params.phase, params.restarts), not_ready (any
-            other state at the settle timeout; params.phase, params.health). Readiness only counts
+            other state at the settle timeout; params.phase, params.health), provider_unavailable
+            (the provider, for example the Docker daemon, was still unreachable; params.detail). Readiness only counts
             state observed after this boot started the unit.
         reason_params: {type: object, additionalProperties: {type: string}}
         skip_code:

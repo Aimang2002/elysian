@@ -166,3 +166,19 @@ type Defaulter interface {
 type CapabilityLimiter interface {
 	DeniedCapabilities(ref Ref) []Capability
 }
+
+// DeletePolicy is implemented by providers whose units outlive the panel's
+// configuration (docker): StopsBeforeDelete false means deleting a unit
+// only removes its spec and never stops anything. Providers without it are
+// stopped before their spec is deleted.
+type DeletePolicy interface {
+	StopsBeforeDelete() bool
+}
+
+// StopsBeforeDelete reports a provider's delete semantics.
+func StopsBeforeDelete(p Provider) bool {
+	if d, ok := p.(DeletePolicy); ok {
+		return d.StopsBeforeDelete()
+	}
+	return true
+}

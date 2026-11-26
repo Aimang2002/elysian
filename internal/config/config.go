@@ -85,10 +85,18 @@ type StatsConfig struct {
 	Keep     int           `yaml:"keep"`
 }
 
-// ProviderConfig switches one provider.
+// ProviderConfig switches and tunes one provider.
 type ProviderConfig struct {
 	Enabled *bool `yaml:"enabled"`
+	// Socket is the docker daemon's unix socket (docker only; default
+	// /var/run/docker.sock).
+	Socket string `yaml:"socket,omitempty"`
+	// Timeout bounds each docker API call (docker only; default 10s).
+	Timeout core.Duration `yaml:"timeout,omitempty"`
 }
+
+// Provider returns the configuration of one provider kind.
+func (c Config) Provider(kind string) ProviderConfig { return c.Providers[kind] }
 
 // ReconcileConfig tunes the reconciler.
 type ReconcileConfig struct {
@@ -227,6 +235,14 @@ func (c Config) Validate() error {
 	}
 	if c.Boot.SettleTimeout.D() <= 0 {
 		v.Add("boot.settle_timeout", "must be positive")
+	}
+	for kind, pc := range c.Providers {
+		if pc.Socket != "" && !filepath.IsAbs(pc.Socket) {
+			v.Add("providers."+kind+".socket", "must be an absolute path")
+		}
+		if pc.Timeout.D() < 0 {
+			v.Add("providers."+kind+".timeout", "must not be negative")
+		}
 	}
 	if c.Boot.StablePeriod.D() < 0 {
 		v.Add("boot.stable_period", "must not be negative")

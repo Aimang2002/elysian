@@ -95,6 +95,8 @@ func New(opts Options) *Engine {
 		e.executors[core.ActionDelete] = e.execDelete
 		e.executors[core.ActionEnable] = e.execSetBoot(true)
 		e.executors[core.ActionDisable] = e.execSetBoot(false)
+		e.executors[core.ActionBootPush] = e.execBootPush
+		e.executors[core.ActionBootPull] = e.execBootPull
 	}
 	return e
 }
@@ -868,7 +870,10 @@ func (e *Engine) execApply(ctx context.Context, v registry.View, _ core.PlanStep
 	return err
 }
 
-// execSetBoot changes spec.enabled only; the process is not touched.
+// execSetBoot changes spec.enabled; the unit is not started or stopped.
+// For providers that mirror start-on-boot into the external system
+// (BootToggler), that setting is changed first (A6: the panel switch is
+// the container's restart policy).
 func (e *Engine) execSetBoot(on bool) StepFunc {
 	return func(ctx context.Context, v registry.View, _ core.PlanStep) error {
 		return e.setEnabled(ctx, v.ID, on)
@@ -876,6 +881,35 @@ func (e *Engine) execSetBoot(on bool) StepFunc {
 }
 
 func (e *Engine) setEnabled(ctx context.Context, id core.UnitID, on bool) error {
+	if err := e.pushBoot(ctx, id, on); err != nil {
+		return err
+	}
+	return e.setSpecEnabled(ctx, id, on)
+}
+
+// pushBoot sets the external boot setting when the provider mirrors it.
+func (e *Engine) pushBoot(ctx context.Context, id core.UnitID, on bool) error {
+	v, err := e.opts.Units.Lookup(id)
+	if err != nil {
+		return err
+	}
+	p, err := e.provider(v)
+	if err != nil {
+		return err
+	}
+	bt, ok := p.(core.BootToggler)
+	if !ok {
+		return nil
+	}
+	if err := bt.SetBoot(ctx, v.Ref(), on); err != nil {
+		return fmt.Errorf("set boot setting: %w", err)
+	}
+	e.refresh(ctx, p, v)
+	return nil
+}
+
+// setSpecEnabled writes spec.enabled only.
+func (e *Engine) setSpecEnabled(ctx context.Context, id core.UnitID, on bool) error {
 	if e.opts.Specs == nil {
 		return core.NewError(core.CodeUnsupported, "no spec store")
 	}
@@ -890,6 +924,25 @@ func (e *Engine) setEnabled(ctx context.Context, id core.UnitID, on bool) error 
 	return e.opts.Specs.Put(ctx, u)
 }
 
+// execBootPush resolves a boot mismatch in favour of the panel: the
+// external setting follows spec.enabled; the spec is not changed.
+func (e *Engine) execBootPush(ctx context.Context, v registry.View, _ core.PlanStep) error {
+	if v.Status.BootSetting == nil {
+		return core.Errorf(core.CodeUnsupported, "unit %s has no external boot setting", v.ID)
+	}
+	return e.pushBoot(ctx, v.ID, v.Unit.Spec.Enabled)
+}
+
+// execBootPull resolves a boot mismatch in favour of the external system:
+// spec.enabled follows its setting; the external system is not changed.
+func (e *Engine) execBootPull(ctx context.Context, v registry.View, _ core.PlanStep) error {
+	bs := v.Status.BootSetting
+	if bs == nil {
+		return core.Errorf(core.CodeUnsupported, "unit %s has no external boot setting", v.ID)
+	}
+	return e.setSpecEnabled(ctx, v.ID, bs.Enabled)
+}
+
 type jobKey struct{}
 
 func jobFrom(ctx context.Context) *core.Job {
@@ -898,8 +951,10 @@ func jobFrom(ctx context.Context) *core.Job {
 }
 
 // execDelete stops the unit (whole process tree) and then removes its spec.
+// Providers declaring StopsBeforeDelete false (docker) are not stopped:
+// only the panel's configuration goes.
 func (e *Engine) execDelete(ctx context.Context, v registry.View, _ core.PlanStep) error {
-	if p, ok := e.opts.Providers.Get(v.Unit.Spec.Provider); ok {
+	if p, ok := e.opts.Providers.Get(v.Unit.Spec.Provider); ok && core.StopsBeforeDelete(p) {
 		if err := e.opts.Units.SetIntent(ctx, v.ID, core.IntentStopped, actor(ctx)); err != nil {
 			return err
 		}

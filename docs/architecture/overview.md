@@ -113,6 +113,14 @@ local/systemd-user/bticket-monitor
 | `drifted` | 意图是运行，但没在运行或不健康 | **应开未开（醒目）** |
 | `held` | `enabled` 为真但被手动停止 | 手动暂停（提示，不报警） |
 
+状态里还有几项补充信息（都由 Provider 观测、核心汇总，与上面三个维度互不影响）：
+
+- `reason_code` / `reason_params`：用稳定的代码说明观测到的状态（例如容器不存在、守护进程不可用），界面按代码翻译。
+- `boot_setting` 与 `boot_mismatch`：对接类对象自己的开机设置（Docker 的重启策略）；它与 `enabled` 不一致时标出，由用户选择以哪边为准。
+- `attributes`：只用于显示的事实（镜像、端口、日志驱动……），永不包含密钥。
+- 按当前状态收窄的能力（暂停的容器不能启动、不存在的容器不能启停），以及说明某项能力为何不可用的 `capability_notes`。
+- 服务停止后，健康一栏清除（配了健康检查的为"未知"，否则为"未启用"），重新启动后重新计算；新进程实例的健康也从"未知"开始。
+
 `enabled` 与 `intent` 的区别沿用 systemd 的习惯：
 
 - `enabled`（写在 Spec 里）：开机后是否应该运行。
@@ -202,7 +210,7 @@ metadata: { name: napcat, title: NapCat QQ, group: bot }
 spec:
   provider: docker
   enabled: true
-  ref: { container: napcat }
+  docker: { container: napcat }   # 按容器名引用，创建后不可改
   health: { type: tcp, port: 6099 }
 ---
 apiVersion: ops/v1
@@ -313,11 +321,17 @@ Provider 在启动时向注册表登记。核心对 Provider 的调用都带超�
 
 ### 6.3 docker
 
-- 通过 `/var/run/docker.sock` 调 Docker Engine API（当前用户已在 `docker` 组）。
-- 订阅 Docker 事件流实现 `Watcher`，状态变化即时反映，不靠轮询。
-- 支持发现、启停、重启、日志、资源统计。
-- 容器自身的重启策略（如 `unless-stopped`）与本系统的 `enabled` 可能冲突：纳管时检测并提示，默认以本系统为准、不改容器配置，由用户决定是否同步。
-- 预留：按 Compose 项目聚合成一个逻辑 Unit。
+- 经 unix socket（`providers.docker.socket`，默认 `/var/run/docker.sock`）直接调 Docker Engine API，不用官方 SDK（ADR-0011）。请求固定 API 版本 `v1.44`，连接时核对守护进程支持的版本范围。
+- **接口白名单**：只调用列出容器、查看容器、启动、停止、重启、更新重启策略、读日志、单次资源统计、事件流、版本这几个端点；创建、删除、执行命令、拉取镜像、网络、卷没有代码路径，测试用的伪造守护进程拒绝白名单之外的任何请求。
+- **敏感信息**：查看容器的返回只解析白名单字段，环境变量、挂载源路径、命令行参数不读、不存、不出 API。
+- Spec 是 `spec.docker.container`（按容器名引用，容器重建后服务仍有效）。`Validate` 只查格式；容器不存在是预检警告。
+- 状态映射：`created`→停止，`running`→运行（pid、启动时间），`restarting`→退避（重启次数），`removing`→停止中，`exited` 0→已退出，`exited` 非 0 与 `dead`→失败（OOM 时原因码 `oom_killed`），`paused`→未知（`container_paused`，只能停止、重启），容器不存在→未知（`container_missing`），守护进程不可用→未知（`docker_unavailable`）。容器自己的 `HEALTHCHECK` 在 Spec 没配健康检查时作为健康值。
+- 订阅事件流实现 `Watcher`：每次连上先订阅、再全量观测、再处理事件，断线期间的变化不会漏；守护进程不可用时只有 docker 服务变为未知，按退避重连。
+- 启动、停止、重启幂等，重启用 Docker 原生的重启。自动修复默认关闭（Docker 自己有重启策略）。
+- **开机自启 = 容器的重启策略**：纳管不改容器；面板里切换开关时同步修改重启策略（开→本来非 `no` 则不变，否则 `unless-stopped`；关→`no`），界面先确认并写明旧值和新值。外部改了策略导致不一致时状态带 `boot_mismatch`，由用户选"以面板为准"或"以容器为准"，不自动修复。
+- **删除 = 取消纳管**：只移除面板里的配置，不停止、不删除容器（Provider 通过 `DeletePolicy` 声明）。
+- 日志支持尾部与跟随（有无 TTY 两种流格式），断线后按最后一行的时间戳续接、去掉重复；日志驱动不可读时不提供日志能力并说明原因。资源统计用单次统计接口，CPU 按 Docker 的公式由相邻两次采样计算。
+- 预留：按 Compose 项目聚合成一个逻辑 Unit；发现与"未纳管"收件箱在 M2 第二批。
 
 ### 6.4 systemd
 
@@ -345,7 +359,7 @@ Provider 在启动时向注册表登记。核心对 Provider 的调用都带超�
 2. `sync` 为 `drifted` 且该 Unit 允许自动修复 → 提交一个启动 Job。
 3. 每 N 秒做一次全量核对，防止漏事件。
 
-对接类 Unit 的自动修复默认关闭（Docker、systemd 自己有重启机制，避免两套机制打架），只展示漂移；进程类默认开启。默认值由 Provider 通过 `Defaulter` 给出，单个 Unit 可以用 `auto_repair` 覆盖。
+对接类 Unit 的自动修复默认关闭（Docker、systemd 自己有重启机制，避免两套机制打架），只展示漂移；进程类默认开启。新建对接类 Unit（纳管）既不启动也不停止对象。默认值由 Provider 通过 `Defaulter` 给出，单个 Unit 可以用 `auto_repair` 覆盖。
 
 自动修复的边界：
 

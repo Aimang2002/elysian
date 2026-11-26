@@ -38,6 +38,10 @@ func (e *Engine) preflight(ctx context.Context, req core.JobRequest, job *core.J
 		}
 		before := job.SpecBefore
 		if before == nil {
+			if !core.StopsBeforeDelete(p) && !autoRepair {
+				effect(core.EffectCreateUntouched, "the unit will be registered; nothing is started or stopped", nil)
+				return pf
+			}
 			if u.Spec.Enabled && autoRepair {
 				effect(core.EffectCreateAndStart, "the unit will be created and started now (start on boot is on)", nil)
 			} else {
@@ -77,11 +81,46 @@ func (e *Engine) preflight(ctx context.Context, req core.JobRequest, job *core.J
 			effect(core.EffectAppliesNow, "the other changes apply immediately", nil)
 		}
 	case core.ActionDelete:
-		effect(core.EffectStopThenDelete, "the unit will be stopped, then its configuration deleted", nil)
-	case core.ActionEnable:
-		effect(core.EffectEnableBoot, "the unit will start on boot; the process is not touched", nil)
-	case core.ActionDisable:
-		effect(core.EffectDisableBoot, "the unit will no longer start on boot; the process is not touched", nil)
+		stops := true
+		for _, v := range views {
+			if p, ok := e.opts.Providers.Get(v.Unit.Spec.Provider); ok {
+				stops = core.StopsBeforeDelete(p)
+			}
+		}
+		if stops {
+			effect(core.EffectStopThenDelete, "the unit will be stopped, then its configuration deleted", nil)
+		} else {
+			effect(core.EffectDeleteConfigOnly, "only the panel's configuration is removed; nothing is stopped or deleted", nil)
+		}
+	case core.ActionEnable, core.ActionDisable, core.ActionBootPush, core.ActionBootPull:
+		for _, v := range views {
+			on := req.Action == core.ActionEnable || (req.Action == core.ActionBootPush && v.Unit.Spec.Enabled)
+			if req.Action == core.ActionBootPull {
+				if bs := v.Status.BootSetting; bs != nil {
+					on = bs.Enabled
+				}
+				if on {
+					effect(core.EffectEnableBoot, "the unit will start on boot; the external setting is not changed", nil)
+				} else {
+					effect(core.EffectDisableBoot, "the unit will no longer start on boot; the external setting is not changed", nil)
+				}
+				continue
+			}
+			if req.Action == core.ActionEnable {
+				effect(core.EffectEnableBoot, "the unit will start on boot; the process is not touched", nil)
+			} else if req.Action == core.ActionDisable {
+				effect(core.EffectDisableBoot, "the unit will no longer start on boot; the process is not touched", nil)
+			}
+			if bs := v.Status.BootSetting; bs != nil {
+				to := bs.OffValue
+				if on {
+					to = bs.OnValue
+				}
+				if to != bs.Value {
+					effect(core.EffectBootSetting, "the external boot setting changes", map[string]string{"kind": bs.Kind, "from": bs.Value, "to": to})
+				}
+			}
+		}
 	case core.ActionStart, core.ActionStop:
 		if req.SetEnabled != nil {
 			if *req.SetEnabled {

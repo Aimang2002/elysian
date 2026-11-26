@@ -152,6 +152,8 @@ func (s *Server) routeTable() []*route {
 		{method: "POST", path: unitPath + "/actions/restart", action: string(core.ActionRestart), risk: r1, mutating: true, h: s.unitAction(core.ActionRestart)},
 		{method: "POST", path: unitPath + "/actions/enable", action: string(core.ActionEnable), risk: r2, mutating: true, h: s.unitAction(core.ActionEnable)},
 		{method: "POST", path: unitPath + "/actions/disable", action: string(core.ActionDisable), risk: r2, mutating: true, h: s.unitAction(core.ActionDisable)},
+		{method: "POST", path: unitPath + "/actions/boot-push", action: string(core.ActionBootPush), risk: r2, mutating: true, h: s.unitAction(core.ActionBootPush)},
+		{method: "POST", path: unitPath + "/actions/boot-pull", action: string(core.ActionBootPull), risk: r2, mutating: true, h: s.unitAction(core.ActionBootPull)},
 		{method: "GET", path: "/schemas/unit", action: "schemas.unit", risk: r0, h: s.unitSchema},
 		{method: "GET", path: "/audit/jobs", action: "audit.jobs", risk: r0, h: s.listAuditByJob},
 		{method: "POST", path: "/actions/batch", action: "unit.batch", risk: r2, mutating: true, h: s.batch},

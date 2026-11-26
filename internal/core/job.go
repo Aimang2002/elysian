@@ -19,6 +19,10 @@ const (
 	ActionDelete  Action = "unit.delete"
 	ActionEnable  Action = "unit.enable"
 	ActionDisable Action = "unit.disable"
+	// ActionBootPush sets the external boot setting from spec.enabled;
+	// ActionBootPull sets spec.enabled from the external boot setting.
+	ActionBootPush Action = "unit.boot_push"
+	ActionBootPull Action = "unit.boot_pull"
 	// ActionBootStart starts the enabled units of a new boot as one batch
 	// (its steps are unit.start).
 	ActionBootStart Action = "boot.start"

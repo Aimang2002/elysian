@@ -177,6 +177,9 @@ const (
 	BootNotReady         = "not_ready"         // phase, health
 	BootStillStarting    = "still_starting"    // health
 	BootUnstable         = "unstable"          // phase, restarts
+	// BootProviderUnavailable: the unit's provider (for example the Docker
+	// daemon) was still unreachable when the session settled.
+	BootProviderUnavailable = "provider_unavailable" // detail
 	// BootNotInJob: the unit was already up when a resumed session
 	// submitted its boot.start, so no boot job started it.
 	BootNotInJob = "not_in_job"

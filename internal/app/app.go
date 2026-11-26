@@ -33,6 +33,7 @@ import (
 	"github.com/Aimang2002/operations/internal/policy"
 	"github.com/Aimang2002/operations/internal/probe"
 	"github.com/Aimang2002/operations/internal/procfs"
+	"github.com/Aimang2002/operations/internal/provider/docker"
 	"github.com/Aimang2002/operations/internal/provider/process"
 	"github.com/Aimang2002/operations/internal/provider/process/runner"
 	"github.com/Aimang2002/operations/internal/provider/process/runner/native"
@@ -179,6 +180,12 @@ func New(ctx context.Context, cfg config.Config, opts Options) (_ *App, err erro
 			return nil, err
 		}
 		_ = a.Providers.Register(process.Kind, a.process)
+	}
+	if cfg.ProviderEnabled(docker.Kind) {
+		dc := cfg.Provider(docker.Kind)
+		_ = a.Providers.Register(docker.Kind, docker.New(docker.Options{
+			Socket: dc.Socket, Timeout: dc.Timeout.D(), Clock: opts.Clock, Logger: opts.Logger,
+		}))
 	}
 	a.Probes = probe.NewRegistry(opts.Clock)
 	a.Policies = policy.NewRegistry()

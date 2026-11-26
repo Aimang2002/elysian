@@ -66,6 +66,14 @@ const (
 	EffectDisableBoot     = "disable_boot"
 	EffectStopThenDelete  = "stop_then_delete"
 	EffectNoChange        = "no_change"
+	// EffectCreateUntouched: a unit of an externally owned object is
+	// registered; nothing is started or stopped.
+	EffectCreateUntouched = "create_untouched"
+	// EffectDeleteConfigOnly: only the panel's configuration is removed;
+	// the object keeps running as it is.
+	EffectDeleteConfigOnly = "delete_config_only"
+	// EffectBootSetting: the external boot setting changes (kind, from, to).
+	EffectBootSetting = "boot_setting_change"
 )
 
 // Preflighter is implemented by providers that can check a spec against
