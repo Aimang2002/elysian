@@ -154,6 +154,68 @@ const brokenEvents = [
   },
 ]
 let listDocker = false
+
+// The inbox of unmanaged containers.
+const inboxItem = (name: string, phase: string, policy: string, image: string, enabled: boolean) => ({
+  provider: 'docker',
+  name,
+  ref: { container: name },
+  phase,
+  suggested: { enabled, docker: { container: name } },
+  suggested_name: name.toLowerCase(),
+  attributes: { image, state: phase === 'running' ? 'running' : 'exited', restart_policy: policy, ports: '' },
+})
+const inbox = {
+  items: [
+    inboxItem('Inbox-Backup', 'exited', 'no', 'fake/backup:2', false),
+    inboxItem('inbox-cache', 'running', 'unless-stopped', 'redis:7-alpine', true),
+  ],
+  providers: [{ provider: 'docker', available: true, count: 2 }] as Array<Record<string, unknown>>,
+  count: 2,
+  ignored: [
+    {
+      provider: 'docker',
+      name: 'old-thing',
+      ignored_at: '2026-11-20T10:00:00Z',
+      ignored_by: 'user:u1',
+      present: false,
+    },
+  ],
+}
+const objectJob = (state: string) => ({
+  id: 'ja',
+  action: 'discovered.adopt',
+  targets: state === 'failed' ? ['local/docker/inbox-backup'] : [],
+  objects: [
+    { provider: 'docker', name: 'Inbox-Backup' },
+    { provider: 'docker', name: 'inbox-cache' },
+  ],
+  principal: { kind: 'user', id: 'u1', name: 'admin' },
+  state,
+  created_at: new Date().toISOString(),
+  ...(state === 'failed' ? { summary: { succeeded: 1, failed: 1, skipped: 0 } } : {}),
+  steps: [
+    {
+      object: { provider: 'docker', name: 'Inbox-Backup' },
+      action: 'discovered.adopt',
+      layer: 0,
+      state: state === 'failed' ? 'succeeded' : 'pending',
+    },
+    {
+      object: { provider: 'docker', name: 'inbox-cache' },
+      action: 'discovered.adopt',
+      layer: 0,
+      state: state === 'failed' ? 'failed' : 'pending',
+      ...(state === 'failed'
+        ? {
+            error: 'a unit named "inbox-cache" exists',
+            error_code: 'duplicate',
+            error_params: { value: 'inbox-cache' },
+          }
+        : {}),
+    },
+  ],
+})
 // The "down" unit carries a field no form knows (it must survive edits);
 // "web" runs with an older config and has links.
 units[0]!.unit.spec = {
@@ -313,6 +375,35 @@ async function fakeFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
   const dry = url.includes('dry_run=true')
   if (path === '/api/v1/schemas/unit') return jsonResponse(200, { schema: fixture.unit_schema })
   if (path === '/api/v1/providers') return jsonResponse(200, { items: fixture.providers })
+  if (path === '/api/v1/discovered') return jsonResponse(200, inbox)
+  if (path === '/api/v1/discovered/docker/Inbox-Backup/adopt') {
+    const body = JSON.parse(String(init?.body ?? '{}')) as { name?: string }
+    if (body.name === 'inbox-backup')
+      return jsonResponse(422, {
+        error: {
+          code: 'validation_failed',
+          message: 'validation failed: metadata.name: a unit named "inbox-backup" exists',
+          details: {
+            fields: [
+              {
+                field: 'metadata.name',
+                code: 'duplicate',
+                params: { value: 'inbox-backup' },
+                message: 'a unit named "inbox-backup" exists',
+              },
+            ],
+          },
+        },
+      })
+    return jsonResponse(202, job('queued'))
+  }
+  if (path === '/api/v1/discovered/adopt') return jsonResponse(202, objectJob('running'))
+  if (path === '/api/v1/jobs/ja') return jsonResponse(200, objectJob('failed'))
+  if (path?.startsWith('/api/v1/discovered/') && method === 'POST')
+    return jsonResponse(
+      202,
+      job('queued', { action: path.endsWith('/unignore') ? 'discovered.unignore' : 'discovered.ignore' }),
+    )
   if (path === '/api/v1/units' && method === 'POST') {
     const body = JSON.parse(String(init?.body ?? '{}')) as { metadata?: { name?: string } }
     if (body.metadata?.name === 'bad')
@@ -1164,6 +1255,138 @@ describe('app shell', () => {
     await settle()
     expect(document.body.textContent).toContain('已取消纳管')
     expect(document.body.textContent).not.toContain('已提交删除')
+  })
+
+  it('lists the inbox with a nav badge that follows discovered.changed, columns from attributes', async () => {
+    const { router } = await import('@/router')
+    const { useDiscoveryStore } = await import('@/stores/discovery')
+    await useDiscoveryStore().load()
+    await settle()
+    expect(root.querySelector('[data-nav="inbox"] [data-nav-badge]')!.textContent).toContain('2')
+    await router.push('/inbox')
+    await settle()
+    const rows = [...root.querySelectorAll('[data-inbox-row]')].map((e) => e.textContent)
+    expect(rows).toEqual(['Inbox-Backup', 'inbox-cache'])
+    const head = root.querySelector('[data-inbox] thead')!.textContent
+    for (const col of ['名称', '来源', '状态', '镜像', '重启策略']) expect(head).toContain(col)
+    expect(head).not.toContain('state') // the provider's raw state repeats 状态
+    expect(root.querySelector('[data-attr-cell="image"]')!.textContent).toBe('fake/backup:2')
+    expect(root.querySelector('[data-inbox]')!.textContent).toContain('已退出')
+
+    // A container appears: the event updates the badge and the list.
+    inbox.items.push(inboxItem('fresh', 'running', 'no', 'fake/new:1', false))
+    inbox.count = 3
+    const src = FakeEventSource.instances.find((s) => s.url.startsWith('/api/v1/events/stream'))!
+    src.emit('discovered.changed', {
+      id: 900,
+      type: 'discovered.changed',
+      version: 1,
+      time: new Date().toISOString(),
+      data: { count: 3, providers: { docker: 3 } },
+    })
+    await new Promise((r) => setTimeout(r, 250))
+    await settle()
+    expect(root.querySelector('[data-nav="inbox"] [data-nav-badge]')!.textContent).toContain('3')
+    expect([...root.querySelectorAll('[data-inbox-row]')].map((e) => e.textContent)).toContain('fresh')
+    inbox.items.pop()
+    inbox.count = 2
+  })
+
+  it('adopts with a field error on a taken name, never renaming silently', async () => {
+    root.querySelector<HTMLButtonElement>('[data-adopt="Inbox-Backup"]')!.click()
+    await settle()
+    const dlg = document.querySelector('[data-adopt-dialog]')!
+    const input = dlg.querySelector<HTMLInputElement>('[data-adopt-name] input')!
+    expect(input.value).toBe('inbox-backup')
+    expect(dlg.querySelector('[data-adopt-enabled]')!.className).not.toContain('n-switch--active')
+    expect(dlg.querySelector('[data-adopt-enabled-note]')!.textContent).toContain('不会修改容器')
+    dlg.querySelector<HTMLButtonElement>('[data-adopt-submit]')!.click()
+    await settle()
+    expect(document.querySelector('[data-adopt-name-error]')!.textContent).toContain('"inbox-backup"已存在')
+    expect(input.value).toBe('inbox-backup')
+    input.value = 'backup'
+    input.dispatchEvent(new Event('input'))
+    await settle()
+    document.querySelector<HTMLButtonElement>('[data-adopt-dialog] [data-adopt-submit]')!.click()
+    await settle()
+    const sent = requests
+      .filter((r) => r.url.includes('/discovered/docker/Inbox-Backup/adopt'))
+      .map((r) => JSON.parse(r.body ?? '{}'))
+    expect(sent.at(-1)).toMatchObject({ name: 'backup', enabled: false, protected: false })
+    expect(document.body.textContent).toContain('已纳管：backup')
+  })
+
+  it('adopts a selection as one job and shows the partial failure', async () => {
+    root.querySelector<HTMLElement>('[data-select="Inbox-Backup"]')!.click()
+    root.querySelector<HTMLElement>('[data-select="inbox-cache"]')!.click()
+    await settle()
+    root.querySelector<HTMLButtonElement>('[data-adopt-selected]')!.click()
+    await settle()
+    const dlg = document.querySelector('[data-object-job="adopt"]')!
+    expect(dlg.textContent).toContain('（服务名 inbox-backup）')
+    dlg.querySelector<HTMLButtonElement>('[data-object-job-run]')!.click()
+    await settle()
+    const body = JSON.parse(requests.filter((r) => r.url.endsWith('/discovered/adopt')).at(-1)!.body!)
+    expect(body.items).toEqual([
+      { object: { provider: 'docker', name: 'Inbox-Backup' } },
+      { object: { provider: 'docker', name: 'inbox-cache' } },
+    ])
+    expect(document.querySelector('[data-object-job-summary]')!.textContent).toContain('成功 1 个，失败 1 个')
+    expect(
+      document.querySelector('[data-object-step="inbox-cache"] [data-object-step-error]')!.textContent,
+    ).toContain('已有同名服务：inbox-cache')
+    document.querySelector<HTMLElement>('[data-object-job="adopt"] .n-card-header__close')?.click()
+    await settle()
+  })
+
+  it('ignores, lists the ignored and unignores', async () => {
+    root.querySelector<HTMLButtonElement>('[data-ignore="inbox-cache"]')!.click()
+    await settle()
+    expect(
+      requests.some((r) => r.method === 'POST' && r.url.endsWith('/discovered/docker/inbox-cache/ignore')),
+    ).toBe(true)
+    expect(document.body.textContent).toContain('已忽略：inbox-cache')
+    const ign = root.querySelector('[data-inbox-ignored]')!
+    expect(ign.textContent).toContain('已忽略（1）')
+    ign.querySelector<HTMLElement>('.n-collapse-item__header-main')!.click()
+    await settle()
+    expect(ign.querySelector('[data-ignored-row="old-thing"]')!.textContent).toContain('对象已不存在')
+    ign.querySelector<HTMLButtonElement>('[data-unignore="old-thing"]')!.click()
+    await settle()
+    expect(
+      requests.some((r) => r.method === 'POST' && r.url.endsWith('/discovered/docker/old-thing/unignore')),
+    ).toBe(true)
+  })
+
+  it('says why the inbox is empty when Docker is unavailable, and offers adopting on the new-service page', async () => {
+    const { router } = await import('@/router')
+    const saved = { items: inbox.items, providers: inbox.providers }
+    inbox.items = []
+    inbox.providers = [
+      {
+        provider: 'docker',
+        available: false,
+        count: 0,
+        reason_code: 'docker_unavailable',
+        reason_params: { cause: 'socket_missing', detail: 'dial unix /x: no such file or directory' },
+      },
+    ]
+    const { useDiscoveryStore } = await import('@/stores/discovery')
+    await useDiscoveryStore().load()
+    await settle()
+    const alert = root.querySelector('[data-inbox-unavailable="docker"]')!
+    expect(alert.textContent).toContain('找不到 Docker 的 socket')
+    expect(root.textContent).not.toContain('dial unix')
+    expect(root.textContent).not.toContain('没有未纳管的对象')
+    Object.assign(inbox, saved)
+    await useDiscoveryStore().load()
+    await router.push('/units/new')
+    await settle()
+    expect(root.querySelector('[data-adopt-entry="docker"]')!.textContent).toContain('纳管已有容器')
+    root.querySelector<HTMLElement>('[data-adopt-entry="docker"]')!.click()
+    await settle()
+    expect(router.currentRoute.value.name).toBe('inbox')
+    expect(router.currentRoute.value.query.provider).toBe('docker')
   })
 
   it('reported no errors after the M1 pages (batch 1 and 2)', () => {

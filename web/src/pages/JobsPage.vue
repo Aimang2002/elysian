@@ -69,7 +69,13 @@ const columns = computed<DataTableColumns<Job>>(() => [
       ),
   },
   { title: t('jobs.action'), key: 'action', width: 100, render: (j) => jobLabel(j) },
-  { title: t('jobs.targets'), key: 'targets', render: (j) => j.targets.map(unitName).join(', ') },
+  {
+    title: t('jobs.targets'),
+    key: 'targets',
+    // discovered.* jobs name objects; an adopt job also lists the units it created.
+    render: (j) =>
+      (j.targets.length ? j.targets.map(unitName) : (j.objects ?? []).map((o) => o.name)).join(', '),
+  },
   {
     title: t('jobs.state'),
     key: 'state',

@@ -1528,6 +1528,8 @@ export interface components {
             kind: string;
             capabilities: components["schemas"]["Capability"][];
             auto_repair_default?: boolean;
+            /** @description The provider's objects exist on their own and appear in GET /discovered (clients offer adopting existing objects). */
+            discovers?: boolean;
             /** @description JSON Schema of the provider's section of `spec`, with `x-ops-*` UI annotations (see docs/guides/development.md). */
             schema: {
                 [key: string]: unknown;

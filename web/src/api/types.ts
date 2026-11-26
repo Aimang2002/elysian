@@ -39,6 +39,12 @@ export type Group = S['Group']
 export type GroupDoc = S['GroupDoc']
 export type BootUnit = S['BootUnit']
 export type BootSummary = S['BootSummary']
+export type Discovered = S['Discovered']
+export type DiscoveredList = S['DiscoveredList']
+export type DiscoveryProvider = S['DiscoveryProvider']
+export type IgnoredObject = S['IgnoredObject']
+export type ObjectRef = S['ObjectRef']
+export type AdoptRequest = S['AdoptRequest']
 
 /** What a batch operation acts on (the union of the selectors). */
 export interface BatchTargets {

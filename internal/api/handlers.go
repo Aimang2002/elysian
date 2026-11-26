@@ -346,6 +346,7 @@ func (s *Server) listProviders(w http.ResponseWriter, _ *http.Request) error {
 		Kind              string             `json:"kind"`
 		Capabilities      core.CapabilitySet `json:"capabilities"`
 		AutoRepairDefault bool               `json:"auto_repair_default"`
+		Discovers         bool               `json:"discovers"`
 		Schema            core.JSONSchema    `json:"schema"`
 		Templates         []core.Template    `json:"templates"`
 	}
@@ -359,6 +360,7 @@ func (s *Server) listProviders(w http.ResponseWriter, _ *http.Request) error {
 		if d, ok := p.(core.Defaulter); ok {
 			it.AutoRepairDefault = d.Defaults().AutoRepair
 		}
+		_, it.Discovers = p.(core.Discoverer)
 		it.Templates = []core.Template{}
 		if tp, ok := p.(core.Templater); ok {
 			it.Templates = tp.Templates()

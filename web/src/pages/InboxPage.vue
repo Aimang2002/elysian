@@ -1,0 +1,268 @@
+<script setup lang="ts">
+// "未纳管": objects providers know about that no unit manages. Columns
+// come from each object's attributes (no per-provider code); rows can be
+// adopted or ignored one by one or in a batch; the ignore list is folded
+// at the bottom. Updated by discovered.changed, never polled.
+import { NAlert, NButton, NCheckbox, NCollapse, NCollapseItem, NDataTable, NTag, useMessage } from 'naive-ui'
+import type { DataTableColumns } from 'naive-ui'
+import { computed, h, onMounted, ref } from 'vue'
+import { useI18n } from 'vue-i18n'
+import { useRoute } from 'vue-router'
+
+import { api } from '@/api/client'
+import type { Discovered } from '@/api/types'
+import AdoptDialog from '@/components/AdoptDialog.vue'
+import ObjectJobDialog from '@/components/ObjectJobDialog.vue'
+import StateView from '@/components/StateView.vue'
+import { useDiscoveryStore } from '@/stores/discovery'
+import { errorMessage } from '@/utils/errors'
+import { formatTime } from '@/utils/format'
+import { statusReasonText } from '@/utils/messages'
+import { phaseTone } from '@/utils/status'
+
+const store = useDiscoveryStore()
+const message = useMessage()
+const route = useRoute()
+const { t, te } = useI18n()
+
+const provider = computed(() => (typeof route.query.provider === 'string' ? route.query.provider : ''))
+const rows = computed(() => store.items.filter((d) => !provider.value || d.provider === provider.value))
+const key = (d: { provider: string; name: string }) => `${d.provider}/${d.name}`
+
+// Attribute columns: the union of the keys present, known ones first.
+// "state" repeats the phase column in the provider's own words.
+const preferred = ['image', 'ports', 'restart_policy', 'log_driver']
+const attrKeys = computed(() => {
+  const seen = new Set<string>()
+  for (const d of rows.value) for (const k of Object.keys(d.attributes ?? {})) if (k !== 'state') seen.add(k)
+  const known = preferred.filter((k) => seen.has(k))
+  const rest = [...seen].filter((k) => !preferred.includes(k)).sort()
+  return [...known, ...rest]
+})
+const attrLabel = (k: string) => (te(`inbox.attr.${k}`) ? t(`inbox.attr.${k}`) : k)
+const providerLabel = (p: string) => (te(`providerKind.${p}`) ? t(`providerKind.${p}`) : p)
+
+const selected = ref(new Set<string>())
+const selectedItems = computed(() => rows.value.filter((d) => selected.value.has(key(d))))
+function toggle(d: Discovered, on: boolean): void {
+  const s = new Set(selected.value)
+  if (on) s.add(key(d))
+  else s.delete(key(d))
+  selected.value = s
+}
+const allSelected = computed(
+  () => rows.value.length > 0 && rows.value.every((d) => selected.value.has(key(d))),
+)
+function toggleAll(on: boolean): void {
+  selected.value = on ? new Set(rows.value.map(key)) : new Set()
+}
+
+const adopting = ref<Discovered | null>(null)
+const showAdopt = ref(false)
+function openAdopt(d: Discovered): void {
+  adopting.value = d
+  showAdopt.value = true
+}
+
+const batchAction = ref<'adopt' | 'ignore'>('adopt')
+const batchItems = ref<Discovered[]>([])
+const showBatch = ref(false)
+function openBatch(action: 'adopt' | 'ignore'): void {
+  batchAction.value = action
+  batchItems.value = selectedItems.value
+  showBatch.value = true
+}
+
+async function ignore(d: { provider: string; name: string }): Promise<void> {
+  try {
+    await api.ignore({ provider: d.provider, name: d.name })
+    message.success(t('inbox.ignoredDone', { name: d.name }))
+  } catch (e) {
+    message.error(errorMessage(e, t, te))
+  }
+}
+async function unignore(d: { provider: string; name: string }): Promise<void> {
+  try {
+    await api.unignore({ provider: d.provider, name: d.name })
+    message.success(t('inbox.unignoredDone', { name: d.name }))
+  } catch (e) {
+    message.error(errorMessage(e, t, te))
+  }
+}
+
+const columns = computed<DataTableColumns<Discovered>>(() => [
+  {
+    key: 'select',
+    width: 40,
+    title: () =>
+      h(NCheckbox, {
+        checked: allSelected.value,
+        'onUpdate:checked': (v: boolean) => toggleAll(v),
+        'data-select-all': '',
+      }),
+    render: (d) =>
+      h(NCheckbox, {
+        checked: selected.value.has(key(d)),
+        'onUpdate:checked': (v: boolean) => toggle(d, v),
+        'data-select': d.name,
+      }),
+  },
+  {
+    key: 'name',
+    title: t('inbox.name'),
+    render: (d) => h('span', { class: 'mono', 'data-inbox-row': d.name }, d.name),
+  },
+  { key: 'provider', title: t('inbox.source'), width: 80, render: (d) => providerLabel(d.provider) },
+  {
+    key: 'phase',
+    title: t('inbox.state'),
+    width: 90,
+    render: (d) =>
+      h(
+        'span',
+        { class: `tone-${phaseTone[d.phase]}` },
+        te(`phase.${d.phase}`) ? t(`phase.${d.phase}`) : d.phase,
+      ),
+  },
+  ...attrKeys.value.map((k) => ({
+    key: `attr:${k}`,
+    title: attrLabel(k),
+    render: (d: Discovered) =>
+      h('span', { class: 'mono small', 'data-attr-cell': k }, d.attributes?.[k] ?? ''),
+  })),
+  {
+    key: 'actions',
+    title: t('inbox.actions'),
+    width: 150,
+    render: (d) =>
+      h('div', { class: 'row-actions' }, [
+        h(NButton, { size: 'tiny', type: 'primary', onClick: () => openAdopt(d), 'data-adopt': d.name }, () =>
+          t('inbox.adopt'),
+        ),
+        h(NButton, { size: 'tiny', onClick: () => void ignore(d), 'data-ignore': d.name }, () =>
+          t('inbox.ignore'),
+        ),
+      ]),
+  },
+])
+
+onMounted(() => void store.load())
+</script>
+
+<template>
+  <div class="page" data-inbox>
+    <h1 class="page-title">{{ t('inbox.title') }}</h1>
+    <p class="tone-muted intro">{{ t('inbox.intro') }}</p>
+
+    <NAlert
+      v-for="p in store.unavailable"
+      :key="p.provider"
+      type="warning"
+      class="block"
+      :show-icon="true"
+      :data-inbox-unavailable="p.provider"
+    >
+      {{
+        t('inbox.unavailable', { provider: providerLabel(p.provider), reason: statusReasonText(p, t, te) })
+      }}
+      <div class="tone-muted">{{ t('inbox.unavailableHint') }}</div>
+    </NAlert>
+
+    <div v-if="selected.size > 0" class="batch-bar" data-inbox-batch>
+      <NButton size="small" type="primary" data-adopt-selected @click="openBatch('adopt')">{{
+        t('inbox.adoptSelected', { count: selectedItems.length })
+      }}</NButton>
+      <NButton size="small" data-ignore-selected @click="openBatch('ignore')">{{
+        t('inbox.ignoreSelected', { count: selectedItems.length })
+      }}</NButton>
+    </div>
+
+    <StateView
+      :loading="store.loading && !store.inbox"
+      :error="store.error"
+      :empty="!!store.inbox && rows.length === 0"
+      :empty-text="store.unavailable.length ? t('inbox.unavailableEmpty') : t('inbox.empty')"
+      @retry="store.load()"
+    >
+      <div class="table-wrap">
+        <NDataTable
+          :columns="columns"
+          :data="rows"
+          :row-key="key"
+          size="small"
+          :scroll-x="720"
+          :bordered="false"
+        />
+      </div>
+    </StateView>
+    <p v-if="store.inbox && rows.length === 0 && !store.unavailable.length" class="tone-muted">
+      {{ t('inbox.emptyHint') }}
+    </p>
+
+    <NCollapse class="block ignored" data-inbox-ignored>
+      <NCollapseItem :title="t('inbox.ignored', { count: store.ignored.length })" name="ignored">
+        <p v-if="store.ignored.length === 0" class="tone-muted">{{ t('inbox.ignoredEmpty') }}</p>
+        <div v-for="o in store.ignored" :key="key(o)" class="ignored-row" :data-ignored-row="o.name">
+          <span class="mono">{{ o.name }}</span>
+          <NTag size="tiny" :bordered="false">{{ providerLabel(o.provider) }}</NTag>
+          <span class="tone-muted small">{{ t('inbox.ignoredAt', { time: formatTime(o.ignored_at) }) }}</span>
+          <span v-if="!o.present" class="tone-muted small">{{ t('inbox.notPresent') }}</span>
+          <span class="spacer" />
+          <NButton size="tiny" :data-unignore="o.name" @click="unignore(o)">{{
+            t('inbox.unignore')
+          }}</NButton>
+        </div>
+      </NCollapseItem>
+    </NCollapse>
+
+    <AdoptDialog
+      v-model:show="showAdopt"
+      :item="adopting"
+      @adopted="(n: string) => message.success(t('inbox.adoptedDone', { name: n }))"
+    />
+    <ObjectJobDialog
+      v-model:show="showBatch"
+      :action="batchAction"
+      :items="batchItems"
+      @done="selected = new Set()"
+    />
+  </div>
+</template>
+
+<style scoped>
+.intro {
+  margin: 0 0 12px;
+}
+.block {
+  margin-bottom: 12px;
+}
+.batch-bar {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+.table-wrap {
+  overflow-x: auto;
+}
+.row-actions {
+  display: flex;
+  gap: 6px;
+}
+.small {
+  font-size: 12px;
+}
+.ignored {
+  margin-top: 16px;
+}
+.ignored-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 6px 0;
+}
+.spacer {
+  flex: 1;
+}
+</style>

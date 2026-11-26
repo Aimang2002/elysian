@@ -12,6 +12,7 @@
         "stats",
         "stop"
       ],
+      "discovers": true,
       "kind": "docker",
       "schema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -56,6 +57,7 @@
         "stats",
         "stop"
       ],
+      "discovers": false,
       "kind": "process",
       "schema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",

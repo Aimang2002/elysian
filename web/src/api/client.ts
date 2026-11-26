@@ -22,11 +22,19 @@ import type {
   UnitAction,
   UnitDoc,
   UnitView,
+  AdoptRequest,
+  DiscoveredList,
+  ObjectRef,
 } from './types'
 
 /** Path of a unit; ids are node/provider/name and map to three segments. */
 export function unitPath(id: string): string {
   return '/units/' + id.split('/').map(encodeURIComponent).join('/')
+}
+
+/** Path of a discovered object. */
+export function objectPath(o: ObjectRef): string {
+  return `/discovered/${encodeURIComponent(o.provider)}/${encodeURIComponent(o.name)}`
 }
 
 export interface ChangeOptions {
@@ -116,6 +124,17 @@ export const api = {
     request<Page<BootSession>>('GET', '/boots', { query: { cursor, limit } }),
   getBoot: (id: string) => request<BootSession>('GET', `/boots/${encodeURIComponent(id)}`),
   simulateBoot: () => request<BootSession>('POST', '/dev/simulate-boot'),
+
+  listDiscovered: (includeIgnored = true) =>
+    request<DiscoveredList>('GET', '/discovered', { query: { include_ignored: includeIgnored } }),
+  adopt: (o: ObjectRef, body: AdoptRequest, opts: ChangeOptions = {}) =>
+    request<Job>('POST', `${objectPath(o)}/adopt`, { body, query: { dry_run: opts.dryRun } }),
+  ignore: (o: ObjectRef) => request<Job>('POST', `${objectPath(o)}/ignore`),
+  unignore: (o: ObjectRef) => request<Job>('POST', `${objectPath(o)}/unignore`),
+  adoptBatch: (items: Array<{ object: ObjectRef } & AdoptRequest>) =>
+    request<Job>('POST', '/discovered/adopt', { body: { items } }),
+  ignoreBatch: (objects: ObjectRef[]) =>
+    request<Job>('POST', '/discovered/ignore', { body: { items: objects.map((object) => ({ object })) } }),
 
   listTokens: () => request<{ items: Token[] }>('GET', '/tokens'),
   createToken: (req: TokenCreateRequest) => request<TokenCreated>('POST', '/tokens', { body: req }),

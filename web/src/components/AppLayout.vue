@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { NButton, NDropdown, NIcon, type DropdownOption } from 'naive-ui'
+import { NBadge, NButton, NDropdown, NIcon, type DropdownOption } from 'naive-ui'
 import {
   Checkmark,
   ContrastOutline,
+  FileTrayFullOutline,
   GridOutline,
   ListOutline,
   MoonOutline,
@@ -17,6 +18,7 @@ import { useI18n } from 'vue-i18n'
 import { RouterLink, RouterView, useRoute, useRouter } from 'vue-router'
 
 import ConnectionIndicator from '@/components/ConnectionIndicator.vue'
+import { useDiscoveryStore } from '@/stores/discovery'
 import { usePreferencesStore, type ThemeChoice } from '@/stores/preferences'
 import { useSessionStore } from '@/stores/session'
 import { useUnitsStore } from '@/stores/units'
@@ -25,6 +27,7 @@ const { t } = useI18n()
 const prefs = usePreferencesStore()
 const session = useSessionStore()
 const units = useUnitsStore()
+const discovery = useDiscoveryStore()
 const router = useRouter()
 const route = useRoute()
 
@@ -34,6 +37,7 @@ const route = useRoute()
 const nav = [
   { name: 'overview', icon: GridOutline, routes: ['overview'] },
   { name: 'units', icon: ListOutline, routes: ['units', 'unit', 'unit-new', 'unit-edit'] },
+  { name: 'inbox', icon: FileTrayFullOutline, routes: ['inbox'] },
   { name: 'jobs', icon: TimeOutline, routes: ['jobs', 'job'] },
   { name: 'boots', icon: PowerOutline, routes: ['boots', 'boot'] },
   { name: 'settings', icon: SettingsOutline, routes: ['settings'] },
@@ -88,6 +92,14 @@ async function onUser(key: string): Promise<void> {
         >
           <NIcon :component="n.icon" :size="18" aria-hidden="true" />
           <span class="nav-label">{{ t(`nav.${n.name}`) }}</span>
+          <NBadge
+            v-if="n.name === 'inbox' && discovery.count > 0"
+            :value="discovery.count"
+            :max="99"
+            type="info"
+            class="nav-badge"
+            data-nav-badge
+          />
         </RouterLink>
       </nav>
       <div class="tools">
@@ -144,6 +156,9 @@ async function onUser(key: string): Promise<void> {
   display: flex;
   gap: 4px;
   flex: 1;
+}
+.nav-badge {
+  margin-left: 2px;
 }
 .nav-item {
   display: inline-flex;
