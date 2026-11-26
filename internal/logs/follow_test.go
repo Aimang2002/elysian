@@ -144,3 +144,28 @@ func TestFollowFromEndStartsAtALineBoundary(t *testing.T) {
 	f.write("d\n")
 	f.expect("bcd") // never the fragment "d"
 }
+
+func TestFollowRenameRightAfterAnEmptyRead(t *testing.T) {
+	f := newSyncFollower(t, "first\n", core.LogQuery{Tail: 1})
+	f.expect("first")
+	done := false
+	f.st.hook = func(point string) {
+		// The follower just found nothing new; before it checks for a
+		// rotation, a line lands in the old file, the file is renamed and
+		// the new one gets a line.
+		if point == "before-rotation-check" && !done {
+			done = true
+			f.write("second\n")
+			if err := os.Rename(f.p, f.p+".1"); err != nil {
+				t.Fatal(err)
+			}
+			nf, err := os.OpenFile(f.p, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o644)
+			if err != nil {
+				t.Fatal(err)
+			}
+			fmt.Fprint(nf, "third\n")
+			nf.Close()
+		}
+	}
+	f.expect("second", "third")
+}

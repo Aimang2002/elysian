@@ -289,6 +289,7 @@ func (st *fileStream) fill() (bool, error) {
 		st.done = true
 		return true, nil
 	}
+	st.at("before-rotation-check")
 	return st.checkRotation()
 }
 
@@ -426,6 +427,14 @@ func (st *fileStream) checkRotation() (bool, error) {
 		return false, fmt.Errorf("stat log %s: %w", st.path, err)
 	}
 	if ino := inode(fi); ino != st.ino {
+		// Lines written to the old file after our last read and before
+		// the rename are still in it: drain the old descriptor first.
+		for {
+			n, err := st.readMore()
+			if err != nil || n == 0 {
+				break
+			}
+		}
 		st.flushPending()
 		_ = st.f.Close()
 		f, err := os.Open(st.path)
