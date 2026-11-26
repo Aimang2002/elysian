@@ -125,6 +125,11 @@ func ValidatorOnly(runners *runner.Registry, runtimes *runtime.Registry) *Provid
 // Kind implements core.Provider.
 func (p *Provider) Kind() string { return Kind }
 
+// Display implements core.Displayer.
+func (p *Provider) Display() core.Display {
+	return core.Display{Code: "PROC", Title: "程序与脚本", Icon: "terminal", Order: 20}
+}
+
 // Defaults implements core.Defaulter: process units are repaired
 // automatically by default.
 func (p *Provider) Defaults() core.ProviderDefaults { return core.ProviderDefaults{AutoRepair: true} }

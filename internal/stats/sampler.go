@@ -139,3 +139,61 @@ func (s *Sampler) Samples(id core.UnitID) []core.Stats {
 	}
 	return r.all()
 }
+
+// Sparkline geometry: the last hour in 24 buckets of 150 seconds.
+const (
+	SparklinePoints = 24
+	SparklineWindow = time.Hour
+	// SparklineWindowName is SparklineWindow as the API spells it.
+	SparklineWindowName = "1h"
+	sparklineBucket     = SparklineWindow / SparklinePoints
+)
+
+// Sparklines returns, for every unit with at least one sample in the last
+// SparklineWindow, SparklinePoints averages of cpu_percent, oldest first.
+// See SparklinesAt.
+func (s *Sampler) Sparklines() map[core.UnitID][]*float64 {
+	return s.SparklinesAt(s.opts.Clock.Now())
+}
+
+// SparklinesAt is Sparklines for a given "now". The window [now-1h, now] is
+// cut into equal buckets; a bucket's value is the mean cpu_percent of the
+// samples whose time falls into it and nil when none does. Samples outside
+// the window are ignored, and a unit left without any sample in the window
+// is omitted.
+func (s *Sampler) SparklinesAt(now time.Time) map[core.UnitID][]*float64 {
+	from := now.Add(-SparklineWindow)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make(map[core.UnitID][]*float64, len(s.ring))
+	for id, r := range s.ring {
+		var sum [SparklinePoints]float64
+		var n [SparklinePoints]int
+		seen := false
+		for i := 0; i < r.n; i++ {
+			smp := r.buf[(r.start+i)%len(r.buf)]
+			if smp.Time.Before(from) || smp.Time.After(now) {
+				continue
+			}
+			b := int(smp.Time.Sub(from) / sparklineBucket)
+			if b >= SparklinePoints { // exactly now
+				b = SparklinePoints - 1
+			}
+			sum[b] += smp.CPUPercent
+			n[b]++
+			seen = true
+		}
+		if !seen {
+			continue
+		}
+		vals := make([]*float64, SparklinePoints)
+		for b := range vals {
+			if n[b] > 0 {
+				v := sum[b] / float64(n[b])
+				vals[b] = &v
+			}
+		}
+		out[id] = vals
+	}
+	return out
+}

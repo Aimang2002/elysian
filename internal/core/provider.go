@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"strings"
 	"time"
 )
 
@@ -172,6 +173,47 @@ type Stats struct {
 // Statser is implemented by providers that can sample resource usage.
 type Statser interface {
 	Stats(ctx context.Context, ref Ref) (Stats, error)
+}
+
+// Display is how clients present a provider's units: the board header on the
+// overview and the source column elsewhere (docs/architecture/ui-design.md).
+type Display struct {
+	// Code is a short upper-case code shown in monospace (at most 6
+	// characters): DOCKER, PROC, SYSD.
+	Code string `json:"code"`
+	// Title is the board title, already in the interface language.
+	Title string `json:"title"`
+	// Icon names an icon in the client's icon table; clients fall back to
+	// a generic icon for names they do not know, including "".
+	Icon string `json:"icon"`
+	// Order sorts boards; smaller comes first.
+	Order int `json:"order"`
+}
+
+// DisplayDefaultOrder is the order of providers that declare no display:
+// after every provider that does.
+const DisplayDefaultOrder = 1000
+
+// Displayer is implemented by providers that declare how their units are
+// shown. Implementations must return the same value on every call. Clients
+// render a board for every provider from this alone, so a new provider
+// needs no client change.
+type Displayer interface {
+	Display() Display
+}
+
+// DisplayOf returns a provider's display information: what it declares, or
+// its kind in upper case (at most 6 characters) as code and title with an
+// empty icon and DisplayDefaultOrder.
+func DisplayOf(p Provider) Display {
+	if d, ok := p.(Displayer); ok {
+		return d.Display()
+	}
+	code := strings.ToUpper(p.Kind())
+	if r := []rune(code); len(r) > 6 {
+		code = string(r[:6])
+	}
+	return Display{Code: code, Title: p.Kind(), Order: DisplayDefaultOrder}
 }
 
 // Restarter is implemented by providers with a native restart. Without it

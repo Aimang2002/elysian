@@ -13,6 +13,12 @@
         "stop"
       ],
       "discovers": true,
+      "display": {
+        "code": "DOCKER",
+        "icon": "docker",
+        "order": 10,
+        "title": "Docker 容器"
+      },
       "kind": "docker",
       "schema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -58,6 +64,12 @@
         "stop"
       ],
       "discovers": false,
+      "display": {
+        "code": "PROC",
+        "icon": "terminal",
+        "order": 20,
+        "title": "程序与脚本"
+      },
       "kind": "process",
       "schema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",

@@ -4,6 +4,11 @@
 
 ## 未发布
 
+### 新增（SPEC-0004 第一批：界面重做）
+
+- `GET /providers` 每项增加 `display`（`code`、`title`、`icon`、`order`），由 Provider 自己声明（`core.Displayer`）：docker 为 `DOCKER` / `Docker 容器`，process 为 `PROC` / `程序与脚本`；没有声明的 Provider 取默认值。新增来源后总览自动出现对应板块。
+- `GET /stats/sparklines`（R0）：所有服务近一小时的 CPU 迷你曲线，24 段、每段 150 秒平均，空段为 `null`。
+
 ### 新增（M2 第一批）
 
 - docker Provider（SPEC-0003 A1–A8、A10）：经 unix socket 直接调 Docker Engine API（ADR-0011，固定 `v1.44`，接口白名单由测试证明）；状态映射与原因码（`container_missing`、`container_paused`、`docker_unavailable`、`oom_killed`）；事件监听（先订阅、再全量、再增量，守护进程不可用时只影响 docker 服务）；幂等的启停与原生重启；开机自启与容器重启策略同步（切换先确认、外部改动显示 `boot_mismatch`，`boot-push` / `boot-pull` 两个同步操作）；日志尾部与跟随（有无 TTY、断线续接不重复、日志驱动不可读时说明原因）；资源统计；删除即"取消纳管"，不停止容器。环境变量、挂载源路径、命令行从不读取、记录或返回。

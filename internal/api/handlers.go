@@ -12,6 +12,7 @@ import (
 	"github.com/Aimang2002/operations/internal/auth"
 	"github.com/Aimang2002/operations/internal/core"
 	"github.com/Aimang2002/operations/internal/registry"
+	"github.com/Aimang2002/operations/internal/stats"
 	"github.com/Aimang2002/operations/internal/store/specfs"
 )
 
@@ -344,6 +345,7 @@ func (s *Server) deleteGroup(w http.ResponseWriter, r *http.Request) error {
 func (s *Server) listProviders(w http.ResponseWriter, _ *http.Request) error {
 	type info struct {
 		Kind              string             `json:"kind"`
+		Display           core.Display       `json:"display"`
 		Capabilities      core.CapabilitySet `json:"capabilities"`
 		AutoRepairDefault bool               `json:"auto_repair_default"`
 		Discovers         bool               `json:"discovers"`
@@ -353,7 +355,7 @@ func (s *Server) listProviders(w http.ResponseWriter, _ *http.Request) error {
 	items := []info{}
 	for _, name := range s.d.Providers.Names() {
 		p, _ := s.d.Providers.Get(name)
-		it := info{Kind: p.Kind(), Capabilities: core.UnitCapabilities(p, core.Ref{}), Schema: p.Schema()}
+		it := info{Kind: p.Kind(), Display: core.DisplayOf(p), Capabilities: core.UnitCapabilities(p, core.Ref{}), Schema: p.Schema()}
 		if len(it.Schema) == 0 {
 			it.Schema = core.JSONSchema(`{}`)
 		}
@@ -367,6 +369,7 @@ func (s *Server) listProviders(w http.ResponseWriter, _ *http.Request) error {
 		}
 		items = append(items, it)
 	}
+	sort.SliceStable(items, func(i, j int) bool { return items[i].Display.Order < items[j].Display.Order })
 	writeJSON(w, http.StatusOK, map[string]any{"items": items})
 	return nil
 }
@@ -970,5 +973,20 @@ func (s *Server) unitStats(w http.ResponseWriter, r *http.Request) error {
 		return core.Errorf(core.CodeUnsupported, "unit %s does not report resource usage", v.ID)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"interval": s.d.Stats.Interval().String(), "samples": s.d.Stats.Samples(v.ID)})
+	return nil
+}
+
+func (s *Server) sparklines(w http.ResponseWriter, _ *http.Request) error {
+	units := map[string][]*float64{}
+	for id, vals := range s.d.Stats.Sparklines() {
+		if v, ok := s.d.Units.Get(id); ok && v.Capabilities.Has(core.CapStats) {
+			units[id.String()] = vals
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"window": stats.SparklineWindowName,
+		"points": stats.SparklinePoints,
+		"units":  units,
+	})
 	return nil
 }

@@ -664,6 +664,26 @@ paths:
         "401": {$ref: "#/components/responses/Error"}
         "404": {$ref: "#/components/responses/Error"}
         "501": {$ref: "#/components/responses/Error"}
+  /stats/sparklines:
+    get:
+      operationId: getSparklines
+      tags: [observe]
+      summary: Mini CPU curves of every unit
+      description: |
+        The last hour of `cpu_percent` for every unit that reports resource usage and has samples
+        in that hour, in one request (the overview and the list draw all rows from it). The hour is
+        cut into 24 buckets of 150 seconds, oldest first; each value is the average of the samples
+        in the bucket and `null` when the bucket holds none. Units without samples are left out.
+        Kept in memory like `/units/{id}/stats`: empty after a manager restart until samples arrive.
+        Clients poll it (every 30 s) only while the page is visible; it is not part of the event stream.
+      x-ops-risk: R0
+      responses:
+        "200":
+          description: Curves by unit id.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Sparklines"}
+        "401": {$ref: "#/components/responses/Error"}
   /events/stream:
     get:
       operationId: streamEvents
@@ -796,7 +816,7 @@ paths:
       operationId: listProviders
       tags: [meta]
       summary: List providers
-      description: Enabled providers with their capabilities and the JSON Schema of their spec section, used to render create and edit forms.
+      description: Enabled providers with their display information (`display`), their capabilities and the JSON Schema of their spec section, used to render create and edit forms and the source boards of the overview.
       x-ops-risk: R0
       responses:
         "200":
@@ -1601,6 +1621,18 @@ components:
         cpu_percent: {type: number}
         rss_bytes: {type: integer}
         processes: {type: integer}
+    Sparklines:
+      type: object
+      required: [window, points, units]
+      properties:
+        window: {type: string, example: 1h, description: The time span the curves cover.}
+        points: {type: integer, example: 24, description: Number of values per unit.}
+        units:
+          type: object
+          description: Unit id (node/provider/name) to its values, oldest first.
+          additionalProperties:
+            type: array
+            items: {type: [number, "null"], description: "Average cpu_percent of the bucket; null when no sample fell into it."}
     LoginRequest:
       type: object
       required: [username, password]
@@ -1752,9 +1784,10 @@ components:
         spec_problems: {type: array, items: {$ref: "#/components/schemas/SpecProblem"}}
     ProviderInfo:
       type: object
-      required: [kind, capabilities, schema, templates]
+      required: [kind, display, capabilities, schema, templates]
       properties:
         kind: {type: string}
+        display: {$ref: "#/components/schemas/ProviderDisplay"}
         capabilities: {type: array, items: {$ref: "#/components/schemas/Capability"}}
         auto_repair_default: {type: boolean}
         discovers: {type: boolean, description: "The provider's objects exist on their own and appear in GET /discovered (clients offer adopting existing objects)."}
@@ -1763,6 +1796,19 @@ components:
           additionalProperties: true
           description: JSON Schema of the provider's section of `spec`, with `x-ops-*` UI annotations (see docs/guides/development.md).
         templates: {type: array, items: {$ref: "#/components/schemas/Template"}}
+    ProviderDisplay:
+      type: object
+      description: >-
+        How clients present the provider's units. Declared by the provider itself, so a new
+        provider appears in clients (for example as a board on the overview) without any client
+        change. A provider that declares nothing gets its upper-cased kind as code and title,
+        an empty icon and order 1000.
+      required: [code, title, icon, order]
+      properties:
+        code: {type: string, maxLength: 6, description: "Short upper-case code shown in monospace on the board header (DOCKER, PROC, SYSD)."}
+        title: {type: string, description: "Board title, already in the interface language (zh-CN); clients do not translate it."}
+        icon: {type: string, description: "Icon name from the client's icon table; clients fall back to a generic icon when it is unknown or empty."}
+        order: {type: integer, description: "Sort order of boards; smaller comes first."}
     Template:
       type: object
       required: [id, title, unit]
