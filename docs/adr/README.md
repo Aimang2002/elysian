@@ -31,3 +31,4 @@
 | [0009](0009-docs-first-and-repo.md) | 文档先行；仓库放在服务器上 | 已采纳 |
 | [0010](0010-crash-restart-is-provider-supervision.md) | 崩溃后的自动重启属于 Provider 监督，不走 Job | 已采纳 |
 | [0011](0011-docker-engine-api.md) | 经 unix socket 直接调用 Docker Engine API，不引入官方 SDK | 已采纳 |
+| [0012](0012-charts-and-fonts.md) | 图表：迷你曲线自绘 SVG，完整图表用 uPlot；等宽字体本地打包 | 已采纳 |

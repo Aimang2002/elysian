@@ -61,6 +61,12 @@
 - 客户端跟不上时服务端发送 `event: stream.reset` 并关闭连接，客户端带 `Last-Event-ID` 重连补齐即可。慢客户端不会拖慢服务端。
 - `GET /units/{id}/logs?follow=1&tail=200` 也是 SSE：每行一条 `event: line`，`data` 为 `{"time","text"}`。日志轮转后补不回的部分以 `event: gap`（`data` 为 `{"time","text":"","gap":true}`）标出，表示此处可能有若干行被跳过；不跟随时它是 `lines` 里带 `"gap": true` 的一项。永远不会输出半行。
 
+### 界面重做相关（SPEC-0004）
+
+- `GET /providers` 的每一项带 `display`（`code`、`title`、`icon`、`order`）：由 Provider 自己声明（`core.Displayer`），客户端据此画总览的来源板块，不写死来源种类；没有声明的 Provider 取默认值（种类名大写、标题为种类名、`order` 1000）。`items` 已按 `display.order` 排序。`code` 大写、不超过 6 个字符；`title` 已是界面语言（简体中文），客户端不再翻译。
+- `GET /units/{id}/stats` 增加 `range`（`15m`、`1h`、`6h`、`24h`），响应带 `range` 和实际粒度 `interval`（`10s` 或 `1m`）。`15m`、`1h` 取自细粒度缓冲（每次采样一个点，默认 10 秒一次，保留一小时）；`6h`、`24h` 取自每个服务 1440 个点的 1 分钟缓冲：每个点由该分钟内的细粒度样本聚合而成（`cpu_percent` 取平均，`rss_bytes` 取最大，`cpu_seconds` 和 `processes` 取最后一个，`time` 为该分钟的起点），一分钟结束后才写入；整分钟没有样本就没有点，客户端画成断开，不插值。不传 `range` 时与以前相同：返回细粒度缓冲的全部样本（响应里 `range` 为 `1h`）。取值不在列表里返回 `400 invalid_argument`。每个服务两个缓冲约 70KB，只在内存里，管理器重启后清空。
+- `GET /stats/sparklines`（R0）一次返回所有服务近一小时的 CPU 迷你曲线：`window`（`1h`）、`points`（24）、`units`（服务 id → 24 个 `cpu_percent`，从旧到新）。近一小时切成 24 段，每段 150 秒，值为该段内样本的平均，没有样本的段为 `null`；近一小时内一个样本都没有的服务不出现在 `units` 里。数据与 `/units/{id}/stats` 同源，只在内存里，管理器重启后清空。客户端只在页面可见时每 30 秒拉取一次，不走 SSE。
+
 ### 新建、编辑与预检（M1）
 
 - 表单由两份 JSON Schema 驱动：通用字段 `GET /schemas/unit`，Provider 专属字段 `GET /providers` 的 `schema`；新建时的起步模板也在 `GET /providers` 的 `templates` 里。Schema 里的界面提示用 `x-ops-*` 注解表达（词汇见 [开发指南](../guides/development.md)），前端不按 Provider 类型写逻辑。

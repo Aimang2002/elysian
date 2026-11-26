@@ -3,7 +3,7 @@
 // container (attributes, never its environment), the boot-mismatch banner
 // with its two resolutions, and the note that unregistering leaves the
 // container alone.
-import { NAlert, NButton, NDescriptions, NDescriptionsItem, NModal, NSpace, useMessage } from 'naive-ui'
+import { NButton, NModal, NSpace, useMessage } from 'naive-ui'
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 
@@ -11,7 +11,9 @@ import { ApiError } from '@/api/http'
 import type { UnitView } from '@/api/types'
 import { useUnitsStore } from '@/stores/units'
 import { errorMessage } from '@/utils/errors'
-import { formatDuration, formatTime } from '@/utils/format'
+import Notice from '@/ui/Notice.vue'
+import FactList, { type Fact } from '@/ui/FactList.vue'
+import { formatSpan, formatTime } from '@/utils/format'
 
 import GenericPanel from './GenericPanel.vue'
 
@@ -22,20 +24,23 @@ const { t, te } = useI18n()
 
 const attrs = computed(() => props.unit.status.attributes ?? {})
 const order = ['image', 'container_id', 'created', 'restart_policy', 'network_mode', 'ports', 'log_driver']
-const rows = computed(() =>
-  order
+const uptime = computed(() =>
+  props.unit.status.phase === 'running' && props.unit.status.started_at
+    ? formatSpan((Date.now() - new Date(props.unit.status.started_at).getTime()) / 1000, t)
+    : '',
+)
+const rows = computed<Fact[]>(() => {
+  const out: Fact[] = order
     .filter((k) => attrs.value[k])
     .map((k) => ({
       key: k,
       label: te(`docker.attr.${k}`) ? t(`docker.attr.${k}`) : k,
       value: k === 'created' ? formatTime(attrs.value[k]) : attrs.value[k]!,
-    })),
-)
-const uptime = computed(() =>
-  props.unit.status.phase === 'running' && props.unit.status.started_at
-    ? formatDuration((Date.now() - new Date(props.unit.status.started_at).getTime()) / 1000)
-    : '',
-)
+      mono: k !== 'created',
+    }))
+  if (uptime.value) out.push({ key: 'uptime', label: t('docker.uptime'), value: uptime.value, mono: false })
+  return out
+})
 const setting = computed(() => props.unit.status.boot_setting)
 const name = computed(() => props.unit.unit.metadata.title || props.unit.unit.metadata.name)
 
@@ -69,13 +74,7 @@ async function sync(): Promise<void> {
 
 <template>
   <div class="docker" data-docker-panel>
-    <NAlert
-      v-if="unit.status.boot_mismatch && setting"
-      type="warning"
-      :show-icon="true"
-      class="block"
-      data-boot-mismatch
-    >
+    <Notice v-if="unit.status.boot_mismatch && setting" tone="warn" class="block" data-boot-mismatch>
       <div>{{ t('docker.mismatch') }}</div>
       <div class="tone-muted small">
         {{
@@ -91,15 +90,9 @@ async function sync(): Promise<void> {
         }}</NButton>
         <NButton size="small" data-boot-pull @click="ask = 'boot-pull'">{{ t('docker.pull') }}</NButton>
       </NSpace>
-    </NAlert>
+    </Notice>
     <GenericPanel :unit="unit" />
-    <h3 class="sub">{{ t('docker.title') }}</h3>
-    <NDescriptions :column="1" label-placement="left" size="small" bordered>
-      <NDescriptionsItem v-for="r in rows" :key="r.key" :label="r.label">
-        <span :class="{ mono: r.key !== 'created' }" :data-attr="r.key">{{ r.value }}</span>
-      </NDescriptionsItem>
-      <NDescriptionsItem v-if="uptime" :label="t('docker.uptime')">{{ uptime }}</NDescriptionsItem>
-    </NDescriptions>
+    <FactList :rows="rows" class="docker-facts" />
     <p class="tone-muted small note" data-unregister-note>{{ t('docker.unregisterNote') }}</p>
 
     <NModal
@@ -129,14 +122,10 @@ async function sync(): Promise<void> {
 .actions {
   margin-top: 8px;
 }
-.sub {
-  font-size: 14px;
-  margin: 14px 0 6px;
-}
 .small {
   font-size: 12.5px;
 }
 .note {
-  margin: 10px 0 0;
+  margin: 12px 0 0;
 }
 </style>

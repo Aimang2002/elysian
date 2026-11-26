@@ -10,9 +10,11 @@ import type {
   Job,
   LogLine,
   Me,
+  Node,
   OpsEvent,
   Overview,
   Page,
+  Sparklines,
   StatsSample,
   Token,
   TokenCreated,
@@ -86,6 +88,9 @@ export const api = {
     }),
   unitSchema: () => request<{ schema: JsonSchema }>('GET', '/schemas/unit'),
   providers: () => request<{ items: ProviderInfo[] }>('GET', '/providers'),
+  healthz: () => request<{ status: string; version: string }>('GET', '/healthz', { noAuthRedirect: true }),
+  nodes: () => request<{ items: Node[] }>('GET', '/nodes'),
+  sparklines: () => request<Sparklines>('GET', '/stats/sparklines'),
   deleteUnit: (id: string, o: ChangeOptions = {}) =>
     request<Job>('DELETE', unitPath(id), {
       query: { reason: o.reason, dry_run: o.dryRun },
@@ -114,8 +119,10 @@ export const api = {
     request<Page<OpsEvent>>('GET', `${unitPath(id)}/events`, { query: { cursor, limit } }),
   unitLogs: (id: string, tail = 200) =>
     request<{ lines: LogLine[] }>('GET', `${unitPath(id)}/logs`, { query: { tail } }),
-  unitStats: (id: string) =>
-    request<{ interval: string; samples: StatsSample[] }>('GET', `${unitPath(id)}/stats`),
+  unitStats: (id: string, range?: '15m' | '1h' | '6h' | '24h') =>
+    request<{ range: string; interval: string; samples: StatsSample[] }>('GET', `${unitPath(id)}/stats`, {
+      query: { range },
+    }),
 
   overview: () => request<Overview>('GET', '/overview'),
   listJobs: (cursor?: string, limit = 50) => request<Page<Job>>('GET', '/jobs', { query: { cursor, limit } }),

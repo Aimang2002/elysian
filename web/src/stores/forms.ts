@@ -1,13 +1,17 @@
 import { defineStore } from 'pinia'
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 
 import { api } from '@/api/client'
-import type { JsonSchema, ProviderInfo } from '@/api/types'
+import type { JsonSchema } from '@/api/types'
+
+import { useMetaStore } from './meta'
 
 /** Schemas and templates that drive the create/edit form. */
 export const useFormsStore = defineStore('forms', () => {
   const unitSchema = ref<JsonSchema | null>(null)
-  const providers = ref<ProviderInfo[]>([])
+  const meta = useMetaStore()
+  /** The providers; the meta store owns them (the overview needs their display too). */
+  const providers = computed(() => meta.providers)
   const loading = ref(false)
   const error = ref<unknown>(null)
 
@@ -15,9 +19,9 @@ export const useFormsStore = defineStore('forms', () => {
     if (unitSchema.value && !force) return
     loading.value = true
     try {
-      const [s, p] = await Promise.all([api.unitSchema(), api.providers()])
+      const [s] = await Promise.all([api.unitSchema(), meta.load(force)])
+      if (meta.error) throw meta.error
       unitSchema.value = s.schema
-      providers.value = p.items
       error.value = null
     } catch (e) {
       error.value = e
@@ -26,9 +30,7 @@ export const useFormsStore = defineStore('forms', () => {
     }
   }
 
-  function provider(kind: string | undefined): ProviderInfo | undefined {
-    return providers.value.find((p) => p.kind === kind)
-  }
+  const provider = meta.provider
 
   return { unitSchema, providers, loading, error, load, provider }
 })

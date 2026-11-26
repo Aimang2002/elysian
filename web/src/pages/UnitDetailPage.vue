@@ -1,29 +1,37 @@
 <script setup lang="ts">
-import { NAlert, NButton, NCard, NIcon, NModal, NSpace, NTabPane, NTabs, NTag, useMessage } from 'naive-ui'
+// The service page (design guide 6.4): head with the ID and the actions, the
+// readout strip, the resource card, the log card next to the source's own
+// card (the panel registry), and the folded technical details inside it.
+import { NButton, NIcon, NModal, NSpace, NTag, useMessage } from 'naive-ui'
 import { OpenOutline } from '@vicons/ionicons5'
-import { computed, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { RouterLink, useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 
 import { api } from '@/api/client'
 import { ApiError } from '@/api/http'
-import BootToggle from '@/components/BootToggle.vue'
-import { errorMessage } from '@/utils/errors'
-
-import EventTimeline from '@/components/EventTimeline.vue'
-import LogViewer from '@/components/LogViewer.vue'
 import StateView from '@/components/StateView.vue'
-import StatusLine from '@/components/StatusLine.vue'
-import SyncBadge from '@/components/SyncBadge.vue'
-import UnitActions from '@/components/UnitActions.vue'
-import YamlView from '@/components/YamlView.vue'
 import { panelFor } from '@/panels'
-import { capabilityNoteText } from '@/utils/messages'
+import { present } from '@/status/present'
+import { useMetaStore } from '@/stores/meta'
 import { useUnitsStore } from '@/stores/units'
+import Card from '@/ui/Card.vue'
+import PageHead from '@/ui/PageHead.vue'
+import StatusDot from '@/ui/StatusDot.vue'
+import { errorMessage } from '@/utils/errors'
+import { formatSpan } from '@/utils/format'
+import { capabilityNoteText } from '@/utils/messages'
+
+import HeadActions from './detail/HeadActions.vue'
+import LogsCard from './detail/LogsCard.vue'
+import MetricsCard from './detail/MetricsCard.vue'
+import ReadoutStrip from './detail/ReadoutStrip.vue'
 
 const props = defineProps<{ node: string; provider: string; name: string }>()
 const store = useUnitsStore()
+const meta = useMetaStore()
 const router = useRouter()
+const route = useRoute()
 const message = useMessage()
 const { t, te } = useI18n()
 const askDelete = ref(false)
@@ -63,9 +71,24 @@ async function restartNow(): Promise<void> {
     restarting.value = false
   }
 }
+
 const id = computed(() => `${props.node}/${props.provider}/${props.name}`)
 const unit = computed(() => store.units[id.value])
 const panel = computed(() => (unit.value ? panelFor(unit.value.unit.spec.provider) : null))
+const title = computed(() => unit.value?.unit.metadata.title || unit.value?.unit.metadata.name || '')
+const sourceTitle = computed(() => (unit.value ? meta.displayOf(unit.value.unit.spec.provider).title : ''))
+const pres = computed(() => (unit.value ? present(unit.value) : null))
+
+const now = ref(Date.now())
+const clock = setInterval(() => (now.value = Date.now()), 30_000)
+onBeforeUnmount(() => clearInterval(clock))
+
+const uptime = computed(() => {
+  const at = unit.value?.status.started_at ? Date.parse(unit.value.status.started_at) : NaN
+  return unit.value?.status.phase === 'running' && !Number.isNaN(at) && at > 946684800000
+    ? t('describe.uptime', { span: formatSpan((now.value - at) / 1000, t) })
+    : ''
+})
 
 watch(
   id,
@@ -74,10 +97,23 @@ watch(
   },
   { immediate: true },
 )
+void meta.load()
+
+// "#logs" (the overview's 查看日志) brings the logs card into view and focuses it.
+const logs = ref<InstanceType<typeof LogsCard> | null>(null)
+watch(
+  [() => route.hash, () => unit.value?.id],
+  async ([hash, uid]) => {
+    if (hash !== '#logs' || !uid) return
+    await nextTick()
+    await logs.value?.focusLogs()
+  },
+  { immediate: true, flush: 'post' },
+)
 </script>
 
 <template>
-  <div class="page">
+  <div class="detail">
     <StateView
       :loading="!store.loaded && store.loading"
       :error="!store.loaded ? store.error : null"
@@ -85,81 +121,66 @@ watch(
       :empty-text="t('detail.notFound')"
       @retry="store.resync()"
     >
-      <template v-if="unit">
-        <NAlert v-if="store.outage" type="warning" class="block" :show-icon="true">{{
-          t('conn.staleBanner')
-        }}</NAlert>
-        <header class="head block">
-          <div>
-            <h1>
-              {{ unit.unit.metadata.title || unit.unit.metadata.name }}
-              <NTag v-if="unit.unit.spec.protected" size="small" round :bordered="false">{{
-                t('units.protected')
-              }}</NTag>
-            </h1>
-            <div class="mono tone-muted id">{{ unit.id }}</div>
-            <div class="status">
-              <SyncBadge :status="unit.status" size="large" />
-              <StatusLine :status="unit.status" />
-              <NTag v-if="unit.status.adopted" size="small" :bordered="false">{{ t('units.adopted') }}</NTag>
-              <BootToggle :unit="unit" label />
-            </div>
-            <div v-if="unit.unit.spec.links?.length" class="links" data-links>
-              <a
-                v-for="l in unit.unit.spec.links"
-                :key="l.url"
-                :href="l.url"
-                target="_blank"
-                rel="noopener noreferrer"
-                class="link"
-              >
-                <NIcon :component="OpenOutline" :size="14" aria-hidden="true" />
-                {{ l.title || l.url }}
-              </a>
-            </div>
-          </div>
-          <div class="head-actions">
-            <UnitActions :unit="unit" size="medium" />
-            <NSpace :size="6">
-              <RouterLink
-                v-if="unit.capabilities.includes('edit')"
-                :to="{ name: 'unit-edit', params: { node, provider, name } }"
-              >
-                <NButton size="small" secondary data-edit>{{ t('edit.edit') }}</NButton>
-              </RouterLink>
-              <RouterLink
-                v-if="unit.capabilities.includes('edit')"
-                :to="{ name: 'unit-new', query: { from: unit.id } }"
-              >
-                <NButton size="small" secondary data-duplicate>{{ t('edit.duplicate') }}</NButton>
-              </RouterLink>
-              <NButton
-                v-if="unit.capabilities.includes('delete')"
-                size="small"
-                type="error"
-                secondary
-                data-delete
-                @click="askDelete = true"
-              >
-                {{ unit.delete_stops === false ? t('edit.unregister') : t('edit.delete') }}
-              </NButton>
-            </NSpace>
-          </div>
-        </header>
-        <NAlert
-          v-if="unit.status.restart_required"
-          type="warning"
-          class="block"
-          :show-icon="true"
-          data-restart-required
-        >
+      <template v-if="unit && pres">
+        <PageHead :crumb="`${t('nav.units')} / ${sourceTitle}`" :title="title">
+          <template #aside>
+            <span class="id mono">{{ unit.id }}</span>
+            <NTag v-if="unit.unit.spec.protected" size="small" round :bordered="false">{{
+              t('units.protected')
+            }}</NTag>
+            <NTag v-if="unit.status.adopted" size="small" :bordered="false">{{ t('units.adopted') }}</NTag>
+          </template>
+          <template #summary>
+            <span class="summary" data-detail-summary
+              ><StatusDot :tone="pres.tone" /><span>{{ t(pres.label) }}</span
+              ><span>· {{ unit.unit.spec.enabled ? t('detail.sub.bootOn') : t('detail.sub.bootOff') }}</span
+              ><span v-if="uptime">· {{ uptime }}</span></span
+            >
+          </template>
+          <template #actions>
+            <HeadActions :unit="unit" @delete="askDelete = true" />
+          </template>
+        </PageHead>
+        <div v-if="unit.unit.spec.links?.length" class="links" data-links>
+          <a
+            v-for="l in unit.unit.spec.links"
+            :key="l.url"
+            :href="l.url"
+            target="_blank"
+            rel="noopener noreferrer"
+            class="link"
+          >
+            <NIcon :component="OpenOutline" :size="14" aria-hidden="true" />
+            {{ l.title || l.url }}
+          </a>
+        </div>
+
+        <Card v-if="unit.status.restart_required" tone="warn" data-restart-required>
           <div class="restart">
             <span>{{ t('restart.required') }}</span>
             <NButton size="small" type="primary" :loading="restarting" data-restart-now @click="restartNow">{{
               t('restart.now')
             }}</NButton>
           </div>
-        </NAlert>
+        </Card>
+        <Card v-if="unit.status.capability_notes?.length" data-capability-notes>
+          <div class="notes">
+            <div v-for="(n, i) in unit.status.capability_notes" :key="i">
+              {{ capabilityNoteText(n, t, te) }}
+            </div>
+          </div>
+        </Card>
+
+        <ReadoutStrip :unit="unit" :now="now" />
+        <MetricsCard :unit="unit" />
+
+        <div class="grid">
+          <LogsCard ref="logs" :unit="unit" />
+          <Card class="source" :aria-label="t('detail.sourceCard')" data-source-card>
+            <div class="source-body"><component :is="panel" :unit="unit" /></div>
+          </Card>
+        </div>
+
         <NModal
           :show="askDelete"
           preset="card"
@@ -179,92 +200,47 @@ watch(
             </NSpace>
           </template>
         </NModal>
-        <NAlert
-          v-if="unit.status.capability_notes?.length"
-          type="info"
-          class="block"
-          :show-icon="true"
-          data-capability-notes
-        >
-          <div v-for="(n, i) in unit.status.capability_notes" :key="i">
-            {{ capabilityNoteText(n, t, te) }}
-          </div>
-        </NAlert>
-        <div class="grid">
-          <NCard size="small" class="facts">
-            <component :is="panel" :unit="unit" />
-          </NCard>
-          <NCard size="small" class="tabs">
-            <NTabs
-              type="line"
-              :default-value="unit.capabilities.includes('logs') ? 'logs' : 'events'"
-              animated
-            >
-              <NTabPane v-if="unit.capabilities.includes('logs')" name="logs" :tab="t('detail.tabs.logs')">
-                <LogViewer :key="unit.id" :unit-id="unit.id" />
-              </NTabPane>
-              <NTabPane name="events" :tab="t('detail.tabs.events')">
-                <EventTimeline :key="unit.id" :unit-id="unit.id" />
-              </NTabPane>
-              <NTabPane name="config" :tab="t('detail.tabs.config')">
-                <p class="tone-muted hint">{{ t('config.hint') }}</p>
-                <YamlView :value="unit.unit" />
-              </NTabPane>
-            </NTabs>
-          </NCard>
-        </div>
       </template>
     </StateView>
   </div>
 </template>
 
 <style scoped>
-.block {
-  margin-bottom: 14px;
-}
-.head {
-  display: flex;
-  justify-content: space-between;
-  align-items: flex-start;
-  gap: 12px;
-  flex-wrap: wrap;
-}
-h1 {
-  font-size: 20px;
-  margin: 0;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.id {
-  font-size: 12px;
-  margin: 2px 0 8px;
-}
-.status {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  flex-wrap: wrap;
-}
-.head-actions {
+.detail {
   display: flex;
   flex-direction: column;
-  align-items: flex-end;
-  gap: 8px;
+  gap: var(--card-gap);
+  min-width: 0;
+}
+.id {
+  font-size: var(--fs-xs);
+  color: var(--text-3);
+}
+.summary {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
 }
 .links {
   display: flex;
   flex-wrap: wrap;
-  gap: 10px;
-  margin-top: 8px;
+  gap: 4px 14px;
+  margin-top: -8px;
 }
 .link {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  font-size: 13px;
+  font-size: var(--fs-sm);
+}
+.notes {
+  padding: 12px 20px;
+  font-size: var(--fs-sm);
+  color: var(--text-2);
 }
 .restart {
+  padding: 10px 20px;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -273,16 +249,21 @@ h1 {
 }
 .grid {
   display: grid;
-  grid-template-columns: minmax(260px, 340px) minmax(0, 1fr);
-  gap: 14px;
+  grid-template-columns: minmax(0, 2fr) minmax(260px, 1fr);
+  gap: var(--card-gap);
   align-items: start;
 }
-.hint {
-  font-size: 13px;
+.source-body {
+  padding: 4px 18px 14px;
 }
-@media (max-width: 900px) {
+@media (max-width: 899px) {
   .grid {
     grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 767px) {
+  .detail {
+    gap: 14px;
   }
 }
 </style>

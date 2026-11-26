@@ -8,6 +8,8 @@ import { setHttpHooks } from '@/api/http'
 import { useConfirmStore } from '@/stores/confirm'
 import { useDiscoveryStore } from '@/stores/discovery'
 import { useJobsStore } from '@/stores/jobs'
+import { useMetaStore } from '@/stores/meta'
+import { useSparklinesStore } from '@/stores/sparklines'
 import { useSessionStore } from '@/stores/session'
 import { useUnitsStore } from '@/stores/units'
 
@@ -17,6 +19,8 @@ const units = useUnitsStore()
 const confirm = useConfirmStore()
 const jobs = useJobsStore()
 const discovery = useDiscoveryStore()
+const meta = useMetaStore()
+const sparklines = useSparklinesStore()
 
 setHttpHooks({
   onUnauthenticated: () => {
@@ -44,10 +48,13 @@ watch(
       jobs.watchLive()
       discovery.watchLive()
       void discovery.load()
+      void meta.load()
     } else {
       jobs.unwatch()
       discovery.unwatch()
       units.reset()
+      meta.reset()
+      sparklines.reset()
     }
   },
   { immediate: true },

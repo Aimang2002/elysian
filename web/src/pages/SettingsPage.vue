@@ -1,8 +1,6 @@
 <script setup lang="ts">
 import {
-  NAlert,
   NButton,
-  NCard,
   NCheckboxGroup,
   NCheckbox,
   NDataTable,
@@ -26,8 +24,12 @@ import { api } from '@/api/client'
 import type { Token, TokenCreateRequest } from '@/api/types'
 import GroupSettings from '@/components/GroupSettings.vue'
 import StateView from '@/components/StateView.vue'
+import { navCrumb } from '@/shell/nav'
 import { useSessionStore } from '@/stores/session'
 import { useTokensStore } from '@/stores/tokens'
+import Card from '@/ui/Card.vue'
+import CardHead from '@/ui/CardHead.vue'
+import PageHead from '@/ui/PageHead.vue'
 import { errorMessage } from '@/utils/errors'
 import { formatTime } from '@/utils/format'
 
@@ -188,15 +190,19 @@ onMounted(() => void tokens.load())
 </script>
 
 <template>
-  <div class="page">
-    <NCard :title="t('groups.title')" class="block">
-      <GroupSettings />
-    </NCard>
-    <NCard :title="t('settings.tokens')" class="block">
-      <template #header-extra>
-        <NButton type="primary" size="small" @click="openCreate">{{ t('settings.createToken') }}</NButton>
-      </template>
-      <p class="tone-muted hint">{{ t('settings.tokensHint') }}</p>
+  <div class="settings">
+    <PageHead :crumb="navCrumb(t, 'settings')" :title="t('nav.settings')" />
+
+    <Card aria-labelledby="groups-title" data-settings-groups>
+      <CardHead code="GROUPS" :title="t('groups.title')" title-id="groups-title" />
+      <div class="pad"><GroupSettings /></div>
+    </Card>
+
+    <Card aria-labelledby="tokens-title" data-settings-tokens>
+      <CardHead code="TOKENS" :title="t('settings.tokens')" title-id="tokens-title">
+        <NButton type="primary" @click="openCreate">{{ t('settings.createToken') }}</NButton>
+      </CardHead>
+      <p class="hint pad">{{ t('settings.tokensHint') }}</p>
       <StateView
         :loading="!tokens.loaded && tokens.loading"
         :error="tokens.error"
@@ -204,38 +210,48 @@ onMounted(() => void tokens.load())
         :empty-text="t('settings.tokensEmpty')"
         @retry="tokens.load()"
       >
-        <NDataTable
-          :columns="columns"
-          :data="tokens.items"
-          :row-key="(tok: Token) => tok.id"
-          size="small"
-          :scroll-x="900"
-        />
-      </StateView>
-    </NCard>
-
-    <NCard :title="t('settings.password')" class="block">
-      <p v-if="!isUser" class="tone-muted">{{ t('settings.passwordUserOnly') }}</p>
-      <NForm v-else style="max-width: 360px" @submit.prevent="changePassword">
-        <NFormItem :label="t('settings.currentPassword')">
-          <NInput
-            v-model:value="pw.current"
-            type="password"
-            :input-props="{ autocomplete: 'current-password' }"
+        <div class="table">
+          <NDataTable
+            :columns="columns"
+            :data="tokens.items"
+            :row-key="(tok: Token) => tok.id"
+            size="small"
+            :bordered="false"
+            :scroll-x="900"
           />
-        </NFormItem>
-        <NFormItem :label="t('settings.newPassword')">
-          <NInput v-model:value="pw.next" type="password" :input-props="{ autocomplete: 'new-password' }" />
-        </NFormItem>
-        <NFormItem :label="t('settings.repeatPassword')">
-          <NInput v-model:value="pw.repeat" type="password" :input-props="{ autocomplete: 'new-password' }" />
-        </NFormItem>
-        <NAlert v-if="pwError" type="error" class="alert">{{ pwError }}</NAlert>
-        <NButton type="primary" :loading="pwBusy" attr-type="submit" @click="changePassword">{{
-          t('common.save')
-        }}</NButton>
-      </NForm>
-    </NCard>
+        </div>
+      </StateView>
+    </Card>
+
+    <Card aria-labelledby="password-title" data-settings-password>
+      <CardHead code="ACCOUNT" :title="t('settings.password')" title-id="password-title" />
+      <div class="pad">
+        <p v-if="!isUser" class="tone-muted">{{ t('settings.passwordUserOnly') }}</p>
+        <NForm v-else class="pw-form" @submit.prevent="changePassword">
+          <NFormItem :label="t('settings.currentPassword')">
+            <NInput
+              v-model:value="pw.current"
+              type="password"
+              :input-props="{ autocomplete: 'current-password' }"
+            />
+          </NFormItem>
+          <NFormItem :label="t('settings.newPassword')">
+            <NInput v-model:value="pw.next" type="password" :input-props="{ autocomplete: 'new-password' }" />
+          </NFormItem>
+          <NFormItem :label="t('settings.repeatPassword')">
+            <NInput
+              v-model:value="pw.repeat"
+              type="password"
+              :input-props="{ autocomplete: 'new-password' }"
+            />
+          </NFormItem>
+          <p v-if="pwError" class="error" role="alert">{{ pwError }}</p>
+          <NButton type="primary" :loading="pwBusy" attr-type="submit" @click="changePassword">{{
+            t('common.save')
+          }}</NButton>
+        </NForm>
+      </div>
+    </Card>
 
     <NModal
       v-model:show="showCreate"
@@ -265,7 +281,7 @@ onMounted(() => void tokens.load())
         <NFormItem :label="t('settings.expires')">
           <NSelect v-model:value="form.expires" :options="expiresOptions" />
         </NFormItem>
-        <NAlert v-if="formError" type="error" class="alert">{{ formError }}</NAlert>
+        <p v-if="formError" class="error" role="alert">{{ formError }}</p>
       </NForm>
       <template #footer>
         <NSpace justify="end">
@@ -284,7 +300,7 @@ onMounted(() => void tokens.load())
       style="max-width: 520px"
       @close="secret = null"
     >
-      <NAlert type="warning" class="alert">{{ t('settings.secretHint') }}</NAlert>
+      <p class="warn-note">{{ t('settings.secretHint') }}</p>
       <NInput :value="secret ?? ''" readonly class="mono" />
       <template #footer>
         <NSpace justify="end">
@@ -297,14 +313,47 @@ onMounted(() => void tokens.load())
 </template>
 
 <style scoped>
-.block {
-  margin-bottom: 16px;
+.settings {
+  display: flex;
+  flex-direction: column;
+  gap: var(--card-gap);
+  min-width: 0;
+}
+.pad {
+  padding: 14px 20px 18px;
 }
 .hint {
-  font-size: 13px;
-  margin-top: 0;
+  margin: 0;
+  font-size: var(--fs-sm);
+  color: var(--text-3);
 }
-.alert {
-  margin-bottom: 12px;
+.table {
+  padding: 0 8px 8px;
+}
+.table :deep(.n-data-table-th) {
+  height: 40px;
+  font-size: var(--fs-xs);
+  white-space: nowrap;
+}
+.pw-form {
+  max-width: 360px;
+}
+.error {
+  margin: 0 0 12px;
+  font-size: var(--fs-sm);
+  color: var(--danger);
+}
+.warn-note {
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--warn-line);
+  border-radius: var(--r-md);
+  background: var(--warn-soft);
+  font-size: var(--fs-sm);
+}
+@media (max-width: 767px) {
+  .pad {
+    padding: 12px 16px 16px;
+  }
 }
 </style>

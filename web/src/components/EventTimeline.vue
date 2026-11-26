@@ -7,7 +7,7 @@ import type { OpsEvent } from '@/api/types'
 import StateView from '@/components/StateView.vue'
 import { useTimelineStore } from '@/stores/timeline'
 import { formatTime } from '@/utils/format'
-import { statusReasonText } from '@/utils/messages'
+import { jobActionLabel, statusReasonText } from '@/utils/messages'
 
 const props = defineProps<{ unitId: string }>()
 const store = useTimelineStore()
@@ -74,7 +74,7 @@ function describe(ev: OpsEvent): { text: string; type: ItemType } {
       const step = (d.step ?? {}) as Record<string, unknown>
       return {
         text: t('events.step', {
-          action: label('jobs.actions', d.action),
+          action: jobActionLabel(String(d.action ?? ''), t, te),
           state: label('jobs.stepStates', step.state),
         }),
         type: step.state === 'failed' ? 'error' : 'default',

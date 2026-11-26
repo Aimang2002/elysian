@@ -19,6 +19,7 @@
 |---|---|
 | [overview.md](architecture/overview.md) | 总体设计：概念、状态模型、分层、扩展点、迁移方案 |
 | [ai-access.md](architecture/ai-access.md) | AI 接入：主体、风险分级、权限档位、审批、护栏 |
+| [ui-design.md](architecture/ui-design.md) | 界面设计规范：设计令牌、状态呈现、页面骨架、交互规则 |
 | [alerting.md](architecture/alerting.md) | 告警：规则、生命周期、抑制、路由、自动处置 |
 
 ## 该写哪种文档

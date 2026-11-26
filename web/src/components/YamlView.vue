@@ -1,4 +1,6 @@
 <script setup lang="ts">
+// A value as highlighted YAML, read-only (the configuration tab, the
+// preflight). Colours are tokens, so it follows the theme.
 import { computed } from 'vue'
 
 import { highlightLine, toYaml } from '@/utils/yaml'
@@ -16,11 +18,24 @@ const lines = computed(() => toYaml(props.value).trimEnd().split('\n').map(highl
 <style scoped>
 .yaml {
   margin: 0;
-  padding: 12px;
-  border: 1px solid var(--ops-border);
-  border-radius: 6px;
-  background: var(--ops-surface);
-  font-size: 13px;
+  padding: 12px 14px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--r-md);
+  background: var(--hover);
+  font-size: var(--fs-sm);
   overflow-x: auto;
+}
+.y-key {
+  color: var(--accent);
+}
+.y-string {
+  color: var(--ok);
+}
+.y-number,
+.y-bool {
+  color: var(--warn);
+}
+.y-punct {
+  color: var(--text-3);
 }
 </style>

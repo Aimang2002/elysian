@@ -540,9 +540,47 @@ export interface paths {
         };
         /**
          * Recent CPU and memory samples of a unit
-         * @description Samples kept in memory for the last hours (oldest first). Empty after a manager restart until new samples arrive. Not a long-term metrics store.
+         * @description Samples kept in memory, oldest first. Empty after a manager restart until new samples
+         *     arrive. Not a long-term metrics store: the buffers are lost on restart.
+         *
+         *     `range` picks how far back to look and, with it, the granularity:
+         *     `15m` and `1h` come from the fine buffer (one sample per sampling interval, 10 s by
+         *     default, one hour kept); `6h` and `24h` come from the 1-minute buffer (1440 points, 24 hours).
+         *     Each minute point is built from the fine samples of that minute: `cpu_percent` is their mean,
+         *     `rss_bytes` their maximum, `cpu_seconds` and `processes` the last values; `time` is the start
+         *     of the minute. A minute without any sample has no point (clients draw a gap, never interpolate).
+         *     A minute point is written when the minute is over. The response says which range was served and
+         *     the actual `interval` (`10s`, `1m`).
+         *
+         *     Without `range` the response is what it always was: every sample of the fine buffer (`range` in
+         *     the response is then `1h`). Memory: about 48 bytes per point, roughly 70 KB per unit for both buffers.
          */
         get: operations["getUnitStats"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/stats/sparklines": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Mini CPU curves of every unit
+         * @description The last hour of `cpu_percent` for every unit that reports resource usage and has samples
+         *     in that hour, in one request (the overview and the list draw all rows from it). The hour is
+         *     cut into 24 buckets of 150 seconds, oldest first; each value is the average of the samples
+         *     in the bucket and `null` when the bucket holds none. Units without samples are left out.
+         *     Kept in memory like `/units/{id}/stats`: empty after a manager restart until samples arrive.
+         *     Clients poll it (every 30 s) only while the page is visible; it is not part of the event stream.
+         */
+        get: operations["getSparklines"];
         put?: never;
         post?: never;
         delete?: never;
@@ -673,7 +711,7 @@ export interface paths {
         };
         /**
          * List providers
-         * @description Enabled providers with their capabilities and the JSON Schema of their spec section, used to render create and edit forms.
+         * @description Enabled providers with their display information (`display`), their capabilities and the JSON Schema of their spec section, used to render create and edit forms and the source boards of the overview.
          */
         get: operations["listProviders"];
         put?: never;
@@ -1380,6 +1418,22 @@ export interface components {
             rss_bytes: number;
             processes: number;
         };
+        Sparklines: {
+            /**
+             * @description The time span the curves cover.
+             * @example 1h
+             */
+            window: string;
+            /**
+             * @description Number of values per unit.
+             * @example 24
+             */
+            points: number;
+            /** @description Unit id (node/provider/name) to its values, oldest first. */
+            units: {
+                [key: string]: (number | null)[];
+            };
+        };
         LoginRequest: {
             username: string;
             /** Format: password */
@@ -1526,6 +1580,7 @@ export interface components {
         };
         ProviderInfo: {
             kind: string;
+            display: components["schemas"]["ProviderDisplay"];
             capabilities: components["schemas"]["Capability"][];
             auto_repair_default?: boolean;
             /** @description The provider's objects exist on their own and appear in GET /discovered (clients offer adopting existing objects). */
@@ -1535,6 +1590,17 @@ export interface components {
                 [key: string]: unknown;
             };
             templates: components["schemas"]["Template"][];
+        };
+        /** @description How clients present the provider's units. Declared by the provider itself, so a new provider appears in clients (for example as a board on the overview) without any client change. A provider that declares nothing gets its upper-cased kind as code and title, an empty icon and order 1000. */
+        ProviderDisplay: {
+            /** @description Short upper-case code shown in monospace on the board header (DOCKER, PROC, SYSD). */
+            code: string;
+            /** @description Board title, already in the interface language (zh-CN); clients do not translate it. */
+            title: string;
+            /** @description Icon name from the client's icon table; clients fall back to a generic icon when it is unknown or empty. */
+            icon: string;
+            /** @description Sort order of boards; smaller comes first. */
+            order: number;
         };
         /** @description A starting point for a new unit offered by a provider. `unit` is a partial unit document that prefills the create form. */
         Template: {
@@ -2375,7 +2441,10 @@ export interface operations {
     };
     getUnitStats: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description How far back to look. Default `1h` (the whole fine buffer). */
+                range?: "15m" | "1h" | "6h" | "24h";
+            };
             header?: never;
             path: {
                 node: components["parameters"]["Node"];
@@ -2393,14 +2462,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
+                        /** @enum {string} */
+                        range: "15m" | "1h" | "6h" | "24h";
+                        /** @description Granularity of the points: the sampling interval (`10s`) or `1m`. */
                         interval: string;
                         samples: components["schemas"]["StatsSample"][];
                     };
                 };
             };
+            400: components["responses"]["Error"];
             401: components["responses"]["Error"];
             404: components["responses"]["Error"];
             501: components["responses"]["Error"];
+        };
+    };
+    getSparklines: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Curves by unit id. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Sparklines"];
+                };
+            };
+            401: components["responses"]["Error"];
         };
     };
     streamEvents: {

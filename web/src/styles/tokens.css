@@ -1,0 +1,235 @@
+/*
+ * Design tokens (docs/architecture/ui-design.md, section 2). Together with
+ * styles/theme.ts this is the only place colour literals may appear; a test
+ * (styles/tokens.test.ts) keeps the two in step and fails on a colour
+ * literal anywhere else under web/src (.vue and .ts files).
+ *
+ * Night is the default; day is chosen by data-theme="light", or, while
+ * <html> has no data-theme, by prefers-color-scheme.
+ */
+
+:root {
+  /* Type */
+  --font-sans:
+    -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei UI',
+    'Microsoft YaHei', sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, monospace;
+  --fs-mono-xs: 10.5px;
+  --fs-eyebrow: 11px;
+  --fs-xs: 12px;
+  --fs-sm: 13px;
+  --fs-md: 14px;
+  --fs-lg: 20px;
+  --fs-xl: 24px;
+  --fs-readout: 32px;
+
+  /* Size, spacing, radius */
+  --space: 4px;
+  --page-pad: 24px;
+  --card-gap: 20px;
+  --r-sm: 6px;
+  --r-md: 10px;
+  --r-lg: 14px;
+  --r-pill: 999px;
+  --control-h: 36px;
+  --topbar-h: 56px;
+  --sidebar-w: 232px;
+  --content-max: 1340px;
+  --ease: 140ms ease-out;
+}
+
+/* Phone: 52px top bar, 40px controls, 16px page padding. */
+@media (max-width: 767px) {
+  :root {
+    --page-pad: 16px;
+    --control-h: 40px;
+    --topbar-h: 52px;
+  }
+}
+
+/* Night */
+:root,
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --bg: #0f1118;
+  --card: rgba(24, 27, 38, 0.86);
+  --glass: rgba(20, 23, 33, 0.72);
+  --pop: #1a1d29;
+  --hover: rgba(205, 210, 255, 0.06);
+  --grid: rgba(205, 210, 255, 0.05);
+  --glow-a: rgba(140, 124, 255, 0.2);
+  --glow-b: rgba(56, 189, 248, 0.1);
+  --spot: rgba(160, 146, 255, 0.14);
+  --text: #e8eaf3;
+  --text-2: #a9aec3;
+  --text-3: #8c92a9;
+  --line: rgba(205, 210, 255, 0.08);
+  --line-2: rgba(205, 210, 255, 0.14);
+  --line-strong: #5e6582;
+  --accent: #a396ff;
+  --accent-soft: rgba(163, 150, 255, 0.13);
+  --accent-line: rgba(163, 150, 255, 0.45);
+  --primary: #e8eaf3;
+  --on-primary: #0f1118;
+  --terminal-bg: #0b0d13;
+  --terminal-text: #d9dce8;
+  --terminal-dim: #6e7590;
+  --ansi-0: #4b5266;
+  --ansi-1: #f47174;
+  --ansi-2: #4ade80;
+  --ansi-3: #f2c46d;
+  --ansi-4: #7cb4ff;
+  --ansi-5: #c792ea;
+  --ansi-6: #5bd1d7;
+  --ansi-7: #d9dce8;
+  --ansi-8: #6e7590;
+  --ansi-9: #ff8f9b;
+  --ansi-10: #86efac;
+  --ansi-11: #f9d98a;
+  --ansi-12: #a5cbff;
+  --ansi-13: #ddb6f2;
+  --ansi-14: #8ce3e8;
+  --ansi-15: #ffffff;
+  --ok: #4ade80;
+  --warn: #f2c46d;
+  --warn-soft: rgba(242, 196, 109, 0.07);
+  --warn-line: rgba(242, 196, 109, 0.35);
+  --on-warn: #1b1404;
+  --danger: #f47174;
+  --danger-soft: rgba(244, 113, 116, 0.08);
+  --danger-line: rgba(244, 113, 116, 0.35);
+  --on-danger: #1f0809;
+  --busy: #7cb4ff;
+  --busy-soft: rgba(124, 180, 255, 0.08);
+  --muted: #5e6582;
+  --unknown: var(--line-2);
+  --series-1: #8370ee;
+  --series-1-fill: rgba(131, 112, 238, 0.14);
+  --series-2: #2c9fd0;
+  --shadow-pop: 0 10px 30px rgba(0, 0, 0, 0.45);
+}
+
+/* Day, chosen explicitly */
+:root[data-theme='light'] {
+  color-scheme: light;
+  --bg: #f4f3ef;
+  --card: rgba(255, 255, 255, 0.86);
+  --glass: rgba(255, 255, 255, 0.72);
+  --pop: #ffffff;
+  --hover: rgba(22, 23, 42, 0.05);
+  --grid: rgba(30, 32, 64, 0.06);
+  --glow-a: rgba(110, 92, 240, 0.16);
+  --glow-b: rgba(38, 166, 214, 0.12);
+  --spot: rgba(110, 92, 240, 0.1);
+  --text: #16172a;
+  --text-2: #474b61;
+  --text-3: #5c6177;
+  --line: rgba(22, 23, 42, 0.08);
+  --line-2: rgba(22, 23, 42, 0.14);
+  --line-strong: #9ea2b5;
+  --accent: #5a45dd;
+  --accent-soft: rgba(90, 69, 221, 0.1);
+  --accent-line: rgba(90, 69, 221, 0.5);
+  --primary: #16172a;
+  --on-primary: #ffffff;
+  --terminal-bg: #0b0d13;
+  --terminal-text: #d9dce8;
+  --terminal-dim: #6e7590;
+  --ansi-0: #4b5266;
+  --ansi-1: #f47174;
+  --ansi-2: #4ade80;
+  --ansi-3: #f2c46d;
+  --ansi-4: #7cb4ff;
+  --ansi-5: #c792ea;
+  --ansi-6: #5bd1d7;
+  --ansi-7: #d9dce8;
+  --ansi-8: #6e7590;
+  --ansi-9: #ff8f9b;
+  --ansi-10: #86efac;
+  --ansi-11: #f9d98a;
+  --ansi-12: #a5cbff;
+  --ansi-13: #ddb6f2;
+  --ansi-14: #8ce3e8;
+  --ansi-15: #ffffff;
+  --ok: #15803d;
+  --warn: #a15c07;
+  --warn-soft: rgba(234, 170, 40, 0.1);
+  --warn-line: rgba(161, 92, 7, 0.35);
+  --on-warn: #ffffff;
+  --danger: #b42318;
+  --danger-soft: rgba(220, 38, 38, 0.07);
+  --danger-line: rgba(180, 35, 24, 0.35);
+  --on-danger: #ffffff;
+  --busy: #1d5fd1;
+  --busy-soft: rgba(29, 95, 209, 0.07);
+  --muted: #a3a7b8;
+  --unknown: var(--line-2);
+  --series-1: #5a45dd;
+  --series-1-fill: rgba(90, 69, 221, 0.1);
+  --series-2: #1d8ec0;
+  --shadow-pop: 0 10px 30px rgba(22, 23, 42, 0.14);
+}
+
+/* Day, by the system setting, while the user has not chosen (and the inline
+   script in index.html has not run, for example with scripts disabled). */
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme]) {
+    color-scheme: light;
+    --bg: #f4f3ef;
+    --card: rgba(255, 255, 255, 0.86);
+    --glass: rgba(255, 255, 255, 0.72);
+    --pop: #ffffff;
+    --hover: rgba(22, 23, 42, 0.05);
+    --grid: rgba(30, 32, 64, 0.06);
+    --glow-a: rgba(110, 92, 240, 0.16);
+    --glow-b: rgba(38, 166, 214, 0.12);
+    --spot: rgba(110, 92, 240, 0.1);
+    --text: #16172a;
+    --text-2: #474b61;
+    --text-3: #5c6177;
+    --line: rgba(22, 23, 42, 0.08);
+    --line-2: rgba(22, 23, 42, 0.14);
+    --line-strong: #9ea2b5;
+    --accent: #5a45dd;
+    --accent-soft: rgba(90, 69, 221, 0.1);
+    --accent-line: rgba(90, 69, 221, 0.5);
+    --primary: #16172a;
+    --on-primary: #ffffff;
+    --terminal-bg: #0b0d13;
+    --terminal-text: #d9dce8;
+    --terminal-dim: #6e7590;
+    --ansi-0: #4b5266;
+    --ansi-1: #f47174;
+    --ansi-2: #4ade80;
+    --ansi-3: #f2c46d;
+    --ansi-4: #7cb4ff;
+    --ansi-5: #c792ea;
+    --ansi-6: #5bd1d7;
+    --ansi-7: #d9dce8;
+    --ansi-8: #6e7590;
+    --ansi-9: #ff8f9b;
+    --ansi-10: #86efac;
+    --ansi-11: #f9d98a;
+    --ansi-12: #a5cbff;
+    --ansi-13: #ddb6f2;
+    --ansi-14: #8ce3e8;
+    --ansi-15: #ffffff;
+    --ok: #15803d;
+    --warn: #a15c07;
+    --warn-soft: rgba(234, 170, 40, 0.1);
+    --warn-line: rgba(161, 92, 7, 0.35);
+    --on-warn: #ffffff;
+    --danger: #b42318;
+    --danger-soft: rgba(220, 38, 38, 0.07);
+    --danger-line: rgba(180, 35, 24, 0.35);
+    --on-danger: #ffffff;
+    --busy: #1d5fd1;
+    --busy-soft: rgba(29, 95, 209, 0.07);
+    --muted: #a3a7b8;
+    --unknown: var(--line-2);
+    --series-1: #5a45dd;
+    --series-1-fill: rgba(90, 69, 221, 0.1);
+    --series-2: #1d8ec0;
+    --shadow-pop: 0 10px 30px rgba(22, 23, 42, 0.14);
+  }
+}

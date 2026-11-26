@@ -4,7 +4,8 @@
 // setting; adopting never changes the object) and protected. Problems with
 // the name come back as field errors and are shown under the field; the
 // name is never changed silently.
-import { NAlert, NButton, NForm, NFormItem, NInput, NModal, NSwitch } from 'naive-ui'
+import { NButton, NForm, NFormItem, NInput, NModal, NSwitch } from 'naive-ui'
+import Notice from '@/ui/Notice.vue'
 import { computed, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
@@ -119,7 +120,7 @@ async function submit(): Promise<void> {
       <NFormItem :label="t('inbox.dialog.protected')" :feedback="t('inbox.dialog.protectedHint')">
         <NSwitch v-model:value="form.protected" data-adopt-protected />
       </NFormItem>
-      <NAlert v-if="error" type="error" :show-icon="true" data-adopt-error>{{ error }}</NAlert>
+      <Notice v-if="error" data-adopt-error>{{ error }}</Notice>
     </NForm>
     <template #footer>
       <div class="footer">

@@ -1,19 +1,38 @@
 <script setup lang="ts">
-import { NButton, NResult } from 'naive-ui'
+import { NButton } from 'naive-ui'
 import { useI18n } from 'vue-i18n'
 import { RouterLink } from 'vue-router'
 
+import Card from '@/ui/Card.vue'
+import Eyebrow from '@/ui/Eyebrow.vue'
+
 const { t } = useI18n()
+const code = '404'
 </script>
 
 <template>
-  <div class="page">
-    <NResult status="404" :title="t('notFound.title')">
-      <template #footer>
-        <RouterLink :to="{ name: 'overview' }">
-          <NButton>{{ t('common.backHome') }}</NButton>
-        </RouterLink>
-      </template>
-    </NResult>
-  </div>
+  <Card class="nf" data-not-found>
+    <div class="body">
+      <Eyebrow>{{ code }}</Eyebrow>
+      <h1 class="title">{{ t('notFound.title') }}</h1>
+      <RouterLink :to="{ name: 'overview' }">
+        <NButton>{{ t('common.backHome') }}</NButton>
+      </RouterLink>
+    </div>
+  </Card>
 </template>
+
+<style scoped>
+.body {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 28px 24px;
+}
+.title {
+  margin: 0;
+  font-size: var(--fs-lg);
+  font-weight: 600;
+}
+</style>

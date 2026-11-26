@@ -34,6 +34,16 @@ const (
 	ActionUnignore Action = "discovered.unignore"
 )
 
+// AllActions lists every job action. Clients and tests that must cover each
+// one (every action has a translated name in the web UI) range over it; a new
+// action constant is added here too.
+func AllActions() []Action {
+	return []Action{
+		ActionStart, ActionStop, ActionRestart, ActionApply, ActionDelete, ActionEnable, ActionDisable,
+		ActionBootPush, ActionBootPull, ActionBootStart, ActionAdopt, ActionIgnore, ActionUnignore,
+	}
+}
+
 // ObjectAction reports whether a's steps name objects instead of units.
 func ObjectAction(a Action) bool {
 	return a == ActionAdopt || a == ActionIgnore || a == ActionUnignore

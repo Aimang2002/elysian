@@ -1,50 +1,122 @@
 <script setup lang="ts">
-// The one-glance page: what should run but does not is pinned on top;
-// healthy units stay quiet.
-import { NAlert, NButton, NCollapse, NCollapseItem, NIcon, NModal, NSpace, NTag, useMessage } from 'naive-ui'
-import { CheckmarkCircle, ChevronDownOutline, ChevronForwardOutline } from '@vicons/ionicons5'
-import { computed, onBeforeUnmount, ref } from 'vue'
+// The one-glance page (design guide 6.2): a verdict with its readouts, the
+// services that need attention with one action each, and one board per
+// source (from the provider's own `display`) with a near-hour CPU curve.
+import { NButton, NModal, NSpace, useMessage } from 'naive-ui'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { RouterLink } from 'vue-router'
 
 import { api } from '@/api/client'
-import type { BatchAction, BatchTargets } from '@/api/types'
+import type { BatchAction, BatchTargets, UnitView } from '@/api/types'
 import BatchDialog from '@/components/BatchDialog.vue'
 import StateView from '@/components/StateView.vue'
-import UnitRow from '@/components/UnitRow.vue'
-import { unitRoute } from '@/router'
+import { describeUnit } from '@/status/describe'
+import { present } from '@/status/present'
+import { useMetaStore } from '@/stores/meta'
+import { useSparklinesStore } from '@/stores/sparklines'
 import { useUnitsStore } from '@/stores/units'
+import Card from '@/ui/Card.vue'
+import CardHead from '@/ui/CardHead.vue'
+import Colophon from '@/ui/Colophon.vue'
+import PageHead from '@/ui/PageHead.vue'
 import { errorMessage } from '@/utils/errors'
-import { formatDuration, formatTime } from '@/utils/format'
+import { formatDuration, formatPoint, formatSpan } from '@/utils/format'
 import { statusReasonText } from '@/utils/messages'
-import { stateOf, syncLook, type StateKey } from '@/utils/status'
+
+import AttentionCard from './overview/AttentionCard.vue'
+import SourceBoard from './overview/SourceBoard.vue'
+import StatusCard from './overview/StatusCard.vue'
+import { verdictOf } from './overview/verdict'
 
 const store = useUnitsStore()
+const meta = useMetaStore()
+const sparklines = useSparklinesStore()
 const message = useMessage()
 const { t, te } = useI18n()
 
-// Four tiles always; "不该运行却在运行", "频繁重启" and "状态未知" only
-// when non-zero.
-const tiles = computed<StateKey[]>(() => [
-  'ok',
-  'drifted',
-  ...(store.counts.should_stop > 0 ? (['should_stop'] as const) : []),
-  ...(store.counts.flapping > 0 ? (['flapping'] as const) : []),
-  'held',
-  'converging',
-  ...(store.counts.unknown > 0 ? (['unknown'] as const) : []),
-])
+// The near-hour curves refresh every 30 s while this page is visible.
+let stopPolling: (() => void) | null = null
+onMounted(() => {
+  stopPolling = sparklines.watch()
+  void meta.load()
+})
 
-// A provider that cannot be reached (the Docker daemon) gets one banner
-// with the cause and the number of units whose state is therefore
-// unknown; the units are collapsed under it, not listed as problems.
+const now = ref(Date.now())
+const clock = setInterval(() => (now.value = Date.now()), 30_000)
+onBeforeUnmount(() => {
+  clearInterval(clock)
+  stopPolling?.()
+})
+
+// --- verdict -----------------------------------------------------------------
+
+// A source that cannot be asked: its units are "unknown", and it explains
+// the verdict (DEGRADED) with the cause.
 const unreachable = computed(() =>
   store.unobservable.map((g) => ({
     provider: g.provider,
+    units: g.units.length,
     text: statusReasonText(g.units[0]!.status, t, te),
-    units: g.units,
   })),
 )
+const verdict = computed(() => verdictOf({ counts: store.counts, unreachable: unreachable.value }))
+
+const providerLabel = (kind: string): string =>
+  te(`providerKind.${kind}`) ? t(`providerKind.${kind}`) : kind
+
+const sentence = computed(() => {
+  const v = verdict.value
+  const params: Record<string, unknown> = { count: v.sentence.count }
+  if (v.kind === 'degraded')
+    params.providers = unreachable.value.map((g) => providerLabel(g.provider)).join('、')
+  return t(v.sentence.key, params)
+})
+
+const explain = computed(() => {
+  const v = verdict.value
+  const c = store.counts
+  if (v.kind === 'degraded') {
+    const cause = unreachable.value
+      .map((g) => g.text)
+      .filter(Boolean)
+      .join('；')
+    return c.attention > 0
+      ? `${cause}。${t('overview.explain.alsoAttention', { count: c.attention })}`
+      : `${cause}。`
+  }
+  if (v.kind === 'attention') {
+    const first = store.problems[0]!
+    const name = first.unit.metadata.title || first.unit.metadata.name
+    const state = t(present(first).label)
+    return store.problems.length === 1
+      ? t('overview.explain.attentionOne', { title: name, detail: describeUnit(first, t, te) || state })
+      : t('overview.explain.attentionMany', { title: name, state })
+  }
+  const parts = [t('overview.explain.nominal')]
+  if (c.busy > 0) parts.push(t('overview.explain.busy', { count: c.busy }))
+  if (c.held > 0) parts.push(t('overview.explain.held', { count: c.held }))
+  return parts.join(' ')
+})
+
+// --- boards ----------------------------------------------------------------------
+
+/** One board per provider that has units, in the order the providers declare. */
+const boards = computed(() => {
+  const by = new Map<string, UnitView[]>()
+  for (const u of store.list) by.set(u.unit.spec.provider, [...(by.get(u.unit.spec.provider) ?? []), u])
+  return [...by.entries()]
+    .map(([kind, units]) => ({
+      display: meta.displayOf(kind),
+      // A stable order, so rows do not jump around when states change.
+      units: units.sort((a, b) =>
+        (a.unit.metadata.title || a.unit.metadata.name).localeCompare(
+          b.unit.metadata.title || b.unit.metadata.name,
+        ),
+      ),
+    }))
+    .sort((a, b) => a.display.order - b.display.order || a.display.code.localeCompare(b.display.code))
+})
 
 const startable = computed(() =>
   store.problems.filter(
@@ -52,35 +124,28 @@ const startable = computed(() =>
   ),
 )
 
-// --- boot summary: in progress, all ready, or some not ready -------------
-
-const now = ref(Date.now())
-const clock = setInterval(() => (now.value = Date.now()), 30_000)
-onBeforeUnmount(() => clearInterval(clock))
+// --- the line under the title: boot time, uptime and the boot result --------
 
 const bootView = computed(() => {
   const b = store.boot
   if (!b) return null
-  const started = t('overview.bootStarted', { time: formatTime(b.started_at) })
+  const parts: string[] = [t('overview.bootStarted', { time: formatPoint(b.started_at, t, now.value) })]
+  const up = (now.value - new Date(b.started_at).getTime()) / 1000
   if (!b.settled_at) {
     const p = b.progress ?? { ready: 0, total: b.units?.length ?? 0 }
     return {
       kind: 'progress',
-      started,
+      parts,
       text: t('bootRec.inProgress', { ready: p.ready ?? 0, total: p.total ?? 0 }),
     }
   }
   const sum = b.summary
-  if (!sum || sum.total === 0) {
-    const up = (now.value - new Date(b.started_at).getTime()) / 1000
-    return { kind: 'quiet', started, text: t('overview.bootUptime', { duration: formatDuration(up) }) }
-  }
-  if (sum.not_ready > 0) {
-    return { kind: 'bad', started, text: t('bootRec.notReady', { count: sum.not_ready }) }
-  }
+  parts.push(t('overview.bootUptime', { duration: formatSpan(up, t) }))
+  if (!sum || sum.total === 0) return { kind: 'quiet', parts, text: '' }
+  if (sum.not_ready > 0) return { kind: 'bad', parts, text: t('bootRec.notReady', { count: sum.not_ready }) }
   return {
     kind: 'ok',
-    started,
+    parts,
     text: t('bootRec.allReady', { total: sum.total, duration: formatDuration(sum.duration_seconds) }),
   }
 })
@@ -101,47 +166,44 @@ async function simulate(): Promise<void> {
   }
 }
 
-// --- batch operations (start-all and per group) ---------------------------
+// --- batch operations (start all that should run; a whole source) -------------
 
 const batch = ref<{ action: BatchAction; targets: BatchTargets; title?: string } | null>(null)
 function startAll(): void {
   batch.value = { action: 'start', targets: { ids: startable.value.map((u) => u.id) } }
 }
-function groupAction(action: BatchAction, g: { name: string; units: { id: string }[] }): void {
-  // Units without a group have no group name to select by.
-  const targets = g.name ? { group: g.name } : { ids: g.units.map((u) => u.id) }
-  batch.value = { action, targets, title: `${t(`groups.${action}Group`)} · ${groupLabel(g)}` }
-}
-function groupLabel(g: { name: string; title?: string }): string {
-  return g.title || g.name || t('common.ungrouped')
+function boardAction(title: string, action: BatchAction, ids: string[]): void {
+  batch.value = { action, targets: { ids }, title: `${t(`overview.board.${action}`)} · ${title}` }
 }
 
-// Collapsed groups are remembered in this browser only.
-const COLLAPSE_KEY = 'ops.collapsedGroups'
-function loadCollapsed(): string[] {
-  try {
-    const v = JSON.parse(localStorage.getItem(COLLAPSE_KEY) ?? '[]') as unknown
-    return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []
-  } catch {
-    return []
-  }
-}
-const collapsed = ref(new Set(loadCollapsed()))
-function toggle(name: string): void {
-  const next = new Set(collapsed.value)
-  if (next.has(name)) next.delete(name)
-  else next.add(name)
-  collapsed.value = next
-  try {
-    localStorage.setItem(COLLAPSE_KEY, JSON.stringify([...next]))
-  } catch {
-    // Storage may be unavailable (private mode); collapsing still works.
-  }
-}
+const colophon = computed(() => {
+  const n = meta.nodeLine
+  return ['OPERATIONS', n ? `${n.name} NODE` : '', meta.versionLabel].filter(Boolean).join(' · ')
+})
 </script>
 
 <template>
-  <div class="page">
+  <div class="overview">
+    <PageHead :crumb="t('overview.crumb')" :title="t('overview.title')">
+      <template v-if="bootView" #summary>
+        <span data-boot-summary :data-boot-kind="bootView.kind"
+          >{{ bootView.parts.join(' · ') }}<template v-if="bootView.text"> · </template
+          ><RouterLink
+            v-if="bootView.text && store.boot"
+            :to="{ name: 'boot', params: { id: store.boot.id } }"
+            class="boot-text"
+            :class="`boot-${bootView.kind}`"
+            >{{ bootView.text }}</RouterLink
+          ><span v-if="bootView.kind === 'bad'" class="hint"> · {{ t('bootRec.notReadyHint') }}</span></span
+        >
+      </template>
+      <template v-if="store.devMode" #actions>
+        <NButton size="small" data-simulate-boot @click="askSimulate = true">{{
+          t('bootRec.simulate')
+        }}</NButton>
+      </template>
+    </PageHead>
+
     <StateView
       :loading="!store.loaded && store.loading"
       :error="!store.loaded ? store.error : null"
@@ -153,183 +215,59 @@ function toggle(name: string): void {
         <span class="tone-muted">{{ t('overview.noUnitsHint') }}</span>
       </template>
 
-      <NAlert v-if="store.outage" type="warning" class="block" :show-icon="true">{{
-        t('conn.staleBanner')
-      }}</NAlert>
-
-      <section class="tiles" :class="{ stale: store.stale }" :style="{ '--tiles': tiles.length }">
-        <RouterLink
-          v-for="s in tiles"
-          :key="s"
-          :to="{ name: 'units', query: { sync: s } }"
-          class="tile"
-          :class="[`tile-${s}`, { hot: s === 'drifted' && store.counts.drifted > 0 }]"
-          :data-tile="s"
-        >
-          <NIcon
-            :component="syncLook[s].icon"
-            :size="22"
-            :class="`tone-${syncLook[s].tone}`"
-            aria-hidden="true"
+      <div class="stack" :class="{ stale: store.stale }">
+        <Card v-if="store.specProblems.length" tone="warn" aria-labelledby="spec-title" data-spec-problems>
+          <CardHead
+            code="SPEC"
+            :title="t('overview.specProblems', { count: store.specProblems.length })"
+            title-id="spec-title"
+            tone="warn"
+            compact
           />
-          <span class="num">{{ store.counts[s] }}</span>
-          <span class="label">{{ t(`sync.${s}`) }}</span>
-        </RouterLink>
-      </section>
+          <ul class="problems mono">
+            <li v-for="p in store.specProblems" :key="p.file">
+              {{ p.file }}: {{ p.errors[0]?.field }} {{ p.errors[0]?.message }}
+            </li>
+          </ul>
+        </Card>
 
-      <NAlert
-        v-for="g in unreachable"
-        :key="g.provider"
-        type="warning"
-        class="block"
-        :show-icon="true"
-        :data-provider-unreachable="g.provider"
-      >
-        <div>{{ g.text }}</div>
-        <div class="tone-muted">{{ t('overview.unknownUnits', { count: g.units.length }) }}</div>
-        <NCollapse class="unknown-list">
-          <NCollapseItem :title="t('overview.showUnits')" name="units">
-            <div class="chips">
-              <RouterLink v-for="u in g.units" :key="u.id" :to="unitRoute(u.id)" class="chip">{{
-                u.unit.metadata.title || u.unit.metadata.name
-              }}</RouterLink>
-            </div>
-          </NCollapseItem>
-        </NCollapse>
-      </NAlert>
+        <StatusCard :verdict="verdict" :sentence="sentence" :explain="explain" :counts="store.counts">
+          <template v-if="verdict.kind === 'degraded'" #explain>
+            <span class="causes"
+              ><span
+                v-for="g in unreachable"
+                :key="g.provider"
+                class="unreachable"
+                :data-provider-unreachable="g.provider"
+                >{{ g.text }}</span
+              ></span
+            ><span v-if="store.counts.attention > 0" class="also">{{
+              t('overview.explain.alsoAttention', { count: store.counts.attention })
+            }}</span>
+          </template>
+        </StatusCard>
 
-      <NAlert v-if="store.specProblems.length" type="error" class="block" :show-icon="true">
-        {{ t('overview.specProblems', { count: store.specProblems.length }) }}
-        <ul class="problems mono">
-          <li v-for="p in store.specProblems" :key="p.file">
-            {{ p.file }}: {{ p.errors[0]?.field }} {{ p.errors[0]?.message }}
-          </li>
-        </ul>
-      </NAlert>
+        <AttentionCard
+          v-if="store.problems.length > 0"
+          :units="store.problems"
+          :startable="startable.length"
+          @start-all="startAll"
+        />
 
-      <div
-        v-if="bootView"
-        class="boot"
-        :class="`boot-${bootView.kind}`"
-        data-boot-summary
-        :data-boot-kind="bootView.kind"
-      >
-        <span class="tone-muted">{{ t('overview.boot') }} · {{ bootView.started }} ·</span>
-        <RouterLink
-          v-if="bootView.kind !== 'quiet' && store.boot"
-          :to="{ name: 'boot', params: { id: store.boot.id } }"
-          class="boot-text"
-          >{{ bootView.text }}</RouterLink
-        >
-        <span v-else class="tone-muted">{{ bootView.text }}</span>
-        <span v-if="bootView.kind === 'bad'" class="tone-muted hint">{{ t('bootRec.notReadyHint') }}</span>
-        <NButton v-if="store.devMode" size="tiny" quaternary data-simulate-boot @click="askSimulate = true">{{
-          t('bootRec.simulate')
-        }}</NButton>
+        <div class="boards">
+          <SourceBoard
+            v-for="b in boards"
+            :key="b.display.kind"
+            :display="b.display"
+            :units="b.units"
+            :sparks="sparklines.byUnit"
+            :now="now"
+            @batch="(action, ids) => boardAction(b.display.title, action, ids)"
+          />
+        </div>
       </div>
 
-      <section class="block">
-        <div class="section-head">
-          <h2>{{ t('overview.attention') }}</h2>
-          <NButton v-if="startable.length > 0" data-start-all type="primary" size="small" @click="startAll">
-            {{ t('action.startProblems', { count: startable.length }) }}
-          </NButton>
-        </div>
-        <p v-if="store.problems.length === 0" class="calm">
-          <NIcon :component="CheckmarkCircle" class="tone-ok" :size="18" aria-hidden="true" />
-          {{ t('overview.attentionEmpty') }}
-        </p>
-        <div v-else class="rows" :class="{ stale: store.stale }">
-          <UnitRow v-for="u in store.problems" :key="u.id" :unit="u" actions />
-        </div>
-      </section>
-
-      <section class="block">
-        <h2>{{ t('overview.groups') }}</h2>
-        <div class="groups" :class="{ stale: store.stale }">
-          <div
-            v-for="g in store.groups"
-            :key="g.name"
-            class="group"
-            :class="{ abnormal: g.abnormal > 0 }"
-            :data-group-card="g.name"
-          >
-            <div class="group-head">
-              <button
-                type="button"
-                class="group-toggle"
-                :aria-expanded="!collapsed.has(g.name)"
-                :title="collapsed.has(g.name) ? t('groups.expand') : t('groups.collapse')"
-                :data-group-toggle="g.name"
-                @click="toggle(g.name)"
-              >
-                <NIcon
-                  :component="collapsed.has(g.name) ? ChevronForwardOutline : ChevronDownOutline"
-                  :size="14"
-                />
-                <span class="group-name">{{ groupLabel(g) }}</span>
-              </button>
-              <NTag v-if="!g.defined && g.name" size="tiny" :bordered="false">{{
-                t('groups.undefined')
-              }}</NTag>
-              <span class="spacer" />
-              <span v-if="g.abnormal > 0" class="tone-danger abnormal-count" :data-group-abnormal="g.name">{{
-                t('groups.abnormal', { count: g.abnormal })
-              }}</span>
-              <span class="tone-muted">{{
-                t('overview.healthyCount', {
-                  count: g.units.filter((u) => stateOf(u.status) === 'ok').length,
-                })
-              }}</span>
-            </div>
-            <div v-if="!collapsed.has(g.name) && g.units.length" class="group-actions">
-              <NButton size="tiny" :data-group-action="`start:${g.name}`" @click="groupAction('start', g)">{{
-                t('groups.startGroup')
-              }}</NButton>
-              <NButton size="tiny" :data-group-action="`stop:${g.name}`" @click="groupAction('stop', g)">{{
-                t('groups.stopGroup')
-              }}</NButton>
-              <NButton
-                size="tiny"
-                :data-group-action="`restart:${g.name}`"
-                @click="groupAction('restart', g)"
-                >{{ t('groups.restartGroup') }}</NButton
-              >
-            </div>
-            <div v-if="!collapsed.has(g.name)" class="chips">
-              <RouterLink
-                v-for="u in g.units"
-                :key="u.id"
-                :to="unitRoute(u.id)"
-                class="chip"
-                :class="`chip-${stateOf(u.status)}`"
-                :title="t(`sync.${stateOf(u.status)}`)"
-                :data-chip-state="stateOf(u.status)"
-              >
-                <NIcon
-                  :component="syncLook[stateOf(u.status)].icon"
-                  :size="14"
-                  :class="`tone-${syncLook[stateOf(u.status)].tone}`"
-                  aria-hidden="true"
-                />
-                <span>{{ u.unit.metadata.title || u.unit.metadata.name }}</span>
-                <span
-                  v-if="stateOf(u.status) !== 'ok'"
-                  class="chip-state"
-                  :class="`tone-${syncLook[stateOf(u.status)].tone}`"
-                  >{{ t(`sync.${stateOf(u.status)}`) }}</span
-                >
-                <span
-                  v-if="u.status.flapping && stateOf(u.status) !== 'flapping'"
-                  class="chip-state tone-warn"
-                  data-chip-flapping
-                  >{{ t('flapping.short') }}</span
-                >
-              </RouterLink>
-            </div>
-          </div>
-        </div>
-      </section>
+      <Colophon>{{ colophon }}</Colophon>
     </StateView>
 
     <BatchDialog
@@ -362,174 +300,59 @@ function toggle(name: string): void {
 </template>
 
 <style scoped>
-.block {
-  margin-bottom: 20px;
-}
-h2 {
-  font-size: 16px;
-  margin: 0 0 10px;
-}
-.tiles {
-  display: grid;
-  grid-template-columns: repeat(var(--tiles, 4), minmax(0, 1fr));
-  gap: 10px;
-  margin-bottom: 16px;
-}
-.tile {
+.overview {
   display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 12px 14px;
-  border-radius: 10px;
-  background: var(--ops-surface);
-  border: 1px solid var(--ops-border);
-  color: inherit;
-  text-decoration: none;
+  flex-direction: column;
+  gap: var(--card-gap);
+  min-width: 0;
 }
-.tile .num {
-  font-size: 26px;
-  font-weight: 700;
-  font-variant-numeric: tabular-nums;
-}
-.tile .label {
-  color: var(--ops-muted);
-  font-size: 13px;
-}
-.tile.hot {
-  border: 2px solid var(--ops-danger);
-  background: var(--ops-danger-bg);
-}
-.tile.hot .label {
-  color: var(--ops-danger);
-  font-weight: 600;
+.stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--card-gap);
+  min-width: 0;
 }
 .stale {
   opacity: 0.6;
 }
-.boot {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-  font-size: 13px;
-  margin: 0 0 16px;
+.boards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(440px, 100%), 1fr));
+  gap: var(--card-gap);
+}
+.boot-text {
+  font-weight: 500;
 }
 .boot-bad {
-  padding: 8px 12px;
-  border-radius: 8px;
-  border: 1px solid var(--ops-danger);
-  background: var(--ops-danger-bg);
-}
-.boot-bad .boot-text {
-  color: var(--ops-danger);
-  font-weight: 700;
-  font-size: 14px;
-}
-.boot-progress .boot-text {
+  color: var(--danger);
   font-weight: 600;
 }
-.boot .hint {
-  font-size: 12px;
+.hint {
+  color: var(--text-3);
+}
+.unreachable + .unreachable::before {
+  content: '；';
+}
+/* Each cause ends its sentence; what follows starts a new one. */
+.causes::after {
+  content: '。';
+}
+.also {
+  margin-left: 0.5em;
 }
 .problems {
-  margin: 6px 0 0;
-  padding-left: 18px;
-  font-size: 12px;
+  margin: 0;
+  padding: 12px 20px 14px 38px;
+  font-size: var(--fs-xs);
+  color: var(--text-2);
 }
-.section-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-}
-.calm {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  color: var(--ops-muted);
-}
-.rows {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-.groups {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
-  gap: 12px;
-}
-.group {
-  padding: 12px;
-  border-radius: 10px;
-  background: var(--ops-surface);
-  border: 1px solid var(--ops-border);
-}
-.group.abnormal {
-  border-color: var(--ops-danger);
-}
-.group-head {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 13px;
-  margin-bottom: 8px;
-}
-.group-toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 0;
-  border: none;
-  background: none;
-  color: inherit;
-  font: inherit;
-  cursor: pointer;
-}
-.spacer {
-  flex: 1;
-}
-.abnormal-count {
-  font-weight: 600;
-}
-.group-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-  margin-bottom: 8px;
-}
-.group-name {
-  font-weight: 600;
-}
-.chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-.chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 2px 8px;
-  border-radius: 999px;
-  border: 1px solid var(--ops-border);
-  font-size: 12.5px;
-  color: var(--ops-muted);
-  text-decoration: none;
-}
-.chip-drifted {
-  border-color: var(--ops-danger);
-  color: var(--ops-text);
-  font-weight: 600;
-}
-.chip-held,
-.chip-converging {
-  color: var(--ops-text);
-}
-.chip-state {
-  font-size: 11.5px;
-}
-@media (max-width: 640px) {
-  .tiles {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+@media (max-width: 767px) {
+  .overview,
+  .stack {
+    gap: 14px;
+  }
+  .boards {
+    gap: 14px;
   }
 }
 </style>

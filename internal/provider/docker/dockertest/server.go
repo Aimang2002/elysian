@@ -95,6 +95,7 @@ type Server struct {
 	sysCPU     uint64
 	ln         net.Listener
 	srv        *http.Server
+	done       chan struct{} // closed when srv.Serve has returned
 	// OnViolation is called for every refused request (tests: t.Errorf).
 	OnViolation func(string)
 	// Now is the clock (default time.Now).
@@ -117,10 +118,14 @@ func (s *Server) Listen() error {
 		return err
 	}
 	srv := &http.Server{Handler: http.HandlerFunc(s.serve), ReadHeaderTimeout: 5 * time.Second}
+	done := make(chan struct{})
 	s.mu.Lock()
-	s.ln, s.srv = ln, srv
+	s.ln, s.srv, s.done = ln, srv, done
 	s.mu.Unlock()
-	go func() { _ = srv.Serve(ln) }()
+	go func() {
+		defer close(done)
+		_ = srv.Serve(ln)
+	}()
 	return nil
 }
 
@@ -128,8 +133,8 @@ func (s *Server) Listen() error {
 // refused until Listen.
 func (s *Server) Close() {
 	s.mu.Lock()
-	srv := s.srv
-	s.srv = nil
+	srv, done := s.srv, s.done
+	s.srv, s.done = nil, nil
 	for ch := range s.subs {
 		close(ch)
 		delete(s.subs, ch)
@@ -142,6 +147,10 @@ func (s *Server) Close() {
 		_ = srv.Shutdown(ctx)
 		cancel()
 		_ = srv.Close()
+		// Wait for the accept loop: if it had not started yet it closes the
+		// listener (which unlinks the socket path) only now, and that must
+		// not happen after a following Listen created the path again.
+		<-done
 	}
 	_ = os.Remove(s.socket)
 }

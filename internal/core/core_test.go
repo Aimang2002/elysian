@@ -311,3 +311,50 @@ func TestFieldErrorCodes(t *testing.T) {
 		t.Fatalf("range: %+v", f[1])
 	}
 }
+
+type plainProvider struct{ kind string }
+
+func (p plainProvider) Kind() string         { return p.kind }
+func (plainProvider) Validate(RawSpec) error { return nil }
+func (plainProvider) Schema() JSONSchema     { return nil }
+func (plainProvider) Observe(context.Context, Ref) (Observation, error) {
+	return Observation{}, nil
+}
+func (plainProvider) Start(context.Context, Ref, StartOptions) error { return nil }
+func (plainProvider) Stop(context.Context, Ref, StopOptions) error   { return nil }
+
+type declaredProvider struct{ plainProvider }
+
+func (declaredProvider) Display() Display {
+	return Display{Code: "SYSD", Title: "系统服务", Icon: "cog", Order: 30}
+}
+
+func TestDisplayOf(t *testing.T) {
+	if got := DisplayOf(declaredProvider{plainProvider{"systemd"}}); got != (Display{Code: "SYSD", Title: "系统服务", Icon: "cog", Order: 30}) {
+		t.Fatalf("declared display not used: %+v", got)
+	}
+	for kind, want := range map[string]Display{
+		"fake":       {Code: "FAKE", Title: "fake", Order: DisplayDefaultOrder},
+		"kubernetes": {Code: "KUBERN", Title: "kubernetes", Order: DisplayDefaultOrder},
+	} {
+		if got := DisplayOf(plainProvider{kind}); got != want {
+			t.Errorf("%s: %+v, want %+v", kind, got, want)
+		}
+	}
+}
+
+func TestAllActionsIsComplete(t *testing.T) {
+	// Every action that has a risk entry is listed; the list has no duplicates.
+	seen := map[Action]bool{}
+	for _, a := range AllActions() {
+		if seen[a] {
+			t.Errorf("%s listed twice", a)
+		}
+		seen[a] = true
+	}
+	for _, a := range []Action{ActionStart, ActionStop, ActionRestart, ActionApply, ActionDelete, ActionEnable, ActionDisable, ActionBootPush, ActionBootPull, ActionBootStart, ActionAdopt, ActionIgnore, ActionUnignore} {
+		if !seen[a] {
+			t.Errorf("%s missing from AllActions", a)
+		}
+	}
+}

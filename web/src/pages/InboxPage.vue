@@ -3,7 +3,7 @@
 // come from each object's attributes (no per-provider code); rows can be
 // adopted or ignored one by one or in a batch; the ignore list is folded
 // at the bottom. Updated by discovered.changed, never polled.
-import { NAlert, NButton, NCheckbox, NCollapse, NCollapseItem, NDataTable, NTag, useMessage } from 'naive-ui'
+import { NButton, NCheckbox, NCollapse, NCollapseItem, NDataTable, NTag, useMessage } from 'naive-ui'
 import type { DataTableColumns } from 'naive-ui'
 import { computed, h, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -14,17 +14,20 @@ import type { Discovered } from '@/api/types'
 import AdoptDialog from '@/components/AdoptDialog.vue'
 import ObjectJobDialog from '@/components/ObjectJobDialog.vue'
 import StateView from '@/components/StateView.vue'
-import { useNarrow } from '@/composables/useNarrow'
+import { useNarrow, usePhone } from '@/composables/useNarrow'
+import { navCrumb } from '@/shell/nav'
 import { useDiscoveryStore } from '@/stores/discovery'
+import Card from '@/ui/Card.vue'
+import PageHead from '@/ui/PageHead.vue'
 import { errorMessage } from '@/utils/errors'
 import { formatTime } from '@/utils/format'
 import { statusReasonText } from '@/utils/messages'
-import { phaseTone } from '@/utils/status'
+import { phaseTone } from '@/status/present'
 
 const store = useDiscoveryStore()
 // Phones get cards (like the unit list); below 1280px only the main
 // attribute columns are shown (the rest stay in the tooltip-free detail).
-const narrow = useNarrow()
+const narrow = usePhone()
 const compact = useNarrow('(max-width: 1279px)')
 const message = useMessage()
 const route = useRoute()
@@ -153,13 +156,13 @@ const columns = computed<DataTableColumns<Discovered>>(() => [
     fixed: 'right' as const,
     render: (d) =>
       h('div', { class: 'row-actions' }, [
+        h(NButton, { size: 'small', onClick: () => openAdopt(d), 'data-adopt': d.name }, () =>
+          t('inbox.adopt'),
+        ),
         h(
           NButton,
-          { size: 'small', type: 'primary', onClick: () => openAdopt(d), 'data-adopt': d.name },
-          () => t('inbox.adopt'),
-        ),
-        h(NButton, { size: 'small', onClick: () => void ignore(d), 'data-ignore': d.name }, () =>
-          t('inbox.ignore'),
+          { size: 'small', quaternary: true, onClick: () => void ignore(d), 'data-ignore': d.name },
+          () => t('inbox.ignore'),
         ),
       ]),
   },
@@ -172,23 +175,22 @@ onMounted(() => void store.load())
 </script>
 
 <template>
-  <div class="page" data-inbox>
-    <h1 class="page-title">{{ t('inbox.title') }}</h1>
-    <p class="tone-muted intro">{{ t('inbox.intro') }}</p>
+  <div class="inbox" data-inbox>
+    <PageHead :crumb="navCrumb(t, 'inbox')" :title="t('inbox.title')" :summary="t('inbox.intro')" />
 
-    <NAlert
-      v-for="p in store.unavailable"
-      :key="p.provider"
-      type="warning"
-      class="block"
-      :show-icon="true"
-      :data-inbox-unavailable="p.provider"
-    >
-      {{
-        t('inbox.unavailable', { provider: providerLabel(p.provider), reason: statusReasonText(p, t, te) })
-      }}
-      <div class="tone-muted">{{ t('inbox.unavailableHint') }}</div>
-    </NAlert>
+    <Card v-for="p in store.unavailable" :key="p.provider" tone="warn" :data-inbox-unavailable="p.provider">
+      <div class="notice">
+        <p>
+          {{
+            t('inbox.unavailable', {
+              provider: providerLabel(p.provider),
+              reason: statusReasonText(p, t, te),
+            })
+          }}
+        </p>
+        <p class="tone-muted">{{ t('inbox.unavailableHint') }}</p>
+      </div>
+    </Card>
 
     <div v-if="selected.size > 0" class="batch-bar" data-inbox-batch>
       <NButton size="small" type="primary" data-adopt-selected @click="openBatch('adopt')">{{
@@ -206,8 +208,8 @@ onMounted(() => void store.load())
       :empty-text="store.unavailable.length ? t('inbox.unavailableEmpty') : t('inbox.empty')"
       @retry="store.load()"
     >
-      <!-- Phones: one card per object (name, state, main attributes, actions). -->
-      <div v-if="narrow" class="cards">
+      <!-- Phones: one line per object (name, state, main attributes, actions). -->
+      <Card v-if="narrow" class="cards">
         <div v-for="d in rows" :key="key(d)" class="card" :data-inbox-card="d.name">
           <div class="card-head">
             <NCheckbox
@@ -227,43 +229,46 @@ onMounted(() => void store.load())
             }}</span>
           </div>
           <div class="card-actions">
-            <NButton size="small" type="primary" :data-adopt="d.name" @click="openAdopt(d)">{{
-              t('inbox.adopt')
-            }}</NButton>
-            <NButton size="small" :data-ignore="d.name" @click="ignore(d)">{{ t('inbox.ignore') }}</NButton>
+            <NButton :data-adopt="d.name" @click="openAdopt(d)">{{ t('inbox.adopt') }}</NButton>
+            <NButton quaternary :data-ignore="d.name" @click="ignore(d)">{{ t('inbox.ignore') }}</NButton>
           </div>
         </div>
-      </div>
-      <NDataTable
-        v-else
-        :columns="columns"
-        :data="rows"
-        :row-key="key"
-        size="small"
-        :scroll-x="scrollX"
-        :bordered="false"
-        class="inbox-table"
-      />
+      </Card>
+      <Card v-else class="table">
+        <NDataTable
+          :columns="columns"
+          :data="rows"
+          :row-key="key"
+          size="small"
+          :scroll-x="scrollX"
+          :bordered="false"
+          class="inbox-table"
+        />
+      </Card>
     </StateView>
     <p v-if="store.inbox && rows.length === 0 && !store.unavailable.length" class="tone-muted">
       {{ t('inbox.emptyHint') }}
     </p>
 
-    <NCollapse class="block ignored" data-inbox-ignored>
-      <NCollapseItem :title="t('inbox.ignored', { count: store.ignored.length })" name="ignored">
-        <p v-if="store.ignored.length === 0" class="tone-muted">{{ t('inbox.ignoredEmpty') }}</p>
-        <div v-for="o in store.ignored" :key="key(o)" class="ignored-row" :data-ignored-row="o.name">
-          <span class="mono">{{ o.name }}</span>
-          <NTag size="tiny" :bordered="false">{{ providerLabel(o.provider) }}</NTag>
-          <span class="tone-muted small">{{ t('inbox.ignoredAt', { time: formatTime(o.ignored_at) }) }}</span>
-          <span v-if="!o.present" class="tone-muted small">{{ t('inbox.notPresent') }}</span>
-          <span class="spacer" />
-          <NButton size="tiny" :data-unignore="o.name" @click="unignore(o)">{{
-            t('inbox.unignore')
-          }}</NButton>
-        </div>
-      </NCollapseItem>
-    </NCollapse>
+    <Card data-inbox-ignored>
+      <NCollapse class="ignored">
+        <NCollapseItem :title="t('inbox.ignored', { count: store.ignored.length })" name="ignored">
+          <p v-if="store.ignored.length === 0" class="tone-muted">{{ t('inbox.ignoredEmpty') }}</p>
+          <div v-for="o in store.ignored" :key="key(o)" class="ignored-row" :data-ignored-row="o.name">
+            <span class="mono">{{ o.name }}</span>
+            <NTag size="tiny" :bordered="false">{{ providerLabel(o.provider) }}</NTag>
+            <span class="tone-muted small">{{
+              t('inbox.ignoredAt', { time: formatTime(o.ignored_at) })
+            }}</span>
+            <span v-if="!o.present" class="tone-muted small">{{ t('inbox.notPresent') }}</span>
+            <span class="spacer" />
+            <NButton size="tiny" :data-unignore="o.name" @click="unignore(o)">{{
+              t('inbox.unignore')
+            }}</NButton>
+          </div>
+        </NCollapseItem>
+      </NCollapse>
+    </Card>
 
     <AdoptDialog
       v-model:show="showAdopt"
@@ -280,27 +285,38 @@ onMounted(() => void store.load())
 </template>
 
 <style scoped>
-.intro {
-  margin: 0 0 12px;
+.inbox {
+  display: flex;
+  flex-direction: column;
+  gap: var(--card-gap);
+  min-width: 0;
 }
-.block {
-  margin-bottom: 12px;
+.notice {
+  padding: 14px 20px;
+  font-size: var(--fs-sm);
+}
+.notice p {
+  margin: 0;
 }
 .batch-bar {
   display: flex;
-  gap: 8px;
   flex-wrap: wrap;
-  margin-bottom: 8px;
+  gap: 8px;
 }
-.row-actions {
+:deep(.row-actions) {
   display: flex;
-  gap: 6px;
+  align-items: center;
+  gap: 8px;
   white-space: nowrap;
 }
-:deep(.inbox-table th) {
+.table :deep(.n-data-table-th) {
+  height: 40px;
+  font-size: var(--fs-xs);
   white-space: nowrap;
 }
-:deep(.inbox-table td) {
+.table :deep(.n-data-table-td) {
+  height: 52px;
+  padding: 8px 12px;
   word-break: normal;
   overflow-wrap: normal;
 }
@@ -313,16 +329,12 @@ onMounted(() => void store.load())
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.cards {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
 .card {
-  border: 1px solid var(--ops-border);
-  border-radius: 8px;
-  padding: 10px 12px;
-  background: var(--ops-surface);
+  padding: 12px 16px;
+  border-top: 1px solid var(--line);
+}
+.card:first-child {
+  border-top: 0;
 }
 .card-head {
   display: flex;
@@ -334,13 +346,13 @@ onMounted(() => void store.load())
 }
 .state {
   white-space: nowrap;
-  font-size: 13px;
+  font-size: var(--fs-sm);
 }
 .card-attr {
   display: flex;
   gap: 8px;
-  font-size: 13px;
   margin-top: 4px;
+  font-size: var(--fs-sm);
 }
 .card-attr .label {
   flex: none;
@@ -349,22 +361,23 @@ onMounted(() => void store.load())
 .card-actions {
   display: flex;
   gap: 8px;
-  margin-top: 8px;
+  margin-top: 10px;
 }
 .card-actions > * {
   flex: 1;
+  height: 40px;
 }
 .small {
-  font-size: 12px;
+  font-size: var(--fs-xs);
 }
 .ignored {
-  margin-top: 16px;
+  padding: 0 12px;
 }
 .ignored-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
-  flex-wrap: wrap;
   padding: 6px 0;
 }
 .spacer {

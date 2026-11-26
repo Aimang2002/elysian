@@ -2,7 +2,7 @@
 // Group definitions (groups.d): create, edit title and description,
 // reorder by dragging or with the arrows, delete. Deleting a group never
 // changes a unit.
-import { NAlert, NButton, NForm, NFormItem, NIcon, NInput, NModal, NSpace, NTag, useMessage } from 'naive-ui'
+import { NButton, NForm, NFormItem, NIcon, NInput, NModal, NSpace, NTag, useMessage } from 'naive-ui'
 import { ArrowDownOutline, ArrowUpOutline, ReorderThreeOutline } from '@vicons/ionicons5'
 import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -218,9 +218,7 @@ onMounted(load)
           >{{ n }}</NTag
         >
       </div>
-      <NButton size="small" type="primary" data-group-create @click="openCreate()">{{
-        t('groups.create')
-      }}</NButton>
+      <NButton size="small" data-group-create @click="openCreate()">{{ t('groups.create') }}</NButton>
     </StateView>
 
     <NModal
@@ -248,7 +246,7 @@ onMounted(load)
         <NFormItem :label="t('groups.description')">
           <NInput v-model:value="editing.description" type="textarea" :autosize="{ minRows: 2 }" />
         </NFormItem>
-        <NAlert v-if="formError" type="error" :show-icon="true">{{ formError }}</NAlert>
+        <p v-if="formError" class="error" role="alert">{{ formError }}</p>
       </NForm>
       <template #footer>
         <NSpace justify="end">
@@ -291,6 +289,11 @@ onMounted(load)
 .hint {
   margin: 0 0 10px;
 }
+.error {
+  margin: 0;
+  font-size: var(--fs-sm);
+  color: var(--danger);
+}
 .small {
   font-size: 12.5px;
 }
@@ -307,9 +310,9 @@ onMounted(load)
   align-items: center;
   gap: 10px;
   padding: 8px 10px;
-  border: 1px solid var(--ops-border);
-  border-radius: 8px;
-  background: var(--ops-surface);
+  border: 1px solid var(--line-2);
+  border-radius: var(--r-md);
+  background: var(--hover);
 }
 .row.dragging {
   opacity: 0.5;

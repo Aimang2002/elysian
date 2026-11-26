@@ -66,7 +66,7 @@ OPS_HOME=$PWD/.dev ./bin/ops logs -f some-unit
 开机拉起（`boot.start`）和开机记录不需要真的重启服务器来验证：
 
 - **测试里**：`app.Options.BootID` 注入开机标识，换一个值就是新的一次开机（见 `internal/app/boot_test.go`）。
-- **开发实例上**：管理器以 `ops serve --dev` 启动（`make dev` 已带）时，总览页的开机摘要旁有"模拟一次开机"，等价于 `POST /api/v1/dev/simulate-boot`。它先用一个停止任务停掉所有正在运行的服务，再开一个新的开机会话（`simulated: true`），提交 `boot.start` 按依赖顺序拉起所有开机自启的服务；之后在"开机记录"页看每个服务的拉起与就绪时间。
+- **开发实例上**：管理器以 `ops serve --dev` 启动（`make dev` 已带）时，总览页标题区右侧有"模拟一次开机"，等价于 `POST /api/v1/dev/simulate-boot`。它先用一个停止任务停掉所有正在运行的服务，再开一个新的开机会话（`simulated: true`），提交 `boot.start` 按依赖顺序拉起所有开机自启的服务；之后在"开机记录"页看每个服务的拉起与就绪时间。
 - `--dev` 只是命令行开关，没有对应的配置项或环境变量；没有它时接口返回 `unsupported`，按钮也不显示。生产实例的 systemd 单元不带它。
 - 开发实例的 `.dev/config.yaml` 可以把 `boot.settle_timeout` 调短（例如 `60s`），这样有服务起不来时不必等默认的 5 分钟才看到结论。
 
@@ -209,16 +209,63 @@ npm 镜像配置在用户级 `~/.npmrc`，仓库里不提交 `.npmrc`。
 
 - 服务器状态只放在 Pinia 仓库里（`src/stores/`），组件不自己缓存。
 - `units` 仓库是 Unit 状态的唯一来源：首次拉取 `/units`，之后由 `src/sse/eventStream.ts` 订阅 `/events/stream` 增量更新（先按事件载荷立即修正，再合并重新拉取该 Unit）。断线后按退避重连并用 `last_event_id` 补发；收到 `stream.reset` 或重连成功时整体重新同步。连接不是"实时"时页头显示断开，页面变暗并提示数据可能过期。
-- `jobs`、`timeline`、`logs`、`tokens`、`session` 各管一类数据；`preferences` 只存本机偏好（主题：跟随系统 / 浅色 / 深色，页头的主题菜单里三选一）。
+- `jobs`、`timeline`、`logs`、`tokens`、`session` 各管一类数据；`meta` 存 `/providers`（含每个来源的 `display`）、`/nodes` 和版本，登录后加载一次；`sparklines` 存 `/stats/sparklines` 的迷你曲线，页面用 `watch()` 开始轮询（每 30 秒，只在页面可见时；页面隐藏时暂停，重新可见时立刻拉取），离开页面时调用返回的函数停止。本机偏好（主题）不放仓库：见下面"令牌与主题"。
 
 ### 测试
 
-`pnpm test`（vitest）：API 封装、事件流、Unit 仓库、表单（`src/form/`）和工具函数的单元测试，加上 `src/app.smoke.test.ts`——在 happy-dom 里挂载真实的应用外壳（真实的路由、仓库、i18n、Naive UI，只替换 `fetch` 和 `EventSource`），过程中出现任何错误即失败，并检查事件流确实打开、导航高亮、总览上的批量启动和开机信息、深色主题，以及新建（模板 → 表单 → 预检 → 保存）、字段错误、编辑（YAML 往返保留未知字段、保存并重启）、详情页（需重启提示、链接、开机自启开关、停止时顺带取消自启）和任务详情。注入假依赖的单元测试测不到生产环境的组装方式，所以每个仓库至少要有一个不注入依赖、走生产组装路径的测试。
+`pnpm test`（vitest）：API 封装、事件流、Unit 仓库、表单（`src/form/`）、工具函数的单元测试，加上：
+
+- `status/present.test.ts`、`status/primary-action.test.ts`：覆盖设计规范第 5 节和第 8 节的每一行；
+- `styles/tokens.test.ts`：`tokens.css` 与 `theme.ts` 一致（夜间、白天、系统回退），规范里的每个颜色令牌都存在，其它 `.vue` / `.ts` 里没有颜色字面量；
+- `theme/useTheme.test.ts`、`shell/Atmosphere.test.ts`、`ui/Sparkline.test.ts`、`stores/sparklines.test.ts`（含页面隐藏时停止轮询）、`pages/overview/verdict.test.ts`；
+- `src/app.smoke.test.ts`：在 happy-dom 里挂载真实的应用外壳（真实的路由、仓库、i18n、Naive UI，只替换 `fetch` 和 `EventSource`），过程中出现任何错误即失败，并检查事件流确实打开、外壳（顶栏、编号侧栏与角标、手机标签栏与"更多"面板、"实时"胶囊在断线时变化）、主题切换（`<html data-theme>` 与记住的选择）、总览（状态卡的三种结论、读数链接、需要处理卡的主操作、来源板块与迷你曲线、开机摘要三种形态、整组操作），以及新建（模板 → 表单 → 预检 → 保存）、字段错误、编辑（YAML 往返保留未知字段、保存并重启）、详情页（需重启提示、链接、开机自启开关、停止时顺带取消自启）和任务详情。注入假依赖的单元测试测不到生产环境的组装方式，所以每个仓库至少要有一个不注入依赖、走生产组装路径的测试。
+
+### 令牌与主题
+
+- 所有颜色、字号、间距、圆角是 `src/styles/tokens.css` 里的 CSS 变量（夜间是默认，白天由 `<html data-theme="light">` 或系统设置选中）。`src/styles/theme.ts` 重复同一组颜色并生成 Naive UI 的 `themeOverrides`（Naive UI 要真实的颜色串，不能用 `var()`），`styles/tokens.test.ts` 在两处不一致时失败。**组件里不写颜色字面量**（十六进制、`rgb()`、`rgba()`），测试会拦住；要新颜色，先在设计规范里加令牌，再加到这两个文件。
+- 主题：`src/theme/useTheme.ts`。首次访问跟随系统，点击切换后写入 `localStorage`（键 `ops.theme`，值 `dark` / `light`）并设置 `<html data-theme>`。`index.html` 里有一小段内联脚本在应用加载前做同样的事，所以没有闪烁；改了其中一处要同步另一处（`resolve()`）。这段脚本靠 CSP 里它的 SHA-256 哈希放行（`internal/webui` 从构建出的 `index.html` 现算，改脚本不需要手动更新哈希；不要放开 `unsafe-inline`）。
+- 字体：`src/styles/fonts.css`（由 `fonts.ts` 导入）为 `@fontsource/jetbrains-mono` 的 400/500/600 拉丁子集写了 `@font-face`，只用 woff2 文件（包自带的样式表还会带上旧的 woff，体积翻倍）；正文用系统字体。
+- Vite 压缩 CSS 时会重写 `-webkit-` 前缀：给 `backdrop-filter` 只写不带前缀的那一行，工具会按目标浏览器补前缀（两行都手写时，压缩后只剩带前缀的一行，Chrome 上玻璃模糊就丢了）。
+
+### 基础组件与外壳
+
+- `src/ui/`：`PageHead`、`Card`、`CardHead`、`Readout`、`StatusDot`、`Eyebrow`、`Colophon`、`Sparkline`。页面只组合这些，不自己写卡片、标题区或迷你曲线。
+- `src/shell/`：`AppLayout`（路由里的布局）、`TopBar`、`SideNav`、`TabBar`、`MoreSheet`、`Atmosphere`（在 `App.vue` 里画一次，登录页也有）、`OrbitLogo`、`LivePill`、`ThemeToggle`、`AccountMenu`。导航的编号和分组在 `shell/nav.ts`，新页面接在后面，不重排。
+- 总览专属的组件在 `src/pages/overview/`（`StatusCard`、`AttentionCard`、`AttentionRow`、`SourceBoard`、`verdict.ts`）。
+
+### 图表与资源数据
+
+- `src/ui/MetricChart.vue` 是页面使用的唯一图表组件（ADR-0012），uPlot 只在它里面出现。属性：`series`（`times` 秒数组和同长的 `values`，`null` 表示没有样本，线在那里断开）、`unit`（`%` 或 `MB`）、`label`（无障碍名称）、`range`（决定横轴标签间隔）。颜色从令牌读取（`--series-1` 等），主题切换时原地重绘、不重建；尺寸由 `ResizeObserver` 跟随；数据更新只 `setData`；没有数据时显示说明、不画空坐标。提示框是自己写的 HTML。比例、刻度、格式的纯函数在 `ui/chart.ts`。uPlot 需要 canvas，happy-dom 没有，所以 `MetricChart.test.ts` 用记录器替换它（创建、数据更新不重建、主题重绘、卸载后无残留监听、尺寸跟随），挂载真实页面的测试用 `test/uplot.ts`。
+- 数据：`stores/metrics.ts` 按服务和范围存 `GET /units/{id}/stats?range=` 的结果；`composables/useMetrics.ts` 在页面里加载并按范围刷新（15 分钟、1 小时每 10 秒，6 小时、24 小时每分钟，页面隐藏时暂停）；`useMetricRange` 把所选范围记在 `localStorage`（`ops.metricRange`）。`utils/metrics.ts` 把样本变成序列：相邻样本相隔超过一个半粒度时插入一个 `null`，所以停止和重启在图上是断开，不是连线。
+- 一个来源要有资源曲线，它的服务需要有 `stats` 能力；没有的服务，资源卡写明"这个来源不报告资源使用"。
+
+### 服务页与服务列表的组件
+
+- `pages/UnitDetailPage.vue` 只组合 `PageHead`、`pages/detail/` 下的 `HeadActions`、`ReadoutStrip`、`MetricsCard`、`LogsCard` 和面板注册表里的来源专属面板（放在 `Card` 里）。来源专属面板用 `ui/FactList.vue` 画"标签 / 值"行。
+- 服务列表的表格行和手机上的行：`components/ListRowActions.vue`（一个主操作加"更多"）和 `components/UnitLine.vue`（与总览板块行是同一个组件）。
+- 日志区是 `components/LogViewer.vue`（深色终端面板，`--terminal-bg`、`--terminal-text`、`--terminal-dim`），暂停和"FOLLOW"指示在 `LogsCard` 的卡片头里。
+
+### 页面写法与共用样式
+
+- 没有全局的"旧样式"文件：颜色、字号、间距、圆角都是令牌（`styles/tokens.css`），基础样式在 `styles/base.css`（页面、焦点环、减少动效、`.mono`，以及按含义着色的 `.tone-ok` / `.tone-warn` / `.tone-danger` / `.tone-muted`），终端的 ANSI 调色板在 `styles/terminal.css`（颜色是 `--ansi-0` … `--ansi-15` 令牌，深色面板在两种主题下都用同一套）。组件自己的样式写在组件里，只用令牌。
+- 一个页面是 `PageHead`（面包屑 = 导航分组 + 页面名，`shell/nav.ts` 的 `navCrumb`）加若干 `Card`，每张卡片用 `CardHead` 的等宽小标题（`GROUPS`、`TOKENS`、`STEPS` …）。表格放在卡片里；错误、警告用 `Card` 的 `tone` 或 `ui/Notice.vue`，不用 Naive UI 的 `NAlert`。
+- 表单（`form/SchemaField.vue`）：顶层的每个小节是一张带小标题（`METADATA`、`SPEC` …）的卡片，小节里的字段仍由 Schema 生成；保存栏（`UnitEditPage`）桌面上贴在窗口底部，手机上贴在顶部栏下面。
+- 登录页没有导航：氛围层上居中的一张玻璃卡片（标志、两个输入框、一个主按钮）。
+
+### 状态呈现与主操作
+
+- `src/status/present.ts` 的 `present(unit)` 是界面上状态的唯一来源：颜色（`ok` / `warn` / `danger` / `busy` / `muted` / `unknown`）、标签（i18n 键 `present.label.<key>`）、所属分组（`ok` / `attention` / `busy` / `held` / `unknown`，总览读数和列表筛选用它）、严重程度。**页面不自己判断状态**；新增一种状态：在 `present.ts` 和设计规范第 5 节的表里加一行，补测试。`phaseTone`、`healthLook`（阶段和健康的文字行）也在这个文件里。
+- `src/status/primary-action.ts` 的 `primaryActions(unit)` 给出一个主操作和至多一个次要操作（`start` / `stop` / `restart` / `logs` / `detail`），只给能力允许的，缺能力时退到"查看详情"。按钮的确认流程（停止要确认、启动未开机自启的服务时问要不要顺带开启）在 `composables/useUnitActions.ts` 和 `components/UnitActionDialog.vue`，列表、详情、总览共用。
+- `src/status/describe.ts`：一行说明（为什么需要处理）和板块行的元信息，只用本地化的原因码文案。
+
+### 新增一个 Provider 的展示
+
+后端在 Provider 上实现 `core.Displayer`（`Display() core.Display`：`code` 大写且不超过 6 个字符、`title`（中文）、`icon`、`order`），`GET /providers` 就带上它；没有声明的 Provider 得到默认值（种类名大写、`order` 1000）。总览的板块和标题、排序都取自这里，**前端不需要改**（`internal/api/display_test.go` 用一个假 Provider 证明了这一点）。需要专属详情卡片时再用面板注册表。
 
 ### 新增一个页面
 
 1. 在 `src/pages/` 新建 `XxxPage.vue`，用 `StateView` 处理加载中、空、出错三种状态。
-2. 在 `src/router.ts` 的子路由里登记；需要导航入口时在 `src/components/AppLayout.vue` 的 `nav` 里加一项。
+2. 在 `src/router.ts` 的子路由里登记；需要导航入口时在 `src/shell/nav.ts` 里加一项（编号接在最后，不重排）。页面以 `PageHead` 开头，内容放进 `Card`。
 3. 所有文字放进 `src/i18n/zh-CN.ts`，模板里用 `t()`；eslint 的 `vue/no-bare-strings-in-template` 会拦住写死的文字。服务器返回的文字（字段错误、Job 原因、错误信息）不直接显示，按代码和参数翻译（`src/utils/messages.ts`、`src/utils/errors.ts`，代码表见 `docs/api/README.md`），服务器的英文 `message` 只作兜底。
 4. 需要的服务器数据放进一个 Pinia 仓库。
 

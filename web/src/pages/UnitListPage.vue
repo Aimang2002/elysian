@@ -1,41 +1,58 @@
 <script setup lang="ts">
-import { NAlert, NButton, NDataTable, NInput, NSelect, NSpace, NTag, type DataTableColumns } from 'naive-ui'
-import { computed, h, ref, watch } from 'vue'
+// The service list (design guide 6.3): filters on top, the table in a card
+// (56px rows, the actions column fixed on the right with one primary action
+// and a "more" menu), a batch bar while rows are selected. On a phone the
+// table becomes a list of the same lines as the overview's boards, with
+// the CPU curve.
+import { NButton, NDataTable, NDrawer, NInput, NSelect, NTag, type DataTableColumns } from 'naive-ui'
+import { computed, h, onBeforeUnmount, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 
 import type { BatchAction, UnitView } from '@/api/types'
 import BatchDialog from '@/components/BatchDialog.vue'
-import StateView from '@/components/StateView.vue'
-import StatusLine from '@/components/StatusLine.vue'
-import SyncBadge from '@/components/SyncBadge.vue'
 import BootToggle from '@/components/BootToggle.vue'
-import UnitActions from '@/components/UnitActions.vue'
-import UnitRow from '@/components/UnitRow.vue'
-import FlappingTag from '@/components/FlappingTag.vue'
-import { stateOf, type StateKey } from '@/utils/status'
+import ListRowActions from '@/components/ListRowActions.vue'
+import StateView from '@/components/StateView.vue'
+import SyncBadge from '@/components/SyncBadge.vue'
+import UnitLine from '@/components/UnitLine.vue'
 import { useNarrow } from '@/composables/useNarrow'
+import { navCrumb } from '@/shell/nav'
 import { unitRoute } from '@/router'
+import { rowMeta } from '@/status/describe'
+import { present, type Group } from '@/status/present'
+import { useMetaStore } from '@/stores/meta'
+import { useSparklinesStore } from '@/stores/sparklines'
 import { useUnitsStore } from '@/stores/units'
+import Card from '@/ui/Card.vue'
+import PageHead from '@/ui/PageHead.vue'
 
 const store = useUnitsStore()
+const meta = useMetaStore()
+const sparklines = useSparklinesStore()
 const route = useRoute()
 const router = useRouter()
 const { t, te } = useI18n()
-const narrow = useNarrow()
-// Below 1200px the pid and restart columns give way, so the actions stay
-// fully visible at 1024px without sideways scrolling.
-const compact = useNarrow('(max-width: 1199px)')
-const wide = computed(() => !compact.value)
+const narrow = useNarrow('(max-width: 767px)')
 
-const syncs: StateKey[] = ['drifted', 'should_stop', 'flapping', 'converging', 'held', 'ok', 'unknown']
-const sync = ref<StateKey | null>(
-  syncs.includes(route.query.sync as StateKey) ? (route.query.sync as StateKey) : null,
-)
+// The status filter uses the groups of the overview readouts (`present`).
+const syncs: Group[] = ['attention', 'ok', 'busy', 'held', 'unknown']
+const sync = ref<Group | null>(syncs.includes(route.query.sync as Group) ? (route.query.sync as Group) : null)
 const group = ref<string | null>(typeof route.query.group === 'string' ? route.query.group : null)
 const q = ref(typeof route.query.q === 'string' ? route.query.q : '')
 const provider = ref<string | null>(typeof route.query.provider === 'string' ? route.query.provider : null)
 
+// The address is the source of the filters: following a link to ?sync=… while the
+// list is open (a readout, back and forward) applies it.
+watch(
+  () => route.query,
+  (query) => {
+    sync.value = syncs.includes(query.sync as Group) ? (query.sync as Group) : null
+    group.value = typeof query.group === 'string' ? query.group : null
+    q.value = typeof query.q === 'string' ? query.q : ''
+    provider.value = typeof query.provider === 'string' ? query.provider : null
+  },
+)
 watch([sync, group, q, provider], () => {
   void router.replace({
     query: {
@@ -46,32 +63,51 @@ watch([sync, group, q, provider], () => {
     },
   })
 })
-// Sources present in the unit list (process, docker, ...): data, not
-// hard-coded kinds.
+
+void meta.load()
+// Sources present in the unit list (process, docker, ...): data, not hard-coded kinds.
 const providerOptions = computed(() =>
   [...new Set(store.list.map((u) => u.unit.spec.provider))]
     .sort()
-    .map((p) => ({ label: providerLabel(p), value: p })),
+    .map((p) => ({ label: meta.displayOf(p).title, value: p })),
 )
-function providerLabel(p: string): string {
-  return te(`providerKind.${p}`) ? t(`providerKind.${p}`) : p
-}
-
-const syncOptions = computed(() => syncs.map((s) => ({ label: t(`sync.${s}`), value: s })))
+const syncOptions = computed(() => syncs.map((s) => ({ label: t(`present.group.${s}`), value: s })))
 const groupOptions = computed(() =>
-  store.groups.map((g) => ({ label: g.name || t('common.ungrouped'), value: g.name })),
+  store.groups.map((g) => ({ label: g.title || g.name || t('common.ungrouped'), value: g.name })),
+)
+
+// On a phone the three selects live in a sheet behind one button; the button
+// says how many filters are active.
+const showFilters = ref(false)
+const activeFilters = computed(
+  () => [sync.value, provider.value, group.value].filter((v) => v !== null).length,
 )
 
 const rows = computed(() => {
   const text = q.value.trim().toLowerCase()
   return store.list.filter(
     (u) =>
-      (!sync.value || stateOf(u.status) === sync.value) &&
+      (!sync.value || present(u).group === sync.value) &&
       (!provider.value || u.unit.spec.provider === provider.value) &&
       (group.value === null || (u.unit.metadata.group ?? '') === group.value) &&
       (!text || `${u.unit.metadata.name} ${u.unit.metadata.title ?? ''}`.toLowerCase().includes(text)),
   )
 })
+
+// The curves are only drawn on the phone: poll for them only then.
+let stopPolling: (() => void) | null = null
+watch(
+  narrow,
+  (n) => {
+    stopPolling?.()
+    stopPolling = n ? sparklines.watch() : null
+  },
+  { immediate: true },
+)
+onBeforeUnmount(() => stopPolling?.())
+const now = ref(Date.now())
+const clock = setInterval(() => (now.value = Date.now()), 30_000)
+onBeforeUnmount(() => clearInterval(clock))
 
 // Multi-select and batch operations (wide layout).
 const checked = ref<string[]>([])
@@ -84,31 +120,14 @@ watch(rows, (list) => {
 const columns = computed<DataTableColumns<UnitView>>(() => [
   { type: 'selection' },
   {
-    title: t('units.name'),
-    key: 'name',
-    minWidth: 160,
-    render: (u) =>
-      h(RouterLink, { to: unitRoute(u.id), class: 'link' }, () => [
-        u.unit.metadata.title || u.unit.metadata.name,
-        u.unit.spec.protected
-          ? h(NTag, { size: 'tiny', round: true, bordered: false, style: 'margin-left:6px' }, () =>
-              t('units.protected'),
-            )
-          : null,
-      ]),
-  },
-  {
     title: t('units.status'),
     key: 'sync',
-    width: 150,
+    width: 168,
     render: (u) =>
       h('span', { class: 'cell-tags' }, [
-        h(SyncBadge, { status: u.status }),
-        h(FlappingTag, { status: u.status }),
+        h(SyncBadge, { status: u.status, enabled: u.unit.spec.enabled }),
         u.status.restart_required
-          ? h(NTag, { size: 'tiny', type: 'warning', bordered: false, style: 'margin-left:4px' }, () =>
-              t('restart.badge'),
-            )
+          ? h(NTag, { size: 'tiny', type: 'warning', bordered: false }, () => t('restart.badge'))
           : null,
         u.status.boot_mismatch
           ? h(NTag, { size: 'tiny', type: 'warning', bordered: false, 'data-mismatch-badge': u.id }, () =>
@@ -117,19 +136,33 @@ const columns = computed<DataTableColumns<UnitView>>(() => [
           : null,
       ]),
   },
-  { title: t('boot.enabled'), key: 'enabled', width: 84, render: (u) => h(BootToggle, { unit: u }) },
   {
-    title: t('units.phase'),
-    key: 'phase',
-    minWidth: 130,
-    render: (u) => h(StatusLine, { status: u.status }),
+    title: t('units.name'),
+    key: 'name',
+    minWidth: 190,
+    render: (u) =>
+      h('span', { class: 'cell-name' }, [
+        h(RouterLink, { to: unitRoute(u.id), class: 'link' }, () => [
+          u.unit.metadata.title || u.unit.metadata.name,
+          u.unit.spec.protected
+            ? h(NTag, { size: 'tiny', round: true, bordered: false, style: 'margin-left:6px' }, () =>
+                t('units.protected'),
+              )
+            : null,
+        ]),
+        h('span', { class: 'mono sub' }, u.unit.metadata.name),
+      ]),
   },
   {
     title: t('units.provider'),
     key: 'provider',
-    width: 76,
+    width: 84,
     render: (u: UnitView) =>
-      h('span', { 'data-provider-cell': u.unit.spec.provider }, providerLabel(u.unit.spec.provider)),
+      h(
+        'span',
+        { class: 'mono code', 'data-provider-cell': u.unit.spec.provider },
+        meta.displayOf(u.unit.spec.provider).code,
+      ),
   },
   {
     title: t('units.group'),
@@ -138,53 +171,55 @@ const columns = computed<DataTableColumns<UnitView>>(() => [
     ellipsis: { tooltip: true },
     render: (u) => u.unit.metadata.group || '',
   },
-  ...(wide.value
-    ? [
-        {
-          title: t('units.pid'),
-          key: 'pid',
-          width: 80,
-          render: (u: UnitView) => (u.status.pid ? String(u.status.pid) : ''),
-        },
-        {
-          title: t('units.restarts'),
-          key: 'restarts',
-          width: 80,
-          render: (u: UnitView) => String(u.status.restarts),
-        },
-      ]
-    : []),
-  // Pinned right so the buttons stay visible even when the table scrolls.
+  { title: t('boot.enabled'), key: 'enabled', width: 92, render: (u) => h(BootToggle, { unit: u }) },
+  {
+    title: t('units.meta'),
+    key: 'meta',
+    minWidth: 180,
+    ellipsis: { tooltip: true },
+    render: (u) => rowMeta(u, now.value, t, te),
+  },
+  // Pinned right so the actions stay visible even when the table scrolls.
   {
     title: '',
     key: 'actions',
-    width: 220,
+    width: 148,
     fixed: 'right' as const,
-    render: (u: UnitView) => h(UnitActions, { unit: u }),
+    render: (u: UnitView) => h(ListRowActions, { unit: u }),
   },
 ])
 </script>
 
 <template>
-  <div class="page">
-    <NAlert v-if="store.outage" type="warning" class="block" :show-icon="true">{{
-      t('conn.staleBanner')
-    }}</NAlert>
-    <NSpace class="block" :size="8" justify="space-between">
-      <NSpace :size="8">
+  <div class="list">
+    <PageHead
+      :crumb="navCrumb(t, 'units')"
+      :title="t('units.title')"
+      :summary="t('units.count', { count: rows.length })"
+    >
+      <template #actions>
+        <RouterLink :to="{ name: 'unit-new' }">
+          <NButton type="primary" data-new-unit>{{ t('edit.newUnit') }}</NButton>
+        </RouterLink>
+      </template>
+    </PageHead>
+
+    <div class="filters" :class="{ phone: narrow }">
+      <template v-if="!narrow">
         <NSelect
           v-model:value="sync"
           :options="syncOptions"
           clearable
           :placeholder="t('units.filterSync')"
-          style="width: 150px"
+          class="f-sync"
+          data-sync-filter
         />
         <NSelect
           v-model:value="provider"
           :options="providerOptions"
           clearable
           :placeholder="t('units.filterProvider')"
-          style="width: 120px"
+          class="f-provider"
           data-provider-filter
         />
         <NSelect
@@ -192,19 +227,60 @@ const columns = computed<DataTableColumns<UnitView>>(() => [
           :options="groupOptions"
           clearable
           :placeholder="t('units.filterGroup')"
-          style="width: 150px"
+          class="f-group"
         />
-        <NInput
-          v-model:value="q"
-          clearable
-          :placeholder="t('units.searchPlaceholder')"
-          style="width: 220px"
-        />
-      </NSpace>
-      <RouterLink :to="{ name: 'unit-new' }">
-        <NButton type="primary" size="small" data-new-unit>{{ t('edit.newUnit') }}</NButton>
-      </RouterLink>
-    </NSpace>
+      </template>
+      <NInput v-model:value="q" clearable :placeholder="t('units.searchPlaceholder')" class="f-search" />
+      <button
+        v-if="narrow"
+        type="button"
+        class="filter-btn"
+        aria-haspopup="dialog"
+        data-filter-button
+        @click="showFilters = true"
+      >
+        {{ t('units.filters')
+        }}<span v-if="activeFilters" class="badge" data-filter-count>{{ activeFilters }}</span>
+      </button>
+    </div>
+    <NDrawer v-if="narrow" v-model:show="showFilters" placement="bottom" height="auto" :auto-focus="false">
+      <div class="sheet" role="dialog" :aria-label="t('units.filters')" data-filter-sheet>
+        <span class="grab" aria-hidden="true" />
+        <label class="field"
+          ><span>{{ t('units.status') }}</span>
+          <NSelect
+            v-model:value="sync"
+            :options="syncOptions"
+            clearable
+            size="large"
+            :placeholder="t('units.filterSync')"
+            data-sync-filter
+        /></label>
+        <label class="field"
+          ><span>{{ t('units.provider') }}</span>
+          <NSelect
+            v-model:value="provider"
+            :options="providerOptions"
+            clearable
+            size="large"
+            :placeholder="t('units.filterProvider')"
+            data-provider-filter
+        /></label>
+        <label class="field"
+          ><span>{{ t('units.group') }}</span>
+          <NSelect
+            v-model:value="group"
+            :options="groupOptions"
+            clearable
+            size="large"
+            :placeholder="t('units.filterGroup')"
+        /></label>
+        <NButton type="primary" size="large" block @click="showFilters = false">{{
+          t('units.showResults', { count: rows.length })
+        }}</NButton>
+      </div>
+    </NDrawer>
+
     <StateView
       :loading="!store.loaded && store.loading"
       :error="!store.loaded ? store.error : null"
@@ -223,20 +299,28 @@ const columns = computed<DataTableColumns<UnitView>>(() => [
         }}</NButton>
         <NButton size="small" quaternary @click="checked = []">{{ t('batch.clear') }}</NButton>
       </div>
-      <div v-if="narrow" class="rows" :class="{ stale: store.stale }">
-        <UnitRow v-for="u in rows" :key="u.id" :unit="u" actions />
-      </div>
-      <NDataTable
-        v-else
-        :class="{ stale: store.stale }"
-        :columns="columns"
-        :data="rows"
-        :row-key="(u: UnitView) => u.id"
-        size="small"
-        :scroll-x="wide ? 1160 : 980"
-        :checked-row-keys="checked"
-        @update:checked-row-keys="(keys: Array<string | number>) => (checked = keys.map(String))"
-      />
+      <Card v-if="narrow" class="lines" :class="{ stale: store.stale }" data-unit-lines>
+        <UnitLine
+          v-for="u in rows"
+          :key="u.id"
+          :unit="u"
+          :spark="sparklines.byUnit[u.id] ?? null"
+          :now="now"
+          class="in-list"
+        />
+      </Card>
+      <Card v-else class="table" :class="{ stale: store.stale }" data-unit-table>
+        <NDataTable
+          :columns="columns"
+          :data="rows"
+          :row-key="(u: UnitView) => u.id"
+          size="small"
+          :scroll-x="980"
+          :bordered="false"
+          :checked-row-keys="checked"
+          @update:checked-row-keys="(keys: Array<string | number>) => (checked = keys.map(String))"
+        />
+      </Card>
     </StateView>
     <BatchDialog
       v-if="batchAction"
@@ -249,13 +333,28 @@ const columns = computed<DataTableColumns<UnitView>>(() => [
 </template>
 
 <style scoped>
-.block {
-  margin-bottom: 12px;
-}
-.rows {
+.list {
   display: flex;
   flex-direction: column;
+  gap: var(--card-gap);
+  min-width: 0;
+}
+.filters {
+  display: flex;
+  flex-wrap: wrap;
   gap: 8px;
+}
+.f-sync {
+  width: 150px;
+}
+.f-provider {
+  width: 130px;
+}
+.f-group {
+  width: 150px;
+}
+.f-search {
+  width: 240px;
 }
 .stale {
   opacity: 0.6;
@@ -265,24 +364,113 @@ const columns = computed<DataTableColumns<UnitView>>(() => [
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
-  margin-bottom: 10px;
-  padding: 6px 10px;
-  border-radius: 8px;
-  background: var(--ops-surface);
-  border: 1px solid var(--ops-border);
+  padding: 8px 14px;
+  border: 1px solid var(--accent-line);
+  border-radius: var(--r-md);
+  background: var(--accent-soft);
+  font-size: var(--fs-sm);
+}
+.table :deep(.n-data-table-th) {
+  height: 40px;
+  padding: 0 12px;
+  font-size: var(--fs-xs);
+  white-space: nowrap;
+}
+.table :deep(.n-data-table-td) {
+  height: 56px;
+  padding: 8px 12px;
 }
 :deep(.cell-tags) {
   display: inline-flex;
   flex-wrap: wrap;
-  gap: 4px;
-  white-space: nowrap;
+  align-items: center;
+  gap: 4px 8px;
 }
-:deep(th) {
-  white-space: nowrap;
+:deep(.cell-name) {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
 }
-:deep(.link) {
-  color: inherit;
-  font-weight: 600;
+:deep(.cell-name .link) {
+  color: var(--text);
+  font-weight: 500;
   text-decoration: none;
+}
+:deep(.cell-name .link:hover) {
+  text-decoration: underline;
+}
+:deep(.cell-name .sub) {
+  font-size: var(--fs-xs);
+  color: var(--text-3);
+}
+:deep(.code) {
+  font-size: var(--fs-xs);
+  letter-spacing: 0.12em;
+  color: var(--accent);
+}
+.lines :deep(.in-list:first-of-type) {
+  border-top: 0;
+}
+.filters.phone {
+  flex-wrap: nowrap;
+}
+.filters.phone .f-search {
+  flex: 1 1 auto;
+  width: auto;
+  min-width: 0;
+}
+.filter-btn {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  height: var(--control-h);
+  padding: 0 16px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-weight: 500;
+  cursor: pointer;
+}
+.badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: var(--r-pill);
+  background: var(--accent);
+  color: var(--bg);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  line-height: 1;
+}
+.sheet {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 10px 16px calc(20px + env(safe-area-inset-bottom, 0px));
+  border-top: 1px solid var(--line-2);
+  border-radius: var(--r-lg) var(--r-lg) 0 0;
+  background: var(--pop);
+  color: var(--text);
+}
+.grab {
+  align-self: center;
+  width: 36px;
+  height: 4px;
+  border-radius: var(--r-pill);
+  background: var(--line-strong);
+}
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: var(--fs-sm);
+  color: var(--text-2);
 }
 </style>

@@ -163,6 +163,7 @@ func (s *Server) routeTable() []*route {
 		{method: "GET", path: unitPath + "/logs", action: "units.logs", risk: r0, h: s.unitLogs},
 		{method: "GET", path: unitPath + "/events", action: "units.events", risk: r0, h: s.unitEvents},
 		{method: "GET", path: unitPath + "/stats", action: "units.stats", risk: r0, h: s.unitStats},
+		{method: "GET", path: "/stats/sparklines", action: "stats.sparklines", risk: r0, h: s.sparklines},
 		{method: "GET", path: "/events/stream", action: "events.stream", risk: r0, h: s.streamEvents},
 		{method: "GET", path: "/jobs", action: "jobs.list", risk: r0, h: s.listJobs},
 		{method: "GET", path: "/jobs/{job_id}", action: "jobs.get", risk: r0, h: s.getJob},

@@ -1,0 +1,31 @@
+/*
+ * JetBrains Mono 400 / 500 / 600, latin subset, from @fontsource/jetbrains-mono
+ * (ADR-0012). Only the woff2 files are used, so the build carries about 65 KB
+ * of font instead of the roughly 150 KB the package's own stylesheets pull in
+ * (they also list the older woff format). Vite bundles the files; nothing is
+ * loaded from elsewhere (CSP).
+ */
+@font-face {
+  font-family: 'JetBrains Mono';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 400;
+  src: url('../../node_modules/@fontsource/jetbrains-mono/files/jetbrains-mono-latin-400-normal.woff2')
+    format('woff2');
+}
+@font-face {
+  font-family: 'JetBrains Mono';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 500;
+  src: url('../../node_modules/@fontsource/jetbrains-mono/files/jetbrains-mono-latin-500-normal.woff2')
+    format('woff2');
+}
+@font-face {
+  font-family: 'JetBrains Mono';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 600;
+  src: url('../../node_modules/@fontsource/jetbrains-mono/files/jetbrains-mono-latin-600-normal.woff2')
+    format('woff2');
+}

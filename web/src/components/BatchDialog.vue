@@ -2,7 +2,8 @@
 // Batch start/stop/restart: the preview is the server's dry-run plan
 // (order, skips, protected units to confirm), never recomputed here;
 // after confirming, the job's steps update live and end in a summary.
-import { NAlert, NButton, NInput, NModal, NSpace, NSpin, NTag } from 'naive-ui'
+import { NButton, NInput, NModal, NSpace, NSpin, NTag } from 'naive-ui'
+import Notice from '@/ui/Notice.vue'
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { RouterLink } from 'vue-router'
@@ -111,7 +112,7 @@ watch(
   >
     <div data-batch-dialog :data-batch-phase="live ? (finished ? 'done' : 'running') : 'preview'">
       <div v-if="loading" class="center"><NSpin size="small" /></div>
-      <NAlert v-if="error" type="error" :show-icon="true" class="block" data-batch-error>{{ error }}</NAlert>
+      <Notice v-if="error" class="block" data-batch-error>{{ error }}</Notice>
       <template v-if="shown">
         <p v-if="!live" class="tone-muted intro">
           {{ t('batch.previewIntro', { count: runnable, total: shown.steps?.length ?? 0 }) }}
@@ -213,7 +214,7 @@ watch(
   margin-top: 12px;
   padding: 10px;
   border-radius: 8px;
-  background: var(--ops-warn-bg);
+  background: var(--warn-soft);
 }
 .protected p {
   margin: 0 0 8px;

@@ -66,10 +66,26 @@ describe('units store', () => {
     const s = useUnitsStore()
     await s.load()
     expect(s.loaded).toBe(true)
-    expect(s.counts).toMatchObject({ total: 3, ok: 1, drifted: 1, held: 1, converging: 0 })
+    expect(s.counts).toMatchObject({ total: 3, ok: 1, attention: 1, held: 1, busy: 0, unknown: 0 })
     expect(s.list.map((u) => u.unit.metadata.name)).toEqual(['db', 'x', 'web'])
     expect(s.problems.map((u) => u.unit.metadata.name)).toEqual(['db'])
     expect(s.groups[0]).toMatchObject({ name: 'g', abnormal: 1 })
+  })
+
+  it('lists what needs attention with the most severe first and never counts a flapping unit as fine', async () => {
+    const flapping = unit('flap', 'ok')
+    flapping.status = { ...flapping.status, flapping: true }
+    mocked.listUnits.mockResolvedValue([
+      unit('fine', 'ok'),
+      flapping,
+      unit('down', 'drifted', 'g', 'stopped'),
+      unit('booting', 'converging', 'g', 'starting'),
+    ])
+    const s = useUnitsStore()
+    await s.load()
+    // danger (应开未开) before warn (频繁重启); units in progress are not problems.
+    expect(s.problems.map((u) => u.unit.metadata.name)).toEqual(['down', 'flap'])
+    expect(s.counts).toMatchObject({ total: 4, ok: 1, attention: 2, busy: 1, held: 0, unknown: 0 })
   })
 
   it('patches state from events at once and coalesces refetches', async () => {
@@ -82,7 +98,7 @@ describe('units store', () => {
     expect(mocked.getUnit).not.toHaveBeenCalled()
     await vi.advanceTimersByTimeAsync(200)
     expect(mocked.getUnit).toHaveBeenCalledTimes(1)
-    expect(s.counts.drifted).toBe(2)
+    expect(s.counts.attention).toBe(2)
   })
 
   it('removes units on spec removal and when a refetch says not found', async () => {

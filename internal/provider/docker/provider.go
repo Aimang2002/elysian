@@ -90,6 +90,11 @@ func New(opts Options) *Provider {
 // Kind implements core.Provider.
 func (p *Provider) Kind() string { return Kind }
 
+// Display implements core.Displayer.
+func (p *Provider) Display() core.Display {
+	return core.Display{Code: "DOCKER", Title: "Docker 容器", Icon: "docker", Order: 10}
+}
+
 // Defaults implements core.Defaulter: Docker has its own restart policies,
 // so the reconciler does not repair docker units by default (overview 7.1).
 func (p *Provider) Defaults() core.ProviderDefaults { return core.ProviderDefaults{AutoRepair: false} }

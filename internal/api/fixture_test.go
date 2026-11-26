@@ -77,3 +77,26 @@ func TestTimelineLabelsEveryEvent(t *testing.T) {
 		}
 	}
 }
+
+// TestJobsLabelEveryAction: the jobs list and the job page never show a raw
+// action name as the action, so the frontend has a translated name for each
+// (jobs.actions in zh-CN, dots written as underscores).
+func TestJobsLabelEveryAction(t *testing.T) {
+	src, err := os.ReadFile("../../web/src/i18n/zh-CN.ts")
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(src)
+	start := strings.Index(text, "\n    actions: {")
+	if start < 0 {
+		t.Fatal("zh-CN.ts has no jobs.actions block")
+	}
+	end := strings.Index(text[start:], "\n    },")
+	block := text[start : start+end]
+	for _, a := range core.AllActions() {
+		key := strings.ReplaceAll(string(a), ".", "_")
+		if !strings.Contains(block, "\n      "+key+":") {
+			t.Errorf("zh-CN.ts jobs.actions lacks a label for %q (key %s)", a, key)
+		}
+	}
+}

@@ -4,7 +4,7 @@ import { defineStore } from 'pinia'
 import { computed, ref, shallowRef } from 'vue'
 
 import { api } from '@/api/client'
-import { stateOf, type StateKey } from '@/utils/status'
+import { compareAttention, countGroups, occurredAt, present } from '@/status/present'
 import { buildUrl } from '@/api/http'
 import type {
   BootSession,
@@ -55,37 +55,22 @@ export const useUnitsStore = defineStore('units', () => {
   )
 
   /**
-   * Counts per shown state (stateOf): drifted counts only "应开未开";
-   * should_stop, unknown and flapping have their own, so a flapping unit is
-   * never counted as "正常".
+   * Units per group of the overview readouts (运行正常 / 需要处理 / 进行中 /
+   * 手动暂停 / 状态未知), by `present`. A flapping unit is never counted as
+   * running fine, and a unit whose source cannot be asked is only "unknown".
    */
-  const attention = new Set<StateKey>(['drifted', 'should_stop', 'converging', 'flapping'])
-
-  const counts = computed(() => {
-    const c: Record<StateKey, number> & { total: number } = {
-      ok: 0,
-      converging: 0,
-      drifted: 0,
-      held: 0,
-      should_stop: 0,
-      unknown: 0,
-      flapping: 0,
-      total: 0,
-    }
-    for (const u of Object.values(units.value)) {
-      c[stateOf(u.status)]++
-      c.total++
-    }
-    return c
-  })
+  const counts = computed(() => countGroups(Object.values(units.value)))
 
   /**
-   * Units that need attention: drifted, changing or flapping. Units whose
-   * provider cannot observe them are only under that provider's banner,
-   * whatever their other flags.
+   * Units that need attention (`present` group "attention"), the most severe
+   * first, then the most recent trouble first.
    */
   const problems = computed(() =>
-    list.value.filter((u) => !u.status.provider_unavailable && attention.has(stateOf(u.status))),
+    list.value
+      .map((u) => ({ u, presentation: present(u), at: occurredAt(u.status) }))
+      .filter((x) => x.presentation.group === 'attention')
+      .sort(compareAttention)
+      .map((x) => x.u),
   )
 
   /** Units whose provider cannot observe them, by provider (one banner each). */
@@ -126,7 +111,7 @@ export const useUnitsStore = defineStore('units', () => {
       .sort((a, b) => rank(a) - rank(b))
       .map((g) => ({
         ...g,
-        abnormal: g.units.filter((u) => attention.has(stateOf(u.status))).length,
+        abnormal: g.units.filter((u) => present(u).group === 'attention').length,
       }))
   })
 
