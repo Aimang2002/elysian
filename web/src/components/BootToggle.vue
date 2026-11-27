@@ -23,6 +23,11 @@ const allowed = computed(
     props.unit.capabilities.includes('edit') &&
     !(props.unit.status.boot_setting && !props.unit.capabilities.includes('set_boot')),
 )
+// Turning start-on-boot off is a closing action for an access path unit
+// (ADR-0013); the server decides whether this caller may, and the switch
+// is not offered when it may not.
+const closeBlocked = computed(() => props.unit.access !== undefined && !props.unit.access.closable)
+const usable = computed(() => allowed.value && !(on.value && closeBlocked.value))
 
 // When the provider mirrors start-on-boot into the external system (a
 // container's restart policy), the switch changes that setting too: ask
@@ -76,7 +81,7 @@ async function toggle(v: boolean): Promise<void> {
           size="small"
           :value="on"
           :loading="busy"
-          :disabled="!allowed"
+          :disabled="!usable"
           data-boot-toggle
           @update:value="onSwitch"
         />
@@ -84,9 +89,11 @@ async function toggle(v: boolean): Promise<void> {
       </span>
     </template>
     {{
-      setting
-        ? t('boot.enabledHintSetting', { kind: bootSettingLabel(setting.kind, t, te) })
-        : t('boot.enabledHint')
+      on && closeBlocked
+        ? t('access.blocked.lockedSwitch')
+        : setting
+          ? t('boot.enabledHintSetting', { kind: bootSettingLabel(setting.kind, t, te) })
+          : t('boot.enabledHint')
     }}
   </NTooltip>
   <NModal

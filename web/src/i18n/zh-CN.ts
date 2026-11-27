@@ -655,6 +655,7 @@ export default {
     blocked: {
       locked: '已由部署者锁定：要关闭它，只能在这台机器的本机终端里用 systemctl 操作。',
       needsPermission: '这个令牌没有关闭接入通道的权限（access_path:close）。',
+      lockedSwitch: '接入通道的开机自启已由部署者锁定，不能在这里关闭。',
     },
     closeConfirm: '关闭接入通道会立刻断开远程访问，可能再也连不上。请输入服务名称确认：',
     lockedNote: '已由部署者锁定：要关闭它，只能在这台机器的本机终端里用 systemctl 操作。',
