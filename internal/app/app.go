@@ -39,6 +39,7 @@ import (
 	"github.com/Aimang2002/operations/internal/provider/process/runner"
 	"github.com/Aimang2002/operations/internal/provider/process/runner/native"
 	"github.com/Aimang2002/operations/internal/provider/process/runtime"
+	"github.com/Aimang2002/operations/internal/provider/systemd"
 	"github.com/Aimang2002/operations/internal/reconcile"
 	"github.com/Aimang2002/operations/internal/registry"
 	"github.com/Aimang2002/operations/internal/stats"
@@ -115,6 +116,7 @@ type App struct {
 	opts     Options
 	recorder *events.Recorder
 	process  *process.Provider
+	systemd  *systemd.Provider
 	lock     *os.File
 	ready    chan struct{}
 }
@@ -188,6 +190,14 @@ func New(ctx context.Context, cfg config.Config, opts Options) (_ *App, err erro
 		_ = a.Providers.Register(docker.Kind, docker.New(docker.Options{
 			Socket: dc.Socket, Timeout: dc.Timeout.D(), Clock: opts.Clock, Logger: opts.Logger,
 		}))
+	}
+	if cfg.ProviderEnabled(systemd.Kind) {
+		sc := cfg.Provider(systemd.Kind)
+		a.systemd = systemd.New(systemd.Options{
+			UserBus: sc.UserBus, SystemBus: sc.SystemBus, Journalctl: sc.Journalctl, CgroupRoot: sc.CgroupRoot,
+			Timeout: sc.Timeout.D(), Clock: opts.Clock, Logger: opts.Logger,
+		})
+		_ = a.Providers.Register(systemd.Kind, a.systemd)
 	}
 	a.Probes = probe.NewRegistry(opts.Clock)
 	a.Policies = policy.NewRegistry()
@@ -359,6 +369,9 @@ func (a *App) Run(ctx context.Context) error {
 	wg.Wait()
 	if a.process != nil {
 		a.process.Close()
+	}
+	if a.systemd != nil {
+		a.systemd.Close()
 	}
 	stopRecorder()
 	<-recDone

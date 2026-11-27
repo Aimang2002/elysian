@@ -32,9 +32,13 @@ const (
 	CodePayloadTooLarge     Code = "payload_too_large"
 	CodeUnsupported         Code = "unsupported"
 	CodeProviderUnavailable Code = "provider_unavailable"
-	CodeTimeout             Code = "timeout"
-	CodeUnavailable         Code = "unavailable"
-	CodeInternal            Code = "internal"
+	// CodeLogsUnavailable: the unit's logs cannot be read right now (the
+	// log reader is missing or not allowed to read them); details.cause
+	// and details.detail say why. Nothing else about the unit is affected.
+	CodeLogsUnavailable Code = "logs_unavailable"
+	CodeTimeout         Code = "timeout"
+	CodeUnavailable     Code = "unavailable"
+	CodeInternal        Code = "internal"
 )
 
 // Error is the error type that crosses layer boundaries and reaches API
@@ -165,6 +169,8 @@ const (
 	FieldConst          FieldCode = "const"           // value
 	FieldInvalid        FieldCode = "invalid"         // value (optional); fallback for anything else
 	FieldDuplicate      FieldCode = "duplicate"       // value
+	FieldTemplateUnit   FieldCode = "template_unit"   // value: a systemd template (foo@.service) cannot be managed
+	FieldSelfUnit       FieldCode = "self_unit"       // value: the manager's own unit cannot be managed
 )
 
 // P builds a params map from key/value pairs.

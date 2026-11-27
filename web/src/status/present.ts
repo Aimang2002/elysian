@@ -63,9 +63,15 @@ export interface PresentInput {
  * label of their own ("容器不存在"). Other codes only explain a state that is
  * already labelled.
  */
-const reasonLabelled = new Set(['container_missing'])
+const reasonLabelled = new Set(['container_missing', 'unit_not_found'])
 /** Reason codes with a short label (present.reason.<code>) when the sync is unknown for a known cause. */
-const reasonKnown = new Set(['container_missing', 'container_paused', 'oom_killed', 'start_failed'])
+const reasonKnown = new Set([
+  'container_missing',
+  'unit_not_found',
+  'container_paused',
+  'oom_killed',
+  'start_failed',
+])
 
 const phaseActive = (p: UnitStatus['phase']): boolean =>
   p === 'running' || p === 'starting' || p === 'stopping' || p === 'backoff'
@@ -96,9 +102,13 @@ export function present(u: PresentInput): Presentation {
     return make('unknown', 'unknown', 'unknown')
   }
 
+  // The object the unit refers to is gone (the container, the unit file):
+  // a problem of its own whatever the intent or start-on-boot, never
+  // "已暂停" or "未启用".
+  if (code && reasonLabelled.has(code)) return make('reason', 'danger', 'attention', code)
+
   if (s.sync === 'drifted') {
     if (s.drift === 'should_stop') return make('should_stop', 'warn', 'attention')
-    if (code && reasonLabelled.has(code)) return make('reason', 'danger', 'attention', code)
     if (s.phase === 'running' && s.health === 'unhealthy') return make('unhealthy', 'danger', 'attention')
     return make('should_run', 'danger', 'attention')
   }

@@ -90,6 +90,7 @@ export default {
     // Labels (and hints) of states named by their reason code.
     reason: {
       container_missing: '容器不存在',
+      unit_not_found: '单元不存在',
       container_paused: '容器已暂停',
       oom_killed: '内存不足被终止',
       start_failed: '启动失败',
@@ -266,6 +267,13 @@ export default {
     follow: '跟随最新',
     empty: '还没有日志输出',
     disconnected: '日志连接中断，正在重连',
+    unavailable: {
+      journalctl_missing: '读不到日志：服务器上没有 journalctl',
+      permission_denied:
+        '读不到日志：面板所在的用户没有读取这份日志的权限（系统级单元的日志通常需要 adm 或 systemd-journal 组）',
+      journalctl_failed: '读不到日志：journalctl 执行失败',
+      other: '读不到日志',
+    },
     matches: '{count} 行匹配',
     gap: '…… 日志轮转时有若干行未能读到，此处可能缺少内容 ……',
   },
@@ -308,9 +316,9 @@ export default {
   inbox: {
     title: '未纳管',
     intro:
-      '这些对象存在于来源里（例如 Docker 容器），但还没有被面板管理。纳管后它们出现在服务列表里；纳管不会修改容器。',
+      '这些对象存在于来源里（例如 Docker 容器、~/.config/systemd/user 下的 systemd 用户单元），但还没有被面板管理。纳管后它们出现在服务列表里；纳管不会修改对象本身。',
     empty: '没有未纳管的对象',
-    emptyHint: '新建或取消纳管的容器会自动出现在这里。',
+    emptyHint: '新建或取消纳管的容器、用户单元会自动出现在这里。',
     name: '名称',
     source: '来源',
     state: '状态',
@@ -336,6 +344,10 @@ export default {
       restart_policy: '重启策略',
       log_driver: '日志驱动',
       container_id: '容器 ID',
+      scope: '作用域',
+      unit_file_state: '开机自启',
+      restart: 'Restart=',
+      exec_start: '执行命令',
     },
     dialog: {
       title: '纳管 {name}',
@@ -468,6 +480,7 @@ export default {
     rate_limited: '请求过于频繁，请稍后再试',
     login_locked: '登录失败次数过多，请稍后再试',
     csrf_token_invalid: '会话校验失败，请刷新页面',
+    logs_unavailable: '读不到日志',
     unavailable: '服务器正在启动，请稍后再试',
     confirmation_required: '需要确认',
     already_exists: '已存在同名对象',
@@ -478,6 +491,14 @@ export default {
   notFound: { title: '页面不存在' },
   reason: {
     container_missing: '容器 {container} 不存在',
+    unit_not_found: '单元 {unit} 不存在（单元文件被删除或改名）',
+    systemd_unavailable: '无法连接 systemd',
+    systemd_unavailable_socket_missing: '无法连接 systemd：找不到总线的 socket',
+    systemd_unavailable_permission_denied: '无法连接 systemd：没有访问总线的权限',
+    systemd_unavailable_connection_refused: '无法连接 systemd：总线拒绝连接',
+    systemd_unavailable_timeout: '无法连接 systemd：响应超时',
+    systemd_unavailable_manager_missing: '无法连接 systemd：总线上没有 systemd 管理器',
+    systemd_unavailable_disconnected: '与 systemd 的连接断开，正在重连',
     container_paused: '容器已暂停',
     docker_unavailable: '无法连接 Docker',
     docker_unavailable_socket_missing: '无法连接 Docker：找不到 Docker 的 socket（Docker 可能没有运行）',
@@ -494,10 +515,34 @@ export default {
     start_failed_other: '启动失败，原因见技术细节',
   },
   capNote: {
+    system_scope_read_only: '系统级单元只读：面板只观测、看日志和资源，不能启停或改开机自启',
     log_driver_unsupported: '这个容器的日志驱动 {driver} 不支持读取，因此没有日志',
   },
-  bootSetting: { restart_policy: '重启策略' },
-  providerKind: { process: '进程', docker: 'Docker' },
+  bootSetting: { restart_policy: '重启策略', unit_file_state: '单元启用状态' },
+  providerKind: { process: '进程', docker: 'Docker', systemd: 'systemd' },
+  systemd: {
+    scope: { user: '用户级', system: '系统级' },
+    attr: {
+      scope: '作用域',
+      unit: '单元',
+      description: '描述',
+      fragment_path: '单元文件',
+      exec_start: '执行命令',
+      restart: 'Restart=',
+      n_restarts: '自动重启次数',
+      unit_file_state: '启用状态',
+      state: 'systemd 状态',
+    },
+    uptime: '已运行',
+    mismatch: '开机自启与单元的启用状态不一致',
+    mismatchDetail: '面板的开机自启：{panel}；单元的启用状态：{state}（在面板外被修改过）',
+    push: '以面板为准（启用或禁用单元）',
+    pull: '以单元为准（修改面板里的开机自启）',
+    pushText: '将把 {unit} 的启用状态从 {from} 改为 {to}，面板里的设置不变。',
+    pullText: '将把面板里的开机自启改为"{state}"，单元的启用状态不变。',
+    synced: '已提交',
+    unregisterNote: '取消纳管只移除面板里的配置，不会停止单元，也不会修改单元文件。',
+  },
   docker: {
     title: '容器',
     attr: {
@@ -635,6 +680,8 @@ export default {
     unknown_ref: '{kind}"{value}"不存在',
     unknown_ref_known: '{kind}"{value}"不存在（可选：{known}）',
     self_dependency: '不能依赖自己',
+    template_unit: '{value} 是模板单元，请填写具体实例（例如 foo@bar.service）',
+    self_unit: '{value} 是面板自己所在的单元，面板不能管理自己',
     const: '必须是 {value}',
     duplicate: '"{value}"已存在',
     invalid: '取值不正确',
@@ -683,6 +730,14 @@ export default {
   edit: {
     adoptExisting: '纳管已有容器',
     adoptExistingHint: '从"未纳管"收件箱里选择已经在运行或已停止的 Docker 容器，纳管不会修改容器。',
+    adoptExistingBy: {
+      docker: '纳管已有容器',
+      systemd: '从收件箱纳管用户单元',
+    },
+    adoptExistingHintBy: {
+      docker: '从"未纳管"收件箱里选择已经在运行或已停止的 Docker 容器，纳管不会修改容器。',
+      systemd: '从"未纳管"收件箱里选择 ~/.config/systemd/user 下的用户单元，纳管不会修改单元。',
+    },
     newTitle: '新建服务',
     editTitle: '编辑 {name}',
     pickTemplate: '选择一个起步模板：',

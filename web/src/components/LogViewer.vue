@@ -13,7 +13,7 @@ import { ansiClasses, parseAnsi, stripAnsi, type AnsiSegment } from '@/utils/ans
 
 const props = defineProps<{ unitId: string }>()
 const store = useLogsStore()
-const { t } = useI18n()
+const { t, te } = useI18n()
 const filter = ref('')
 const follow = ref(true)
 const list = ref<InstanceType<typeof NVirtualList> | null>(null)
@@ -41,16 +41,23 @@ function view(l: LogLine) {
   return v
 }
 
+const unavailableText = computed(() => {
+  const u = st.value.unavailable
+  if (st.value.status !== 'unavailable' || !u) return ''
+  return te(`logs.unavailable.${u.cause}`) ? t(`logs.unavailable.${u.cause}`) : t('logs.unavailable.other')
+})
+
 const rows = computed(() => {
   const f = filter.value.trim().toLowerCase()
-  const out: { key: number; segments: AnsiSegment[]; time: string; gap?: boolean }[] = []
+  const out: { key: number; segments: AnsiSegment[]; time: string; gap?: boolean; error?: boolean }[] = []
   st.value.lines.forEach((l, i) => {
     if (l.gap) {
       out.push({ key: i, segments: [], time: '', gap: true }) // always shown, even when filtering
       return
     }
     const v = view(l)
-    if (!f || v.plain.includes(f)) out.push({ key: i, segments: v.segments, time: v.time })
+    if (!f || v.plain.includes(f))
+      out.push({ key: i, segments: v.segments, time: v.time, error: l.error === true })
   })
   return out
 })
@@ -82,11 +89,15 @@ onBeforeUnmount(() => store.stop(props.unitId))
       </span>
     </div>
     <div class="terminal">
-      <div v-if="rows.length === 0" class="empty">{{ t('logs.empty') }}</div>
+      <div v-if="unavailableText" class="empty unavailable" data-logs-unavailable>
+        <span>{{ unavailableText }}</span>
+        <span v-if="st.unavailable?.detail" class="detail mono">{{ st.unavailable.detail }}</span>
+      </div>
+      <div v-else-if="rows.length === 0" class="empty">{{ t('logs.empty') }}</div>
       <NVirtualList v-else ref="list" class="viewport mono" :items="rows" :item-size="22" key-field="key">
         <template #default="{ item }">
           <div v-if="item.gap" class="line gap" data-log-gap>{{ t('logs.gap') }}</div>
-          <div v-else class="line">
+          <div v-else class="line" :class="{ err: item.error }" :data-log-error="item.error ? '' : undefined">
             <span class="time">{{ item.time }}</span>
             <span class="text"
               ><span v-for="(seg, i) in item.segments" :key="i" :class="ansiClasses(seg.style)">{{
@@ -158,6 +169,21 @@ onBeforeUnmount(() => store.stop(props.unitId))
 .time {
   flex: none;
   color: var(--terminal-dim);
+}
+.err .text {
+  color: var(--ansi-1);
+}
+.unavailable {
+  flex-direction: column;
+  gap: 6px;
+  padding: 0 24px;
+  text-align: center;
+}
+.unavailable .detail {
+  max-width: 100%;
+  font-size: var(--fs-xs);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
 }
 .gap {
   font-style: italic;

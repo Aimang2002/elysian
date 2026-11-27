@@ -4,6 +4,21 @@
 
 ## 未发布
 
+### 新增（SPEC-0005 A1：systemd Provider）
+
+- systemd Provider（ADR-0015，新增依赖 `github.com/godbus/dbus/v5` v5.2.4）：经 D-Bus 观测与控制已有的 service 单元，`spec.systemd: {scope: user|system, unit: X.service}`。状态映射与原因码 `unit_not_found`、`systemd_unavailable`；订阅 `PropertiesChanged`、`UnitNew`、`UnitRemoved`，外部的状态变化在 1 秒内推到界面；总线断开时该总线上的单元为"状态未知"（每次断开只发一次、只记一次日志），重连后全量观测一次。用户级单元可以启动、停止、重启（等 systemd job 结束，以其结果为成败）和切换开机自启（`EnableUnitFiles` / `DisableUnitFiles` 后 `Reload`）；系统级单元只读（`CapabilityLimiter` 收回启停与开机自启，`capability_notes` 为 `system_scope_read_only`），系统总线只被调用读取方法。调用的 D-Bus 方法有白名单，测试证明伪造的 systemd 只收到白名单内的调用。
+- 日志用 `journalctl -o json`（尾部、跟随、起始时间），`PRIORITY` ≤ 3 的行带 `error: true`，界面标红；读不到时返回新的错误码 `logs_unavailable`（503，`details.cause`：`journalctl_missing`、`journalctl_failed`、`permission_denied`），日志卡片写明原因，不再显示"正在重连"。
+- 资源统计读 cgroup v2（`cpu.stat`、`memory.current`、`cgroup.procs`），接入现有采样器。
+- 发现只列出 `~/.config/systemd/user/` 下的用户单元（不含模板与面板自己所在的单元，后者由 `/proc/self/cgroup` 得出，手写 Spec 指向它时校验失败，字段错误代码 `self_unit`；模板单元为 `template_unit`）；纳管按 `UnitFileState` 预选开机自启，不改动单元。自动修复对 systemd 默认关闭。
+- `/providers` 的 systemd 显示为 `SYSD` / `系统服务`，总览自动出现"系统服务"板块；"新建服务"里增加"纳管已有 systemd 服务"模板（系统级单元从这里手动纳管）和"从收件箱纳管用户单元"入口；详情页的 systemd 来源卡片显示作用域、单元文件、`ExecStart`、`Restart=`、`NRestarts`、`UnitFileState`，系统级单元注明只读，不提供开机设置的同步按钮；收件箱增加作用域、开机自启、`Restart=`、执行命令四列。
+- 配置 `providers.systemd`：`user_bus`、`system_bus`（D-Bus 地址）、`journalctl`、`cgroup_root`、`timeout`。测试进程（以及带 `OPS_TEST_FORBID_DEFAULT_SYSTEMD=1` 运行的端到端测试）拨号默认总线时直接失败，不会碰到真实的 systemd。
+- 伪造的 systemd：`internal/provider/systemd/systemdtest`（在私有 `dbus-daemon` 上实现用到的 Manager / Unit / Service 接口，记录每个调用，白名单外的调用记为违规）与开发工具 `cmd/fake-systemd`（`make fake-systemd`，带演示单元、控制命令和假的 `journalctl`）。测试需要服务器上有 `dbus-daemon`。
+
+### 变更（SPEC-0005 A1）
+
+- 对单个服务请求它的 Provider 不提供的动作（能力里没有 `start`、`stop`、`restart`，或镜像开机设置的 Provider 没有 `set_boot`）时，提交即返回 `501 unsupported`（`details.capability`），不再生成一个注定失败的任务。批量与整组操作仍按"不支持"跳过。
+- 开机自启开关：当开机设置由外部系统保存（有 `boot_setting`）而服务没有 `set_boot` 能力时，开关不可用。
+
 ### 新增（SPEC-0004 第一批：界面重做）
 
 - `GET /providers` 每项增加 `display`（`code`、`title`、`icon`、`order`），由 Provider 自己声明（`core.Displayer`）：docker 为 `DOCKER` / `Docker 容器`，process 为 `PROC` / `程序与脚本`；没有声明的 Provider 取默认值。新增来源后总览自动出现对应板块。

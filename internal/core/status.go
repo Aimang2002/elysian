@@ -122,6 +122,9 @@ type Observation struct {
 	BootSetting *BootSetting `json:"boot_setting,omitempty"`
 	// Attributes are display-only facts from the provider. They must
 	// never contain secrets (environment, mount sources, command lines).
+	// The one documented exception is a systemd unit's ExecStart, which
+	// SPEC-0005 shows on the detail card and in the inbox: it comes from a
+	// unit file the owner wrote and can already read.
 	Attributes map[string]string `json:"attributes,omitempty"`
 	// CapabilityNotes explain capabilities withheld for this unit.
 	CapabilityNotes []CapabilityNote `json:"capability_notes,omitempty"`
@@ -144,6 +147,14 @@ const (
 	ReasonContainerPaused   = "container_paused"   //
 	ReasonDockerUnavailable = "docker_unavailable" // detail
 	ReasonOOMKilled         = "oom_killed"         //
+	// ReasonUnitNotFound: the referenced systemd unit is not loaded and
+	// has no unit file (LoadState not-found); params scope, unit.
+	ReasonUnitNotFound = "unit_not_found"
+	// ReasonSystemdUnavailable: the systemd manager cannot be reached on
+	// the unit's bus; params scope, cause (socket_missing,
+	// permission_denied, connection_refused, timeout, manager_missing,
+	// disconnected, other), detail.
+	ReasonSystemdUnavailable = "systemd_unavailable"
 	// ReasonStartFailed: a process could not be started; params cause
 	// (StartCause*), path (when known), detail (the raw error).
 	ReasonStartFailed = "start_failed"

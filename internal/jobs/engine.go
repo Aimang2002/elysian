@@ -293,6 +293,11 @@ func (e *Engine) Submit(ctx context.Context, req core.JobRequest) (*core.Job, er
 		views[v.ID.Name] = v
 		targets = append(targets, v.ID)
 	}
+	if !req.SkipSatisfied && req.Action != core.ActionApply {
+		if err := e.checkCapabilities(req.Action, views); err != nil {
+			return nil, err
+		}
+	}
 	planAction := req.Action
 	if planAction == core.ActionBootStart {
 		planAction = core.ActionStart
@@ -871,6 +876,40 @@ func failedBlocker(j *core.Job, blockers []string) string {
 		}
 	}
 	return ""
+}
+
+// capabilityFor is the capability an action needs.
+var capabilityFor = map[core.Action]core.Capability{
+	core.ActionStart: core.CapStart, core.ActionStop: core.CapStop, core.ActionRestart: core.CapRestart,
+	core.ActionEnable: core.CapSetBoot, core.ActionDisable: core.CapSetBoot, core.ActionBootPush: core.CapSetBoot,
+}
+
+// checkCapabilities refuses a request for an action a target's provider
+// never offers for that unit (a read-only system unit cannot be started):
+// the caller gets unsupported instead of a job that can only fail. Only
+// what the provider declares counts (core.UnitCapabilities), not the
+// current state. Changing start-on-boot needs set_boot only for providers
+// that mirror it into the external system. Batch requests skip such
+// units instead (SkipSatisfied).
+func (e *Engine) checkCapabilities(action core.Action, views map[string]registry.View) error {
+	need, ok := capabilityFor[action]
+	if !ok {
+		return nil
+	}
+	for _, v := range views {
+		p, err := e.provider(v)
+		if err != nil {
+			continue
+		}
+		if _, mirrors := p.(core.BootToggler); need == core.CapSetBoot && !mirrors {
+			continue
+		}
+		if !core.UnitCapabilities(p, v.Ref()).Has(need) {
+			return core.Errorf(core.CodeUnsupported, "unit %s does not support %s", v.ID, need).
+				WithDetail("capability", string(need)).WithHint("the unit is read-only for this action (see its capabilities)")
+		}
+	}
+	return nil
 }
 
 // satisfied reports whether a batch step needs no work (or cannot be done)

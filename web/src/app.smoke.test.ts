@@ -967,7 +967,12 @@ describe('app shell', () => {
     const { router } = await import('@/router')
     await router.push('/units/new')
     await settle()
-    expect(root.querySelectorAll('[data-template]')).toHaveLength(3)
+    // Three process templates and the systemd one ("纳管已有 systemd 服务").
+    expect(root.querySelectorAll('[data-template]')).toHaveLength(4)
+    expect(root.querySelector('[data-template="existing-unit"]')!.textContent).toContain(
+      '纳管已有 systemd 服务',
+    )
+    expect(root.querySelector('[data-adopt-entry="systemd"]')!.textContent).toContain('从收件箱纳管用户单元')
     root.querySelector<HTMLElement>('[data-template="executable"]')!.click()
     await settle()
     // Templates give examples as placeholders, never as values to delete.

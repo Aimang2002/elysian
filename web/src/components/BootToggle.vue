@@ -16,7 +16,13 @@ const message = useMessage()
 const { t, te } = useI18n()
 const busy = ref(false)
 const on = computed(() => props.unit.unit.spec.enabled === true)
-const allowed = computed(() => props.unit.capabilities.includes('edit'))
+// A unit whose start-on-boot is the external system's setting can only
+// be switched when it offers set_boot (a read-only system unit does not).
+const allowed = computed(
+  () =>
+    props.unit.capabilities.includes('edit') &&
+    !(props.unit.status.boot_setting && !props.unit.capabilities.includes('set_boot')),
+)
 
 // When the provider mirrors start-on-boot into the external system (a
 // container's restart policy), the switch changes that setting too: ask

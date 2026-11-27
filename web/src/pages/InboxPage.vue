@@ -39,7 +39,16 @@ const key = (d: { provider: string; name: string }) => `${d.provider}/${d.name}`
 
 // Attribute columns: the union of the keys present, known ones first.
 // "state" repeats the phase column in the provider's own words.
-const preferred = ['image', 'restart_policy', 'ports', 'log_driver']
+const preferred = [
+  'image',
+  'restart_policy',
+  'ports',
+  'log_driver',
+  'scope',
+  'unit_file_state',
+  'restart',
+  'exec_start',
+]
 const attrKeys = computed(() => {
   const seen = new Set<string>()
   for (const d of rows.value) for (const k of Object.keys(d.attributes ?? {})) if (k !== 'state') seen.add(k)
@@ -125,7 +134,7 @@ const columns = computed<DataTableColumns<Discovered>>(() => [
   {
     key: 'name',
     title: t('inbox.name'),
-    minWidth: 160,
+    minWidth: 200,
     ellipsis: { tooltip: true },
     render: (d) => h('span', { class: 'mono strong', 'data-inbox-row': d.name }, d.name),
   },
@@ -144,7 +153,7 @@ const columns = computed<DataTableColumns<Discovered>>(() => [
   ...shownKeys.value.map((k) => ({
     key: `attr:${k}`,
     title: attrLabel(k),
-    minWidth: k === 'image' ? 150 : 110,
+    minWidth: k === 'image' || k === 'exec_start' ? 150 : 110,
     ellipsis: { tooltip: true },
     render: (d: Discovered) =>
       h('span', { class: 'mono small', 'data-attr-cell': k }, d.attributes?.[k] ?? ''),
@@ -168,7 +177,13 @@ const columns = computed<DataTableColumns<Discovered>>(() => [
   },
 ])
 const scrollX = computed(
-  () => 40 + 160 + 76 + 84 + shownKeys.value.reduce((n, k) => n + (k === 'image' ? 150 : 110), 0) + 172,
+  () =>
+    40 +
+    200 +
+    76 +
+    84 +
+    shownKeys.value.reduce((n, k) => n + (k === 'image' || k === 'exec_start' ? 150 : 110), 0) +
+    172,
 )
 
 onMounted(() => void store.load())

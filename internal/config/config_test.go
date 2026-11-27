@@ -40,19 +40,33 @@ func TestFileAndEnvOverrides(t *testing.T) {
 	if c.Node != "box1" || c.Listen != "127.0.0.1:7792" || c.LogLevel != "debug" || c.Reconcile.Interval.D() != 5*time.Second {
 		t.Fatalf("got %+v", c)
 	}
-	if c.ProviderEnabled("docker") || !c.ProviderEnabled("process") {
+	if c.ProviderEnabled("docker") || !c.ProviderEnabled("process") || !c.ProviderEnabled("systemd") {
 		t.Fatal("provider switch")
+	}
+	sd := "providers:\n  systemd:\n    user_bus: unix:path=/tmp/u.sock\n    system_bus: unix:path=/tmp/s.sock\n    journalctl: /opt/journalctl\n    cgroup_root: /tmp/cg\n"
+	if err := os.WriteFile(filepath.Join(home, FileName), []byte(sd), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c, err = Load(home, env(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p := c.Provider("systemd"); p.UserBus != "unix:path=/tmp/u.sock" || p.SystemBus != "unix:path=/tmp/s.sock" || p.Journalctl != "/opt/journalctl" || p.CgroupRoot != "/tmp/cg" {
+		t.Fatalf("systemd config %+v", p)
 	}
 }
 
 func TestInvalid(t *testing.T) {
 	cases := map[string]string{
-		"unknown field": "lsiten: x\n",
-		"bad level":     "log_level: loud\n",
-		"bad node":      "node: Bad Node\n",
-		"bad listen":    "listen: nope\n",
-		"bad interval":  "reconcile: {interval: 10ms}\n",
-		"bad proxy":     "http: {trusted_proxies: [nope]}\n",
+		"unknown field":       "lsiten: x\n",
+		"bad level":           "log_level: loud\n",
+		"bad node":            "node: Bad Node\n",
+		"bad listen":          "listen: nope\n",
+		"bad interval":        "reconcile: {interval: 10ms}\n",
+		"bad proxy":           "http: {trusted_proxies: [nope]}\n",
+		"relative journalctl": "providers: {systemd: {journalctl: bin/journalctl}}\n",
+		"relative cgroups":    "providers: {systemd: {cgroup_root: sys/fs/cgroup}}\n",
+		"tcp bus":             "providers: {systemd: {user_bus: \"tcp:host=x,port=1\"}}\n",
 	}
 	for name, content := range cases {
 		home := t.TempDir()

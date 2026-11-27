@@ -2,7 +2,7 @@
 
 | 项 | 内容 |
 |---|---|
-| 状态 | 已批准（2026-11-27） |
+| 状态 | 实现中（A1 已实现，待浏览器验收；2026-11-27 批准） |
 | 日期 | 2026-11-27 |
 | 里程碑 | M3 |
 | 依据 | [总体设计](../architecture/overview.md) 6.4、7.1–7.4、13.3–13.4、第 18–19 节；[AI 接入与安全](../architecture/ai-access.md)；[ADR-0013](../adr/0013-access-path-and-nginx.md)（接入通道）；[ADR-0014](../adr/0014-fine-grained-permissions.md)（细粒度权限）；[ADR-0015](../adr/0015-systemd-dbus.md)（本规格新提，systemd 对接方式）；ADR-0004、ADR-0006、ADR-0010、ADR-0011；SPEC-0003 |
@@ -160,6 +160,19 @@ spec:
 - 控制命令可以创建、删除单元，切换状态，制造失败、反复重启、总线断开，改开机自启；
 - 日志用一个可替换的 `journalctl` 假实现。
 - 开发实例和测试都用它。
+
+**实现时的澄清（A1）**：
+
+- 原因码：总线不可用时状态为 `provider_unavailable: true`，`reason_code` 为 `systemd_unavailable`（参数 `scope`、`cause`、`detail`），与 docker 的 `docker_unavailable` 对应；`unit_not_found` 带 `scope`、`unit`。
+- `activating` 且子状态为 `auto-restart`（systemd 按 `Restart=` 等待再拉起）映射为"等待重试"（backoff），与 Docker 的 `restarting` 一致；其余 `activating` 仍是"启动中"。
+- 系统总线不调用 `Subscribe`（不在 ADR-0015 给系统总线的白名单里），而 systemd 只对订阅者发信号，所以系统级单元另外每 10 秒观测一次；推送的 1 秒要求针对用户级单元。
+- 按信号重读单元时先用 `GetUnit`，不加载单元；面板自己 `LoadUnit` 引起的 `UnitNew` / `UnitRemoved`（以及 systemd 随后卸载它）不算变化，避免"加载—卸载"循环。
+- "API 返回能力不足"：对单个服务请求 Provider 不提供的动作（按 `core.UnitCapabilities` 判断，与 Provider 类型无关），任务引擎在提交时返回 `501 unsupported`（`details.capability`），不生成任务。
+- 日志行的"错误流"是 `LogLine.error`；读不到日志的新错误码是 `logs_unavailable`（503，`details.cause`：`journalctl_missing`、`journalctl_failed`、`permission_denied`）。Provider 支持行数与起始时间（`LogQuery.Since`），`GET /units/{id}/logs` 目前只暴露行数，没有新增时间参数。
+- 模板单元与面板自己的单元各有字段错误代码：`template_unit`、`self_unit`。
+- 配置：`providers.systemd.user_bus`、`system_bus`、`journalctl`、`cgroup_root`、`timeout`。
+- `scope`、`unit` 的"纳管后不可改"与 docker 的容器名相同，由表单（`x-ops-immutable`）保证，服务端不另做检查。
+- 详情卡片与收件箱显示 `ExecStart`（规格要求）：这是 `attributes` "不含命令行"规则唯一写明的例外（`exec_start`，第一条命令，最多 512 个字符），它来自所有者自己写的单元文件；环境变量从不读取。
 
 ### 3.2 A2：跨范围依赖
 

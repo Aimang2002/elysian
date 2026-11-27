@@ -268,8 +268,14 @@ watch(
           @click="router.push({ name: 'inbox', query: { provider: kind } })"
         >
           <Eyebrow small>{{ meta.displayOf(kind).code }}</Eyebrow>
-          <span class="tpl-title">{{ t('edit.adoptExisting') }}</span>
-          <span class="tpl-desc">{{ t('edit.adoptExistingHint') }}</span>
+          <span class="tpl-title">{{
+            te(`edit.adoptExistingBy.${kind}`) ? t(`edit.adoptExistingBy.${kind}`) : t('edit.adoptExisting')
+          }}</span>
+          <span class="tpl-desc">{{
+            te(`edit.adoptExistingHintBy.${kind}`)
+              ? t(`edit.adoptExistingHintBy.${kind}`)
+              : t('edit.adoptExistingHint')
+          }}</span>
         </button>
       </div>
       <StateView v-else-if="editing && !doc" :empty="true" :empty-text="t('detail.notFound')" />

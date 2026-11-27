@@ -26,7 +26,7 @@ func TestCLIEndToEnd(t *testing.T) {
 	home := t.TempDir()
 	t.Cleanup(func() { killRecordedAll(home) })
 	noRealDocker(t, home)
-	env := append(os.Environ(), "OPS_HOME="+home, "OPS_LISTEN=127.0.0.1:0", "OPS_SERVER=", "OPS_TOKEN=", forbidDocker)
+	env := append(os.Environ(), "OPS_HOME="+home, "OPS_LISTEN=127.0.0.1:0", "OPS_SERVER=", "OPS_TOKEN=", forbidDocker, forbidSystemd)
 	ops := func(stdin string, args ...string) (string, error) {
 		cmd := exec.Command(bin, args...)
 		cmd.Env = env

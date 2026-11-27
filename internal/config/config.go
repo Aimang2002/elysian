@@ -12,6 +12,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"gopkg.in/yaml.v3"
@@ -99,6 +100,18 @@ type ProviderConfig struct {
 	// discovering provider (default 60s; changes reported by the provider
 	// trigger discovery at once).
 	DiscoverInterval core.Duration `yaml:"discover_interval,omitempty"`
+	// UserBus and SystemBus are the D-Bus addresses of the user and the
+	// system manager (systemd only; default the session bus of the
+	// manager's user and unix:path=/run/dbus/system_bus_socket). The
+	// development instance points them at fake-systemd.
+	UserBus   string `yaml:"user_bus,omitempty"`
+	SystemBus string `yaml:"system_bus,omitempty"`
+	// Journalctl is the journalctl executable (systemd only; default
+	// "journalctl" from PATH).
+	Journalctl string `yaml:"journalctl,omitempty"`
+	// CgroupRoot is where cgroup v2 is mounted (systemd only; default
+	// /sys/fs/cgroup).
+	CgroupRoot string `yaml:"cgroup_root,omitempty"`
 }
 
 // Provider returns the configuration of one provider kind.
@@ -259,6 +272,16 @@ func (c Config) Validate() error {
 		}
 		if d := pc.DiscoverInterval.D(); d != 0 && d < time.Second {
 			v.Add("providers."+kind+".discover_interval", "must be at least 1s")
+		}
+		for _, f := range [][2]string{{"journalctl", pc.Journalctl}, {"cgroup_root", pc.CgroupRoot}} {
+			if f[1] != "" && !filepath.IsAbs(f[1]) {
+				v.Add("providers."+kind+"."+f[0], "must be an absolute path")
+			}
+		}
+		for _, f := range [][2]string{{"user_bus", pc.UserBus}, {"system_bus", pc.SystemBus}} {
+			if f[1] != "" && !strings.HasPrefix(f[1], "unix:") {
+				v.Add("providers."+kind+"."+f[0], "must be a unix: D-Bus address (unix:path=/run/user/1000/bus)")
+			}
 		}
 	}
 	if c.Flapping.Restarts < 1 || c.Flapping.Window.D() < time.Second {

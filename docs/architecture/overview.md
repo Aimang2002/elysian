@@ -229,7 +229,7 @@ metadata: { name: bticket-monitor, title: B站票务监控, group: monitor }
 spec:
   provider: systemd
   enabled: true
-  ref: { scope: user, unit: bticket-monitor.service }
+  systemd: { scope: user, unit: bticket-monitor.service }   # 纳管后不可改
 ```
 
 ### 5.3 通用字段
@@ -346,9 +346,19 @@ Provider 在启动时向注册表登记。核心对 Provider 的调用都带超�
 
 ### 6.4 systemd
 
-- 通过 D-Bus 对接，`scope: user` 走用户总线，`scope: system` 走系统总线。
-- 系统级单元的控制需要权限。启动时探测权限，没有权限则该 Unit 的 Capability 降为只读，前端自动隐藏启停按钮。
-- 订阅 `PropertiesChanged` 信号实现 `Watcher`；日志走 journald。
+对接方式见 [ADR-0015](../adr/0015-systemd-dbus.md)，行为规格见 [SPEC-0005](../specs/0005-m3-systemd.md) 3.1。
+
+- **Spec** 是 `spec.systemd: {scope, unit}`：`scope: user` 走用户总线（面板自己的用户管理器），`scope: system` 走系统总线；`unit` 以 `.service` 结尾，不能是模板单元。`Validate` 只查格式；单元不存在是预检警告。
+- **D-Bus 用 `github.com/godbus/dbus/v5`，方法有白名单**：两条总线都只能调用读取方法（`GetUnit`、`LoadUnit`、`ListUnitsByPatterns`、`Properties.Get` / `GetAll`）；用户总线另外可以调用 `ListUnitFilesByPatterns`、`Subscribe`、`StartUnit`、`StopUnit`、`RestartUnit`、`EnableUnitFiles`、`DisableUnitFiles`、`Reload`。白名单在调用处强制，测试用的伪造 systemd 记录收到的每个调用并证明没有白名单外的成员。控制方法只经用户总线的类型调用，系统总线的对象上没有这些方法。
+- **系统级单元只读**：`CapabilityLimiter` 收回启动、停止、重启、开机自启，`capability_notes` 写明 `system_scope_read_only`，界面按能力自动不显示这些按钮；对单个服务请求这些动作时，任务引擎在提交时就按能力返回 `unsupported`（对所有 Provider 都成立）。将来要控制系统级单元，先改 ADR-0015。
+- **状态映射**：`active`→运行，`activating` / `reloading`→启动中（子状态 `auto-restart` 是 systemd 按 `Restart=` 等待重启→等待重试），`deactivating`→停止中，`inactive` 且 `Result=success`→已停止，其余 `inactive` 与 `failed`→失败（`ExecMainStatus` 为退出码），单元不存在（`LoadState=not-found`）→未知（`unit_not_found`，与 `container_missing` 同样处理），总线不可用→未知（`systemd_unavailable`，`provider_unavailable`）。`NRestarts` 是重启次数，`UnitFileState` 是开机设置（`boot_setting.kind: unit_file_state`）。
+- **Watcher**：每次连上总线，先订阅信号（Manager 的 `JobRemoved`、`UnitNew`、`UnitRemoved`，单元对象的 `PropertiesChanged`，以及 systemd 的总线名换主人；用户总线再调 `Subscribe`），再全量观测，再按信号重读对应单元（不信任信号里的值，所以信号乱序无害）。systemd 会卸载没人引用的不活动单元并为此发信号，重新加载又会发信号；面板自己加载引起的这类信号不算变化，按信号重读时也不加载单元，避免"加载—卸载"循环。总线断开时只把这条总线上的单元标为未知，每次断开只发一次观测、只记一次日志，按退避重连（1 秒起，最长 30 秒），重连后全量观测。系统总线不调 `Subscribe`（不在它的白名单里），系统级单元因此另外每 10 秒观测一次。
+- **控制**（只限用户级）：`StartUnit` / `StopUnit` / `RestartUnit`（模式 `replace`，实现 `Restarter`），每个都等对应 job 的 `JobRemoved`（带超时，信号先于回复到达也能对上），以 job 结果为成败；开机自启是 `EnableUnitFiles` / `DisableUnitFiles` 后 `Reload`（实现 `BootToggler`）。自动修复默认关闭（`Defaulter`），systemd 有自己的 `Restart=`；删除只移除面板配置（`DeletePolicy`）。
+- **日志**：`journalctl [--user] -u <单元> -o json --no-pager`，带行数、起始时间，跟随时加 `-f`；参数由代码固定拼装、不经 shell。`PRIORITY` ≤ 3 的行标为错误。journalctl 不存在、失败或没有权限读系统日志时返回 `logs_unavailable` 并写明原因。可执行文件路径可配置，测试和开发实例用假的 journalctl。
+- **资源**：按单元的 `ControlGroup` 读 `/sys/fs/cgroup/<路径>` 下的 `cpu.stat`、`memory.current`、`cgroup.procs`，接入现有采样器。
+- **发现**：只列出单元文件在 `~/.config/systemd/user/` 下的用户级 service 单元（模板单元不列，它们已加载的实例列出）；系统自带的单元和系统级单元不列。**面板自己所在的单元**（由 `/proc/self/cgroup` 得出）永不发现，手写的 Spec 指向它时校验失败。纳管按 `UnitFileState` 预选开机自启，既不启动也不停止单元，也不改单元文件。
+- **开机**：用户级单元由 systemd 自己在开机时拉起，`boot.start` 看到已在运行就按"已在运行"跳过；没起来的由 `boot.start` 补启动。
+- **配置**：`providers.systemd.user_bus` / `system_bus`（D-Bus 地址，默认当前用户的会话总线和 `/run/dbus/system_bus_socket`）、`journalctl`、`cgroup_root`、`timeout`。测试进程拨号默认总线会直接 panic，开发与测试一律用伪造的 systemd（`cmd/fake-systemd`，见开发指南）。
 
 ### 6.5 预留的 Provider
 

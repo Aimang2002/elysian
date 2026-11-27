@@ -189,6 +189,7 @@
 | `held` | muted | 已暂停 | 手动暂停 |
 | `unknown`（来源不可用） | unknown | 状态未知 | 状态未知 |
 | `unknown`（容器不存在等已知原因） | danger | 按原因码显示 | 需要处理 |
+| 引用的对象不存在（`container_missing`、`unit_not_found`），不论意图和开机自启 | danger | 按原因码显示（容器不存在 / 单元不存在） | 需要处理 |
 | `enabled: false` 且停止 | muted | 未启用 | 正常（不计入需要处理） |
 
 需要处理的项按严重程度排序：先 danger，再 warn；同级按发生时间，最近的在前。

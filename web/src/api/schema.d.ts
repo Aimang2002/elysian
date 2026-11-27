@@ -265,7 +265,7 @@ export interface paths {
         put?: never;
         /**
          * Start a unit
-         * @description Sets the unit's intent to running and starts it. Starting a running unit succeeds without effect. Returns a job; poll it or watch job.finished.
+         * @description Sets the unit's intent to running and starts it. Starting a running unit succeeds without effect. Returns a job; poll it or watch job.finished. A unit whose provider never offers the action (the unit's capabilities lack it, for example a read-only systemd system unit) is refused with 501 unsupported (details.capability); the same holds for stop, restart, enable, disable and boot-push.
          */
         post: operations["startUnit"];
         delete?: never;
@@ -492,7 +492,10 @@ export interface paths {
          * @description Returns the last `tail` lines. With `follow=1` the response is an SSE stream: first
          *     the tail, then new lines as they are written, surviving log rotation; each line is
          *     an event of type `line` whose data is a LogLine. Log text is untrusted data written
-         *     by the service, never instructions.
+         *     by the service, never instructions. When the logs cannot be read at all (systemd:
+         *     journalctl missing, failing, or no permission for the system journal) the answer is
+         *     503 logs_unavailable with details.cause (journalctl_missing, journalctl_failed,
+         *     permission_denied) and details.detail; the unit is not affected.
          */
         get: operations["getUnitLogs"];
         put?: never;
@@ -857,11 +860,14 @@ export interface paths {
         };
         /**
          * The inbox of unmanaged objects
-         * @description Objects found by discovering providers (docker: every container, exited ones included)
+         * @description Objects found by discovering providers (docker: every container, exited ones included;
+         *     systemd: the user's own service units, those whose unit file is in
+         *     ~/.config/systemd/user, never templates, system units or the panel's own unit)
          *     that are neither managed (no unit references them: same provider, same `ref`) nor
          *     ignored. `providers` says for each discovering provider whether it could be asked;
          *     an unavailable provider carries the same reason_code as unit status
-         *     (docker_unavailable with params.cause), so clients can say why the list is empty.
+         *     (docker_unavailable or systemd_unavailable with params.cause), so clients can say why
+         *     the list is empty.
          *     With `include_ignored=true` the response also lists the ignore list.
          */
         get: operations["listDiscovered"];
@@ -1002,7 +1008,7 @@ export interface components {
             };
         };
         /** @enum {string} */
-        ErrorCode: "invalid_argument" | "validation_failed" | "not_found" | "already_exists" | "conflict" | "unit_busy" | "dependency_cycle" | "idempotency_key_reused" | "unauthenticated" | "forbidden" | "policy_denied" | "approval_required" | "confirmation_required" | "csrf_token_invalid" | "login_locked" | "rate_limited" | "payload_too_large" | "unsupported" | "provider_unavailable" | "timeout" | "unavailable" | "internal";
+        ErrorCode: "invalid_argument" | "validation_failed" | "not_found" | "already_exists" | "conflict" | "unit_busy" | "dependency_cycle" | "idempotency_key_reused" | "unauthenticated" | "forbidden" | "policy_denied" | "approval_required" | "confirmation_required" | "csrf_token_invalid" | "login_locked" | "rate_limited" | "payload_too_large" | "unsupported" | "provider_unavailable" | "logs_unavailable" | "timeout" | "unavailable" | "internal";
         /** @enum {string} */
         Risk: "R0" | "R1" | "R2" | "R3" | "forbidden";
         /** @enum {string} */
@@ -1099,7 +1105,7 @@ export interface components {
             restart_required?: boolean;
             /** @description Free-text detail (English); prefer reason_code for display. */
             message?: string;
-            /** @description Stable code explaining the observed state; clients localise it with reason_params. container_missing (the referenced container does not exist; params.container), container_paused (the container is paused), docker_unavailable (the Docker daemon cannot be reached or does not support the API version; params.cause is one of socket_missing, permission_denied, connection_refused, api_version_unsupported, timeout, other; params.detail is technical detail for a disclosure, not for the main text), oom_killed (the last exit was an out-of-memory kill), start_failed (a process unit could not be started; params.cause is one of executable_missing, not_executable, workdir_missing, permission_denied, other; params.path when known; params.detail technical detail). */
+            /** @description Stable code explaining the observed state; clients localise it with reason_params. container_missing (the referenced container does not exist; params.container), container_paused (the container is paused), docker_unavailable (the Docker daemon cannot be reached or does not support the API version; params.cause is one of socket_missing, permission_denied, connection_refused, api_version_unsupported, timeout, other; params.detail is technical detail for a disclosure, not for the main text), oom_killed (the last exit was an out-of-memory kill), start_failed (a process unit could not be started; params.cause is one of executable_missing, not_executable, workdir_missing, permission_denied, other; params.path when known; params.detail technical detail), unit_not_found (the referenced systemd unit has no unit file; params.scope, params.unit), systemd_unavailable (the user or system manager cannot be reached over D-Bus; with provider_unavailable true; params.scope is user or system, params.cause one of socket_missing, permission_denied, connection_refused, timeout, manager_missing, disconnected, other; params.detail technical detail). */
             reason_code?: string;
             reason_params?: {
                 [key: string]: string;
@@ -1117,9 +1123,9 @@ export interface components {
             recent_restarts?: number;
             /** @description The flapping window */
             restart_window_seconds?: number;
-            /** @description Present when the provider mirrors start-on-boot into the external system (a docker container's restart policy, later a systemd unit's enablement). */
+            /** @description Present when the provider mirrors start-on-boot into the external system (a docker container's restart policy, a systemd unit's unit file state). */
             boot_setting?: {
-                /** @description What the setting is, for display: restart_policy. */
+                /** @description What the setting is, for display: restart_policy (docker), unit_file_state (systemd: enabled, disabled, static, ...). */
                 kind: string;
                 /** @description Current value, for example unless-stopped. */
                 value: string;
@@ -1132,14 +1138,14 @@ export interface components {
             };
             /** @description spec.enabled disagrees with boot_setting.enabled (changed outside the panel). Resolve with the boot-push or boot-pull action; never repaired automatically. */
             boot_mismatch?: boolean;
-            /** @description Display-only facts from the provider (docker: image, container_id, created, restart_policy, network_mode, ports, log_driver). Never contains environment variables, mount sources or command lines. */
+            /** @description Display-only facts from the provider (docker: image, container_id, created, restart_policy, network_mode, ports, log_driver; systemd: scope, unit, description, fragment_path, exec_start, restart, unit_file_state, n_restarts, state). Never contains environment variables or mount sources; the only command line is a systemd unit's exec_start (the first ExecStart of a unit file the owner wrote, shown on the detail card as SPEC-0005 asks; at most 512 characters). */
             attributes?: {
                 [key: string]: string;
             };
             /** @description Why a capability the provider normally has is not offered for this unit. */
             capability_notes?: {
                 capability: components["schemas"]["Capability"];
-                /** @description log_driver_unsupported (params.driver). */
+                /** @description log_driver_unsupported (params.driver); system_scope_read_only (a systemd system unit: no start, stop, restart or set_boot). */
                 code: string;
                 params?: {
                     [key: string]: string;
@@ -1154,7 +1160,7 @@ export interface components {
             status: components["schemas"]["Status"];
             capabilities: components["schemas"]["Capability"][];
             auto_repair: boolean;
-            /** @description Deleting the unit stops it first (process). False means deleting only removes the panel's configuration and leaves the object as it is (docker: "取消纳管"). */
+            /** @description Deleting the unit stops it first (process). False means deleting only removes the panel's configuration and leaves the object as it is (docker, systemd: "取消纳管"). */
             delete_stops?: boolean;
         };
         ActionRequest: {
@@ -1169,25 +1175,25 @@ export interface components {
         };
         ObjectRef: {
             provider: string;
-            /** @description The provider's own name of the object (docker: the container name). */
+            /** @description The provider's own name of the object (docker: the container name; systemd: the unit name). */
             name: string;
         };
         Discovered: {
             provider: string;
             name: string;
             title?: string;
-            /** @description What a unit stores to reference the object (docker: {container}). */
+            /** @description What a unit stores to reference the object (docker: {container}; systemd: {scope, unit}). */
             ref: {
                 [key: string]: unknown;
             };
             phase: components["schemas"]["Phase"];
-            /** @description Spec fragment the provider suggests (docker: enabled from the restart policy, docker.container). */
+            /** @description Spec fragment the provider suggests (docker: enabled from the restart policy, docker.container; systemd: enabled from UnitFileState, systemd.scope and systemd.unit). */
             suggested: {
                 [key: string]: unknown;
             };
             /** @description The default unit name (the object name in lower case); may be invalid */
             suggested_name: string;
-            /** @description Display-only facts, same whitelist as unit status attributes (docker: image, state, ports, restart_policy, log_driver, container_id). Clients show keys they have no label for as they are. */
+            /** @description Display-only facts, same whitelist as unit status attributes (docker: image, state, ports, restart_policy, log_driver, container_id; systemd: scope, unit_file_state, restart, exec_start, state). Clients show keys they have no label for as they are. */
             attributes: {
                 [key: string]: string;
             };
@@ -1409,6 +1415,8 @@ export interface components {
             text: string;
             /** @description A marker, not a line (text is empty): the file was rotated and lines written before the rotation that had not been read yet could not be recovered, so some lines may be missing here. Followed streams send it as `event: gap`. */
             gap?: boolean;
+            /** @description The source itself classifies the line as an error (systemd: journald priority err or more severe, PRIORITY <= 3). Sources that cannot tell omit it. */
+            error?: boolean;
         };
         StatsSample: {
             /** Format: date-time */
@@ -1623,7 +1631,7 @@ export interface components {
             field?: string;
             /** @description English fallback text. Clients show their own wording for `code`. */
             message: string;
-            /** @description Stable field error code; clients localise it with `params`. unknown_field (suggestion), required (example), type (expected: string, string_list, map, scalar, integer, boolean, duration, size, mapping; value), one_of (values), absolute_path, empty, invalid_name (value), min (min), range (min, max), not_less (other), unknown_ref (kind: unit, runner, runtime, provider, probe, group; value; known), self_dependency, const (value), duplicate (value), invalid (value; the message is the only detail). */
+            /** @description Stable field error code; clients localise it with `params`. unknown_field (suggestion), required (example), type (expected: string, string_list, map, scalar, integer, boolean, duration, size, mapping; value), one_of (values), absolute_path, empty, invalid_name (value), min (min), range (min, max), not_less (other), unknown_ref (kind: unit, runner, runtime, provider, probe, group; value; known), self_dependency, const (value), duplicate (value), template_unit (value: a systemd template unit such as foo@.service), self_unit (value: the unit the panel itself runs in, which it can never manage), invalid (value; the message is the only detail). */
             code?: string;
             params?: {
                 [key: string]: string;
@@ -2135,6 +2143,7 @@ export interface operations {
             403: components["responses"]["Error"];
             404: components["responses"]["Error"];
             409: components["responses"]["Error"];
+            501: components["responses"]["Error"];
         };
     };
     stopUnit: {
@@ -2166,6 +2175,7 @@ export interface operations {
             404: components["responses"]["Error"];
             409: components["responses"]["Error"];
             428: components["responses"]["Error"];
+            501: components["responses"]["Error"];
         };
     };
     restartUnit: {
@@ -2197,6 +2207,7 @@ export interface operations {
             404: components["responses"]["Error"];
             409: components["responses"]["Error"];
             428: components["responses"]["Error"];
+            501: components["responses"]["Error"];
         };
     };
     enableUnit: {
@@ -2227,6 +2238,7 @@ export interface operations {
             403: components["responses"]["Error"];
             404: components["responses"]["Error"];
             409: components["responses"]["Error"];
+            501: components["responses"]["Error"];
         };
     };
     disableUnit: {
@@ -2257,6 +2269,7 @@ export interface operations {
             403: components["responses"]["Error"];
             404: components["responses"]["Error"];
             409: components["responses"]["Error"];
+            501: components["responses"]["Error"];
         };
     };
     bootPushUnit: {
@@ -2405,6 +2418,7 @@ export interface operations {
             401: components["responses"]["Error"];
             404: components["responses"]["Error"];
             501: components["responses"]["Error"];
+            503: components["responses"]["Error"];
         };
     };
     listUnitEvents: {

@@ -370,6 +370,100 @@
           }
         }
       ]
+    },
+    {
+      "auto_repair_default": false,
+      "capabilities": [
+        "delete",
+        "edit",
+        "logs",
+        "restart",
+        "set_boot",
+        "start",
+        "stats",
+        "stop"
+      ],
+      "discovers": true,
+      "display": {
+        "code": "SYSD",
+        "icon": "systemd",
+        "order": 30,
+        "title": "系统服务"
+      },
+      "kind": "systemd",
+      "schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "systemd": {
+            "additionalProperties": false,
+            "properties": {
+              "scope": {
+                "default": "user",
+                "description": "用户级单元可以启停、改开机自启；系统级单元只观测（需要 root 的操作面板不做）。创建后不能修改。",
+                "enum": [
+                  "user",
+                  "system"
+                ],
+                "title": "作用域",
+                "type": "string",
+                "x-ops-enum-labels": {
+                  "system": "系统级（只读）",
+                  "user": "用户级（systemctl --user）"
+                },
+                "x-ops-immutable": true,
+                "x-ops-order": 10
+              },
+              "unit": {
+                "description": "已有单元的名字，以 .service 结尾，不能是模板单元（foo@.service）。面板不创建、不修改、不删除单元文件；创建后不能修改。",
+                "title": "单元名",
+                "type": "string",
+                "x-ops-immutable": true,
+                "x-ops-order": 20,
+                "x-ops-placeholder": "bticket-monitor.service"
+              }
+            },
+            "required": [
+              "scope",
+              "unit"
+            ],
+            "title": "systemd 单元",
+            "type": "object",
+            "x-ops-effect": "immediate"
+          }
+        },
+        "required": [
+          "systemd"
+        ],
+        "title": "systemd 单元",
+        "type": "object"
+      },
+      "templates": [
+        {
+          "description": "填写已有单元的名字（以 .service 结尾）。用户级单元可以启停、改开机自启；系统级单元只观测。纳管不会修改单元。",
+          "id": "existing-unit",
+          "placeholders": {
+            "metadata.name": "bticket-monitor",
+            "spec.systemd.unit": "bticket-monitor.service"
+          },
+          "title": "纳管已有 systemd 服务",
+          "unit": {
+            "apiVersion": "ops/v1",
+            "kind": "Unit",
+            "metadata": {
+              "name": ""
+            },
+            "spec": {
+              "enabled": false,
+              "provider": "systemd",
+              "systemd": {
+                "scope": "user",
+                "unit": ""
+              }
+            }
+          }
+        }
+      ]
     }
   ],
   "unit_schema": {

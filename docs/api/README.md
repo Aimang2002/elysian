@@ -89,6 +89,19 @@
 - 自动修复对 docker 默认关闭（Docker 自己有重启策略）；新建 docker 服务从不启动或停止容器。
 - 读日志是 R0，日志里可能有隐私内容（例如聊天消息），脱敏在 M5。
 
+### systemd（M3 A1）
+
+- systemd 服务的 Spec 是 `spec.systemd: {scope, unit}`：`scope` 为 `user`（用户级，经用户总线）或 `system`（系统级，经系统总线）；`unit` 是以 `.service` 结尾的单元名，不能是模板单元（字段错误代码 `template_unit`），也不能是面板自己所在的单元（`self_unit`）。两者创建后不可改（表单只读，与容器名相同）。单元是否存在是预检警告 `unit_not_found`。
+- 状态映射：`active`→运行，`activating`/`reloading`→启动中（`activating` 且子状态 `auto-restart`，即等待 systemd 自己的 `Restart=` 再拉起时→等待重试），`deactivating`→停止中，`inactive` 且结果成功→已停止，`inactive` 且结果失败或 `failed`→失败（`ExecMainStatus` 为退出码，被信号结束时为信号），单元不存在→未知（`reason_code: unit_not_found`，参数 `scope`、`unit`），总线不可用→未知（`provider_unavailable` 为真，`reason_code: systemd_unavailable`，参数 `scope`、`cause`：`socket_missing`、`permission_denied`、`connection_refused`、`timeout`、`manager_missing`、`disconnected`、`other`，`detail`）。用户总线不可用只影响用户级单元，系统总线同理。
+- `boot_setting` 的 `kind` 为 `unit_file_state`：`value` 是 `UnitFileState`（`enabled`、`disabled`、`static` 等），`on_value` / `off_value` 为 `enabled` / `disabled`。`enable` / `disable` 对用户级单元调用 `EnableUnitFiles` / `DisableUnitFiles` 再 `Reload`；没有 `[Install]` 段的单元不能切换（`unsupported`）。`boot_mismatch`、`boot-push`、`boot-pull` 与 docker 相同。
+- `attributes`：`scope`、`unit`、`description`、`fragment_path`、`exec_start`（第一条 `ExecStart` 的命令行，最多 512 个字符；SPEC-0005 要求在详情和收件箱里显示，它来自所有者自己写的单元文件）、`restart`（`Restart=`）、`unit_file_state`、`n_restarts`、`state`（`ActiveState (SubState)`）。不含环境变量。
+- **系统级单元只读**：能力里没有 `start`、`stop`、`restart`、`set_boot`，`capability_notes` 对这四项给出 `system_scope_read_only`。对单个服务请求这些动作（`start`、`stop`、`restart`、`enable`、`disable`、`boot-push`）一律在提交时返回 `501 unsupported`（`details.capability`），不生成任务；这条规则对所有 Provider 都成立，按能力判断。批量和整组操作照旧把它们记为"不支持"跳过。
+- 启动、停止、重启分别是 `StartUnit` / `StopUnit` / `RestartUnit`（模式 `replace`），等对应的 systemd job 结束（`JobRemoved`），以 job 的结果为成败：失败为 `conflict`，等待超时（默认 90 秒）为 `timeout`。
+- 自动修复对 systemd 默认关闭（systemd 有自己的 `Restart=`）；纳管不启动、不停止单元，也不改单元文件；删除只移除面板里的配置（`delete_stops` 为假）。
+- 日志经 `journalctl [--user] -u <单元> -o json` 读取：`LogLine` 增加 `error`（journald 优先级 err 或更严重时为真）。读不到时返回 `503 logs_unavailable`，`details.cause` 为 `journalctl_missing`、`journalctl_failed` 或 `permission_denied`（例如系统级单元的日志需要 `adm` 组），`details.detail` 是 journalctl 的原话；服务本身不受影响。
+- 资源来自单元的 cgroup（`ControlGroup` 下的 `cpu.stat`、`memory.current`、`cgroup.procs`），与其它来源一样进 `GET /units/{id}/stats` 和迷你曲线。
+- 收件箱：systemd 只列出单元文件在 `~/.config/systemd/user/` 下的用户级 service 单元（模板单元本身不列，它们已加载的实例列出），不含面板自己的单元，从不列系统级单元（系统级单元在"新建服务 → 纳管已有 systemd 服务"里手动填写）。对象名是单元名，`ref` 为 `{scope, unit}`，`suggested.enabled` 取自 `UnitFileState`，`suggested_name` 为去掉 `.service`、转小写、`@` 换成 `-` 后的名字。属性为 `scope`、`unit_file_state`、`restart`、`exec_start`、`state`。
+
 ### 发现与收件箱（M2）
 
 - `GET /discovered` 返回未纳管、未忽略的对象（`items`）、每个支持发现的来源是否可用（`providers`，不可用时带与服务状态相同的原因码）和总数 `count`；`include_ignored=true` 时另带忽略列表 `ignored`。对象的 `attributes` 与服务状态的属性同一份白名单（不含环境变量、命令行、挂载源）。
