@@ -20,6 +20,7 @@
 | 实时 | SSE；支持 `Last-Event-ID` |
 | 认证 | 浏览器用会话 Cookie；程序用 `Authorization: Bearer <令牌>` |
 | 风险标注 | 每个操作带 `x-ops-risk`（R0 至 R3），见 [AI 接入与安全](../architecture/ai-access.md) |
+| 权限标注 | 每个操作带 `x-ops-permission`（`资源:动作`，词表见 `components/schemas/Permission`）；`none` 表示任何已认证主体对自己可用，不能授予 |
 
 ## 先写接口、后写实现
 
@@ -28,7 +29,8 @@
 ## 修改接口的步骤
 
 1. 在规格里写明接口变更。
-2. 修改 `api/openapi.yaml`，包括 `summary`、`description` 和 `x-ops-risk`。
+2. 修改 `api/openapi.yaml`，包括 `summary`、`description`、`x-ops-risk` 和 `x-ops-permission`。
+   新权限名先加进 `components/schemas/Permission` 的枚举和 `internal/core/permissions.go` 的词表（词表只追加）。
 3. 重新生成前端类型。
 4. 实现后端，补测试。
 5. 更新 `CHANGELOG.md`。
@@ -191,22 +193,37 @@
 | `auth.failed` | `username`、`source`、`locked`（是否因此被锁定） |
 | `stream.reset` | 只出现在 SSE 流里，不落库：`reason` |
 
-## 令牌作用域与接口
+## 权限与接口（M3 起）
 
-风险等级来自各接口的 `x-ops-risk`。内置策略：`read` 可做 R0，`operate` 可做 R0 至 R2，`admin` 全部可做；`agent` 类令牌在任何作用域下都不能做 `forbidden` 级操作，且对受保护 Unit 的任何操作按 R3 处理。用户角色：`admin` 全部可做，`operator` 至 R2，`viewer` 只有 R0。
+每个接口需要的权限就是它的 `x-ops-permission`（`api/openapi.yaml`），下面按类别列一遍。角色和令牌持有的授权语句决定它们能不能做，判定顺序见 [AI 接入与安全](../architecture/ai-access.md) 第 5 节；风险等级仍然记录，但不再决定放行。
 
-| 接口 | 风险 | read | operate | admin |
-|---|---|---|---|---|
-| 所有 GET（含 SSE、日志、统计、审计） | R0 | ✓ | ✓ | ✓ |
-| `POST .../actions/start`、`.../actions/restart` | R1（受保护 Unit 对 agent 为 R3） | | ✓ | ✓ |
-| `POST .../actions/stop`、`POST /actions/batch` | R2 | | ✓ | ✓ |
-| `POST .../actions/enable`、`.../actions/disable`；启停时带 `enable_boot` / `disable_boot` | R2 | | ✓ | ✓ |
-| `POST /units`、`PUT /units/{id}`、`DELETE /units/{id}` | R3 | | | ✓ |
-| `PUT /groups/{name}`、`DELETE /groups/{name}` | R2 | | ✓ | ✓ |
-| `POST .../actions/boot-push`、`.../actions/boot-pull` | R2 | | ✓ | ✓ |
-| `POST /discovered/...`（纳管、忽略、取消忽略，单个与批量） | R3 | | | ✓ |
-| `POST /dev/simulate-boot`（仅 `--dev`） | R3 | | | ✓ |
-| `GET/POST /tokens`、`DELETE /tokens/{id}` | forbidden | | | ✓（agent 不可） |
-| `GET /schemas/unit`、`GET /audit/jobs` | R0 | ✓ | ✓ | ✓ |
-| `POST /auth/login`、`POST /auth/logout`、`GET /auth/me`、`GET /healthz` | R0 | 不需要作用域 |  |  |
-| `POST /auth/password` | R0 | 只接受用户主体，只能改自己的口令，需要当前口令 |  |  |
+| 接口 | `x-ops-permission` | 风险 |
+|---|---|---|
+| 所有 GET（含 SSE、日志、统计、审计、任务、开机记录） | `units:read`、`logs:read`、`jobs:read`、`boots:read`、`audit:read` | R0 |
+| `POST .../actions/start`、`.../actions/restart` | `units:control` | R1 |
+| `POST .../actions/stop`、`.../actions/enable`、`.../actions/disable`、`.../actions/boot-push`、`.../actions/boot-pull` | `units:stop` | R2 |
+| `POST /actions/batch`、整组操作 | `units:control`（停止的步骤另需 `units:stop`） | R2 |
+| `POST /units`、`PUT /units/{id}`、`POST /dev/simulate-boot` | `units:edit` | R3 |
+| `DELETE /units/{id}` | `units:delete` | R3 |
+| `PUT /groups/{name}`、`DELETE /groups/{name}` | `groups:write` | R2 |
+| `POST /discovered/...`（纳管、忽略、取消忽略，单个与批量） | `inbox:manage` | R3 |
+| `GET/POST /tokens`、`DELETE /tokens/{token_id}` | `tokens:manage`（禁区：只有 `user`） | forbidden |
+| `POST /auth/login`、`/auth/logout`、`GET /auth/me`、`GET /healthz`、`POST /auth/password` | `none` | R0 |
+
+- 角色：`admin` 持有词表里除禁区的全部权限，`operator` 是运维模板，`viewer` 是只读模板。
+- 路由层拒绝返回 `403 forbidden`（`details.permission` 是缺的权限）；任务引擎层的拒绝（例如批量里有未覆盖的目标）返回 `policy_denied`，并写明是哪个服务。
+- 只读接口按资源范围**过滤**结果，不报错：令牌只能看 `providers: [docker]` 时，列表、总览、分组、迷你曲线、事件流、任务、收件箱都只含范围内的服务。
+
+### 令牌（M3）
+
+- `POST /tokens` 用 `template`（`read` / `operate` / `admin` / `custom`）或 `statements` 给出授权；`scopes` 是旧形式，按模板映射，保持兼容。
+- 过期：`expires_in`（默认 30 天，最长 1 年）；`never_expires` 加 `confirm_never_expires` 只有管理员会话或本机通道能用。
+- 密钥形如 `ops_pat_` 加 30 位随机字符和一个 6 位 CRC32 校验位，只在响应里出现一次；旧的 `opst_` 密钥继续有效，列表里 `format: legacy`。
+- 令牌不能创建令牌（`403`）；不能授予自己都没有的权限（`403`）。
+- 列表与详情的字段：`template`、`statements`、`format`、`expires_at`、`last_used_at`、`last_used_ip`、`created_by`。
+- 未知权限名、禁区权限、`require_approval`、`conditions` 都是 `400 invalid_argument`（后两者提示"M5 提供"）。
+- `GET /auth/me` 的 `effective_permissions`：`version`（词表版本）、`statements`（展开后的语句）、`channel`（本机通道为 `local`）、`access_path_level`。
+
+### 本机通道
+
+面板在 `$OPS_HOME/run/ops.sock`（0600）上提供同一套 API。同一 uid 的进程连上来就是本机管理员会话（`principal.channel: "local"`），其它 uid 被拒绝；本地 CLI 默认用它，不需要令牌。经 TCP 的请求永远不算本机，即使来源是 127.0.0.1 或带了 `X-Forwarded-For`。

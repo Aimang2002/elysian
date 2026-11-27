@@ -44,14 +44,31 @@ type Token struct {
 	Name       string    `json:"name"`
 	Kind       TokenKind `json:"kind"`
 	SecretHash string    `json:"-"`
-	Scopes     []Scope   `json:"scopes"`
+	// Scopes are the pre-M3 grant (read, operate, admin), kept for the
+	// record; Statements are what the token may do (ADR-0014).
+	Scopes     []Scope     `json:"scopes"`
+	Statements []Statement `json:"statements"`
+	// Template is read, operate, admin or custom.
+	Template string `json:"template,omitempty"`
+	// Format is TokenFormatPAT (ops_pat_ with a checksum) or
+	// TokenFormatLegacy (the pre-M3 opst_ secrets, still accepted).
+	Format     string    `json:"format"`
 	Tier       string    `json:"tier,omitempty"`
 	CreatedBy  string    `json:"created_by,omitempty"`
 	CreatedAt  time.Time `json:"created_at"`
 	ExpiresAt  time.Time `json:"expires_at,omitzero"`
 	LastUsedAt time.Time `json:"last_used_at,omitzero"`
+	// LastUsedIP is the client address of the last use (through trusted
+	// proxies: the real client).
+	LastUsedIP string    `json:"last_used_ip,omitempty"`
 	RevokedAt  time.Time `json:"revoked_at,omitzero"`
 }
+
+// Token secret formats.
+const (
+	TokenFormatPAT    = "pat"
+	TokenFormatLegacy = "legacy"
+)
 
 // UserStore persists local accounts.
 type UserStore interface {
@@ -60,6 +77,9 @@ type UserStore interface {
 	GetUserByName(ctx context.Context, username string) (*User, error)
 	UpdateUserPassword(ctx context.Context, id, hash string) error
 	CountUsers(ctx context.Context) (int, error)
+	// FirstAdmin is the oldest enabled admin account (the local channel
+	// acts as it); CodeNotFound when there is none.
+	FirstAdmin(ctx context.Context) (*User, error)
 }
 
 // SessionStore persists browser sessions.
@@ -79,5 +99,8 @@ type TokenStore interface {
 	GetTokenByHash(ctx context.Context, secretHash string) (*Token, error)
 	ListTokens(ctx context.Context) ([]Token, error)
 	RevokeToken(ctx context.Context, id string, at time.Time) error
-	TouchToken(ctx context.Context, id string, at time.Time) error
+	TouchToken(ctx context.Context, id string, at time.Time, ip string) error
+	// SetTokenGrant replaces a token's statements and template (the
+	// migration of the old scopes).
+	SetTokenGrant(ctx context.Context, id string, statements []Statement, template string) error
 }

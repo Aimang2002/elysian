@@ -52,7 +52,7 @@
 
 ```bash
 make build
-OPS_HOME=$PWD/.dev ./bin/ops admin init        # 交互输入口令；同时生成 .dev/cli-token
+OPS_HOME=$PWD/.dev ./bin/ops admin init        # 交互输入口令；同时生成 .dev/cli-token（备用）
 make dev                                       # 另开一个终端，或后台运行并记下 pid
 OPS_HOME=$PWD/.dev ./bin/ops apply -f some-unit.yaml
 OPS_HOME=$PWD/.dev ./bin/ops start some-unit
@@ -60,7 +60,14 @@ OPS_HOME=$PWD/.dev ./bin/ops status
 OPS_HOME=$PWD/.dev ./bin/ops logs -f some-unit
 ```
 
-用 curl 调试接口：`curl -H "Authorization: Bearer $(cat .dev/cli-token)" http://127.0.0.1:7790/api/v1/units`。事件流：`curl -N -H "Authorization: Bearer ..." http://127.0.0.1:7790/api/v1/events/stream`。
+**CLI 默认走本机 unix 套接字**（SPEC-0005 3.3）：管理器在 `.dev/run/ops.sock`（权限 0600）上提供同一套 API，同一 uid 的进程连上来就是本机管理员会话（`channel: local`），所以 `./bin/ops status` 之类不需要任何令牌。`.dev/cli-token` 只是备份：设了 `OPS_SERVER` 或 `OPS_TOKEN` 时 CLI 走 HTTP 加令牌（跨机器调试端口转发时用这种方式）。
+
+用 curl 调试：
+- 经 TCP 加令牌：`curl -H "Authorization: Bearer $(cat .dev/cli-token)" http://127.0.0.1:7790/api/v1/units`；
+- 经套接字不用令牌：`curl --unix-socket .dev/run/ops.sock http://ops.local/api/v1/units`（`ops.local` 只是占位的主机名）。
+- 事件流：`curl -N -H "Authorization: Bearer ..." http://127.0.0.1:7790/api/v1/events/stream`。
+
+注意：**经 TCP 来的请求永远不算本机**，即使来源是 127.0.0.1 或带了 `X-Forwarded-For`；本机身份只由套接字上的 `SO_PEERCRED` uid 决定。
 
 ### 模拟一次开机
 
@@ -158,7 +165,7 @@ OPS_HOME=$PWD/.dev ./bin/ops logs -f some-unit
 | `internal/core` | 领域模型（UnitID、Unit/Spec、Phase/Health/Intent/Sync 与 `ComputeSync`、Capability、Event、Job、Principal、错误码、时钟）、依赖图算法、全部扩展点接口和泛型注册表 `Registry[T]`。不导入仓库内任何其它包 |
 | `internal/app` | 组装层：创建所有注册表和存储、检测开机会话、装配 Unit 表、Job 引擎、调和器、健康检查调度器、认证服务、资源采样和 HTTP 接口，`Run` 启动后台循环并在就绪后开始监听 |
 | `internal/api` | HTTP 层：`/api/v1` 路由与中间件、统一错误、SSE、静态前端托管；与 `api/openapi.yaml` 一一对应 |
-| `internal/auth` | 本地账号（argon2id）、会话与 CSRF、API 令牌、按来源的登录锁定 |
+| `internal/auth` | 本地账号（argon2id）、会话与 CSRF、API 令牌（`ops_pat_`、过期、模板与语句、迁移）、按来源的登录锁定 |
 | `internal/stats` | 资源统计环形缓冲 |
 | `internal/client` | CLI 使用的 API 客户端（含 SSE 读取） |
 | `internal/legacy` | 旧 `services.d/*.json` 到 Unit Spec 的转换 |
@@ -167,7 +174,7 @@ OPS_HOME=$PWD/.dev ./bin/ops logs -f some-unit
 | `internal/registry` | Unit 表（Spec + Status + 能力，计算 `sync`，发布状态事件）和语义校验器 |
 | `internal/reconcile` | 调和器：同步 Spec 与观测，定时全量核对，提交自动修复和健康重启的 Job |
 | `internal/jobs` | Job 引擎：计划（拓扑分层）、策略、幂等、单 Unit 互斥、执行、落库、审计 |
-| `internal/policy` | 策略注册表与内置策略 |
+| `internal/policy` | 策略注册表与内置策略（M3：禁区 → 显式拒绝 → 语句覆盖与资源范围 → 接入通道档位 → 允许） |
 | `internal/boot` | 开机会话：按内核 boot id 识别新开机、重置意图、记录就绪时间 |
 | `internal/events` | 进程内事件总线（发布不阻塞）和事件落库 |
 | `internal/store/specfs` | `units.d/*.yaml` 的读取、校验、原子写入和目录监听 |

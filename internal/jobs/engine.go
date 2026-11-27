@@ -360,7 +360,7 @@ func (e *Engine) Submit(ctx context.Context, req core.JobRequest) (*core.Job, er
 		// Changing start-on-boot is R2; the combined job takes the higher level.
 		risk = core.RiskR2
 	}
-	decision, err := e.opts.Policy.Decide(ctx, core.PolicyRequest{Principal: principal, Action: req.Action, Risk: risk, Targets: ptargets, Reason: req.Reason, DryRun: req.DryRun})
+	decision, err := e.opts.Policy.Decide(ctx, core.PolicyRequest{Principal: principal, Action: req.Action, Permission: core.ActionPermission(req.Action), Risk: risk, Targets: ptargets, Reason: req.Reason, DryRun: req.DryRun})
 	if err != nil {
 		// Fail closed.
 		decision = core.Decision{Effect: core.EffectDeny, Reason: "policy error: " + err.Error(), Policy: e.opts.Policy.Name(), Risk: risk}
@@ -560,7 +560,7 @@ func (e *Engine) submitObjects(ctx context.Context, principal core.Principal, re
 	}
 	job.Targets = targets
 	risk := core.ActionRisk(req.Action, len(req.Items))
-	decision, err := e.opts.Policy.Decide(ctx, core.PolicyRequest{Principal: principal, Action: req.Action, Risk: risk, Targets: ptargets, Reason: req.Reason, DryRun: req.DryRun})
+	decision, err := e.opts.Policy.Decide(ctx, core.PolicyRequest{Principal: principal, Action: req.Action, Permission: core.ActionPermission(req.Action), Risk: risk, Targets: ptargets, Reason: req.Reason, DryRun: req.DryRun})
 	if err != nil {
 		decision = core.Decision{Effect: core.EffectDeny, Reason: "policy error: " + err.Error(), Policy: e.opts.Policy.Name(), Risk: risk}
 	}
@@ -962,7 +962,7 @@ func (e *Engine) blameAdded(ctx context.Context, principal core.Principal, req c
 			asked = append(asked, ptarget(v))
 		}
 	}
-	d, err := e.opts.Policy.Decide(ctx, core.PolicyRequest{Principal: principal, Action: req.Action, Risk: core.ActionRisk(req.Action, len(asked)), Targets: asked, Reason: req.Reason, DryRun: req.DryRun})
+	d, err := e.opts.Policy.Decide(ctx, core.PolicyRequest{Principal: principal, Action: req.Action, Permission: core.ActionPermission(req.Action), Risk: core.ActionRisk(req.Action, len(asked)), Targets: asked, Reason: req.Reason, DryRun: req.DryRun})
 	if err != nil || d.Effect == core.EffectDeny {
 		return whole
 	}
@@ -972,7 +972,7 @@ func (e *Engine) blameAdded(ctx context.Context, principal core.Principal, req c
 	}
 	sort.Strings(names)
 	for _, n := range names {
-		d, err := e.opts.Policy.Decide(ctx, core.PolicyRequest{Principal: principal, Action: req.Action, Risk: risk, Targets: []core.PolicyTarget{ptarget(views[n])}, Reason: req.Reason, DryRun: req.DryRun})
+		d, err := e.opts.Policy.Decide(ctx, core.PolicyRequest{Principal: principal, Action: req.Action, Permission: core.ActionPermission(req.Action), Risk: risk, Targets: []core.PolicyTarget{ptarget(views[n])}, Reason: req.Reason, DryRun: req.DryRun})
 		if err == nil && d.Effect == core.EffectDeny {
 			whole.Reason = fmt.Sprintf("%s %s (added as a %s) is not allowed: %s", req.Action, n, added[n], d.Reason)
 			return whole

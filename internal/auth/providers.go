@@ -54,5 +54,5 @@ func (t Tokens) Authenticate(ctx context.Context, c core.Credentials) (core.Prin
 	if c.Kind != "token" {
 		return core.Principal{}, core.NewError(core.CodeUnauthenticated, "unsupported credentials")
 	}
-	return t.svc.AuthenticateToken(ctx, c.Token)
+	return t.svc.AuthenticateToken(ctx, c.Token, c.Source)
 }

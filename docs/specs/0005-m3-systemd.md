@@ -2,7 +2,7 @@
 
 | 项 | 内容 |
 |---|---|
-| 状态 | 实现中（A1 已验收，A2 已实现、待浏览器验收；2026-11-27 批准） |
+| 状态 | 实现中（A1 已验收，A2 已实现、待浏览器验收，A3 已实现；2026-11-27 批准） |
 | 日期 | 2026-11-27 |
 | 里程碑 | M3 |
 | 依据 | [总体设计](../architecture/overview.md) 6.4、7.1–7.4、13.3–13.4、第 18–19 节；[AI 接入与安全](../architecture/ai-access.md)；[ADR-0013](../adr/0013-access-path-and-nginx.md)（接入通道）；[ADR-0014](../adr/0014-fine-grained-permissions.md)（细粒度权限）；[ADR-0015](../adr/0015-systemd-dbus.md)（本规格新提，systemd 对接方式）；ADR-0004、ADR-0006、ADR-0010、ADR-0011；SPEC-0003 |

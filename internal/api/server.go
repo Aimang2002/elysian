@@ -87,9 +87,11 @@ type Server struct {
 type handlerFunc func(w http.ResponseWriter, r *http.Request) error
 
 type route struct {
-	method   string
-	path     string // relative to Prefix
-	action   string // policy action and audit action
+	method string
+	path   string // relative to Prefix
+	action string // policy action and audit action
+	// perm is the permission the route needs (x-ops-permission).
+	perm     core.Permission
 	risk     core.Risk
 	public   bool
 	mutating bool
@@ -98,9 +100,10 @@ type route struct {
 
 // RouteInfo describes a route (for the OpenAPI consistency test).
 type RouteInfo struct {
-	Method string
-	Path   string
-	Risk   string
+	Method     string
+	Path       string
+	Risk       string
+	Permission string
 }
 
 // New builds the server.
@@ -123,65 +126,98 @@ func New(d Deps) (*Server, error) {
 func (s *Server) Routes() []RouteInfo {
 	out := make([]RouteInfo, 0, len(s.routes))
 	for _, rt := range s.routes {
-		out = append(out, RouteInfo{Method: rt.method, Path: rt.path, Risk: rt.risk.String()})
+		out = append(out, RouteInfo{Method: rt.method, Path: rt.path, Risk: rt.risk.String(), Permission: string(rt.perm)})
 	}
 	return out
 }
 
-// Handler returns the root handler.
+// Handler returns the root handler (TCP).
 func (s *Server) Handler() http.Handler { return s.handler }
+
+type peerKey struct{}
+type localKey struct{}
+
+// WithPeerUID records the uid of the process at the other end of a unix
+// socket connection (SO_PEERCRED), set by the local listener's
+// ConnContext. Only that listener calls it.
+func WithPeerUID(ctx context.Context, uid int) context.Context {
+	return context.WithValue(ctx, peerKey{}, uid)
+}
+
+// LocalHandler serves the local channel ($OPS_HOME/run/ops.sock): a
+// connection from a process of the manager's own uid is the local admin
+// (channel local), anything else is refused. TCP requests never pass
+// through here, whatever their address or headers. Requests still go
+// through the policy layer and the audit.
+func (s *Server) LocalHandler(managerUID int) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		uid, ok := r.Context().Value(peerKey{}).(int)
+		if !ok || uid != managerUID {
+			s.log.Warn("local socket: refused a process of another user", "uid", uid, "known", ok)
+			s.writeError(w, r, core.NewError(core.CodeForbidden, "the local socket only accepts the manager's own user"))
+			return
+		}
+		s.handler.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), localKey{}, true)))
+	})
+}
+
+func isLocal(r *http.Request) bool {
+	v, _ := r.Context().Value(localKey{}).(bool)
+	return v
+}
 
 const unitPath = "/units/{node}/{provider}/{name}"
 
 func (s *Server) routeTable() []*route {
 	r0, r1, r2, r3, rf := core.RiskR0, core.RiskR1, core.RiskR2, core.RiskR3, core.RiskForbidden
+	pNone := core.PermNone
 	return []*route{
-		{method: "GET", path: "/healthz", action: "system.healthz", risk: r0, public: true, h: s.healthz},
-		{method: "POST", path: "/auth/login", action: "auth.login", risk: r0, public: true, mutating: true, h: s.login},
-		{method: "POST", path: "/auth/logout", action: "auth.logout", risk: r0, mutating: true, h: s.logout},
-		{method: "GET", path: "/auth/me", action: "auth.me", risk: r0, h: s.me},
-		{method: "POST", path: "/auth/password", action: "auth.password", risk: r0, mutating: true, h: s.changePassword},
-		{method: "GET", path: "/tokens", action: "tokens.list", risk: rf, h: s.listTokens},
-		{method: "POST", path: "/tokens", action: "tokens.create", risk: rf, mutating: true, h: s.createToken},
-		{method: "DELETE", path: "/tokens/{token_id}", action: "tokens.revoke", risk: rf, mutating: true, h: s.revokeToken},
-		{method: "GET", path: "/overview", action: "overview.get", risk: r0, h: s.overview},
-		{method: "GET", path: "/units", action: "units.list", risk: r0, h: s.listUnits},
-		{method: "POST", path: "/units", action: string(core.ActionApply), risk: r3, mutating: true, h: s.createUnit},
-		{method: "GET", path: unitPath, action: "units.get", risk: r0, h: s.getUnit},
-		{method: "PUT", path: unitPath, action: string(core.ActionApply), risk: r3, mutating: true, h: s.updateUnit},
-		{method: "DELETE", path: unitPath, action: string(core.ActionDelete), risk: r3, mutating: true, h: s.deleteUnit},
-		{method: "POST", path: unitPath + "/actions/start", action: string(core.ActionStart), risk: r1, mutating: true, h: s.unitAction(core.ActionStart)},
-		{method: "POST", path: unitPath + "/actions/stop", action: string(core.ActionStop), risk: r2, mutating: true, h: s.unitAction(core.ActionStop)},
-		{method: "POST", path: unitPath + "/actions/restart", action: string(core.ActionRestart), risk: r1, mutating: true, h: s.unitAction(core.ActionRestart)},
-		{method: "POST", path: unitPath + "/actions/enable", action: string(core.ActionEnable), risk: r2, mutating: true, h: s.unitAction(core.ActionEnable)},
-		{method: "POST", path: unitPath + "/actions/disable", action: string(core.ActionDisable), risk: r2, mutating: true, h: s.unitAction(core.ActionDisable)},
-		{method: "POST", path: unitPath + "/actions/boot-push", action: string(core.ActionBootPush), risk: r2, mutating: true, h: s.unitAction(core.ActionBootPush)},
-		{method: "POST", path: unitPath + "/actions/boot-pull", action: string(core.ActionBootPull), risk: r2, mutating: true, h: s.unitAction(core.ActionBootPull)},
-		{method: "GET", path: "/schemas/unit", action: "schemas.unit", risk: r0, h: s.unitSchema},
-		{method: "GET", path: "/audit/jobs", action: "audit.jobs", risk: r0, h: s.listAuditByJob},
-		{method: "POST", path: "/actions/batch", action: "unit.batch", risk: r2, mutating: true, h: s.batch},
-		{method: "GET", path: unitPath + "/logs", action: "units.logs", risk: r0, h: s.unitLogs},
-		{method: "GET", path: unitPath + "/events", action: "units.events", risk: r0, h: s.unitEvents},
-		{method: "GET", path: unitPath + "/stats", action: "units.stats", risk: r0, h: s.unitStats},
-		{method: "GET", path: "/stats/sparklines", action: "stats.sparklines", risk: r0, h: s.sparklines},
-		{method: "GET", path: "/events/stream", action: "events.stream", risk: r0, h: s.streamEvents},
-		{method: "GET", path: "/jobs", action: "jobs.list", risk: r0, h: s.listJobs},
-		{method: "GET", path: "/jobs/{job_id}", action: "jobs.get", risk: r0, h: s.getJob},
-		{method: "GET", path: "/groups", action: "groups.list", risk: r0, h: s.listGroups},
-		{method: "PUT", path: "/groups/{name}", action: "groups.put", risk: r2, mutating: true, h: s.putGroup},
-		{method: "DELETE", path: "/groups/{name}", action: "groups.delete", risk: r2, mutating: true, h: s.deleteGroup},
-		{method: "GET", path: "/providers", action: "providers.list", risk: r0, h: s.listProviders},
-		{method: "GET", path: "/nodes", action: "nodes.list", risk: r0, h: s.listNodes},
-		{method: "GET", path: "/boots", action: "boots.list", risk: r0, h: s.listBoots},
-		{method: "GET", path: "/boots/{boot_id}", action: "boots.get", risk: r0, h: s.getBoot},
-		{method: "POST", path: "/dev/simulate-boot", action: "dev.simulate_boot", risk: r3, mutating: true, h: s.simulateBoot},
-		{method: "GET", path: "/audit", action: "audit.list", risk: r0, h: s.listAudit},
-		{method: "GET", path: "/discovered", action: "discovered.list", risk: r0, h: s.listDiscovered},
-		{method: "POST", path: "/discovered/{provider}/{name}/adopt", action: "discovered.adopt", risk: r3, mutating: true, h: s.adoptOne},
-		{method: "POST", path: "/discovered/{provider}/{name}/ignore", action: string(core.ActionIgnore), risk: r3, mutating: true, h: s.ignoreOne(core.ActionIgnore)},
-		{method: "POST", path: "/discovered/{provider}/{name}/unignore", action: string(core.ActionUnignore), risk: r3, mutating: true, h: s.ignoreOne(core.ActionUnignore)},
-		{method: "POST", path: "/discovered/adopt", action: string(core.ActionAdopt), risk: r3, mutating: true, h: s.adoptBatch},
-		{method: "POST", path: "/discovered/ignore", action: string(core.ActionIgnore), risk: r3, mutating: true, h: s.ignoreBatch},
+		{method: "GET", path: "/healthz", action: "system.healthz", perm: pNone, risk: r0, public: true, h: s.healthz},
+		{method: "POST", path: "/auth/login", action: "auth.login", perm: pNone, risk: r0, public: true, mutating: true, h: s.login},
+		{method: "POST", path: "/auth/logout", action: "auth.logout", perm: pNone, risk: r0, mutating: true, h: s.logout},
+		{method: "GET", path: "/auth/me", action: "auth.me", perm: pNone, risk: r0, h: s.me},
+		{method: "POST", path: "/auth/password", action: "auth.password", perm: pNone, risk: r0, mutating: true, h: s.changePassword},
+		{method: "GET", path: "/tokens", action: "tokens.list", perm: core.PermTokensManage, risk: rf, h: s.listTokens},
+		{method: "POST", path: "/tokens", action: "tokens.create", perm: core.PermTokensManage, risk: rf, mutating: true, h: s.createToken},
+		{method: "DELETE", path: "/tokens/{token_id}", action: "tokens.revoke", perm: core.PermTokensManage, risk: rf, mutating: true, h: s.revokeToken},
+		{method: "GET", path: "/overview", action: "overview.get", perm: core.PermUnitsRead, risk: r0, h: s.overview},
+		{method: "GET", path: "/units", action: "units.list", perm: core.PermUnitsRead, risk: r0, h: s.listUnits},
+		{method: "POST", path: "/units", action: string(core.ActionApply), perm: core.PermUnitsEdit, risk: r3, mutating: true, h: s.createUnit},
+		{method: "GET", path: unitPath, action: "units.get", perm: core.PermUnitsRead, risk: r0, h: s.getUnit},
+		{method: "PUT", path: unitPath, action: string(core.ActionApply), perm: core.PermUnitsEdit, risk: r3, mutating: true, h: s.updateUnit},
+		{method: "DELETE", path: unitPath, action: string(core.ActionDelete), perm: core.PermUnitsDelete, risk: r3, mutating: true, h: s.deleteUnit},
+		{method: "POST", path: unitPath + "/actions/start", action: string(core.ActionStart), perm: core.ActionPermission(core.ActionStart), risk: r1, mutating: true, h: s.unitAction(core.ActionStart)},
+		{method: "POST", path: unitPath + "/actions/stop", action: string(core.ActionStop), perm: core.ActionPermission(core.ActionStop), risk: r2, mutating: true, h: s.unitAction(core.ActionStop)},
+		{method: "POST", path: unitPath + "/actions/restart", action: string(core.ActionRestart), perm: core.ActionPermission(core.ActionRestart), risk: r1, mutating: true, h: s.unitAction(core.ActionRestart)},
+		{method: "POST", path: unitPath + "/actions/enable", action: string(core.ActionEnable), perm: core.ActionPermission(core.ActionEnable), risk: r2, mutating: true, h: s.unitAction(core.ActionEnable)},
+		{method: "POST", path: unitPath + "/actions/disable", action: string(core.ActionDisable), perm: core.ActionPermission(core.ActionDisable), risk: r2, mutating: true, h: s.unitAction(core.ActionDisable)},
+		{method: "POST", path: unitPath + "/actions/boot-push", action: string(core.ActionBootPush), perm: core.ActionPermission(core.ActionBootPush), risk: r2, mutating: true, h: s.unitAction(core.ActionBootPush)},
+		{method: "POST", path: unitPath + "/actions/boot-pull", action: string(core.ActionBootPull), perm: core.ActionPermission(core.ActionBootPull), risk: r2, mutating: true, h: s.unitAction(core.ActionBootPull)},
+		{method: "GET", path: "/schemas/unit", action: "schemas.unit", perm: core.PermUnitsRead, risk: r0, h: s.unitSchema},
+		{method: "GET", path: "/audit/jobs", action: "audit.jobs", perm: core.PermAuditRead, risk: r0, h: s.listAuditByJob},
+		{method: "POST", path: "/actions/batch", action: "unit.batch", perm: core.PermUnitsControl, risk: r2, mutating: true, h: s.batch},
+		{method: "GET", path: unitPath + "/logs", action: "units.logs", perm: core.PermLogsRead, risk: r0, h: s.unitLogs},
+		{method: "GET", path: unitPath + "/events", action: "units.events", perm: core.PermUnitsRead, risk: r0, h: s.unitEvents},
+		{method: "GET", path: unitPath + "/stats", action: "units.stats", perm: core.PermUnitsRead, risk: r0, h: s.unitStats},
+		{method: "GET", path: "/stats/sparklines", action: "stats.sparklines", perm: core.PermUnitsRead, risk: r0, h: s.sparklines},
+		{method: "GET", path: "/events/stream", action: "events.stream", perm: core.PermUnitsRead, risk: r0, h: s.streamEvents},
+		{method: "GET", path: "/jobs", action: "jobs.list", perm: core.PermJobsRead, risk: r0, h: s.listJobs},
+		{method: "GET", path: "/jobs/{job_id}", action: "jobs.get", perm: core.PermJobsRead, risk: r0, h: s.getJob},
+		{method: "GET", path: "/groups", action: "groups.list", perm: core.PermUnitsRead, risk: r0, h: s.listGroups},
+		{method: "PUT", path: "/groups/{name}", action: "groups.put", perm: core.PermGroupsWrite, risk: r2, mutating: true, h: s.putGroup},
+		{method: "DELETE", path: "/groups/{name}", action: "groups.delete", perm: core.PermGroupsWrite, risk: r2, mutating: true, h: s.deleteGroup},
+		{method: "GET", path: "/providers", action: "providers.list", perm: core.PermUnitsRead, risk: r0, h: s.listProviders},
+		{method: "GET", path: "/nodes", action: "nodes.list", perm: core.PermUnitsRead, risk: r0, h: s.listNodes},
+		{method: "GET", path: "/boots", action: "boots.list", perm: core.PermBootsRead, risk: r0, h: s.listBoots},
+		{method: "GET", path: "/boots/{boot_id}", action: "boots.get", perm: core.PermBootsRead, risk: r0, h: s.getBoot},
+		{method: "POST", path: "/dev/simulate-boot", action: "dev.simulate_boot", perm: core.PermUnitsEdit, risk: r3, mutating: true, h: s.simulateBoot},
+		{method: "GET", path: "/audit", action: "audit.list", perm: core.PermAuditRead, risk: r0, h: s.listAudit},
+		{method: "GET", path: "/discovered", action: "discovered.list", perm: core.PermUnitsRead, risk: r0, h: s.listDiscovered},
+		{method: "POST", path: "/discovered/{provider}/{name}/adopt", action: "discovered.adopt", perm: core.ActionPermission(core.ActionAdopt), risk: r3, mutating: true, h: s.adoptOne},
+		{method: "POST", path: "/discovered/{provider}/{name}/ignore", action: string(core.ActionIgnore), perm: core.ActionPermission(core.ActionIgnore), risk: r3, mutating: true, h: s.ignoreOne(core.ActionIgnore)},
+		{method: "POST", path: "/discovered/{provider}/{name}/unignore", action: string(core.ActionUnignore), perm: core.ActionPermission(core.ActionUnignore), risk: r3, mutating: true, h: s.ignoreOne(core.ActionUnignore)},
+		{method: "POST", path: "/discovered/adopt", action: string(core.ActionAdopt), perm: core.ActionPermission(core.ActionAdopt), risk: r3, mutating: true, h: s.adoptBatch},
+		{method: "POST", path: "/discovered/ignore", action: string(core.ActionIgnore), perm: core.ActionPermission(core.ActionIgnore), risk: r3, mutating: true, h: s.ignoreBatch},
 	}
 }
 

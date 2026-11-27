@@ -28,6 +28,17 @@ type meResponse struct {
 	Principal        core.Principal `json:"principal"`
 	CSRFToken        string         `json:"csrf_token,omitempty"`
 	SessionExpiresAt time.Time      `json:"session_expires_at,omitzero"`
+	// EffectivePermissions are the principal's expanded statements
+	// (ADR-0014 section 5).
+	EffectivePermissions core.EffectivePermissions `json:"effective_permissions"`
+}
+
+func effective(p core.Principal) core.EffectivePermissions {
+	st := p.EffectiveStatements()
+	if st == nil {
+		st = []core.Statement{}
+	}
+	return core.EffectivePermissions{Version: core.PermissionsVersion, Statements: st, Channel: p.Channel}
 }
 
 func (s *Server) login(w http.ResponseWriter, r *http.Request) error {
@@ -52,7 +63,8 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) error {
 	info.principal = res.Principal
 	s.d.Bus.Publish(core.Event{Type: core.EventAuthLogin, Actor: res.Principal.String(), Data: map[string]any{"username": req.Username, "source": info.clientIP}})
 	s.setCookies(w, res.Secret, res.CSRFToken, res.ExpiresAt)
-	writeJSON(w, http.StatusOK, meResponse{Principal: res.Principal, CSRFToken: res.CSRFToken, SessionExpiresAt: res.ExpiresAt})
+	writeJSON(w, http.StatusOK, meResponse{Principal: res.Principal, CSRFToken: res.CSRFToken, SessionExpiresAt: res.ExpiresAt,
+		EffectivePermissions: effective(res.Principal)})
 	return nil
 }
 
@@ -70,7 +82,7 @@ func (s *Server) logout(w http.ResponseWriter, r *http.Request) error {
 
 func (s *Server) me(w http.ResponseWriter, r *http.Request) error {
 	info := infoFrom(r.Context())
-	resp := meResponse{Principal: info.principal}
+	resp := meResponse{Principal: info.principal, EffectivePermissions: effective(info.principal)}
 	if info.viaCookie {
 		resp.CSRFToken = auth.DeriveCSRF(info.sessionID)
 		resp.SessionExpiresAt = info.session.ExpiresAt
@@ -119,10 +131,15 @@ type tokenCreated struct {
 
 func (s *Server) createToken(w http.ResponseWriter, r *http.Request) error {
 	var req struct {
-		Name      string         `json:"name"`
-		Kind      core.TokenKind `json:"kind"`
-		Scopes    []core.Scope   `json:"scopes"`
-		ExpiresIn string         `json:"expires_in"`
+		Name       string           `json:"name"`
+		Kind       core.TokenKind   `json:"kind"`
+		Template   string           `json:"template"`
+		Statements []core.Statement `json:"statements"`
+		// Scopes is the pre-M3 form (read, operate, admin).
+		Scopes              []core.Scope `json:"scopes"`
+		ExpiresIn           string       `json:"expires_in"`
+		NeverExpires        bool         `json:"never_expires"`
+		ConfirmNeverExpires bool         `json:"confirm_never_expires"`
 	}
 	if err := decodeJSON(r, &req, false); err != nil {
 		return err
@@ -136,11 +153,25 @@ func (s *Server) createToken(w http.ResponseWriter, r *http.Request) error {
 		ttl = d
 	}
 	info := infoFrom(r.Context())
-	t, secret, err := s.d.Auth.CreateToken(r.Context(), auth.TokenRequest{Name: req.Name, Kind: req.Kind, Scopes: req.Scopes, ExpiresIn: ttl, CreatedBy: info.principal.String()})
+	if req.NeverExpires && ttl > 0 {
+		return core.NewError(core.CodeInvalidArgument, "never_expires and expires_in exclude each other")
+	}
+	// "Never" only for an admin session (browser or local channel) that
+	// confirmed it explicitly.
+	p := info.principal
+	adminSession := p.Kind == core.PrincipalUser && p.Role == core.RoleAdmin && (info.viaCookie || p.Channel == core.ChannelLocal)
+	if req.NeverExpires && !req.ConfirmNeverExpires {
+		return core.NewError(core.CodeInvalidArgument, "a token that never expires needs confirm_never_expires: true").
+			WithHint("prefer an expiry; tokens that never expire stay dangerous when they leak")
+	}
+	t, secret, err := s.d.Auth.CreateToken(r.Context(), auth.TokenRequest{Name: req.Name, Kind: req.Kind, Template: req.Template,
+		Statements: req.Statements, Scopes: req.Scopes, ExpiresIn: ttl, NeverExpires: req.NeverExpires, AllowNever: adminSession,
+		Creator: p, CreatedBy: p.String()})
 	if err != nil {
 		return err
 	}
-	info.audit.details = map[string]any{"token_id": t.ID, "token_name": t.Name, "scopes": t.Scopes, "kind": t.Kind}
+	info.audit.details = map[string]any{"token_id": t.ID, "token_name": t.Name, "template": t.Template, "statements": t.Statements,
+		"kind": t.Kind, "expires_at": t.ExpiresAt}
 	writeJSON(w, http.StatusCreated, tokenCreated{Token: t, Secret: secret})
 	return nil
 }
@@ -273,7 +304,7 @@ func (s *Server) groupDefs(ctx context.Context) ([]core.Group, []core.SpecProble
 }
 
 func (s *Server) overview(w http.ResponseWriter, r *http.Request) error {
-	views := s.d.Units.List()
+	views := s.visibleUnits(r)
 	var counts syncCounts
 	for _, v := range views {
 		counts.add(v.Status)
@@ -297,7 +328,7 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request) error {
 
 func (s *Server) listGroups(w http.ResponseWriter, r *http.Request) error {
 	defs, _ := s.groupDefs(r.Context())
-	writeJSON(w, http.StatusOK, map[string]any{"items": groups(s.d.Units.List(), defs)})
+	writeJSON(w, http.StatusOK, map[string]any{"items": groups(s.visibleUnits(r), defs)})
 	return nil
 }
 
@@ -375,6 +406,19 @@ func (s *Server) listProviders(w http.ResponseWriter, _ *http.Request) error {
 	return nil
 }
 
+// visibleUnits are the units the request's principal may read.
+func (s *Server) visibleUnits(r *http.Request) []registry.View {
+	see := s.visible(r)
+	all := s.d.Units.List()
+	out := make([]registry.View, 0, len(all))
+	for _, v := range all {
+		if see(v.ID) {
+			out = append(out, v)
+		}
+	}
+	return out
+}
+
 func (s *Server) listNodes(w http.ResponseWriter, _ *http.Request) error {
 	writeJSON(w, http.StatusOK, map[string]any{"items": []map[string]any{{"name": s.d.Units.Node(), "self": true}}})
 	return nil
@@ -395,7 +439,7 @@ func (s *Server) listUnits(w http.ResponseWriter, r *http.Request) error {
 	text := strings.ToLower(q.Get("q"))
 	items := []registry.View{}
 	next := ""
-	for _, v := range s.d.Units.List() {
+	for _, v := range s.visibleUnits(r) {
 		if after != "" && v.ID.String() <= after {
 			continue
 		}
@@ -835,6 +879,22 @@ func (s *Server) listJobs(w http.ResponseWriter, r *http.Request) error {
 	if items == nil {
 		items = []*core.Job{}
 	}
+	// A job is listed when the principal may read every unit it touched.
+	see := s.visible(r)
+	kept := items[:0:0]
+	for _, j := range items {
+		ok := true
+		for _, t := range j.Targets {
+			ok = ok && see(t)
+		}
+		for _, o := range j.Objects {
+			ok = ok && see(core.UnitID{Node: s.d.Units.Node(), Provider: o.Provider, Name: o.Name})
+		}
+		if ok {
+			kept = append(kept, j)
+		}
+	}
+	items = kept
 	resp := map[string]any{"items": items}
 	if len(items) == limit {
 		last := items[len(items)-1]
@@ -1010,10 +1070,11 @@ func (s *Server) unitStats(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
-func (s *Server) sparklines(w http.ResponseWriter, _ *http.Request) error {
+func (s *Server) sparklines(w http.ResponseWriter, r *http.Request) error {
 	units := map[string][]*float64{}
+	see := s.visible(r)
 	for id, vals := range s.d.Stats.Sparklines() {
-		if v, ok := s.d.Units.Get(id); ok && v.Capabilities.Has(core.CapStats) {
+		if v, ok := s.d.Units.Get(id); ok && v.Capabilities.Has(core.CapStats) && see(id) {
 			units[id.String()] = vals
 		}
 	}

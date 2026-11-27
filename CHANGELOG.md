@@ -4,6 +4,20 @@
 
 ## 未发布
 
+### 新增（SPEC-0005 A3：权限地基与本机通道）
+
+- **细粒度权限**（ADR-0014 的 M3 部分）：`internal/core/permissions.go` 定义带版本的权限词表 `资源:动作`（`units:read`、`logs:read`、`units:control`、`units:stop`、`units:edit`、`units:delete`、`inbox:manage`、`groups:write`、`access_path:close`、`jobs:read`、`boots:read`、`alerts:*`、`audit:read`，以及禁区 `tokens:manage`、`policy:manage`、`automation:resume`）。`api/openapi.yaml` 的每个操作都带 `x-ops-permission`，`TestRoutesMatchOpenAPI` 保证没有遗漏、取值在词表内、路由与文档一一对应。内置策略换成语句判定：禁区 → 显式拒绝 → 语句覆盖与资源范围 → 接入通道档位 → 允许；风险等级仍然计算并写入审计，但不再决定放行。
+- 授权语句：`{permissions, resources, effect}`，资源范围为全部 / 按来源（`providers`）/ 按服务（`units`），效果 M3 只有 `allow` 和 `deny`（`require_approval` 与 `conditions` 拒绝创建，提示"M5 提供"）。三个预设模板（只读、运维、管理员；管理员不含禁区）以及旧范围到模板的迁移（写入审计，幂等）。令牌不能创建令牌，也不能授予创建者自己没有的权限。
+- 令牌：密钥改为 `ops_pat_` 加 30 位随机字符和一个 6 位 CRC32 校验位（旧 `opst_` 继续有效，列表标"旧格式"）；必须设过期时间（默认 30 天、最长 1 年，"永不过期"只有管理员会话或本机通道显式确认才行，`agent` 必须过期）；记录最近使用的时间和 IP（经可信代理的真实客户端地址）；SQLite 迁移 4 增加语句、模板、格式和最近使用的 IP。
+- **本机通道**：管理器同时监听 `$OPS_HOME/run/ops.sock`（0600），用 `SO_PEERCRED` 取对端 uid，等于自身 uid 时按本机管理员会话处理（`channel: local`），其它 uid 拒绝；本地 CLI 默认走它、不再需要 `cli-token`。经 TCP 来的请求永不算本机，不论来源地址和 `X-Forwarded-For`（有测试）。套接字上的请求照常经过策略层和审计。
+- `GET /auth/me` 返回 `effective_permissions`（词表版本、展开后的语句、渠道、接入通道档位）。只读接口（列表、总览、分组、迷你曲线、事件流、任务、收件箱）按资源范围过滤结果而不是报错。
+- 设置 → API 令牌重做成 GitHub 细粒度令牌的样子：名称、类型、有效期（7 / 30 / 90 天 / 自定义，"永不过期"只给管理员）、模板、逐行选"无 / 允许"的权限表（禁区行锁定）、资源范围（全部 / 选来源 / 选服务）；创建后只显示一次密钥并可复制；列表显示名称、模板或"自定义"、范围摘要、过期时间（没有的标"建议设置过期时间"）、最近使用的时间与 IP、格式（新 / 旧）。
+- `internal/api/permissions_test.go` 覆盖规格场景：只有 `units:read` + `units:control` 且限定 `providers: [docker]` 的令牌能重启 docker 服务、对 process 服务得到 `forbidden`、停止任何服务都是 `forbidden`、列表只返回 docker 服务；显式拒绝优先；`TestFrontendPermissions` 保证前端表单里的词表与模板和服务端一致。
+
+### 修复（SPEC-0005 A2 遗留）
+
+- 一键启动（以及其它启动操作）的提示条会写明因依赖加入的服务，例如"已提交启动：A（同时启动依赖：B）"，名字取自任务的返回计划而不是前端猜；任务详情页新增"执行计划"卡片，列出因依赖加入或因依赖方加入的服务。
+
 ### 新增（SPEC-0005 A2：跨范围依赖）
 
 - 启动请求（单个、批量、整组）的 `with_dependencies`：没在运行的依赖（任何 Provider）按依赖顺序一起启动，计划里标"因依赖加入"；停止请求的 `with_dependents`：正在运行的依赖方先停止。不带时计划给出警告（`plan.warnings`：`dependency_not_running`、`dependency_not_startable`、`dependency_missing`、`dependent_running`）。加入的服务同样经过策略层，被拒绝时写明是哪一个。

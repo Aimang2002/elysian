@@ -238,6 +238,7 @@ spec:
 |---|---|
 | `enabled` | 开机后是否应运行 |
 | `protected` | 受保护服务，停止/重启需要二次确认（见 13.3） |
+| `access_path` | 接入通道单元（见 13.3）；自动包含 `protected` 的全部行为，只能由管理员会话或本机通道设置 |
 | `depends_on` | 依赖的 Unit 及条件（`started` / `healthy`），决定批量启动顺序 |
 | `health` | 健康检查；与 Provider 无关，任何 Unit 都能配。`start_period` 是启动宽限期：实例启动后这段时间内检查失败不计入失败次数，健康显示为 `starting`，第一次通过即结束宽限期 |
 | `notify` | 该 Unit 的通知规则（覆盖全局规则） |
@@ -569,17 +570,42 @@ Notifier 接口 `Send(ctx, Message)`，只负责"把一条消息送到某个渠�
 - 本系统的本质是"通过网页执行任意命令"，所以：编辑 Spec 仅管理员可做；所有写操作校验 CSRF；所有变更进审计。
 - 密钥不进 Spec、不进日志、不出 API。
 
-### 13.3 受保护服务
+### 13.3 受保护服务与接入通道
 
-`protected: true` 的 Unit（典型是 frp）停止或重启需要输入名称确认。原因很具体：**面板本身经 frp 的 `ops-panel` 代理对外，SSH 也经 frp 的 `shine-ssh`**，在网页上停掉 frp 等于把自己锁在外面。重启受保护服务时由后端作为一个原子 Job 完成（停 + 启都在服务器本地执行），不依赖浏览器连接保持。
+`protected: true` 的 Unit 停止或重启需要输入名称确认。原因很具体：**面板本身经 frp 对外，SSH 也经 frp**，在网页上停掉 frp 等于把自己锁在外面。
 
-### 13.4 主体与策略层
+`access_path: true` 是更强的属性（[ADR-0013](../adr/0013-access-path-and-nginx.md)）：它自动包含 `protected` 的全部行为，并且"能不能远程关掉它"由部署者在配置文件里定的档位决定，API 改不了档位。关闭类动作指停止、禁用、删除、取消纳管，以及把 `access_path` 改为 `false`。
 
-每个请求都归属于一个**主体**（Principal），类型有三种：`user`（登录的人）、`token`（脚本和 CLI）、`agent`（AI）。管理器自身的组件（调和器、健康检查、开机会话）发起的 Job 使用第四种内部主体 `system`，它不能通过 API 获得。
+| `policy.access_path` | 管理员会话（含本机通道） | 令牌、AI |
+|---|---|---|
+| `locked` | 拒绝 | 拒绝 |
+| `confirm`（默认） | 允许，输入名称确认 | 只有带 `access_path:close` 的语句才允许 |
+| `off` | 与普通受保护服务相同 | 按普通权限 |
 
-所有变更在生成 Job 之前都经过**策略层**：输入是（主体、动作、目标、上下文），输出是 `allow`、`deny` 或 `require_approval`。策略层是独立扩展点，第一版内置基于风险等级的规则。完整设计见 [AI 接入与安全](ai-access.md)。
+- 拒绝时返回 `forbidden`，原因码 `access_path_locked`，写明当前档位；演练（`dry_run`）给出同样的结论。
+- 批量与整组操作默认跳过接入通道单元，计划里写"跳过：接入通道"，其余步骤照常执行。
+- **重启**在所有档位下都允许，并且带看门狗：后端把它做成一个原子 Job（停止 → 启动 → 等待恢复），恢复由 Provider 的可选接口 `RecoveryChecker` 判定（systemd：回到 `active` 并连续运行满 10 秒；单元可以另配本机 HTTP 探测，内置判定 `frp_all_running` 要求 frpc 管理接口报告所有代理都在运行）。默认 30 秒内没恢复就再启动一次，仍失败则 Job 失败、Unit 保持"应运行"。
+- **自动恢复定时器**：`confirm` 档下关闭时可选择 N 分钟后自动恢复，定时器由 systemd 持有（`systemd-run --user --on-active=…`），面板在这期间被关掉也照样触发；手动启动时先取消定时器。
+- 界面把接入通道单元集中在总览最上方的 `ACCESS · 接入通道` 板块（带锁标记），主操作是"重启"；关闭类操作按后端返回的可用动作显示，`locked` 时注明"已由部署者锁定"。
+- 重启和恢复判定都在服务端执行，不依赖浏览器连接（面板自己也可能经过这条通道）。
 
-这一层从骨架阶段就存在，即使当时只有一个管理员、规则只有"全部允许"——以后加 AI 和多用户时不需要改调用路径。
+### 13.4 主体、权限与策略层
+
+每个请求都归属于一个**主体**（Principal），类型有四种：`user`（登录的人）、`token`（脚本和 CLI）、`agent`（AI）、`system`（管理器自身的组件：调和器、健康检查、开机会话；不能通过 API 获得）。
+
+主体持有若干**授权语句**，每条是"权限 × 资源范围 × 效果"（[ADR-0014](../adr/0014-fine-grained-permissions.md)）：
+
+- 权限是固定词表（`internal/core/permissions.go`，带版本），格式 `资源:动作`，例如 `units:read`、`units:control`、`units:stop`、`access_path:close`；`tokens:manage`、`policy:manage`、`automation:resume` 是**禁区**，只有 `user` 主体能做，任何令牌或 AI 都拿不到。
+- 资源范围三选一：全部、按来源（`providers`）、按服务（`units`）。
+- 效果 M3 只有 `allow` 和 `deny`；`require_approval` 和条件在 M5。
+
+每个 API 操作在 `api/openapi.yaml` 里用 `x-ops-permission` 标注它需要的权限，测试保证没有遗漏、取值在词表内、路由与文档一一对应。用户按角色取语句（管理员、操作员、只读），令牌按创建时的模板或逐项选择取语句。
+
+所有变更在生成 Job 之前都经过**策略层**：输入是（主体、权限、动作、目标、上下文），输出是 `allow` 或 `deny`（M5 增加 `require_approval`）。判定顺序：禁区 → 显式拒绝 → 语句覆盖与资源范围 → 接入通道档位（13.3）→ 允许；默认拒绝，批量和整组要求每个目标都被覆盖。只读接口按资源范围过滤结果而不是报错。风险等级仍然计算并写进审计，但 M3 起不再决定放行。策略层是独立扩展点。
+
+**本机通道**：面板同时监听 `$OPS_HOME/run/ops.sock`（0600），用 `SO_PEERCRED` 取对端 uid，等于面板自身 uid 时按本机管理员会话处理（渠道 `local`），其它 uid 拒绝；本地 CLI 默认走它，不再需要 `cli-token`。经 TCP 来的请求永不算本机，不论来源地址和 `X-Forwarded-For` 是什么。套接字上的请求同样过策略层和审计。
+
+完整设计见 [AI 接入与安全](ai-access.md)；M5 的内容（审批、条件、委托、临时凭证、MCP）在那里标注为"待 M5"。
 
 ---
 

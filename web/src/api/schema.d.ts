@@ -1309,6 +1309,14 @@ export interface components {
             role?: "admin" | "operator" | "viewer";
             scopes?: ("read" | "operate" | "admin")[];
             token_id?: string;
+            /** @description The token's template (read */
+            template?: string;
+            statements?: components["schemas"]["Statement"][];
+            /**
+             * @description Set only for the local unix socket channel.
+             * @enum {string}
+             */
+            channel?: "local";
         };
         Decision: {
             /** @enum {string} */
@@ -1497,6 +1505,7 @@ export interface components {
         };
         Me: {
             principal: components["schemas"]["Principal"];
+            effective_permissions: components["schemas"]["EffectivePermissions"];
             /** @description Present for browser sessions; send it as X-CSRF-Token on write requests. */
             csrf_token?: string;
             /** Format: date-time */
@@ -1507,14 +1516,28 @@ export interface components {
             name: string;
             /** @enum {string} */
             kind: "token" | "agent";
-            scopes: ("read" | "operate" | "admin")[];
+            /** @description read, operate, admin or custom. */
+            template?: string;
+            statements: components["schemas"]["Statement"][];
+            /** @description The pre-M3 grant, kept for the record; the statements decide. */
+            scopes?: ("read" | "operate" | "admin")[];
+            /**
+             * @description `pat`: an `ops_pat_` secret with a checksum; `legacy`: a pre-M3 `opst_` secret, still valid until it expires or is revoked. The interface marks legacy ones.
+             * @enum {string}
+             */
+            format: "pat" | "legacy";
             created_by?: string;
             /** Format: date-time */
             created_at: string;
-            /** Format: date-time */
+            /**
+             * Format: date-time
+             * @description Tokens get 30 days by default and at most one year. Absent only for a token an admin created before M3 without one, or with an explicitly confirmed "never"; the interface marks those as needing an expiry.
+             */
             expires_at?: string;
             /** Format: date-time */
             last_used_at?: string;
+            /** @description Client address of the last use (through trusted proxies */
+            last_used_ip?: string;
             /** Format: date-time */
             revoked_at?: string;
         };
@@ -1525,9 +1548,61 @@ export interface components {
              * @enum {string}
              */
             kind: "token" | "agent";
-            scopes: ("read" | "operate" | "admin")[];
-            /** @description Lifetime such as 720h; omit for no expiry. */
+            /**
+             * @description A preset (ADR-0014 section 4); `custom` needs statements.
+             * @enum {string}
+             */
+            template?: "read" | "operate" | "admin" | "custom";
+            /** @description The grant; overrides the template. A token cannot hold more than its creator. */
+            statements?: components["schemas"]["Statement"][];
+            /** @description The pre-M3 form, mapped to the matching template. */
+            scopes?: ("read" | "operate" | "admin")[];
+            /** @description Lifetime such as 720h. Default 30 days (720h), at most one year (8760h). */
             expires_in?: string;
+            /** @description Only an admin browser session or the local channel may create one, and only with `confirm_never_expires: true`; agent credentials must expire. */
+            never_expires?: boolean;
+            /** @description Explicit confirmation of `never_expires`. */
+            confirm_never_expires?: boolean;
+        };
+        /**
+         * @description A permission of the vocabulary (ADR-0014 section 1), "resource:action". The vocabulary is versioned (`EffectivePermissions.version`); unknown names are refused when a token is created, and the forbidden zone (tokens:manage, policy:manage, automation:resume) can be held by no token or agent.
+         * @enum {string}
+         */
+        Permission: "units:read" | "logs:read" | "units:control" | "units:stop" | "units:edit" | "units:delete" | "inbox:manage" | "groups:write" | "access_path:close" | "jobs:read" | "boots:read" | "alerts:read" | "alerts:ack" | "alerts:rules" | "audit:read" | "tokens:manage" | "policy:manage" | "automation:resume";
+        /** @description The resource scope of a statement; exactly one of all, providers or units. */
+        PermissionResources: {
+            /** @description Every unit. */
+            all?: boolean;
+            /** @description Every unit of these providers. */
+            providers?: string[];
+            /** @description These unit ids. */
+            units?: string[];
+        };
+        /** @description One authorization statement (ADR-0014 section 2): permissions a principal holds (or is refused) on a resource scope. An explicit deny wins over any allow; a request no allow statement covers is refused. */
+        Statement: {
+            permissions: components["schemas"]["Permission"][];
+            resources: components["schemas"]["PermissionResources"];
+            /**
+             * @description `require_approval` and conditions arrive in M5 and are refused until then.
+             * @enum {string}
+             */
+            effect: "allow" | "deny";
+        };
+        /** @description What the caller may do, expanded (ADR-0014 sections 2 and 5), so that an AI agent can know before acting; the same chain decides every request. */
+        EffectivePermissions: {
+            /** @description Version of the permission vocabulary. */
+            version: number;
+            statements: components["schemas"]["Statement"][];
+            /**
+             * @description Set for the local unix socket channel ($OPS_HOME/run/ops.sock), absent otherwise.
+             * @enum {string}
+             */
+            channel?: "local";
+            /**
+             * @description The deployment's access path level for this principal (ADR-0013).
+             * @enum {string}
+             */
+            access_path_level?: "locked" | "confirm" | "off";
         };
         TokenCreated: components["schemas"]["Token"] & {
             /** @description Shown only once. */

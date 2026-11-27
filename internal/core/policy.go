@@ -98,12 +98,15 @@ type PolicyTarget struct {
 // PolicyRequest is the input of a policy decision: who wants to do what to
 // which targets, and why.
 type PolicyRequest struct {
-	Principal Principal      `json:"principal"`
-	Action    Action         `json:"action"`
-	Risk      Risk           `json:"risk"`
-	Targets   []PolicyTarget `json:"targets"`
-	Reason    string         `json:"reason,omitempty"`
-	DryRun    bool           `json:"dry_run,omitempty"`
+	Principal Principal `json:"principal"`
+	Action    Action    `json:"action"`
+	// Permission is what the request needs (x-ops-permission of the
+	// operation, ActionPermission of a job). PermNone: any principal.
+	Permission Permission     `json:"permission"`
+	Risk       Risk           `json:"risk"`
+	Targets    []PolicyTarget `json:"targets"`
+	Reason     string         `json:"reason,omitempty"`
+	DryRun     bool           `json:"dry_run,omitempty"`
 }
 
 // Policy decides whether a change may run. It is consulted before every job

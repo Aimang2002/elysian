@@ -335,6 +335,11 @@ func (c Config) CLITokenPath() string { return filepath.Join(c.Home, "cli-token"
 // listens on, written by ops serve for local CLI clients.
 func (c Config) HTTPAddrPath() string { return filepath.Join(c.RunDir(), "http.addr") }
 
+// SocketPath is OPS_HOME/run/ops.sock: the local channel (mode 0600),
+// where processes of the manager's own user are the local admin
+// (SPEC-0005 3.3).
+func (c Config) SocketPath() string { return filepath.Join(c.RunDir(), "ops.sock") }
+
 // ProviderEnabled reports whether a provider kind is enabled.
 func (c Config) ProviderEnabled(kind string) bool {
 	p, ok := c.Providers[kind]

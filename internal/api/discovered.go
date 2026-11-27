@@ -11,7 +11,16 @@ import (
 // --- discovery inbox (spec 0003 A9) -------------------------------------------
 
 func (s *Server) listDiscovered(w http.ResponseWriter, r *http.Request) error {
-	writeJSON(w, http.StatusOK, s.d.Discovery.Snapshot(r.URL.Query().Get("provider"), boolParam(r, "include_ignored")))
+	in := s.d.Discovery.Snapshot(r.URL.Query().Get("provider"), boolParam(r, "include_ignored"))
+	see := s.visible(r)
+	items := in.Items[:0:0]
+	for _, d := range in.Items {
+		if see(core.UnitID{Node: s.d.Units.Node(), Provider: d.Provider, Name: d.Name}) {
+			items = append(items, d)
+		}
+	}
+	in.Items, in.Count = items, len(items)
+	writeJSON(w, http.StatusOK, in)
 	return nil
 }
 

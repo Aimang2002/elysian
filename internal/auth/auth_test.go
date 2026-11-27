@@ -144,28 +144,28 @@ func TestTokens(t *testing.T) {
 	ctx := context.Background()
 	s, clk := newService(t)
 	tok, secret, err := s.CreateToken(ctx, TokenRequest{Name: "ci", Scopes: []core.Scope{core.ScopeRead}, ExpiresIn: time.Hour, CreatedBy: "user:u1"})
-	if err != nil || !strings.HasPrefix(secret, TokenPrefix) || tok.SecretHash == secret {
+	if err != nil || !strings.HasPrefix(secret, PATPrefix) || !ValidPAT(secret) || tok.SecretHash == secret {
 		t.Fatalf("%+v %v", tok, err)
 	}
-	p, err := s.AuthenticateToken(ctx, secret)
+	p, err := s.AuthenticateToken(ctx, secret, "10.0.0.1")
 	if err != nil || p.Kind != core.PrincipalToken || !p.HasScope(core.ScopeRead) || p.TokenID != tok.ID {
 		t.Fatalf("%+v %v", p, err)
 	}
-	if _, err := s.AuthenticateToken(ctx, secret+"x"); !core.IsCode(err, core.CodeUnauthenticated) {
+	if _, err := s.AuthenticateToken(ctx, secret+"x", ""); !core.IsCode(err, core.CodeUnauthenticated) {
 		t.Fatal("tampered token accepted")
 	}
 	clk.Advance(2 * time.Hour)
-	if _, err := s.AuthenticateToken(ctx, secret); !core.IsCode(err, core.CodeUnauthenticated) {
+	if _, err := s.AuthenticateToken(ctx, secret, "10.0.0.1"); !core.IsCode(err, core.CodeUnauthenticated) {
 		t.Fatal("expired token accepted")
 	}
 	agent, asecret, _ := s.CreateToken(ctx, TokenRequest{Name: "bot", Kind: core.TokenKindAgent, Scopes: []core.Scope{core.ScopeOperate}})
-	if p, _ := s.AuthenticateToken(ctx, asecret); p.Kind != core.PrincipalAgent {
+	if p, _ := s.AuthenticateToken(ctx, asecret, ""); p.Kind != core.PrincipalAgent {
 		t.Fatalf("agent principal %+v", p)
 	}
 	if err := s.RevokeToken(ctx, agent.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.AuthenticateToken(ctx, asecret); !core.IsCode(err, core.CodeUnauthenticated) {
+	if _, err := s.AuthenticateToken(ctx, asecret, ""); !core.IsCode(err, core.CodeUnauthenticated) {
 		t.Fatal("revoked token accepted")
 	}
 	for _, bad := range []TokenRequest{{Name: "", Scopes: []core.Scope{core.ScopeRead}}, {Name: "x"}, {Name: "x", Scopes: []core.Scope{"root"}}, {Name: "x", Kind: "robot", Scopes: []core.Scope{core.ScopeRead}}} {

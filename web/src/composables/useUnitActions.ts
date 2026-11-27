@@ -12,6 +12,7 @@ import { ApiError } from '@/api/http'
 import { api } from '@/api/client'
 import type { Job, UnitAction, UnitView } from '@/api/types'
 import { useUnitsStore } from '@/stores/units'
+import { addedNames, nameOf } from '@/utils/plan'
 import { errorMessage } from '@/utils/errors'
 
 export function useUnitActions(unit: () => UnitView) {
@@ -66,16 +67,23 @@ export function useUnitActions(unit: () => UnitView) {
     ask.value = null
     busy.value = action
     try {
-      await store.act(unit().id, action, {
+      const job = await store.act(unit().id, action, {
         setBoot,
         withDependencies: action === 'start' && withDependencies.value,
         withDependents: action === 'stop' && withDependents.value,
       })
-      message.success(
-        t(`action.${action === 'start' ? 'started' : action === 'stop' ? 'stopped' : 'restarted'}`, {
-          unit: unit().unit.metadata.name,
-        }),
-      )
+      const own = nameOf(unit().id)
+      const deps = addedNames(job, 'dependency').filter((n) => n !== own)
+      // The names come from the job's plan, never from the client's guess
+      // (SPEC-0005 3.2): the message says which units the start brought along.
+      if (action === 'start' && deps.length)
+        message.success(t('action.startedWithDeps', { unit: own, deps: deps.join('、') }))
+      else
+        message.success(
+          t(`action.${action === 'start' ? 'started' : action === 'stop' ? 'stopped' : 'restarted'}`, {
+            unit: unit().unit.metadata.name,
+          }),
+        )
     } catch (e) {
       if (e instanceof ApiError && e.code === 'confirmation_cancelled') message.info(t('action.cancelled'))
       else message.error(errorMessage(e, t, te))

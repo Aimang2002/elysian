@@ -208,6 +208,9 @@ func New(ctx context.Context, cfg config.Config, opts Options) (_ *App, err erro
 		return nil, err
 	}
 	a.AuthProviders = auth.NewRegistry(a.Auth)
+	if err := a.migrateTokens(ctx); err != nil {
+		return nil, err
+	}
 	// Registered from M4 (webhook and OneBot notifiers, alert rules) and
 	// M6 (responders).
 	a.Notifiers = core.NewRegistry[core.Notifier]("notifier")
@@ -274,6 +277,26 @@ func New(ctx context.Context, cfg config.Config, opts Options) (_ *App, err erro
 		RepairBackoff: opts.RepairBackoff,
 	})
 	return a, nil
+}
+
+// migrateTokens converts pre-M3 tokens (scopes read, operate, admin) into
+// the statements of their templates (ADR-0014; admin loses the forbidden
+// zone) and records each conversion in the audit.
+func (a *App) migrateTokens(ctx context.Context) error {
+	done, err := a.Auth.MigrateTokens(ctx)
+	if err != nil {
+		return fmt.Errorf("migrate tokens: %w", err)
+	}
+	for _, t := range done {
+		a.Log.Info("token migrated to fine-grained permissions", "token", t.ID, "name", t.Name, "template", t.Template)
+		entry := core.AuditEntry{Time: a.Clock.Now(), Principal: core.SystemPrincipal("migration"), Action: "tokens.migrate",
+			Decision: core.EffectAllow, Result: "migrated",
+			Details: map[string]any{"token_id": t.ID, "token_name": t.Name, "scopes": t.Scopes, "template": t.Template, "permissions_version": core.PermissionsVersion}}
+		if err := a.State.AppendAudit(ctx, entry); err != nil {
+			return fmt.Errorf("audit token migration: %w", err)
+		}
+	}
+	return nil
 }
 
 // takeLock makes sure only one manager runs per OPS_HOME. The lock file is
@@ -398,6 +421,11 @@ func (a *App) listen(ctx context.Context, wg *sync.WaitGroup) error {
 		BaseContext:       func(net.Listener) context.Context { return baseCtx },
 		ErrorLog:          slog.NewLogLogger(a.Log.Handler(), slog.LevelWarn),
 	}
+	if err := a.listenLocal(ctx, wg, baseCtx); err != nil {
+		_ = ln.Close()
+		cancelBase()
+		return fmt.Errorf("local socket %s: %w", a.Config.SocketPath(), err)
+	}
 	addr := ln.Addr().String()
 	if err := os.WriteFile(a.Config.HTTPAddrPath(), []byte("http://"+addr+"\n"), 0o600); err != nil {
 		a.Log.Warn("write http.addr", "err", err)
@@ -418,6 +446,60 @@ func (a *App) listen(ctx context.Context, wg *sync.WaitGroup) error {
 		defer cancel()
 		_ = srv.Shutdown(sctx)
 		_ = os.Remove(a.Config.HTTPAddrPath())
+	}()
+	return nil
+}
+
+// listenLocal serves the API on the local unix socket (mode 0600): the
+// local channel of SPEC-0005 3.3, authenticated by the peer's uid.
+func (a *App) listenLocal(ctx context.Context, wg *sync.WaitGroup, baseCtx context.Context) error {
+	path := a.Config.SocketPath()
+	if fi, err := os.Lstat(path); err == nil {
+		if fi.Mode()&os.ModeSocket == 0 {
+			return fmt.Errorf("%s exists and is not a socket", path)
+		}
+		_ = os.Remove(path) // left by a manager that did not exit cleanly (we hold the lock)
+	}
+	ln, err := net.Listen("unix", path)
+	if err != nil {
+		return err
+	}
+	if err := os.Chmod(path, 0o600); err != nil {
+		_ = ln.Close()
+		return err
+	}
+	h := a.Config.HTTP
+	srv := &http.Server{
+		Handler:           a.API.LocalHandler(os.Getuid()),
+		ReadHeaderTimeout: h.ReadHeaderTimeout.D(),
+		ReadTimeout:       h.ReadTimeout.D(),
+		WriteTimeout:      h.WriteTimeout.D(),
+		IdleTimeout:       h.IdleTimeout.D(),
+		MaxHeaderBytes:    64 << 10,
+		BaseContext:       func(net.Listener) context.Context { return baseCtx },
+		ConnContext: func(c context.Context, conn net.Conn) context.Context {
+			if uid, ok := peerUID(conn); ok {
+				return api.WithPeerUID(c, uid)
+			}
+			return c
+		},
+		ErrorLog: slog.NewLogLogger(a.Log.Handler(), slog.LevelWarn),
+	}
+	a.Log.Info("local socket listening", "path", path)
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			a.Log.Error("local socket server stopped", "err", err)
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		<-ctx.Done()
+		sctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = srv.Shutdown(sctx)
+		_ = os.Remove(path)
 	}()
 	return nil
 }

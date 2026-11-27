@@ -107,8 +107,9 @@ func (s *Server) streamEvents(w http.ResponseWriter, r *http.Request) error {
 	for _, t := range types {
 		typeSet[t] = true
 	}
+	see := s.visible(r)
 	match := func(e core.Event) bool {
-		return (unit.IsZero() || e.Unit == unit) && (len(typeSet) == 0 || typeSet[e.Type])
+		return (unit.IsZero() || e.Unit == unit) && (len(typeSet) == 0 || typeSet[e.Type]) && (e.Unit.IsZero() || see(e.Unit))
 	}
 	sub := s.d.Bus.Subscribe("sse:"+infoFrom(r.Context()).requestID, 256, events.Filter(match))
 	defer sub.Close()

@@ -51,6 +51,32 @@ type Principal struct {
 	TokenID string `json:"token_id,omitempty"`
 	// Tier is the agent permission tier (ai-access.md section 5), M5.
 	Tier string `json:"tier,omitempty"`
+	// Statements are what a token or agent may do (ADR-0014); users get
+	// theirs from their role (RoleStatements).
+	Statements []Statement `json:"statements,omitempty"`
+	// Template names the token's template (read, operate, admin, custom).
+	Template string `json:"template,omitempty"`
+	// Channel is "local" for requests over the local unix socket
+	// (SPEC-0005 3.3); never set for TCP requests.
+	Channel string `json:"channel,omitempty"`
+}
+
+// ChannelLocal marks requests that came in over $OPS_HOME/run/ops.sock
+// from a process of the manager's own user.
+const ChannelLocal = "local"
+
+// EffectiveStatements are the statements the policy applies to p: a
+// user's role, a token's or agent's own statements. System principals
+// have none (the policy allows them outside the forbidden zone).
+func (p Principal) EffectiveStatements() []Statement {
+	if p.Kind == PrincipalUser {
+		return RoleStatements(p.Role)
+	}
+	if len(p.Statements) == 0 && len(p.Scopes) > 0 {
+		// A principal built from pre-M3 scopes only: their template.
+		return TemplateStatements(ScopeTemplate(p.Scopes))
+	}
+	return p.Statements
 }
 
 // String returns "kind:id".

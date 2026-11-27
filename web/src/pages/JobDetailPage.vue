@@ -6,6 +6,7 @@ import { useI18n } from 'vue-i18n'
 import { RouterLink } from 'vue-router'
 
 import type { Job, JobState, JobStep } from '@/api/types'
+import PlanNotes from '@/components/PlanNotes.vue'
 import StateView from '@/components/StateView.vue'
 import { unitRoute } from '@/router'
 import { navCrumb } from '@/shell/nav'
@@ -15,6 +16,7 @@ import CardHead from '@/ui/CardHead.vue'
 import FactList, { type Fact } from '@/ui/FactList.vue'
 import PageHead from '@/ui/PageHead.vue'
 import { formatTime } from '@/utils/format'
+import { addedNames } from '@/utils/plan'
 import { jobActionLabel, jobErrorText, jobReason, skipText, stepErrorText } from '@/utils/messages'
 
 const props = defineProps<{ id: string }>()
@@ -52,6 +54,12 @@ const actionLabel = (a: string): string => jobActionLabel(a, t, te)
 function effectText(code: string): string {
   return te(`preflight.effect.${code}`) ? t(`preflight.effect.${code}`) : code
 }
+
+// Units the plan brought along (dependencies of a start, dependents of a
+// stop); the job page says so, so the extra units are never a surprise.
+const planAdds = computed(() =>
+  addedNames(job.value, 'dependency').concat(addedNames(job.value, 'dependent')),
+)
 
 const facts = computed<Fact[]>(() => {
   const j = job.value
@@ -126,6 +134,10 @@ watch(() => props.id, load)
             </FactList>
           </div>
         </Card>
+        <Card v-if="planAdds.length" data-job-added>
+          <CardHead code="PLAN" :title="t('jobs.plan')" />
+          <div class="pad"><PlanNotes :job="job" /></div>
+        </Card>
         <Card v-if="job.error" tone="danger" data-job-error>
           <p class="error-text">{{ jobErrorText(job, t, te) }}</p>
         </Card>
@@ -171,6 +183,9 @@ watch(() => props.id, load)
 }
 .body {
   padding: 4px 20px 8px;
+}
+.pad {
+  padding: 4px 20px 14px;
 }
 .error-text {
   margin: 0;
