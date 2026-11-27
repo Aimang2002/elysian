@@ -55,6 +55,10 @@ func NewFake(dir, unitDir string, withSystem bool) (*Fake, error) {
 			return nil, err
 		}
 	}
+	if err := f.writeRestoreScript(); err != nil {
+		f.Close()
+		return nil, err
+	}
 	ctl := filepath.Join(dir, ControlName)
 	_ = os.Remove(ctl)
 	if f.ln, err = net.Listen("unix", ctl); err != nil {

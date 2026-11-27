@@ -9,13 +9,21 @@ import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import type { Job, UnitView } from '@/api/types'
+import { NSelect } from 'naive-ui'
 import PlanNotes from '@/components/PlanNotes.vue'
 import { bootSettingLabel } from '@/utils/messages'
 
-const props = defineProps<{ unit: UnitView; ask: 'start' | 'stop' | null; plan?: Job | null }>()
+const props = defineProps<{
+  unit: UnitView
+  ask: 'start' | 'stop' | null
+  plan?: Job | null
+  /** ADR-0013: stopping an access path unit at the confirm level may restore it later. */
+  restoreOffered?: boolean
+}>()
 const alsoBoot = defineModel<boolean>('alsoBoot', { required: true })
 const withDependencies = defineModel<boolean>('withDependencies', { default: true })
 const withDependents = defineModel<boolean>('withDependents', { default: false })
+const restoreIn = defineModel<string>('restoreIn', { default: '' })
 // The dependency option matters only when there are dependencies (start)
 // or dependents (stop) the plan mentions.
 const hasDeps = computed(() => (props.unit.unit.spec.depends_on?.length ?? 0) > 0)
@@ -30,6 +38,14 @@ const { t, te } = useI18n()
 const enabled = computed(() => props.unit.unit.spec.enabled === true)
 const name = computed(() => props.unit.unit.metadata.title || props.unit.unit.metadata.name)
 const setting = computed(() => props.unit.status.boot_setting)
+// The restore choices; the timer is held by systemd, not by this panel.
+const restoreOptions = computed(() => [
+  { label: t('access.restoreOff'), value: '' },
+  { label: t('access.restoreIn', { count: 5 }), value: '5m' },
+  { label: t('access.restoreIn', { count: 10 }), value: '10m' },
+  { label: t('access.restoreIn', { count: 30 }), value: '30m' },
+])
+const restoreHint = computed(() => (restoreIn.value ? t('access.restoreHint') : ''))
 </script>
 
 <template>
@@ -69,6 +85,11 @@ const setting = computed(() => props.unit.status.boot_setting)
           data-with-dependents
           >{{ t('plan.withDependents') }}</NCheckbox
         >
+        <div v-if="restoreOffered" class="restore" data-restore-option>
+          <span class="label">{{ t('access.restore') }}</span>
+          <NSelect v-model:value="restoreIn" :options="restoreOptions" size="small" class="select" />
+          <p v-if="restoreHint" class="tone-muted hint">{{ restoreHint }}</p>
+        </div>
       </template>
       <template v-else>
         <p>{{ t('boot.startText') }}</p>
@@ -114,5 +135,22 @@ const setting = computed(() => props.unit.status.boot_setting)
 .dep {
   display: flex;
   margin-top: 8px;
+}
+.restore {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+}
+.restore .label {
+  font-size: var(--fs-sm);
+}
+.restore .select {
+  width: 160px;
+}
+.restore .hint {
+  flex-basis: 100%;
+  margin: 0;
 }
 </style>

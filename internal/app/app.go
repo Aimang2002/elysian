@@ -98,6 +98,9 @@ type App struct {
 
 	// Policy is the active policy, consulted before every job.
 	Policy core.Policy
+	// AccessPathLevel is policy.access_path (ADR-0013), fixed until the
+	// panel is reloaded or restarted.
+	AccessPathLevel core.AccessPathLevel
 
 	Units      *registry.Units
 	Discovery  *discovery.Service
@@ -195,12 +198,18 @@ func New(ctx context.Context, cfg config.Config, opts Options) (_ *App, err erro
 		sc := cfg.Provider(systemd.Kind)
 		a.systemd = systemd.New(systemd.Options{
 			UserBus: sc.UserBus, SystemBus: sc.SystemBus, Journalctl: sc.Journalctl, CgroupRoot: sc.CgroupRoot,
+			Systemctl: sc.Systemctl, SystemdRun: sc.SystemdRun, RecoveryStable: sc.RecoveryStable.D(),
 			Timeout: sc.Timeout.D(), Clock: opts.Clock, Logger: opts.Logger,
 		})
 		_ = a.Providers.Register(systemd.Kind, a.systemd)
 	}
 	a.Probes = probe.NewRegistry(opts.Clock)
-	a.Policies = policy.NewRegistry()
+	level, err := cfg.Policy.AccessPathLevel()
+	if err != nil {
+		return nil, err
+	}
+	a.AccessPathLevel = level
+	a.Policies = policy.NewRegistry(level)
 	a.Policy, _ = a.Policies.Get(policy.BuiltinName)
 	a.Auth, err = auth.New(auth.Options{Store: a.State, Clock: opts.Clock, Logger: opts.Logger,
 		SessionTTL: cfg.Auth.SessionTTL.D(), Params: opts.PasswordParams})
@@ -249,7 +258,7 @@ func New(ctx context.Context, cfg config.Config, opts Options) (_ *App, err erro
 	a.Jobs = jobs.New(jobs.Options{
 		Units: a.Units, Providers: a.Providers, Policy: a.Policy, Store: a.State, Specs: a.Specs, Bus: a.Bus, Clock: opts.Clock,
 		Logger: opts.Logger, StepTimeout: cfg.Jobs.StepTimeout.D(), IdempotencyTTL: cfg.Jobs.IdempotencyTTL.D(),
-		HealthyWaitTimeout: cfg.Jobs.HealthyWaitTimeout.D(),
+		HealthyWaitTimeout: cfg.Jobs.HealthyWaitTimeout.D(), AccessRecovery: cfg.Policy.AccessPathRecoveryTimeout.D(),
 	})
 	intervals := map[string]time.Duration{}
 	for kind, pc := range cfg.Providers {
@@ -266,7 +275,8 @@ func New(ctx context.Context, cfg config.Config, opts Options) (_ *App, err erro
 		Config: cfg, Clock: opts.Clock, Logger: opts.Logger, Version: version.Version,
 		Units: a.Units, Jobs: a.Jobs, Specs: a.Specs, Groups: a.Groups, State: a.State, Bus: a.Bus, Providers: a.Providers, Probes: a.Probes,
 		Policy: a.Policy, Auth: a.Auth, Stats: a.Stats, Discovery: a.Discovery, Ready: a.ready, Static: webui.Handler(),
-		Boot: a.Boot, DevMode: opts.DevMode,
+		AccessPathLevel: a.AccessPathLevel,
+		Boot:            a.Boot, DevMode: opts.DevMode,
 	})
 	if err != nil {
 		return nil, err

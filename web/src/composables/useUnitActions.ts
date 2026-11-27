@@ -27,8 +27,19 @@ export function useUnitActions(unit: () => UnitView) {
   // unless ticked. The dialog shows the server's dry-run plan for them.
   const withDependencies = ref(true)
   const withDependents = ref(false)
+  // ADR-0013: stopping an access path unit at the confirm level can also
+  // schedule an automatic restore, held by the provider's own system.
+  const restoreIn = ref('')
   const plan = ref<Job | null>(null)
   const enabled = computed(() => unit().unit.spec.enabled === true)
+  // The close actions the server allows for this unit: false for an access
+  // path unit the deployment locks or this principal lacks access_path:close
+  // for. The interface never decides the level itself.
+  const closable = computed(() => unit().access?.closable !== false)
+  const accessLevel = computed(() => unit().access?.level ?? '')
+  const restoreOffered = computed(
+    () => accessLevel.value === 'confirm' && unit().unit.spec.access_path === true,
+  )
 
   async function preview(): Promise<void> {
     const action = ask.value
@@ -38,13 +49,14 @@ export function useUnitActions(unit: () => UnitView) {
         dryRun: true,
         withDependencies: withDependencies.value,
         withDependents: withDependents.value,
+        restoreIn: action === 'stop' && restoreIn.value ? restoreIn.value : undefined,
       })
       if (ask.value === action) plan.value = j
     } catch {
       plan.value = null
     }
   }
-  watch([ask, withDependencies, withDependents], () => {
+  watch([ask, withDependencies, withDependents, restoreIn], () => {
     plan.value = null
     void preview()
   })
@@ -55,6 +67,7 @@ export function useUnitActions(unit: () => UnitView) {
       alsoBoot.value = false
       withDependencies.value = true
       withDependents.value = false
+      restoreIn.value = ''
       ask.value = action as 'start' | 'stop'
       return
     }
@@ -71,6 +84,7 @@ export function useUnitActions(unit: () => UnitView) {
         setBoot,
         withDependencies: action === 'start' && withDependencies.value,
         withDependents: action === 'stop' && withDependents.value,
+        restoreIn: action === 'stop' && restoreIn.value ? restoreIn.value : undefined,
       })
       const own = nameOf(unit().id)
       const deps = addedNames(job, 'dependency').filter((n) => n !== own)
@@ -92,5 +106,17 @@ export function useUnitActions(unit: () => UnitView) {
     }
   }
 
-  return { busy, ask, alsoBoot, withDependencies, withDependents, plan, request, run }
+  return {
+    busy,
+    ask,
+    alsoBoot,
+    withDependencies,
+    withDependents,
+    restoreIn,
+    restoreOffered,
+    closable,
+    plan,
+    request,
+    run,
+  }
 }

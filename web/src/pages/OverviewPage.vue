@@ -24,6 +24,8 @@ import { errorMessage } from '@/utils/errors'
 import { formatDuration, formatPoint, formatSpan } from '@/utils/format'
 import { statusReasonText } from '@/utils/messages'
 
+import AccessBoard from './overview/AccessBoard.vue'
+import AccessRestart from './overview/AccessRestart.vue'
 import AttentionCard from './overview/AttentionCard.vue'
 import SourceBoard from './overview/SourceBoard.vue'
 import StatusCard from './overview/StatusCard.vue'
@@ -102,9 +104,16 @@ const explain = computed(() => {
 // --- boards ----------------------------------------------------------------------
 
 /** One board per provider that has units, in the order the providers declare. */
+// The access path units have their own board at the top and never appear in
+// the source boards (ADR-0013).
+const accessUnits = computed(() => store.list.filter((u) => u.unit.spec.access_path))
+
 const boards = computed(() => {
   const by = new Map<string, UnitView[]>()
-  for (const u of store.list) by.set(u.unit.spec.provider, [...(by.get(u.unit.spec.provider) ?? []), u])
+  for (const u of store.list) {
+    if (u.unit.spec.access_path) continue
+    by.set(u.unit.spec.provider, [...(by.get(u.unit.spec.provider) ?? []), u])
+  }
   return [...by.entries()]
     .map(([kind, units]) => ({
       display: meta.displayOf(kind),
@@ -120,7 +129,11 @@ const boards = computed(() => {
 
 const startable = computed(() =>
   store.problems.filter(
-    (u) => u.status.sync === 'drifted' && u.capabilities.includes('start') && u.status.phase !== 'running',
+    (u) =>
+      !u.unit.spec.access_path &&
+      u.status.sync === 'drifted' &&
+      u.capabilities.includes('start') &&
+      u.status.phase !== 'running',
   ),
 )
 
@@ -174,6 +187,13 @@ function startAll(): void {
 }
 function boardAction(title: string, action: BatchAction, ids: string[]): void {
   batch.value = { action, targets: { ids }, title: `${t(`overview.board.${action}`)} · ${title}` }
+}
+
+// Restarting an access path unit always asks first: it briefly cuts the way
+// in, and the dialog names the watchdog's timeout (ADR-0013 section 7).
+const restartingAccess = ref<UnitView | null>(null)
+function askRestartAccess(u: UnitView): void {
+  restartingAccess.value = u
 }
 
 const colophon = computed(() => {
@@ -254,6 +274,13 @@ const colophon = computed(() => {
           @start-all="startAll"
         />
 
+        <AccessBoard
+          v-if="accessUnits.length"
+          :units="accessUnits"
+          :sparks="sparklines.byUnit"
+          @restart="askRestartAccess"
+        />
+
         <div class="boards">
           <SourceBoard
             v-for="b in boards"
@@ -269,6 +296,8 @@ const colophon = computed(() => {
 
       <Colophon>{{ colophon }}</Colophon>
     </StateView>
+
+    <AccessRestart :unit="restartingAccess" @close="restartingAccess = null" />
 
     <BatchDialog
       v-if="batch"

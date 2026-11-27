@@ -138,6 +138,9 @@ const (
 	SkipUnsupported      = "unsupported"       // capability
 	SkipDependencyFailed = "dependency_failed" // unit
 	SkipInterrupted      = "interrupted"
+	// SkipAccessPath: a batch or group operation leaves an access path unit
+	// out (ADR-0013); it is only operated on its own page.
+	SkipAccessPath = "access_path"
 )
 
 // JobSummary counts a finished job's steps.
@@ -192,6 +195,10 @@ type JobRequest struct {
 	// a target, directly or not, to the job, stopped first; without it
 	// the plan only warns about them.
 	WithDependents bool `json:"with_dependents,omitempty"`
+	// RestoreIn (stop of an access path unit at the confirm level)
+	// schedules a start from the provider's own system after that long, so
+	// it happens even if the panel is stopped (ADR-0013 section 4).
+	RestoreIn Duration `json:"restore_in,omitempty"`
 }
 
 // PlanStep is one unit action inside a plan; steps of discovered.* jobs
@@ -313,12 +320,17 @@ type Job struct {
 	InitialIntent Intent `json:"initial_intent,omitempty"`
 	// WithDependencies, WithDependents: see JobRequest. Units added by
 	// them are in Targets too; their plan steps say why (PlanStep.Added).
-	WithDependencies bool       `json:"with_dependencies,omitempty"`
-	WithDependents   bool       `json:"with_dependents,omitempty"`
-	Preflight        *Preflight `json:"preflight,omitempty"`
-	CreatedAt        time.Time  `json:"created_at"`
-	StartedAt        time.Time  `json:"started_at,omitzero"`
-	FinishedAt       time.Time  `json:"finished_at,omitzero"`
+	WithDependencies bool `json:"with_dependencies,omitempty"`
+	WithDependents   bool `json:"with_dependents,omitempty"`
+	// RestoreIn is the requested automatic restore of a stop job.
+	RestoreIn Duration `json:"restore_in,omitempty"`
+	// Restore is the timer the provider created for it (a stop job of an
+	// access path unit at the confirm level).
+	Restore    *Restore   `json:"restore,omitempty"`
+	Preflight  *Preflight `json:"preflight,omitempty"`
+	CreatedAt  time.Time  `json:"created_at"`
+	StartedAt  time.Time  `json:"started_at,omitzero"`
+	FinishedAt time.Time  `json:"finished_at,omitzero"`
 }
 
 // JobSubmitter submits jobs. The job engine implements it; responders,

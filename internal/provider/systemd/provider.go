@@ -58,8 +58,16 @@ type Options struct {
 	// LogsProbe is how long Logs waits for journalctl to fail before it
 	// treats the stream as readable (default 500ms).
 	LogsProbe time.Duration
-	Clock     core.Clock
-	Logger    *slog.Logger
+	// RecoveryStable is how long a unit must keep running after a restart
+	// before it counts as recovered (default 10s, ADR-0013).
+	RecoveryStable time.Duration
+	// Systemctl and SystemdRun are the binaries of the automatic restore
+	// timer (default "systemctl" and "systemd-run" from PATH); the fake
+	// systemd replaces them.
+	Systemctl  string
+	SystemdRun string
+	Clock      core.Clock
+	Logger     *slog.Logger
 }
 
 // tracked is one unit the provider knows about.
@@ -114,6 +122,8 @@ var (
 	_ core.Discoverer        = (*Provider)(nil)
 	_ core.DiscoveryNotifier = (*Provider)(nil)
 	_ core.Templater         = (*Provider)(nil)
+	_ core.RecoveryChecker   = (*Provider)(nil)
+	_ core.RestoreScheduler  = (*Provider)(nil)
 )
 
 // suppressWindow: UnitNew/UnitRemoved for a unit we loaded this recently
@@ -151,6 +161,15 @@ func New(opts Options) *Provider {
 	}
 	if opts.LogsProbe <= 0 {
 		opts.LogsProbe = 500 * time.Millisecond
+	}
+	if opts.RecoveryStable <= 0 {
+		opts.RecoveryStable = 10 * time.Second
+	}
+	if opts.Systemctl == "" {
+		opts.Systemctl = "systemctl"
+	}
+	if opts.SystemdRun == "" {
+		opts.SystemdRun = "systemd-run"
 	}
 	if opts.Clock == nil {
 		opts.Clock = core.SystemClock{}

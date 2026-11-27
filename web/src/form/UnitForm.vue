@@ -18,6 +18,8 @@ const props = defineProps<{
   schema: JsonSchema
   doc: UnitDoc
   creating: boolean
+  /** The session's user is an admin; x-ops-admin-only fields need it. */
+  admin?: boolean
   errors: Record<string, string>
   units: string[]
   groups: string[]
@@ -36,6 +38,7 @@ watch(
 )
 provide(formKey, {
   creating: toRef(props, 'creating'),
+  admin: computed(() => props.admin === true),
   errors: toRef(props, 'errors'),
   units: toRef(props, 'units'),
   groups: toRef(props, 'groups'),

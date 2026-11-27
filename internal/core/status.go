@@ -158,6 +158,15 @@ const (
 	// ReasonStartFailed: a process could not be started; params cause
 	// (StartCause*), path (when known), detail (the raw error).
 	ReasonStartFailed = "start_failed"
+	// ReasonAccessPathLocked: closing an access path unit is refused at the
+	// deployment's level (policy.access_path: locked); param level.
+	ReasonAccessPathLocked = "access_path_locked"
+	// ReasonAccessPathNeedsPermission: the level is confirm and the caller
+	// holds no access_path:close statement; param level.
+	ReasonAccessPathNeedsPermission = "access_path_needs_permission"
+	// ReasonAccessPathRecoveryFailed: a watchdog restart did not recover the
+	// unit within the timeout, even after a second start.
+	ReasonAccessPathRecoveryFailed = "access_path_recovery_failed"
 )
 
 // Causes of start_failed (reason param "cause").

@@ -1251,7 +1251,13 @@ components:
             code: {$ref: "#/components/schemas/ErrorCode"}
             message: {type: string}
             hint: {type: string, description: What the caller can do next.}
-            details: {type: object, additionalProperties: true}
+            details:
+              type: object
+              additionalProperties: true
+              description: >-
+                `details.permission` names the missing permission on a route refusal;
+                `details.reason_code` a stable reason such as access_path_locked;
+                `details.required` the names to confirm; `details.capability` the missing capability.
     ErrorCode:
       type: string
       enum: [invalid_argument, validation_failed, not_found, already_exists, conflict, unit_busy,
@@ -1298,6 +1304,21 @@ components:
             provider: {type: string}
             enabled: {type: boolean}
             protected: {type: boolean}
+            access_path:
+              type: boolean
+              description: >-
+                This unit is the deployment's access path (frpc, ADR-0013). It implies protected;
+                whether it may be closed remotely depends on the panel's policy.access_path. Only
+                an admin session or the local channel may set it.
+            access_check:
+              type: object
+              description: Optional local HTTP probe that decides whether an access path unit recovered after a restart.
+              properties:
+                http: {type: string, description: "Usually a loopback address such as http://127.0.0.1:7400/api/status."}
+                expect:
+                  type: string
+                  enum: [frp_all_running]
+                  description: The built-in judgement; frp_all_running requires every proxy the frpc admin API reports to be running.
             auto_repair: {type: boolean}
             depends_on:
               type: array
@@ -1437,6 +1458,7 @@ components:
       type: object
       required: [id, unit, status, capabilities, auto_repair]
       properties:
+        access: {$ref: "#/components/schemas/AccessInfo"}
         id: {type: string}
         unit: {$ref: "#/components/schemas/UnitSpec"}
         status: {$ref: "#/components/schemas/Status"}
@@ -1453,6 +1475,13 @@ components:
         reason: {type: string, maxLength: 500}
         confirm: {type: string, description: The unit name; required to stop or restart a protected unit.}
         dry_run: {type: boolean}
+        restore_in:
+          type: string
+          description: >-
+            Stop of an access path unit at the confirm level: also schedule an automatic
+            restore this long from now (for example 10m). The timer is held by the provider's
+            own system (systemd), so it fires even if the panel is stopped. Wrong for any
+            other action.
         enable_boot: {type: boolean, description: "start only: also set spec.enabled to true (the job is then at least R2)."}
         disable_boot: {type: boolean, description: "stop only: also set spec.enabled to false."}
         with_dependencies:
@@ -1743,6 +1772,14 @@ components:
         set_enabled: {type: boolean, description: A start or stop job that also changes spec.enabled.}
         with_dependencies: {type: boolean, description: "The start job also starts dependencies that were not running; they are in `targets` too."}
         with_dependents: {type: boolean, description: "The stop job also stops running dependents; they are in `targets` too."}
+        restore_in: {type: string, description: The requested automatic restore of a stop job (see ActionRequest).}
+        restore:
+          type: object
+          description: The timer a provider created for the automatic restore of an access path unit.
+          required: [timer, at]
+          properties:
+            timer: {type: string, description: "The provider's timer name, for example ops-restore-frpc."}
+            at: {type: string, format: date-time, description: When it fires.}
         steps: {type: array, items: {$ref: "#/components/schemas/JobStep"}}
         error:
           type: object
@@ -1915,6 +1952,24 @@ components:
           type: string
           enum: [allow, deny]
           description: "`require_approval` and conditions arrive in M5 and are refused until then."
+    AccessInfo:
+      type: object
+      required: [path, level, closable]
+      description: >-
+        What the caller may do with an access path unit (ADR-0013). The interface
+        shows the close actions from here and never decides the level itself.
+      properties:
+        path: {type: boolean, description: The unit is the deployment's access path.}
+        level: {type: string, enum: [locked, confirm, off], description: policy.access_path of this panel.}
+        closable:
+          type: boolean
+          description: >-
+            False when stop, disable, delete or dropping access_path would be refused;
+            restarting is always allowed.
+        close_blocked_reason:
+          type: string
+          enum: [access_path_locked, access_path_needs_permission]
+          description: The stable reason no close action is available.
     EffectivePermissions:
       type: object
       required: [version, statements]

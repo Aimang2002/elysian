@@ -66,6 +66,8 @@ type Deps struct {
 	Boot BootSimulator
 	// DevMode is set only by `ops serve --dev`.
 	DevMode bool
+	// AccessPathLevel is policy.access_path (ADR-0013, SPEC-0005 A4).
+	AccessPathLevel core.AccessPathLevel
 }
 
 // BootSimulator starts a simulated boot (dev instances only).

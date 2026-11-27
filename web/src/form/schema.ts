@@ -9,6 +9,8 @@ export interface Ann {
   order?: number
   widget?: Widget
   immutable?: boolean
+  /** Only an admin may set it (x-ops-admin-only); read-only for everyone else. */
+  adminOnly?: boolean
   hidden?: boolean
   advanced?: boolean
   optionalSection?: boolean
@@ -24,6 +26,7 @@ export function ann(s: JsonSchema): Ann {
     order: typeof s['x-ops-order'] === 'number' ? s['x-ops-order'] : undefined,
     widget: s['x-ops-widget'] as Widget | undefined,
     immutable: s['x-ops-immutable'] === true,
+    adminOnly: s['x-ops-admin-only'] === true,
     hidden: s['x-ops-hidden'] === true,
     advanced: s['x-ops-advanced'] === true,
     optionalSection: s['x-ops-optional-section'] === true,

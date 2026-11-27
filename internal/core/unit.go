@@ -49,6 +49,14 @@ type Spec struct {
 	Provider  string `yaml:"provider" json:"provider"`
 	Enabled   bool   `yaml:"enabled" json:"enabled"`
 	Protected bool   `yaml:"protected,omitempty" json:"protected,omitempty"`
+	// AccessPath marks the unit as the deployment's access path (frpc,
+	// ADR-0013): it implies protected, and whether it may be closed
+	// remotely depends on policy.access_path. Only an admin user session
+	// or the local channel may set it.
+	AccessPath bool `yaml:"access_path,omitempty" json:"access_path,omitempty"`
+	// AccessCheck is the optional local HTTP probe that decides whether an
+	// access path unit has recovered after a restart.
+	AccessCheck *AccessCheck `yaml:"access_check,omitempty" json:"access_check,omitempty"`
 	// AutoRepair overrides the provider default for automatic repair of a
 	// drifted unit (process: on; docker/systemd: off).
 	AutoRepair *bool          `yaml:"auto_repair,omitempty" json:"auto_repair,omitempty"`

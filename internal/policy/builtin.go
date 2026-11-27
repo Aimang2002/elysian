@@ -10,20 +10,16 @@ import (
 // Registry is the Policy registry.
 type Registry = core.Registry[core.Policy]
 
-// NewRegistry returns a registry containing the built-in policy.
-func NewRegistry() *Registry {
+// NewRegistry returns a registry containing the built-in policy with the
+// deployment's access path level (ADR-0013).
+func NewRegistry(level core.AccessPathLevel) *Registry {
 	r := core.NewRegistry[core.Policy]("policy")
-	_ = r.Register(BuiltinName, Builtin{})
+	_ = r.Register(BuiltinName, Builtin{AccessPath: AccessPath(level)})
 	return r
 }
 
 // BuiltinName is the name of the built-in policy.
 const BuiltinName = "builtin"
-
-// AccessPathCheck is the step of the decision chain where the access path
-// level (ADR-0013, SPEC-0005 A4) will apply. It returns a refusal reason,
-// or "" to go on. M3 A3 has no access path units yet: it always goes on.
-type AccessPathCheck func(req core.PolicyRequest) string
 
 // Builtin is the M3 policy (ADR-0014 sections 1-2, the M3 row of section
 // 6). It decides in this order:
@@ -34,7 +30,7 @@ type AccessPathCheck func(req core.PolicyRequest) string
 //  3. coverage: an allow statement must hold the permission and its
 //     resource scope must cover every target (default deny), the refusal
 //     names the first target not covered;
-//  4. the access path level (A4; a no-op until then);
+//  4. the access path level (ADR-0013, SPEC-0005 A4);
 //  5. allow.
 //
 // Users act through their role's statements (admin: everything), system
@@ -87,6 +83,15 @@ func (b Builtin) Decide(_ context.Context, req core.PolicyRequest) (core.Decisio
 		return d, nil
 	}
 	if p.Kind == core.PrincipalSystem {
+		// The manager's own components hold every permission outside the
+		// forbidden zone, but the access path level still applies: the
+		// reconciler must not become a way around `locked` (ADR-0013).
+		if b.AccessPath != nil {
+			if refusal := b.AccessPath(req); refusal != nil {
+				d.Reason, d.ReasonCode = refusal.Message, refusal.Code
+				return d, nil
+			}
+		}
 		d.Effect, d.Reason = core.EffectAllow, "system principal"
 		return d, nil
 	}
@@ -102,8 +107,8 @@ func (b Builtin) Decide(_ context.Context, req core.PolicyRequest) (core.Decisio
 	}
 	// 4. Access path level (A4).
 	if b.AccessPath != nil {
-		if why := b.AccessPath(req); why != "" {
-			d.Reason = why
+		if refusal := b.AccessPath(req); refusal != nil {
+			d.Reason, d.ReasonCode = refusal.Message, refusal.Code
 			return d, nil
 		}
 	}

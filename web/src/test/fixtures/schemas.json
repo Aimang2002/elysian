@@ -510,6 +510,39 @@
       },
       "spec": {
         "properties": {
+          "access_check": {
+            "description": "重启后除了单元回到运行，还要这个本机探测通过才算恢复。",
+            "properties": {
+              "expect": {
+                "enum": [
+                  "frp_all_running"
+                ],
+                "title": "判定",
+                "type": "string",
+                "x-ops-enum-labels": {
+                  "frp_all_running": "frpc 报告的所有代理都在运行"
+                }
+              },
+              "http": {
+                "description": "只应指向本机，例如 http://127.0.0.1:7400/api/status",
+                "title": "探测地址",
+                "type": "string"
+              }
+            },
+            "title": "恢复判定",
+            "type": "object",
+            "x-ops-advanced": true,
+            "x-ops-optional-section": true,
+            "x-ops-order": 24
+          },
+          "access_path": {
+            "default": false,
+            "description": "这是对外访问的通道（例如 frpc）。远程能否关闭它由部署者的 policy.access_path 决定；只有管理员会话或本机通道可以设置。",
+            "title": "接入通道",
+            "type": "boolean",
+            "x-ops-admin-only": true,
+            "x-ops-order": 22
+          },
           "auto_repair": {
             "description": "应运行却停止时自动拉起；留空使用来源的默认值。",
             "title": "自动修复",

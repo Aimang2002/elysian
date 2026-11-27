@@ -224,6 +224,17 @@
 - 未知权限名、禁区权限、`require_approval`、`conditions` 都是 `400 invalid_argument`（后两者提示"M5 提供"）。
 - `GET /auth/me` 的 `effective_permissions`：`version`（词表版本）、`statements`（展开后的语句）、`channel`（本机通道为 `local`）、`access_path_level`。
 
+### 接入通道（M3 A4）
+
+- 单元属性 `spec.access_path: true`（自动包含 `protected`：停止、重启、删除都要带名称确认）。只有管理员会话或本机通道能设置或清除它；令牌会得到 `403 forbidden`。把单元从 `access_path: true` 改成 `false` 也算"关闭"。
+- 实例配置 `policy.access_path`（`locked` / `confirm` / `off`，默认 `confirm`）**只能改配置文件后重载或重启面板**；没有接口能改它，单元文档里写 `policy` 是未知字段。
+- 关闭类动作：`POST .../actions/stop`、`.../actions/disable`、`DELETE /units/{id}`，以及丢掉 `access_path` 的 `PUT /units/{id}`。被拒绝时返回 `403 forbidden`，`details.reason_code` 为 `access_path_locked`（`locked` 档）或 `access_path_needs_permission`（`confirm` 档下令牌没有 `access_path:close`）；`dry_run` 给出同样的结论。重启（`.../actions/restart`）在任何档位都允许。
+- `GET /units`、`GET /units/{id}` 的每一项带 `access`：`{path, level, closable, close_blocked_reason}`。界面据此显示关闭类动作，自己不判断档位。
+- 批量与整组操作（`POST /actions/batch`）跳过接入通道单元，步骤带 `skip_code: access_path`（界面写"跳过：接入通道"），其余步骤照常执行；受保护服务的 `confirm` 也不含它们。
+- **看门狗重启**：对 `access_path` 单元的 `restart` 在服务端原子执行（停止 → 启动 → 等待恢复）。恢复由 Provider 的可选接口 `RecoveryChecker` 判定：systemd 要求单元回到 `active` 并连续运行满 10 秒（`providers.systemd.recovery_stable`）；单元配了 `spec.access_check` 时，本机 HTTP 探测也要通过（`expect: frp_all_running` 要求 frpc 管理接口报告所有代理都在 `running`）。默认 30 秒（`policy.access_path_recovery_timeout`）内没恢复就再启动一次；仍失败时任务失败、步骤的 `error_code` 是 `access_path_recovery_failed`，单元保持"应运行"。
+- **自动恢复**：`POST .../actions/stop` 可以带 `restore_in`（例如 `10m`，只在 `confirm` 档下对 `access_path` 单元有意义）。Provider 用 `systemd-run --user --on-active=<N>m --unit=ops-restore-<单元> systemctl --user start <单元>` 建一个临时定时器；任务的 `restore` 记录 `{timer, at}`。定时器由 systemd 持有，面板被停掉也照样触发；手动启动先取消它。不支持定时器的 Provider 返回 `501 unsupported`。
+- 重启和恢复判定都在服务端执行，不依赖浏览器连接（面板自己也经过这条通道）。
+
 ### 本机通道
 
 面板在 `$OPS_HOME/run/ops.sock`（0600）上提供同一套 API。同一 uid 的进程连上来就是本机管理员会话（`principal.channel: "local"`），其它 uid 被拒绝；本地 CLI 默认用它，不需要令牌。经 TCP 的请求永远不算本机，即使来源是 127.0.0.1 或带了 `X-Forwarded-For`。

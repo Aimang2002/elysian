@@ -4,6 +4,16 @@
 
 ## 未发布
 
+### 新增（SPEC-0005 A4：接入通道）
+
+- 单元属性 `spec.access_path: true`（ADR-0013）：自动包含 `protected` 的全部行为，只有管理员会话或本机通道能设置（令牌得到 `403`）。实例配置 `policy.access_path`（`locked` / `confirm` / `off`，默认 `confirm`）与 `policy.access_path_recovery_timeout`（默认 30s），**只能改配置文件后重载或重启面板**；有测试遍历所有路由，证明没有任何接口能改这个档位，单元文档里写 `policy` 也是未知字段。
+- 关闭类动作（停止、禁用、删除、取消纳管、把 `access_path` 改成 `false`）按档位判定：`locked` 拒绝任何主体，`confirm` 下管理员会话（含本机通道）输入名称后可关闭、令牌需要 `access_path:close`，`off` 与普通受保护服务相同。拒绝时 `403 forbidden`，`details.reason_code` 为 `access_path_locked` 或 `access_path_needs_permission`，演练给出同样结论。重启在任何档位都允许。
+- `GET /units`、`GET /units/{id}` 的每一项带 `access: {path, level, closable, close_blocked_reason}`，界面按它显示动作，不自己判断档位。批量和整组操作跳过接入通道单元，步骤带 `skip_code: access_path`。
+- **看门狗重启**：重启接入通道单元是服务端原子执行的任务（停止 → 启动 → 等待恢复）。新增可选接口 `RecoveryChecker`：systemd 的判定是单元回到 `active` 并连续运行满 10 秒（`providers.systemd.recovery_stable`）；单元可配 `spec.access_check: {http, expect}`，内置判定 `frp_all_running` 要求 frpc 管理接口报告所有代理都在运行。默认 30 秒内没恢复就再启动一次，仍失败时任务失败（步骤 `error_code: access_path_recovery_failed`）、单元保持"应运行"。
+- **自动恢复定时器**：`stop` 可以带 `restore_in`（`confirm` 档下），systemd Provider 用 `systemd-run --user --on-active=<N>m --unit=ops-restore-<单元> systemctl --user start <单元>` 建临时定时器，任务的 `restore` 记录名字和触发时间；定时器由 systemd 持有，面板被停掉也照样触发，手动启动先取消它。只在伪造的 systemd 上测试（伪造的 systemctl / systemd-run 会记录每次调用）。
+- 界面：总览最上方新增 `ACCESS · 接入通道` 板块（带锁标记），接入通道单元不再出现在来源板块；行内主操作是"重启"，确认框写明会短暂断开并给出看门狗的等待时间；`locked` 或权限不足时不显示关闭类入口并写明原因。服务详情页同样按后端返回的 `access` 隐藏停止与删除。
+- `/auth/me` 的 `effective_permissions` 带上 `access_path_level`。
+
 ### 新增（SPEC-0005 A3：权限地基与本机通道）
 
 - **细粒度权限**（ADR-0014 的 M3 部分）：`internal/core/permissions.go` 定义带版本的权限词表 `资源:动作`（`units:read`、`logs:read`、`units:control`、`units:stop`、`units:edit`、`units:delete`、`inbox:manage`、`groups:write`、`access_path:close`、`jobs:read`、`boots:read`、`alerts:*`、`audit:read`，以及禁区 `tokens:manage`、`policy:manage`、`automation:resume`）。`api/openapi.yaml` 的每个操作都带 `x-ops-permission`，`TestRoutesMatchOpenAPI` 保证没有遗漏、取值在词表内、路由与文档一一对应。内置策略换成语句判定：禁区 → 显式拒绝 → 语句覆盖与资源范围 → 接入通道档位 → 允许；风险等级仍然计算并写入审计，但不再决定放行。

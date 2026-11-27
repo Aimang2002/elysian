@@ -55,6 +55,12 @@ type Options struct {
 	IdempotencyTTL time.Duration
 	// HealthyWaitTimeout bounds waiting for a dependency condition.
 	HealthyWaitTimeout time.Duration
+	// AccessRecovery bounds how long an access path restart waits for the
+	// unit to recover before it starts it once more (default 30s).
+	AccessRecovery time.Duration
+	// RecoveryPoll is how often recovery is checked (default 250ms;
+	// tests shorten it).
+	RecoveryPoll time.Duration
 }
 
 // Engine is the job engine. It implements core.JobSubmitter.
@@ -78,6 +84,12 @@ var _ core.JobSubmitter = (*Engine)(nil)
 // New creates an engine with the built-in start, stop and restart
 // executors.
 func New(opts Options) *Engine {
+	if opts.AccessRecovery <= 0 {
+		opts.AccessRecovery = 30 * time.Second
+	}
+	if opts.RecoveryPoll <= 0 {
+		opts.RecoveryPoll = 250 * time.Millisecond
+	}
 	if opts.Logger == nil {
 		opts.Logger = slog.New(slog.DiscardHandler)
 	}
@@ -275,6 +287,14 @@ func (e *Engine) Submit(ctx context.Context, req core.JobRequest) (*core.Job, er
 	if req.RestartAfter && req.Action != core.ActionApply {
 		return nil, core.NewError(core.CodeInvalidArgument, "restart_after is only valid for unit.apply")
 	}
+	if req.RestoreIn.D() > 0 && req.Action != core.ActionStop {
+		return nil, core.NewError(core.CodeInvalidArgument, "restore_in is only valid for stop")
+	}
+	if req.Action == core.ActionApply {
+		if err := e.checkAccessPathAdmin(ctx, principal, req.Spec); err != nil {
+			return nil, err
+		}
+	}
 	if req.Action == core.ActionDelete {
 		for _, t := range req.Targets {
 			if err := e.opts.Specs.CheckDelete(ctx, t.Name); err != nil {
@@ -352,15 +372,17 @@ func (e *Engine) Submit(ctx context.Context, req core.JobRequest) (*core.Job, er
 	}
 	ptargets := make([]core.PolicyTarget, 0, len(targets))
 	for _, id := range targets {
-		v := views[id.Name]
-		ptargets = append(ptargets, core.PolicyTarget{ID: id, Protected: v.Unit.Spec.Protected, Group: v.Unit.Metadata.Group, Tags: v.Unit.Metadata.Tags})
+		ptargets = append(ptargets, e.policyTarget(req.Action, id, views[id.Name]))
 	}
 	risk := core.ActionRisk(req.Action, len(targets))
 	if req.SetEnabled != nil && risk < core.RiskR2 {
 		// Changing start-on-boot is R2; the combined job takes the higher level.
 		risk = core.RiskR2
 	}
-	decision, err := e.opts.Policy.Decide(ctx, core.PolicyRequest{Principal: principal, Action: req.Action, Permission: core.ActionPermission(req.Action), Risk: risk, Targets: ptargets, Reason: req.Reason, DryRun: req.DryRun})
+	// ADR-0013: stop, disable and delete close an access path; an apply
+	// that drops the attribute does too (a restart never does).
+	closes := core.ClosesAccessPath(req.Action, applyAccessPath(req, views, targets))
+	decision, err := e.opts.Policy.Decide(ctx, core.PolicyRequest{Principal: principal, Action: req.Action, Permission: core.ActionPermission(req.Action), Risk: risk, Targets: ptargets, Reason: req.Reason, DryRun: req.DryRun, ClosesAccessPath: closes})
 	if err != nil {
 		// Fail closed.
 		decision = core.Decision{Effect: core.EffectDeny, Reason: "policy error: " + err.Error(), Policy: e.opts.Policy.Name(), Risk: risk}
@@ -377,7 +399,7 @@ func (e *Engine) Submit(ctx context.Context, req core.JobRequest) (*core.Job, er
 		DryRun: req.DryRun, IdempotencyKey: req.IdempotencyKey, RequestID: req.RequestID,
 		Decision: &decision, Plan: plan, CreatedAt: e.opts.Clock.Now(), Spec: req.Spec,
 		RestartAfter: req.RestartAfter, SetEnabled: req.SetEnabled, InitialIntent: req.InitialIntent,
-		WithDependencies: req.WithDependencies, WithDependents: req.WithDependents,
+		WithDependencies: req.WithDependencies, WithDependents: req.WithDependents, RestoreIn: req.RestoreIn,
 	}
 	if req.Action == core.ActionApply || req.Action == core.ActionDelete {
 		if before, err := e.opts.Specs.Get(ctx, targets[0].Name); err == nil {
@@ -393,7 +415,11 @@ func (e *Engine) Submit(ctx context.Context, req core.JobRequest) (*core.Job, er
 		for _, s := range layer {
 			step := core.JobStep{Unit: s.Unit, Action: s.Action, Layer: li, State: core.StepPending}
 			if req.SkipSatisfied {
-				if code, params := satisfied(s.Action, views[s.Unit.Name]); code != "" {
+				if v, ok := views[s.Unit.Name]; ok && v.Unit.Spec.AccessPath && req.Action != core.ActionBootStart {
+					// ADR-0013: batch and group operations leave the access
+					// path alone; it is only operated on its own page.
+					step.State, step.SkipCode = core.StepSkipped, core.SkipAccessPath
+				} else if code, params := satisfied(s.Action, views[s.Unit.Name]); code != "" {
 					step.State, step.SkipCode, step.SkipParams = core.StepSkipped, code, params
 				}
 			}
@@ -434,7 +460,14 @@ func (e *Engine) enqueue(ctx context.Context, req core.JobRequest, job *core.Job
 	case core.EffectDeny:
 		job.State = core.JobRejected
 		job.FinishedAt = job.CreatedAt
-		job.Error = core.Errorf(core.CodePolicyDenied, "denied by policy %s: %s", decision.Policy, decision.Reason)
+		code := core.CodePolicyDenied
+		if decision.ReasonCode == core.ReasonAccessPathLocked || decision.ReasonCode == core.ReasonAccessPathNeedsPermission {
+			// Closing an access path unit is refused by the deployment's
+			// level: forbidden with the reason code, as ADR-0013 says.
+			code = core.CodeForbidden
+		}
+		job.Error = core.Errorf(code, "denied by policy %s: %s", decision.Policy, decision.Reason).
+			WithDetail("reason_code", decision.ReasonCode)
 		e.persist(job)
 		e.audit(job, "rejected")
 		return job, job.Error
@@ -548,7 +581,7 @@ func (e *Engine) submitObjects(ctx context.Context, principal core.Principal, re
 			it.Spec = &spec
 			if id, err := core.NewUnitID(e.opts.Units.Node(), spec.Spec.Provider, spec.Metadata.Name); err == nil {
 				targets = append(targets, id)
-				ptargets = append(ptargets, core.PolicyTarget{ID: id, Protected: spec.Spec.Protected, Group: spec.Metadata.Group, Tags: spec.Metadata.Tags})
+				ptargets = append(ptargets, core.PolicyTarget{ID: id, Protected: spec.Spec.Protected || spec.Spec.AccessPath, AccessPath: spec.Spec.AccessPath, Group: spec.Metadata.Group, Tags: spec.Metadata.Tags})
 			}
 		} else {
 			it.Spec = nil
@@ -926,6 +959,25 @@ func failedBlocker(j *core.Job, blockers []string) string {
 	return ""
 }
 
+// policyTarget is the policy view of a unit. An apply is judged by the
+// unit as it is now as well: dropping access_path closes the channel, so
+// the policy has to see that the unit is one (ADR-0013).
+func (e *Engine) policyTarget(action core.Action, id core.UnitID, v registry.View) core.PolicyTarget {
+	t := ptarget(v)
+	if action == core.ActionApply {
+		if cur, ok := e.opts.Units.Get(id); ok && cur.Unit.Spec.AccessPath {
+			t.AccessPath, t.Protected = true, true
+		}
+	}
+	return t
+}
+
+// ptarget is the policy view of a unit.
+func ptarget(v registry.View) core.PolicyTarget {
+	return core.PolicyTarget{ID: v.ID, Protected: v.Unit.Spec.Protected || v.Unit.Spec.AccessPath,
+		AccessPath: v.Unit.Spec.AccessPath, Group: v.Unit.Metadata.Group, Tags: v.Unit.Metadata.Tags}
+}
+
 // checkImmutable refuses an apply that changes a field the unit schema or
 // the provider's schema marks x-ops-immutable (the provider, the
 // container, the systemd unit) of an existing unit: such a change would
@@ -953,9 +1005,6 @@ func (e *Engine) checkImmutable(ctx context.Context, u core.Unit) error {
 // stands as it is.
 func (e *Engine) blameAdded(ctx context.Context, principal core.Principal, req core.JobRequest, risk core.Risk,
 	views map[string]registry.View, added map[string]string, whole core.Decision) core.Decision {
-	ptarget := func(v registry.View) core.PolicyTarget {
-		return core.PolicyTarget{ID: v.ID, Protected: v.Unit.Spec.Protected, Group: v.Unit.Metadata.Group, Tags: v.Unit.Metadata.Tags}
-	}
 	var asked []core.PolicyTarget
 	for n, v := range views {
 		if added[n] == "" {
@@ -1146,6 +1195,8 @@ func (e *Engine) execStart(ctx context.Context, v registry.View, _ core.PlanStep
 	if err := e.opts.Units.SetIntent(ctx, v.ID, core.IntentRunning, actor(ctx)); err != nil {
 		return err
 	}
+	// A manual start cancels a pending automatic restore (ADR-0013).
+	e.cancelRestore(ctx, p, v)
 	err = p.Start(ctx, v.Ref(), core.StartOptions{})
 	e.refresh(ctx, p, v)
 	if err == nil {
@@ -1176,6 +1227,9 @@ func (e *Engine) execStop(ctx context.Context, v registry.View, _ core.PlanStep)
 	if err == nil {
 		err = e.applySetEnabled(ctx, v.ID)
 	}
+	if err == nil {
+		err = e.scheduleRestore(ctx, p, v)
+	}
 	return err
 }
 
@@ -1185,6 +1239,14 @@ func (e *Engine) execRestart(ctx context.Context, v registry.View, _ core.PlanSt
 		return err
 	}
 	if err := e.opts.Units.SetIntent(ctx, v.ID, core.IntentRunning, actor(ctx)); err != nil {
+		return err
+	}
+	if v.Unit.Spec.AccessPath {
+		// The access path gets a watchdog (ADR-0013 section 3): stop, start,
+		// wait for recovery; one more start when it does not come back.
+		e.cancelRestore(ctx, p, v)
+		err = e.restartWithWatchdog(ctx, p, v)
+		e.refresh(ctx, p, v)
 		return err
 	}
 	if r, ok := p.(core.Restarter); ok {

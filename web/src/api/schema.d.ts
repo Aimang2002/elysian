@@ -1007,6 +1007,7 @@ export interface components {
                 message: string;
                 /** @description What the caller can do next. */
                 hint?: string;
+                /** @description `details.permission` names the missing permission on a route refusal; `details.reason_code` a stable reason such as access_path_locked; `details.required` the names to confirm; `details.capability` the missing capability. */
                 details?: {
                     [key: string]: unknown;
                 };
@@ -1050,6 +1051,18 @@ export interface components {
                 provider: string;
                 enabled?: boolean;
                 protected?: boolean;
+                /** @description This unit is the deployment's access path (frpc, ADR-0013). It implies protected; whether it may be closed remotely depends on the panel's policy.access_path. Only an admin session or the local channel may set it. */
+                access_path?: boolean;
+                /** @description Optional local HTTP probe that decides whether an access path unit recovered after a restart. */
+                access_check?: {
+                    /** @description Usually a loopback address such as http://127.0.0.1:7400/api/status. */
+                    http?: string;
+                    /**
+                     * @description The built-in judgement; frp_all_running requires every proxy the frpc admin API reports to be running.
+                     * @enum {string}
+                     */
+                    expect?: "frp_all_running";
+                };
                 auto_repair?: boolean;
                 depends_on?: {
                     unit: string;
@@ -1162,6 +1175,7 @@ export interface components {
             observed_at: string;
         };
         UnitView: {
+            access?: components["schemas"]["AccessInfo"];
             id: string;
             unit: components["schemas"]["UnitSpec"];
             status: components["schemas"]["Status"];
@@ -1175,6 +1189,8 @@ export interface components {
             /** @description The unit name; required to stop or restart a protected unit. */
             confirm?: string;
             dry_run?: boolean;
+            /** @description Stop of an access path unit at the confirm level: also schedule an automatic restore this long from now (for example 10m). The timer is held by the provider's own system (systemd), so it fires even if the panel is stopped. Wrong for any other action. */
+            restore_in?: string;
             /** @description start only: also set spec.enabled to true (the job is then at least R2). */
             enable_boot?: boolean;
             /** @description stop only: also set spec.enabled to false. */
@@ -1433,6 +1449,18 @@ export interface components {
             with_dependencies?: boolean;
             /** @description The stop job also stops running dependents; they are in `targets` too. */
             with_dependents?: boolean;
+            /** @description The requested automatic restore of a stop job (see ActionRequest). */
+            restore_in?: string;
+            /** @description The timer a provider created for the automatic restore of an access path unit. */
+            restore?: {
+                /** @description The provider's timer name, for example ops-restore-frpc. */
+                timer: string;
+                /**
+                 * Format: date-time
+                 * @description When it fires.
+                 */
+                at: string;
+            };
             steps?: components["schemas"]["JobStep"][];
             error?: {
                 code?: components["schemas"]["ErrorCode"];
@@ -1587,6 +1615,23 @@ export interface components {
              * @enum {string}
              */
             effect: "allow" | "deny";
+        };
+        /** @description What the caller may do with an access path unit (ADR-0013). The interface shows the close actions from here and never decides the level itself. */
+        AccessInfo: {
+            /** @description The unit is the deployment's access path. */
+            path: boolean;
+            /**
+             * @description policy.access_path of this panel.
+             * @enum {string}
+             */
+            level: "locked" | "confirm" | "off";
+            /** @description False when stop, disable, delete or dropping access_path would be refused; restarting is always allowed. */
+            closable: boolean;
+            /**
+             * @description The stable reason no close action is available.
+             * @enum {string}
+             */
+            close_blocked_reason?: "access_path_locked" | "access_path_needs_permission";
         };
         /** @description What the caller may do, expanded (ADR-0014 sections 2 and 5), so that an AI agent can know before acting; the same chain decides every request. */
         EffectivePermissions: {

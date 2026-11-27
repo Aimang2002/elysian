@@ -109,7 +109,7 @@ OPS_HOME=$PWD/.dev ./bin/ops logs -f some-unit
   echo $! > .dev/fake-systemd.pid
   ```
 
-  它在 `.dev/fake-systemd/` 下建 `user.sock`、`system.sock`（两条私有总线，`dbus-daemon` 是它的子进程，随它退出）、`fake-systemd.ctl`（控制）、`journalctl`（指向 `fake-systemd` 的符号链接，按这个名字运行时就是假的 journalctl）和 `cgroup/`（运行中单元的假 cgroup 文件）。开发实例的 `.dev/config.yaml` 里写：
+  它在 `.dev/fake-systemd/` 下建 `user.sock`、`system.sock`（两条私有总线，`dbus-daemon` 是它的子进程，随它退出）、`fake-systemd.ctl`（控制）、`journalctl`（指向 `fake-systemd` 的符号链接，按这个名字运行时就是假的 journalctl）、`cgroup/`（运行中单元的假 cgroup 文件）和 `fake-systemctl`（一个只把调用写进 `restore.calls` 的 shell 脚本：自动恢复定时器用它代替 `systemctl` / `systemd-run`，所以开发实例也**不会执行真实的 systemctl 或 systemd-run**）。开发实例的 `.dev/config.yaml` 里写：
 
   ```yaml
   providers:
@@ -118,10 +118,13 @@ OPS_HOME=$PWD/.dev ./bin/ops logs -f some-unit
       system_bus: unix:path=/绝对路径/.dev/fake-systemd/system.sock
       journalctl: /绝对路径/.dev/fake-systemd/journalctl
       cgroup_root: /绝对路径/.dev/fake-systemd/cgroup
+      # 自动恢复定时器（ADR-0013）用这两个可执行文件；填伪造的，绝不碰真实 systemd
+      systemctl: /绝对路径/.dev/fake-systemd/fake-systemctl
+      systemd_run: /绝对路径/.dev/fake-systemd/fake-systemctl
   ```
 
   演示服务用 `testdata/demo/systemd-units.yaml.in`（经 `sed` 替换 `@REPO@` 后 `ops apply -f`）。**先改配置、再启动开发实例**：没有这几行时开发实例会去连真实的会话总线（只读，但不应该）。
-- **控制命令**：`./bin/fake-systemd ctl -dir .dev/fake-systemd <命令>`。单元名默认指用户级单元，`system:名字` 指系统级单元。命令有 `list`、`create 名字 [--state active|inactive|failed] [--boot enabled|disabled] [--restart 策略] [--exec "命令 参数"] [--fragment 路径]`（出现一个新单元，发出 `UnitNew`）、`remove 名字`（单元文件被删除，之后是"单元不存在"）、`state 名字 active|inactive|failed|activating|deactivating`（模拟在面板外 `systemctl` 操作）、`fail 名字 [退出码]`、`fail-start 名字`（下一次启动的 job 失败）、`flap 名字 on|off`（反复重启，`NRestarts` 上升）、`boot 名字 enabled|disabled`（在面板外启用或禁用）、`bus user|system down|up`（总线消失 / 恢复，单元状态保留）、`log 名字 [优先级] 文字`、`logs-fail user|system off|error|permission|hint`（假 journalctl 失败、无权限，或像没有 adm 组的用户读系统日志那样只给提示）、`calls`（收到的调用次数和违规）。
+- **控制命令**：`./bin/fake-systemd ctl -dir .dev/fake-systemd <命令>`。单元名默认指用户级单元，`system:名字` 指系统级单元。命令有 `list`、`create 名字 [--state active|inactive|failed] [--boot enabled|disabled] [--restart 策略] [--exec "命令 参数"] [--fragment 路径]`（出现一个新单元，发出 `UnitNew`）、`remove 名字`（单元文件被删除，之后是"单元不存在"）、`state 名字 active|inactive|failed|activating|deactivating`（模拟在面板外 `systemctl` 操作）、`fail 名字 [退出码]`、`fail-start 名字`（下一次启动的 job 失败）、`flap 名字 on|off`（反复重启，`NRestarts` 上升）、`boot 名字 enabled|disabled`（在面板外启用或禁用）、`bus user|system down|up`（总线消失 / 恢复，单元状态保留）、`log 名字 [优先级] 文字`、`logs-fail user|system off|error|permission|hint`（假 journalctl 失败、无权限，或像没有 adm 组的用户读系统日志那样只给提示）、`calls`（收到的调用次数和违规）、`fail-starts 名字 on|off`（每次启动的 job 都失败，用来看门狗的"再启动一次"仍然失败）。看门狗和自动恢复定时器在伪造的 systemd 上的演示步骤见 `docs/specs/0005-m3-systemd.md` 第 4 节；`cat .dev/fake-systemd/restore.calls` 可以看到面板请求过哪些定时器。
 - **演示单元**：用户级 `demo-sysd-web`（运行、已启用、`Restart=always`、有错误日志）、`demo-sysd-worker`（停止、未启用）、`demo-sysd-failed`（失败，退出码 2）、`demo-sysd-flappy`（反复重启）、`demo-sysd-gone`（单元文件不存在，Spec 指向 `demo-sysd-missing.service`）；系统级 `cron.service`、`demo-system-nginx.service`（只读，日志没有权限）。另有跨 Provider 依赖的示例 `demo-dep-api`（process 服务，依赖 `local/systemd/demo-sysd-worker`，自动修复打开）：后台任务停着时它显示"等待依赖"，启动后台任务后它被自动拉起；启动它时勾"带上依赖"会先启动后台任务。不纳管的 `inbox-notes.service`、`Inbox-Backup.service`、模板 `inbox-tunnel@.service` 的实例 `inbox-tunnel@home.service` 出现在收件箱；`dbus.service`、`gnome-keyring-daemon.service` 的单元文件在 `/usr/lib/systemd/user/`，不出现。每个单元的环境变量里有假密钥 `fake-secret-5d2e8b17-not-a-real-key`，伪造的 systemd 从不把它返回给 Provider。
 - 需要在真实 systemd 上核对时，只能用临时的 `opstest-*.service`（内容为 sleep 循环），每次先经所有者批准，用完删除（SPEC-0005 第 5 节）。
 
@@ -326,6 +329,7 @@ npm 镜像配置在用户级 `~/.npmrc`，仓库里不提交 `.npmrc`。
 | `x-ops-enum-labels` | `{值: 文字}` | 枚举选项的显示文字 |
 | `x-ops-when` | `{同级字段: [取值...]}` | 只有同级字段取这些值时才显示 |
 | `x-ops-probes` | `{类型: Schema}` | 健康检查各类型的专属字段（由 Probe 注册表提供，`type` 切换时换一组字段） |
+| `x-ops-admin-only` | `true` | 只有管理员能设置的字段（`access_path`）：表单对非管理员只读显示，服务端另行拒绝 |
 
 后端返回的 Schema 用 `make web-fixtures` 固化进前端测试夹具，前端测试因此测的是后端真实给出的注解。
 

@@ -277,8 +277,10 @@ func (s *Server) policy(rt *route, next http.Handler) http.Handler {
 			return
 		}
 		info := infoFrom(r.Context())
+		targets := s.pathTargets(r)
+		closes := core.ClosesAccessPath(core.Action(rt.action), nil)
 		d, err := s.d.Policy.Decide(r.Context(), core.PolicyRequest{Principal: info.principal, Action: core.Action(rt.action),
-			Permission: rt.perm, Risk: rt.risk, Targets: s.pathTargets(r)})
+			Permission: rt.perm, Risk: rt.risk, Targets: targets, ClosesAccessPath: closes})
 		if err != nil {
 			d = core.Decision{Effect: core.EffectDeny, Reason: "policy error", Policy: s.d.Policy.Name(), Risk: rt.risk}
 		}
@@ -287,8 +289,12 @@ func (s *Server) policy(rt *route, next http.Handler) http.Handler {
 			rec := &recorder{ResponseWriter: w}
 			// The principal lacks the permission (or the unit is outside
 			// its resource scope): forbidden, naming what was missing.
-			s.writeError(rec, r, core.Errorf(core.CodeForbidden, "denied by policy %s: %s", d.Policy, d.Reason).
-				WithDetail("risk", d.Risk.String()).WithDetail("permission", string(rt.perm)))
+			err := core.Errorf(core.CodeForbidden, "denied by policy %s: %s", d.Policy, d.Reason).
+				WithDetail("risk", d.Risk.String()).WithDetail("permission", string(rt.perm))
+			if d.ReasonCode != "" {
+				err = err.WithDetail("reason_code", d.ReasonCode)
+			}
+			s.writeError(rec, r, err)
 			if rt.mutating {
 				// Denials never reach the audit stage; record them here.
 				s.recordAudit(r, rt, rec.status, &auditRecord{decision: d.Effect, details: map[string]any{"policy_reason": d.Reason}})
@@ -314,7 +320,8 @@ func (s *Server) pathTargets(r *http.Request) []core.PolicyTarget {
 	id := core.UnitID{Node: node, Provider: provider, Name: name}
 	t := core.PolicyTarget{ID: id}
 	if v, ok := s.d.Units.Get(id); ok {
-		t.Protected, t.Group, t.Tags = v.Unit.Spec.Protected, v.Unit.Metadata.Group, v.Unit.Metadata.Tags
+		t.Protected, t.AccessPath = v.Unit.Spec.Protected, v.Unit.Spec.AccessPath
+		t.Group, t.Tags = v.Unit.Metadata.Group, v.Unit.Metadata.Tags
 	}
 	return []core.PolicyTarget{t}
 }

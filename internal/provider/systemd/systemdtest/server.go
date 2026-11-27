@@ -127,16 +127,20 @@ type Server struct {
 	followers   map[string][]chan LogEntry
 	logsFail    string // "", error, permission, hint
 	flapping    map[string]bool
-	cpu         map[string]uint64
-	ticks       int
-	allowed     map[string]bool
+	// failStarts marks units whose every start job fails (the watchdog's
+	// "does not come back" case).
+	failStarts map[string]bool
+	cpu        map[string]uint64
+	ticks      int
+	allowed    map[string]bool
 }
 
 // New creates a fake for scope serving on the bus d (it connects at once).
 func New(scope string, d *Daemon) (*Server, error) {
 	s := &Server{scope: scope, daemon: d, jobDelay: 20 * time.Millisecond, units: map[string]*Unit{}, subscribers: map[string]bool{},
 		logs: map[string][]LogEntry{}, followers: map[string][]chan LogEntry{}, flapping: map[string]bool{}, cpu: map[string]uint64{},
-		allowed: map[string]bool{}, pidSeq: 40000}
+		failStarts: map[string]bool{},
+		allowed:    map[string]bool{}, pidSeq: 40000}
 	if scope == ScopeSystem {
 		s.pidSeq = 30000
 	}
@@ -447,6 +451,15 @@ func (s *Server) Fail(name string, code int32) error {
 // SetBoot changes the unit file state from outside (systemctl enable).
 func (s *Server) SetBoot(name, state string) error {
 	return s.Mutate(name, func(u *Unit) { u.UnitFileState = state })
+}
+
+// FailStartsEveryTime makes every start job of a unit fail (on true) or
+// restores normal behaviour (on false). The one-shot Unit.FailStart covers
+// a single failed start.
+func (s *Server) FailStartsEveryTime(name string, on bool) {
+	s.mu.Lock()
+	s.failStarts[name] = on
+	s.mu.Unlock()
 }
 
 // Flap turns a restart loop on or off: each Tick the unit crashes and
@@ -834,8 +847,8 @@ func (s *Server) runJob(member, name string, delay time.Duration) string {
 			return "failed"
 		}
 		s.mu.Lock()
-		fail := s.units[name] != nil && s.units[name].FailStart
-		if fail {
+		fail := s.units[name] != nil && (s.units[name].FailStart || s.failStarts[name])
+		if fail && s.units[name] != nil {
 			s.units[name].FailStart = false
 		}
 		s.mu.Unlock()

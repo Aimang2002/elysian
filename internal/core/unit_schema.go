@@ -27,6 +27,16 @@ const UnitSchema = `{
         "provider": {"type": "string", "title": "来源", "x-ops-immutable": true, "x-ops-hidden": true},
         "enabled": {"type": "boolean", "title": "开机自启", "description": "开机后是否自动运行；不影响现在是否在运行。", "default": false, "x-ops-order": 10},
         "protected": {"type": "boolean", "title": "受保护", "description": "停止、重启、删除时需要输入名称确认。", "default": false, "x-ops-order": 20},
+        "access_path": {"type": "boolean", "title": "接入通道", "description": "这是对外访问的通道（例如 frpc）。远程能否关闭它由部署者的 policy.access_path 决定；只有管理员会话或本机通道可以设置。", "default": false, "x-ops-order": 22, "x-ops-admin-only": true},
+        "access_check": {
+          "type": "object", "title": "恢复判定", "x-ops-order": 24, "x-ops-advanced": true, "x-ops-optional-section": true,
+          "description": "重启后除了单元回到运行，还要这个本机探测通过才算恢复。",
+          "properties": {
+            "http": {"type": "string", "title": "探测地址", "description": "只应指向本机，例如 http://127.0.0.1:7400/api/status"},
+            "expect": {"type": "string", "title": "判定", "enum": ["frp_all_running"],
+              "x-ops-enum-labels": {"frp_all_running": "frpc 报告的所有代理都在运行"}}
+          }
+        },
         "auto_repair": {"type": "boolean", "title": "自动修复", "description": "应运行却停止时自动拉起；留空使用来源的默认值。", "x-ops-widget": "tri-state", "x-ops-order": 30, "x-ops-advanced": true},
         "depends_on": {
           "type": "array", "title": "依赖", "x-ops-order": 40,

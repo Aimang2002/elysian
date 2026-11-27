@@ -6,6 +6,8 @@ import type { Path } from './doc'
 export interface FormContext {
   /** Creating a new unit (x-ops-immutable fields are editable). */
   creating: Ref<boolean>
+  /** The session's user is an admin (x-ops-admin-only fields are editable). */
+  admin: Ref<boolean>
   /** Field errors from the last preflight, by dotted path. */
   errors: Ref<Record<string, string>>
   /** Names of existing units (unit-ref widget). */

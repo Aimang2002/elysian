@@ -18,6 +18,7 @@ import { docToYaml, lineOf, YamlParseError, yamlToDoc } from '@/form/yamlText'
 import { unitRoute } from '@/router'
 import { navCrumb } from '@/shell/nav'
 import { useFormsStore } from '@/stores/forms'
+import { useSessionStore } from '@/stores/session'
 import { useMetaStore } from '@/stores/meta'
 import { useUnitsStore } from '@/stores/units'
 import Card from '@/ui/Card.vue'
@@ -28,9 +29,12 @@ import { errorMessage } from '@/utils/errors'
 import { fieldErrorText } from '@/utils/messages'
 
 const props = defineProps<{ node?: string; provider?: string; name?: string }>()
+// x-ops-admin-only fields (the access path) need an admin session.
+const isAdmin = computed(() => session.me?.principal.kind === 'user' && session.me.principal.role === 'admin')
 const route = useRoute()
 const router = useRouter()
 const forms = useFormsStore()
+const session = useSessionStore()
 const meta = useMetaStore()
 const units = useUnitsStore()
 const message = useMessage()
@@ -303,6 +307,7 @@ watch(
           v-model:doc="doc"
           :schema="schema"
           :creating="!editing"
+          :admin="isAdmin"
           :errors="errors"
           :units="unitNames"
           :groups="groupNames"

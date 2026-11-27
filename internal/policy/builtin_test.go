@@ -105,16 +105,16 @@ func TestDecisionChain(t *testing.T) {
 		}
 	}
 	// 4. The access path hook runs after coverage and can refuse.
-	hook := Builtin{AccessPath: func(r core.PolicyRequest) string {
+	hook := Builtin{AccessPath: func(r core.PolicyRequest) *core.Refusal {
 		if r.Permission == core.PermUnitsStop {
-			return "access_path_locked"
+			return &core.Refusal{Code: core.ReasonAccessPathLocked, Message: "access_path_locked"}
 		}
-		return ""
+		return nil
 	}}
-	if d, _ := hook.Decide(context.Background(), core.PolicyRequest{Principal: admin, Permission: core.PermUnitsStop, Targets: targets(proc)}); d.Effect != core.EffectDeny || d.Reason != "access_path_locked" {
+	if d, _ := hook.Decide(context.Background(), core.PolicyRequest{Principal: admin, Permission: core.PermUnitsStop, Targets: targets(proc)}); d.Effect != core.EffectDeny || d.ReasonCode != core.ReasonAccessPathLocked {
 		t.Fatalf("hook: %+v", d)
 	}
-	if d, _ := hook.Decide(context.Background(), core.PolicyRequest{Principal: dockerOps, Permission: core.PermUnitsStop, Targets: targets(docker)}); d.Reason == "access_path_locked" {
+	if d, _ := hook.Decide(context.Background(), core.PolicyRequest{Principal: dockerOps, Permission: core.PermUnitsStop, Targets: targets(docker)}); d.ReasonCode == core.ReasonAccessPathLocked {
 		t.Fatal("the hook ran before coverage")
 	}
 	// Risk is still computed (agents on protected units count R3).
@@ -123,7 +123,7 @@ func TestDecisionChain(t *testing.T) {
 	if d.Risk != core.RiskR3 {
 		t.Fatalf("risk %s", d.Risk)
 	}
-	if _, ok := NewRegistry().Get(BuiltinName); !ok {
+	if _, ok := NewRegistry(core.AccessPathConfirm).Get(BuiltinName); !ok {
 		t.Fatal("builtin not registered")
 	}
 }

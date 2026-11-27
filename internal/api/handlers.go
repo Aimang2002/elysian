@@ -33,12 +33,44 @@ type meResponse struct {
 	EffectivePermissions core.EffectivePermissions `json:"effective_permissions"`
 }
 
-func effective(p core.Principal) core.EffectivePermissions {
+func effective(p core.Principal, level core.AccessPathLevel) core.EffectivePermissions {
 	st := p.EffectiveStatements()
 	if st == nil {
 		st = []core.Statement{}
 	}
-	return core.EffectivePermissions{Version: core.PermissionsVersion, Statements: st, Channel: p.Channel}
+	return core.EffectivePermissions{Version: core.PermissionsVersion, Statements: st, Channel: p.Channel,
+		AccessPathLevel: string(level)}
+}
+
+// accessInfo tells the interface what the caller may do with an access path
+// unit (ADR-0013). The frontend shows the actions from here and never
+// decides the level itself.
+type accessInfo struct {
+	Path  bool   `json:"path"`
+	Level string `json:"level"`
+	// Closable is false when stop, disable, delete or dropping access_path
+	// would be refused; CloseBlockedReason is the stable reason code
+	// (access_path_locked, access_path_needs_permission).
+	Closable           bool   `json:"closable"`
+	CloseBlockedReason string `json:"close_blocked_reason,omitempty"`
+}
+
+// unitView is a unit as the API returns it: the registry view plus what the
+// caller may do with it.
+type unitView struct {
+	registry.View
+	Access *accessInfo `json:"access,omitempty"`
+}
+
+func (s *Server) withAccess(r *http.Request, v registry.View) unitView {
+	out := unitView{View: v}
+	if !v.Unit.Spec.AccessPath {
+		return out
+	}
+	info := infoFrom(r.Context())
+	ok, code := core.ClosableAccessPath(s.d.AccessPathLevel, info.principal, info.principal.EffectiveStatements(), []core.UnitID{v.ID})
+	out.Access = &accessInfo{Path: true, Level: string(s.d.AccessPathLevel), Closable: ok, CloseBlockedReason: code}
+	return out
 }
 
 func (s *Server) login(w http.ResponseWriter, r *http.Request) error {
@@ -64,7 +96,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) error {
 	s.d.Bus.Publish(core.Event{Type: core.EventAuthLogin, Actor: res.Principal.String(), Data: map[string]any{"username": req.Username, "source": info.clientIP}})
 	s.setCookies(w, res.Secret, res.CSRFToken, res.ExpiresAt)
 	writeJSON(w, http.StatusOK, meResponse{Principal: res.Principal, CSRFToken: res.CSRFToken, SessionExpiresAt: res.ExpiresAt,
-		EffectivePermissions: effective(res.Principal)})
+		EffectivePermissions: effective(res.Principal, s.d.AccessPathLevel)})
 	return nil
 }
 
@@ -82,7 +114,7 @@ func (s *Server) logout(w http.ResponseWriter, r *http.Request) error {
 
 func (s *Server) me(w http.ResponseWriter, r *http.Request) error {
 	info := infoFrom(r.Context())
-	resp := meResponse{Principal: info.principal, EffectivePermissions: effective(info.principal)}
+	resp := meResponse{Principal: info.principal, EffectivePermissions: effective(info.principal, s.d.AccessPathLevel)}
 	if info.viaCookie {
 		resp.CSRFToken = auth.DeriveCSRF(info.sessionID)
 		resp.SessionExpiresAt = info.session.ExpiresAt
@@ -437,7 +469,7 @@ func (s *Server) listUnits(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	text := strings.ToLower(q.Get("q"))
-	items := []registry.View{}
+	items := []unitView{}
 	next := ""
 	for _, v := range s.visibleUnits(r) {
 		if after != "" && v.ID.String() <= after {
@@ -456,7 +488,7 @@ func (s *Server) listUnits(w http.ResponseWriter, r *http.Request) error {
 			next = encodeCursor(items[len(items)-1].ID.String())
 			break
 		}
-		items = append(items, v)
+		items = append(items, s.withAccess(r, v))
 	}
 	resp := map[string]any{"items": items}
 	if next != "" {
@@ -480,7 +512,7 @@ func (s *Server) getUnit(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	writeJSON(w, http.StatusOK, v)
+	writeJSON(w, http.StatusOK, s.withAccess(r, v))
 	return nil
 }
 
@@ -620,6 +652,9 @@ type actionRequest struct {
 	// WithDependencies (start) and WithDependents (stop): SPEC-0005 3.2.
 	WithDependencies bool `json:"with_dependencies"`
 	WithDependents   bool `json:"with_dependents"`
+	// RestoreIn (stop of an access path unit, confirm level) schedules an
+	// automatic restore that many minutes from now, e.g. "10m".
+	RestoreIn string `json:"restore_in"`
 }
 
 func (s *Server) unitAction(action core.Action) handlerFunc {
@@ -643,6 +678,13 @@ func (s *Server) unitAction(action core.Action) handlerFunc {
 		req := core.JobRequest{Action: action, Targets: []core.UnitID{v.ID}, Reason: reason,
 			DryRun: body.DryRun || boolParam(r, "dry_run"), Confirm: body.Confirm,
 			WithDependencies: body.WithDependencies, WithDependents: body.WithDependents}
+		if body.RestoreIn != "" {
+			d, err := time.ParseDuration(body.RestoreIn)
+			if err != nil || d <= 0 {
+				return core.NewError(core.CodeInvalidArgument, "restore_in must be a positive duration like 10m")
+			}
+			req.RestoreIn = core.Duration(d)
+		}
 		switch {
 		case body.EnableBoot && body.DisableBoot:
 			return core.NewError(core.CodeInvalidArgument, "enable_boot and disable_boot exclude each other")
@@ -737,7 +779,10 @@ func (s *Server) batch(w http.ResponseWriter, r *http.Request) error {
 		WithDependencies: body.WithDependencies, WithDependents: body.WithDependents}
 	var confirm []string
 	if action != core.ActionStart {
-		confirm = protectedNames(s.withDependents(req, views))
+		// Batch and group operations skip access path units (ADR-0013), so
+		// their names are not asked for: they are never stopped or restarted
+		// through such an operation.
+		confirm = protectedNames(withoutAccessPaths(s.withDependents(req, views)))
 	}
 	return s.submit(w, r, req, confirm)
 }
@@ -761,14 +806,29 @@ func (s *Server) withDependents(req core.JobRequest, views []registry.View) []re
 	return out
 }
 
+// protectedNames are the units whose name the caller must type: protected
+// units and, because an access path implies protected (ADR-0013), access
+// path units too.
 func protectedNames(views []registry.View) []string {
 	var out []string
 	for _, v := range views {
-		if v.Unit.Spec.Protected {
+		if v.Unit.Spec.Protected || v.Unit.Spec.AccessPath {
 			out = append(out, v.ID.Name)
 		}
 	}
 	sort.Strings(out)
+	return out
+}
+
+// withoutAccessPaths drops access path units: batch and group operations
+// leave them alone, so they are not part of the confirmation either.
+func withoutAccessPaths(views []registry.View) []registry.View {
+	out := views[:0:0]
+	for _, v := range views {
+		if !v.Unit.Spec.AccessPath {
+			out = append(out, v)
+		}
+	}
 	return out
 }
 
