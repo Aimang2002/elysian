@@ -135,7 +135,10 @@ const columns = computed<DataTableColumns<Discovered>>(() => [
     key: 'name',
     title: t('inbox.name'),
     minWidth: 200,
-    // Below 1280px names wrap onto (at most) two lines instead of being cut.
+    // Below 1280px names wrap onto (at most) two lines instead of being
+    // cut; the column then keeps its full width rather than giving it to
+    // the attribute columns.
+    ...(compact.value ? { width: 220 } : {}),
     ellipsis: compact.value ? false : { tooltip: true },
     render: (d) =>
       h(
