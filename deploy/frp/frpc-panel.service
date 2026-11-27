@@ -1,0 +1,13 @@
+[Unit]
+Description=frpc for the Operations v2 panel (ops-panel-v2 -> VPS 127.0.0.1:18778)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=%h/Operations.v2/frp-panel/frpc -c %h/Operations.v2/frp-panel/frpc.toml
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=default.target
