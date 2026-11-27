@@ -80,7 +80,7 @@ func TestSessionLoginCSRFAndLogout(t *testing.T) {
 	}
 	c.csrf = csrf
 	tok := c.do("POST", "/tokens", map[string]any{"name": "ci", "scopes": []string{"read"}, "expires_in": "1h"}, nil)
-	if tok.status != 201 || !strings.HasPrefix(tok.body["secret"].(string), "opst_") || tok.body["expires_at"] == nil {
+	if tok.status != 201 || !strings.HasPrefix(tok.body["secret"].(string), "ops_pat_") || tok.body["expires_at"] == nil {
 		t.Fatalf("create token %d %s", tok.status, tok.raw)
 	}
 	list := c.do("GET", "/tokens", nil, nil)
@@ -98,7 +98,14 @@ func TestSessionLoginCSRFAndLogout(t *testing.T) {
 	if r := ro.do("GET", "/units", nil, nil); r.status != 200 {
 		t.Fatal(r.status)
 	}
-	admin := e.client(e.token(core.ScopeAdmin, core.TokenKindToken))
+	// An admin token cannot manage tokens (forbidden zone); an admin
+	// session can.
+	adminTok := e.client(e.token(core.ScopeAdmin, core.TokenKindToken))
+	if r := adminTok.do("DELETE", "/tokens/"+tok.body["id"].(string), nil, nil); r.status != 403 {
+		t.Fatalf("revoke by a token %d %s", r.status, r.raw)
+	}
+	admin := e.client("")
+	admin.login("admin", adminPassword)
 	if r := admin.do("DELETE", "/tokens/"+tok.body["id"].(string), nil, nil); r.status != 204 {
 		t.Fatalf("revoke %d %s", r.status, r.raw)
 	}
@@ -209,7 +216,7 @@ func TestScopesAndPolicy(t *testing.T) {
 		t.Fatalf("read: %d", r.status)
 	}
 	r := ro.do("POST", "/units/local/process/svc/actions/start", map[string]any{"reason": "try"}, nil)
-	if r.status != 403 || r.code() != "policy_denied" {
+	if r.status != 403 || r.code() != "forbidden" {
 		t.Fatalf("read-only start: %d %s", r.status, r.raw)
 	}
 	if r := ro.do("POST", "/tokens", map[string]any{"name": "x", "scopes": []string{"admin"}}, nil); r.status != 403 {
@@ -505,13 +512,14 @@ func TestRequestLimits(t *testing.T) {
 	e := newEnv(t, func(c *config.Config) { c.HTTP.MaxBodyBytes = 1024 })
 	admin := e.client(e.token(core.ScopeAdmin, core.TokenKindToken))
 	big := strings.Repeat("x", 4096)
-	if r := admin.do("POST", "/tokens", map[string]any{"name": big, "scopes": []string{"read"}}, nil); r.status != 413 || r.code() != "payload_too_large" {
+	// (An admin token cannot manage tokens since M3: the forbidden zone.)
+	if r := admin.do("POST", "/actions/batch", map[string]any{"action": "start", "reason": big, "targets": map[string]any{"all": true}}, nil); r.status != 413 || r.code() != "payload_too_large" {
 		t.Fatalf("big body: %d %s", r.status, r.raw)
 	}
-	if r := admin.do("POST", "/tokens", map[string]any{"name": "x", "scopes": []string{"read"}, "extra": 1}, nil); r.status != 400 {
+	if r := admin.do("POST", "/actions/batch", map[string]any{"action": "start", "targets": map[string]any{"all": true}, "extra": 1}, nil); r.status != 400 {
 		t.Fatalf("unknown field: %d", r.status)
 	}
-	if r := admin.do("POST", "/tokens", "name: x\n", nil); r.status != 400 {
+	if r := admin.do("POST", "/actions/batch", "action: start\n", nil); r.status != 400 {
 		t.Fatalf("wrong content type: %d", r.status)
 	}
 	if r := admin.do("GET", "/units?limit=0", nil, nil); r.status != 400 {
@@ -590,7 +598,9 @@ func TestRoutesMatchOpenAPI(t *testing.T) {
 	if err := yaml.Unmarshal(data, &doc); err != nil {
 		t.Fatal(err)
 	}
-	spec := map[string]string{}
+	// spec holds each documented operation's x-ops-risk and
+	// x-ops-permission, keyed by "METHOD /path".
+	spec := map[string][2]string{}
 	planned := map[string]bool{}
 	for p, ops := range doc.Paths {
 		for m, raw := range ops {
@@ -613,19 +623,27 @@ func TestRoutesMatchOpenAPI(t *testing.T) {
 			if _, old := op["x-ops-planned"]; old {
 				t.Errorf("%s: x-ops-planned is replaced by x-ops-status: planned", key)
 			}
-			for _, f := range []string{"summary", "description", "x-ops-risk", "operationId"} {
+			for _, f := range []string{"summary", "description", "x-ops-risk", "x-ops-permission", "operationId"} {
 				if v, _ := op[f].(string); strings.TrimSpace(v) == "" {
 					t.Errorf("%s: missing %s", key, f)
 				}
 			}
-			spec[key], _ = op["x-ops-risk"].(string)
+			risk, _ := op["x-ops-risk"].(string)
+			perm, _ := op["x-ops-permission"].(string)
+			// Every operation needs a permission of the vocabulary (or
+			// none, for the operations every principal may use on itself);
+			// ADR-0014 section 6 makes the annotation mandatory.
+			if perm != "" && perm != string(core.PermNone) && !core.Permission(perm).Known() {
+				t.Errorf("%s: x-ops-permission %q is not in the vocabulary (version %d)", key, perm, core.PermissionsVersion)
+			}
+			spec[key] = [2]string{risk, perm}
 		}
 	}
 	seen := map[string]bool{}
 	for _, rt := range e.app.API.Routes() {
 		key := rt.Method + " " + rt.Path
 		seen[key] = true
-		risk, ok := spec[key]
+		doc, ok := spec[key]
 		if !ok {
 			if planned[key] {
 				t.Errorf("route %s exists: remove x-ops-status: planned from openapi.yaml in the implementing commit", key)
@@ -634,8 +652,11 @@ func TestRoutesMatchOpenAPI(t *testing.T) {
 			}
 			continue
 		}
-		if risk != rt.Risk {
-			t.Errorf("%s: x-ops-risk %s, router %s", key, risk, rt.Risk)
+		if doc[0] != rt.Risk {
+			t.Errorf("%s: x-ops-risk %s, router %s", key, doc[0], rt.Risk)
+		}
+		if doc[1] != rt.Permission {
+			t.Errorf("%s: x-ops-permission %s, router %s", key, doc[1], rt.Permission)
 		}
 	}
 	for key := range spec {

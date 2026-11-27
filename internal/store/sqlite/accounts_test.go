@@ -63,12 +63,36 @@ func TestAccounts(t *testing.T) {
 	if err != nil || gt.ID != "t1" || gt.Scopes[0] != core.ScopeRead || !gt.ExpiresAt.IsZero() {
 		t.Fatalf("%+v %v", gt, err)
 	}
-	_ = s.TouchToken(ctx, "t1", now)
+	_ = s.TouchToken(ctx, "t1", now, "203.0.113.9")
+	if gt, _ := s.GetToken(ctx, "t1"); gt.LastUsedIP != "203.0.113.9" || gt.Format != core.TokenFormatLegacy || gt.Statements != nil {
+		t.Fatalf("touched %+v", gt)
+	}
+	st := core.TemplateStatements(core.TemplateRead)
+	if err := s.SetTokenGrant(ctx, "t1", st, core.TemplateRead); err != nil {
+		t.Fatal(err)
+	}
+	if gt, _ := s.GetToken(ctx, "t1"); gt.Template != core.TemplateRead || len(gt.Statements) != 1 || !gt.Statements[0].Resources.All {
+		t.Fatalf("grant %+v", gt)
+	}
+	pat := core.Token{ID: "t2", Name: "new", Kind: core.TokenKindToken, SecretHash: "th2", Scopes: []core.Scope{}, Statements: st,
+		Template: core.TemplateRead, Format: core.TokenFormatPAT, CreatedAt: now}
+	if err := s.CreateToken(ctx, pat); err != nil {
+		t.Fatal(err)
+	}
+	if gt, _ := s.GetToken(ctx, "t2"); gt.Format != core.TokenFormatPAT || gt.Template != core.TemplateRead || len(gt.Statements) != 1 {
+		t.Fatalf("pat %+v", gt)
+	}
+	if err := s.SetTokenGrant(ctx, "nope", st, ""); !core.IsCode(err, core.CodeNotFound) {
+		t.Fatal(err)
+	}
+	if err := s.RevokeToken(ctx, "t2", now); err != nil {
+		t.Fatal(err)
+	}
 	if err := s.RevokeToken(ctx, "t1", now); err != nil {
 		t.Fatal(err)
 	}
 	list, _ := s.ListTokens(ctx)
-	if len(list) != 1 || list[0].RevokedAt.IsZero() || list[0].LastUsedAt.IsZero() {
+	if len(list) != 2 || list[0].RevokedAt.IsZero() || list[0].LastUsedAt.IsZero() {
 		t.Fatalf("%+v", list)
 	}
 	if err := s.RevokeToken(ctx, "nope", now); !core.IsCode(err, core.CodeNotFound) {

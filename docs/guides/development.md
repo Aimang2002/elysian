@@ -14,6 +14,7 @@
 | Node | 24（nvm） | 使用前先 `source ~/.nvm/nvm.sh`；系统自带的 v12 不可用 |
 | pnpm | 通过 corepack 启用 | `corepack enable pnpm` |
 | Go 模块代理 | `https://goproxy.cn,direct` | |
+| dbus-daemon | 系统自带（`/usr/bin/dbus-daemon`） | systemd Provider 的测试和 `fake-systemd` 在临时目录里起私有总线；没有它时这些测试失败 |
 
 ## 常用命令
 
@@ -51,7 +52,7 @@
 
 ```bash
 make build
-OPS_HOME=$PWD/.dev ./bin/ops admin init        # 交互输入口令；同时生成 .dev/cli-token
+OPS_HOME=$PWD/.dev ./bin/ops admin init        # 交互输入口令；同时生成 .dev/cli-token（备用）
 make dev                                       # 另开一个终端，或后台运行并记下 pid
 OPS_HOME=$PWD/.dev ./bin/ops apply -f some-unit.yaml
 OPS_HOME=$PWD/.dev ./bin/ops start some-unit
@@ -59,7 +60,14 @@ OPS_HOME=$PWD/.dev ./bin/ops status
 OPS_HOME=$PWD/.dev ./bin/ops logs -f some-unit
 ```
 
-用 curl 调试接口：`curl -H "Authorization: Bearer $(cat .dev/cli-token)" http://127.0.0.1:7790/api/v1/units`。事件流：`curl -N -H "Authorization: Bearer ..." http://127.0.0.1:7790/api/v1/events/stream`。
+**CLI 默认走本机 unix 套接字**（SPEC-0005 3.3）：管理器在 `.dev/run/ops.sock`（权限 0600）上提供同一套 API，同一 uid 的进程连上来就是本机管理员会话（`channel: local`），所以 `./bin/ops status` 之类不需要任何令牌。`.dev/cli-token` 只是备份：设了 `OPS_SERVER` 或 `OPS_TOKEN` 时 CLI 走 HTTP 加令牌（跨机器调试端口转发时用这种方式）。
+
+用 curl 调试：
+- 经 TCP 加令牌：`curl -H "Authorization: Bearer $(cat .dev/cli-token)" http://127.0.0.1:7790/api/v1/units`；
+- 经套接字不用令牌：`curl --unix-socket .dev/run/ops.sock http://ops.local/api/v1/units`（`ops.local` 只是占位的主机名）。
+- 事件流：`curl -N -H "Authorization: Bearer ..." http://127.0.0.1:7790/api/v1/events/stream`。
+
+注意：**经 TCP 来的请求永远不算本机**，即使来源是 127.0.0.1 或带了 `X-Forwarded-For`；本机身份只由套接字上的 `SO_PEERCRED` uid 决定。
 
 ### 模拟一次开机
 
@@ -87,6 +95,38 @@ OPS_HOME=$PWD/.dev ./bin/ops logs -f some-unit
 - **控制命令**：`./bin/fake-docker ctl -control .dev/fake-docker.ctl <命令>`，命令有 `list`、`health 名字 healthy|unhealthy|starting|none`、`exit 名字 退出码`、`oom 名字`、`start 名字`、`stop 名字`、`pause` / `unpause 名字`、`policy 名字 no|always|unless-stopped|on-failure`（模拟外部 `docker update`）、`remove 名字` / `restore 名字`、`crashloop 名字 on|off`、`log 名字 文字`、`cut-logs`、`drop-events`、`version 最高 最低`，以及 `create 名字 [--policy 策略] [--state running|exited|created] [--image 镜像]`（出现一个新容器，发出 create 事件）、`rename 旧名 新名`（发出 rename 事件）、`down` / `up`（守护进程拒绝连接 / 恢复，容器状态保留）。`down` 就是"Docker 不可用"，不需要结束进程；按 `.dev/fake-docker.pid` 结束它会丢掉运行时的改动。
 - **演示容器**里除了 `demo-docker-*`（由 `.dev/docker-units.yaml` 纳管），还有两个不纳管的：`inbox-cache`（运行中，重启策略 `unless-stopped`）和 `Inbox-Backup`（已退出，策略 `no`，名字带大写字母，纳管时默认名转小写），首次打开"未纳管"页就不是空的。
 - 演示容器：`demo-docker-web`（运行、`unless-stopped`、发布端口）、`demo-docker-worker`（运行、`no`）、`demo-docker-health`（带健康检查）、`demo-docker-crashy`（反复重启，次数上升）、`demo-docker-done`（退出 0）、`demo-docker-killed`（退出 137）、`demo-docker-oom`（OOM）、`demo-docker-paused`（暂停）、`demo-docker-nolog`（日志驱动 `none`）、`demo-docker-tty`（TTY）；`demo-docker-gone` 故意不存在。每个容器的环境变量、命令行和挂载里都有假密钥 `fake-secret-7f3a9c41-not-a-real-key`，用来证明它不会出现在任何接口、日志、事件或数据库里。
+
+### 伪造的 systemd
+
+开发和测试都**不碰服务器上的真实 systemd**：不启停、不启用或禁用任何真实单元，不连真实的会话总线或系统总线做控制，不读真实单元的日志。`internal/provider/systemd/systemdtest` 是伪造的 systemd：在私有的 `dbus-daemon`（配置只允许同一用户，监听临时目录里的 socket）上实现 Provider 用到的 Manager、Unit、Service 接口，记录收到的每个方法调用；白名单之外的调用（以及系统级管理器上的任何控制方法）一律拒绝并记为违规，测试里直接失败，这就是 ADR-0015 方法白名单的证明。它同时提供假的 `journalctl` 和 cgroup 文件。
+
+- **Go 测试**：`f := systemdtest.Start(t)` 起用户级和系统级两套总线与管理器（`f.User`、`f.System`），并在同一目录放一个指向测试二进制的 `journalctl` 符号链接，所以测试包的 `TestMain` 要先调 `systemdtest.MaybeJournalctl()`。`f.User.Add(...)` 放单元，`SetState`、`Fail`、`Remove`、`SetBoot`、`Flap` / `FlapStep`、`Log`、`SetLogsFail`、`Down` / `Up`（总线消失与恢复）改状态；`SetJobDelay`、`SetSignalBeforeReply`（job 结束信号先于方法回复）、`SetGC`（像 systemd 一样卸载没人引用的不活动单元）用来制造乱序和循环；`Calls()` / `Violations()` 用来断言。需要组装好的管理器时用 `systemdtest.StartIn(t, 用户单元目录)`。测试进程拨号默认总线会直接 panic，端到端测试再带 `OPS_TEST_FORBID_DEFAULT_SYSTEMD=1`。
+- **开发实例**：`make fake-systemd` 编译 `bin/fake-systemd` 并在前台运行；后台运行并记下 pid：
+
+  ```bash
+  go build -o bin/fake-systemd ./cmd/fake-systemd
+  setsid nohup ./bin/fake-systemd serve -dir $PWD/.dev/fake-systemd > .dev/fake-systemd.log 2>&1 < /dev/null &
+  echo $! > .dev/fake-systemd.pid
+  ```
+
+  它在 `.dev/fake-systemd/` 下建 `user.sock`、`system.sock`（两条私有总线，`dbus-daemon` 是它的子进程，随它退出）、`fake-systemd.ctl`（控制）、`journalctl`（指向 `fake-systemd` 的符号链接，按这个名字运行时就是假的 journalctl）、`cgroup/`（运行中单元的假 cgroup 文件）和 `fake-systemctl`（一个只把调用写进 `restore.calls` 的 shell 脚本：自动恢复定时器用它代替 `systemctl` / `systemd-run`，所以开发实例也**不会执行真实的 systemctl 或 systemd-run**）。开发实例的 `.dev/config.yaml` 里写：
+
+  ```yaml
+  providers:
+    systemd:
+      user_bus: unix:path=/绝对路径/.dev/fake-systemd/user.sock
+      system_bus: unix:path=/绝对路径/.dev/fake-systemd/system.sock
+      journalctl: /绝对路径/.dev/fake-systemd/journalctl
+      cgroup_root: /绝对路径/.dev/fake-systemd/cgroup
+      # 自动恢复定时器（ADR-0013）用这两个可执行文件；填伪造的，绝不碰真实 systemd
+      systemctl: /绝对路径/.dev/fake-systemd/fake-systemctl
+      systemd_run: /绝对路径/.dev/fake-systemd/fake-systemctl
+  ```
+
+  演示服务用 `testdata/demo/systemd-units.yaml.in`（经 `sed` 替换 `@REPO@` 后 `ops apply -f`）。**先改配置、再启动开发实例**：没有这几行时开发实例会去连真实的会话总线（只读，但不应该）。
+- **控制命令**：`./bin/fake-systemd ctl -dir .dev/fake-systemd <命令>`。单元名默认指用户级单元，`system:名字` 指系统级单元。命令有 `list`、`create 名字 [--state active|inactive|failed] [--boot enabled|disabled] [--restart 策略] [--exec "命令 参数"] [--fragment 路径]`（出现一个新单元，发出 `UnitNew`）、`remove 名字`（单元文件被删除，之后是"单元不存在"）、`state 名字 active|inactive|failed|activating|deactivating`（模拟在面板外 `systemctl` 操作）、`fail 名字 [退出码]`、`fail-start 名字`（下一次启动的 job 失败）、`flap 名字 on|off`（反复重启，`NRestarts` 上升）、`boot 名字 enabled|disabled`（在面板外启用或禁用）、`bus user|system down|up`（总线消失 / 恢复，单元状态保留）、`log 名字 [优先级] 文字`、`logs-fail user|system off|error|permission|hint`（假 journalctl 失败、无权限，或像没有 adm 组的用户读系统日志那样只给提示）、`calls`（收到的调用次数和违规）、`fail-starts 名字 on|off`（每次启动的 job 都失败，用来看门狗的"再启动一次"仍然失败）。看门狗和自动恢复定时器在伪造的 systemd 上的演示步骤见 `docs/specs/0005-m3-systemd.md` 第 4 节；`cat .dev/fake-systemd/restore.calls` 可以看到面板请求过哪些定时器。
+- **演示单元**：用户级 `demo-sysd-web`（运行、已启用、`Restart=always`、有错误日志）、`demo-sysd-worker`（停止、未启用）、`demo-sysd-failed`（失败，退出码 2）、`demo-sysd-flappy`（反复重启）、`demo-sysd-gone`（单元文件不存在，Spec 指向 `demo-sysd-missing.service`）；系统级 `cron.service`、`demo-system-nginx.service`（只读，日志没有权限）。另有跨 Provider 依赖的示例 `demo-dep-api`（process 服务，依赖 `local/systemd/demo-sysd-worker`，自动修复打开）：后台任务停着时它显示"等待依赖"，启动后台任务后它被自动拉起；启动它时勾"带上依赖"会先启动后台任务。不纳管的 `inbox-notes.service`、`Inbox-Backup.service`、模板 `inbox-tunnel@.service` 的实例 `inbox-tunnel@home.service` 出现在收件箱；`dbus.service`、`gnome-keyring-daemon.service` 的单元文件在 `/usr/lib/systemd/user/`，不出现。每个单元的环境变量里有假密钥 `fake-secret-5d2e8b17-not-a-real-key`，伪造的 systemd 从不把它返回给 Provider。
+- 需要在真实 systemd 上核对时，只能用临时的 `opstest-*.service`（内容为 sleep 循环），每次先经所有者批准，用完删除（SPEC-0005 第 5 节）。
 
 ### 对真实 Docker 只做只读核对
 
@@ -128,7 +168,7 @@ OPS_HOME=$PWD/.dev ./bin/ops logs -f some-unit
 | `internal/core` | 领域模型（UnitID、Unit/Spec、Phase/Health/Intent/Sync 与 `ComputeSync`、Capability、Event、Job、Principal、错误码、时钟）、依赖图算法、全部扩展点接口和泛型注册表 `Registry[T]`。不导入仓库内任何其它包 |
 | `internal/app` | 组装层：创建所有注册表和存储、检测开机会话、装配 Unit 表、Job 引擎、调和器、健康检查调度器、认证服务、资源采样和 HTTP 接口，`Run` 启动后台循环并在就绪后开始监听 |
 | `internal/api` | HTTP 层：`/api/v1` 路由与中间件、统一错误、SSE、静态前端托管；与 `api/openapi.yaml` 一一对应 |
-| `internal/auth` | 本地账号（argon2id）、会话与 CSRF、API 令牌、按来源的登录锁定 |
+| `internal/auth` | 本地账号（argon2id）、会话与 CSRF、API 令牌（`ops_pat_`、过期、模板与语句、迁移）、按来源的登录锁定 |
 | `internal/stats` | 资源统计环形缓冲 |
 | `internal/client` | CLI 使用的 API 客户端（含 SSE 读取） |
 | `internal/legacy` | 旧 `services.d/*.json` 到 Unit Spec 的转换 |
@@ -137,7 +177,7 @@ OPS_HOME=$PWD/.dev ./bin/ops logs -f some-unit
 | `internal/registry` | Unit 表（Spec + Status + 能力，计算 `sync`，发布状态事件）和语义校验器 |
 | `internal/reconcile` | 调和器：同步 Spec 与观测，定时全量核对，提交自动修复和健康重启的 Job |
 | `internal/jobs` | Job 引擎：计划（拓扑分层）、策略、幂等、单 Unit 互斥、执行、落库、审计 |
-| `internal/policy` | 策略注册表与内置策略 |
+| `internal/policy` | 策略注册表与内置策略（M3：禁区 → 显式拒绝 → 语句覆盖与资源范围 → 接入通道档位 → 允许） |
 | `internal/boot` | 开机会话：按内核 boot id 识别新开机、重置意图、记录就绪时间 |
 | `internal/events` | 进程内事件总线（发布不阻塞）和事件落库 |
 | `internal/store/specfs` | `units.d/*.yaml` 的读取、校验、原子写入和目录监听 |
@@ -145,6 +185,8 @@ OPS_HOME=$PWD/.dev ./bin/ops logs -f some-unit
 | `internal/provider/process` | process Provider：Spec 解析、监督状态机、运行记录 `run/<name>.json`、日志、资源统计 |
 | `internal/provider/process/runner` | Runner 扩展点；`runner/native` 是 fork/exec + setsid + pidfd 实现 |
 | `internal/provider/process/runtime` | Runtime 扩展点与 `python-venv`、`shell-login` 预设 |
+| `internal/provider/docker` | docker Provider：Engine API 白名单客户端、状态映射、事件、日志、资源、发现；`dockertest` 是伪造的守护进程 |
+| `internal/provider/systemd` | systemd Provider（ADR-0015）：D-Bus 方法白名单、状态映射、信号与 job 等待、journalctl 日志、cgroup 资源、发现；`systemdtest` 是伪造的 systemd |
 | `internal/probe` | tcp/http/cmd 健康检查和调度器 |
 | `internal/logs` | 文件 LogSource（尾部、跟随、跨轮转）与按大小轮转 |
 | `internal/procfs` | `/proc` 读取与带保护的信号发送（拒绝 pid/pgid ≤ 1 和管理器自身） |
@@ -287,6 +329,7 @@ npm 镜像配置在用户级 `~/.npmrc`，仓库里不提交 `.npmrc`。
 | `x-ops-enum-labels` | `{值: 文字}` | 枚举选项的显示文字 |
 | `x-ops-when` | `{同级字段: [取值...]}` | 只有同级字段取这些值时才显示 |
 | `x-ops-probes` | `{类型: Schema}` | 健康检查各类型的专属字段（由 Probe 注册表提供，`type` 切换时换一组字段） |
+| `x-ops-admin-only` | `true` | 只有管理员能设置的字段（`access_path`）：表单对非管理员只读显示，服务端另行拒绝 |
 
 后端返回的 Schema 用 `make web-fixtures` 固化进前端测试夹具，前端测试因此测的是后端真实给出的注解。
 

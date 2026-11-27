@@ -1,17 +1,12 @@
 <script setup lang="ts">
 import {
   NButton,
-  NCheckboxGroup,
-  NCheckbox,
   NDataTable,
   NForm,
   NFormItem,
   NInput,
   NModal,
   NPopconfirm,
-  NRadioButton,
-  NRadioGroup,
-  NSelect,
   NSpace,
   NTag,
   useMessage,
@@ -21,9 +16,10 @@ import { computed, h, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import { api } from '@/api/client'
-import type { Token, TokenCreateRequest } from '@/api/types'
+import type { Statement, Token } from '@/api/types'
 import GroupSettings from '@/components/GroupSettings.vue'
 import StateView from '@/components/StateView.vue'
+import TokenCreateForm from '@/components/TokenCreateForm.vue'
 import { navCrumb } from '@/shell/nav'
 import { useSessionStore } from '@/stores/session'
 import { useTokensStore } from '@/stores/tokens'
@@ -32,8 +28,6 @@ import CardHead from '@/ui/CardHead.vue'
 import PageHead from '@/ui/PageHead.vue'
 import { errorMessage } from '@/utils/errors'
 import { formatTime } from '@/utils/format'
-
-type Scope = NonNullable<TokenCreateRequest['scopes']>[number]
 
 const tokens = useTokensStore()
 const session = useSessionStore()
@@ -44,46 +38,14 @@ const isUser = computed(() => session.me?.principal.kind === 'user')
 
 // --- tokens -----------------------------------------------------------------
 const showCreate = ref(false)
-const form = ref<{ name: string; kind: 'token' | 'agent'; scopes: Scope[]; expires: string }>({
-  name: '',
-  kind: 'token',
-  scopes: ['read'],
-  expires: '',
-})
-const formError = ref('')
-const creating = ref(false)
 const secret = ref<string | null>(null)
 
-const expiresOptions = computed(() => [
-  { label: t('settings.expiresOptions.never'), value: '' },
-  { label: t('settings.expiresOptions.d7'), value: '168h' },
-  { label: t('settings.expiresOptions.d30'), value: '720h' },
-  { label: t('settings.expiresOptions.d90'), value: '2160h' },
-])
-
 function openCreate(): void {
-  form.value = { name: '', kind: 'token', scopes: ['read'], expires: '' }
-  formError.value = ''
   showCreate.value = true
 }
 
-async function create(): Promise<void> {
-  if (!form.value.name.trim()) return void (formError.value = t('settings.nameRequired'))
-  if (form.value.scopes.length === 0) return void (formError.value = t('settings.scopeRequired'))
-  creating.value = true
-  try {
-    secret.value = await tokens.create({
-      name: form.value.name.trim(),
-      kind: form.value.kind,
-      scopes: form.value.scopes,
-      expires_in: form.value.expires || undefined,
-    })
-    showCreate.value = false
-  } catch (e) {
-    formError.value = errorMessage(e, t, te)
-  } finally {
-    creating.value = false
-  }
+function created(s: string): void {
+  secret.value = s
 }
 
 async function copySecret(): Promise<void> {
@@ -104,52 +66,94 @@ async function revoke(tok: Token): Promise<void> {
   }
 }
 
+/** The template of a token, localised; "custom" when the rows were adjusted. */
+function templateLabel(tok: Token): string {
+  const name = tok.template
+  if (name && name !== 'custom' && te(`settings.templates.${name}`)) return t(`settings.templates.${name}`)
+  return t('settings.templates.custom')
+}
+
+/** The resource scope of a token's statements, in one line. */
+function scopeSummary(tok: Token): string {
+  const stmts = tok.statements ?? []
+  if (stmts.some((s: Statement) => s.resources?.all)) return t('settings.scopeSummary.all')
+  const providers = new Set<string>()
+  const units = new Set<string>()
+  for (const s of stmts) {
+    for (const p of s.resources?.providers ?? []) providers.add(p)
+    for (const u of s.resources?.units ?? []) units.add(u)
+  }
+  const parts: string[] = []
+  if (providers.size) parts.push(t('settings.scopeSummary.providers', { list: [...providers].join(', ') }))
+  if (units.size) parts.push(t('settings.scopeSummary.units', { count: units.size }))
+  return parts.length ? parts.join(' · ') : t('settings.scopeSummary.none')
+}
+
 const columns = computed<DataTableColumns<Token>>(() => [
   {
     title: t('settings.tokenName'),
     key: 'name',
+    minWidth: 180,
     render: (tok) => [
       tok.name,
-      tok.revoked_at
-        ? h(NTag, { size: 'tiny', type: 'error', bordered: false, style: 'margin-left:6px' }, () =>
-            t('settings.revoked'),
-          )
-        : null,
+      ...(tok.kind === 'agent'
+        ? [
+            h(NTag, { size: 'tiny', type: 'info', bordered: false, style: 'margin-left:6px' }, () =>
+              t('settings.tokenKinds.agent'),
+            ),
+          ]
+        : []),
+      ...(tok.revoked_at
+        ? [
+            h(NTag, { size: 'tiny', type: 'error', bordered: false, style: 'margin-left:6px' }, () =>
+              t('settings.revoked'),
+            ),
+          ]
+        : []),
     ],
   },
   {
-    title: t('settings.tokenKind'),
-    key: 'kind',
-    width: 100,
-    render: (tok) => t(`settings.tokenKinds.${tok.kind}`),
+    title: t('settings.template'),
+    key: 'template',
+    width: 110,
+    render: (tok) => templateLabel(tok),
   },
   {
-    title: t('settings.scopes'),
-    key: 'scopes',
-    render: (tok) => tok.scopes.map((s) => t(`settings.scopeNames.${s}`)).join(', '),
-  },
-  {
-    title: t('settings.createdAt'),
-    key: 'created_at',
-    width: 170,
-    render: (tok) => formatTime(tok.created_at),
-  },
-  {
-    title: t('settings.lastUsed'),
-    key: 'last_used_at',
-    width: 170,
-    render: (tok) => formatTime(tok.last_used_at) || t('time.never'),
+    title: t('settings.scope'),
+    key: 'scope',
+    minWidth: 160,
+    render: (tok) => scopeSummary(tok),
   },
   {
     title: t('settings.expiresAt'),
     key: 'expires_at',
-    width: 170,
-    render: (tok) => formatTime(tok.expires_at) || t('settings.expiresOptions.never'),
+    width: 180,
+    render: (tok) => {
+      if (tok.expires_at) return formatTime(tok.expires_at)
+      return h(NTag, { size: 'tiny', type: 'warning', bordered: false }, () => t('settings.expirySuggested'))
+    },
+  },
+  {
+    title: t('settings.lastUsed'),
+    key: 'last_used_at',
+    minWidth: 190,
+    render: (tok) => {
+      if (!tok.last_used_at) return t('time.never')
+      const at = formatTime(tok.last_used_at)
+      return tok.last_used_ip ? `${at} · ${tok.last_used_ip}` : at
+    },
+  },
+  {
+    title: t('settings.format'),
+    key: 'format',
+    width: 100,
+    render: (tok) => t(`settings.formats.${tok.format}`),
   },
   {
     title: '',
     key: 'actions',
     width: 90,
+    align: 'right',
     render: (tok) =>
       tok.revoked_at
         ? null
@@ -217,7 +221,7 @@ onMounted(() => void tokens.load())
             :row-key="(tok: Token) => tok.id"
             size="small"
             :bordered="false"
-            :scroll-x="900"
+            :scroll-x="1080"
           />
         </div>
       </StateView>
@@ -253,51 +257,13 @@ onMounted(() => void tokens.load())
       </div>
     </Card>
 
-    <NModal
-      v-model:show="showCreate"
-      preset="card"
-      :title="t('settings.createToken')"
-      style="max-width: 460px"
-    >
-      <NForm @submit.prevent="create">
-        <NFormItem :label="t('settings.tokenName')">
-          <NInput v-model:value="form.name" maxlength="100" />
-        </NFormItem>
-        <NFormItem :label="t('settings.tokenKind')">
-          <NRadioGroup v-model:value="form.kind">
-            <NRadioButton value="token">{{ t('settings.tokenKinds.token') }}</NRadioButton>
-            <NRadioButton value="agent">{{ t('settings.tokenKinds.agent') }}</NRadioButton>
-          </NRadioGroup>
-        </NFormItem>
-        <NFormItem :label="t('settings.scopes')">
-          <NCheckboxGroup v-model:value="form.scopes">
-            <NSpace>
-              <NCheckbox value="read">{{ t('settings.scopeNames.read') }}</NCheckbox>
-              <NCheckbox value="operate">{{ t('settings.scopeNames.operate') }}</NCheckbox>
-              <NCheckbox value="admin">{{ t('settings.scopeNames.admin') }}</NCheckbox>
-            </NSpace>
-          </NCheckboxGroup>
-        </NFormItem>
-        <NFormItem :label="t('settings.expires')">
-          <NSelect v-model:value="form.expires" :options="expiresOptions" />
-        </NFormItem>
-        <p v-if="formError" class="error" role="alert">{{ formError }}</p>
-      </NForm>
-      <template #footer>
-        <NSpace justify="end">
-          <NButton @click="showCreate = false">{{ t('common.cancel') }}</NButton>
-          <NButton type="primary" :loading="creating" @click="create">{{
-            t('settings.createToken')
-          }}</NButton>
-        </NSpace>
-      </template>
-    </NModal>
+    <TokenCreateForm v-model:show="showCreate" @created="created" />
 
     <NModal
       :show="secret !== null"
       preset="card"
       :title="t('settings.secretTitle')"
-      style="max-width: 520px"
+      :style="{ width: 'min(520px, calc(100vw - 32px))' }"
       @close="secret = null"
     >
       <p class="warn-note">{{ t('settings.secretHint') }}</p>

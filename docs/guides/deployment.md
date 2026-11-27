@@ -137,6 +137,47 @@ http:
 - 改完之后，内网的 `http://<IP>:7778` 不再可用。监听只在本机，而且浏览器不会在明文 HTTP 下发送安全 Cookie。
 - 退回的方法：把这三项改回去，再重启面板。被托管的服务不受影响。
 
+## 接入通道（登录前必读）
+
+frpc 这样的服务是**接入通道**：面板和 SSH 都要经过它。一旦在远程把它停掉，你就再也连不进来，只能到机器前面或在内网里恢复。面板为此提供一处部署者策略（[ADR-0013](../adr/0013-access-path-and-nginx.md)、SPEC-0005 3.4），**只能在配置文件里改，没有任何 API 能改它**：
+
+```yaml
+policy:
+  access_path: locked            # locked | confirm | off，默认 confirm
+  access_path_recovery_timeout: 30s  # 看门狗等恢复的时间
+```
+
+| 档位 | 管理员（网页会话、本机 CLI） | 令牌、AI |
+|---|---|---|
+| `locked` | 拒绝一切关闭动作 | 拒绝 |
+| `confirm`（默认） | 输入名称确认后可以关闭，可设"N 分钟后自动恢复" | 只有带 `access_path:close` 权限的令牌才行 |
+| `off` | 与普通受保护服务相同 | 按普通权限 |
+
+- "关闭"指停止、禁用、删除、取消纳管，以及把单元上的 `access_path` 改成 `false`。**重启在任何档位都允许**。
+- 拒绝时返回 `403 forbidden`，`details.reason_code` 写明原因（`access_path_locked`、`access_path_needs_permission`）；演练（`dry_run`）给出同样的结论。
+- 批量操作和整组操作会跳过接入通道单元，计划里写"跳过：接入通道"。
+- 改档位要**改配置文件后重载或重启面板**（`systemctl --user reload ops`，或重启）：`policy.access_path` 只在启动/重载时读取一次，故意不提供修改它的接口，这样远程登录者、被盗令牌或 AI 都无法先把锁解开再关闭。
+- `locked` 下确实要停掉 frpc 时，只能在这台机器的本机终端里用 `systemctl --user stop <单元>`；面板只会显示"应开未开"。
+
+**把 frpc 标成接入通道**：在单元上加两个字段，只能由管理员会话或本机 CLI 设置（令牌会得到 403）：
+
+```yaml
+spec:
+  provider: systemd
+  enabled: true
+  access_path: true                                   # 自动包含 protected 的全部行为
+  access_check: {http: "http://127.0.0.1:7400/api/status", expect: frp_all_running}
+  systemd: {scope: user, unit: frpc.service}
+```
+
+`access_check` 是可选的本机 HTTP 探测：重启后除了单元回到运行，frpc 管理接口还要报告所有代理都是 `running`，才算恢复。
+
+**看门狗重启**：重启接入通道单元是一个在服务器上原子执行的任务（停止 → 启动 → 等待恢复）。默认 30 秒内没恢复就再启动一次；仍然失败时任务标为失败、单元保持"应运行"，由 Provider 的监督继续重试。判定要连续运行满 10 秒（`providers.systemd.recovery_stable` 可调）。
+
+**自动恢复**：`confirm` 档下停止时可选"N 分钟后自动恢复"，面板用 `systemd-run --user --on-active=<N>m --unit=ops-restore-<单元> systemctl --user start <单元>` 建一个临时定时器。**定时器由 systemd 持有，面板在这期间被关掉也照样恢复**；手动启动单元时先取消它。
+
+**没有 API 能改档位**：有测试遍历所有路由，确认没有能改 `policy.access_path` 的接口，单元文档里写 `policy` 也是未知字段。
+
 ## Docker（M2）
 
 - 面板经 unix socket 直接调 Docker Engine API。能访问 `docker.sock` 的程序等价于 root（可以创建带宿主机挂载的容器），所以运行面板的用户本来就在 `docker` 组里这一点要清楚：面板自己的能力边界靠代码白名单限制（只能列出、查看、启停、重启、改重启策略、读日志与资源、监听事件），没有创建、删除、执行命令、挂载的代码路径。

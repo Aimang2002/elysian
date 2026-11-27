@@ -21,7 +21,19 @@ const emit = defineEmits<{ delete: [] }>()
 const { t } = useI18n()
 const router = useRouter()
 const phone = useNarrow('(max-width: 767px)')
-const { busy, ask, alsoBoot, request, run } = useUnitActions(() => props.unit)
+const {
+  busy,
+  ask,
+  alsoBoot,
+  withDependencies,
+  withDependents,
+  restoreIn,
+  restoreOffered,
+  closable,
+  plan,
+  request,
+  run,
+} = useUnitActions(() => props.unit)
 
 const caps = computed(() => new Set(props.unit.capabilities))
 const active = computed(() =>
@@ -36,19 +48,36 @@ const solid = computed(() => choice.value.emphasis === 'solid')
 // is meant to run.
 const buttons = computed(() => {
   const out: UnitAction[] = []
+  // An access path unit keeps only its restart as a main button; the
+  // closing actions live in "more" (ADR-0013 section 7), and the deployment
+  // may hide them entirely.
+
   if (caps.value.has('start') && props.unit.status.phase !== 'running') out.push('start')
   if (caps.value.has('restart') && active.value) out.push('restart')
-  if (caps.value.has('stop') && (active.value || props.unit.status.intent !== 'stopped')) out.push('stop')
+  const closing = isAccessPath.value
+  if (
+    !closing &&
+    caps.value.has('stop') &&
+    (active.value || props.unit.status.intent !== 'stopped') &&
+    closable.value
+  )
+    out.push('stop')
   return out
 })
+const isAccessPath = computed(() => props.unit.unit.spec.access_path === true)
 
 const more = computed<DropdownOption[]>(() => {
   const out: DropdownOption[] = []
+  // ADR-0013: a locked access path unit cannot be closed from here, so the
+  // delete entry is not offered either.
   if (caps.value.has('edit')) {
     out.push({ key: 'edit', label: t('edit.edit'), props: { 'data-edit': '' } as object })
     out.push({ key: 'duplicate', label: t('edit.duplicate'), props: { 'data-duplicate': '' } as object })
   }
-  if (caps.value.has('delete')) {
+  if (isAccessPath.value && caps.value.has('stop') && closable.value) {
+    out.push({ key: 'stop', label: t('action.stop'), props: { 'data-stop': '' } as object })
+  }
+  if (caps.value.has('delete') && closable.value) {
     if (out.length) out.push({ key: 'd1', type: 'divider' })
     out.push({
       key: 'delete',
@@ -61,6 +90,7 @@ const more = computed<DropdownOption[]>(() => {
 
 function onMore(key: string): void {
   const [node = '', provider = '', name = ''] = props.unit.id.split('/')
+  if (key === 'stop') return request('stop')
   if (key === 'edit') void router.push({ name: 'unit-edit', params: { node, provider, name } })
   else if (key === 'duplicate') void router.push({ name: 'unit-new', query: { from: props.unit.id } })
   else if (key === 'delete') emit('delete')
@@ -103,8 +133,16 @@ const danger = {
         <NIcon :component="EllipsisHorizontal" :size="18" />
       </button>
     </NDropdown>
+    <p v-if="unit.access && !closable" class="locked" data-access-locked>
+      {{ t(`access.blocked.${unit.access.close_blocked_reason}`) }}
+    </p>
     <UnitActionDialog
       v-model:also-boot="alsoBoot"
+      v-model:with-dependencies="withDependencies"
+      v-model:with-dependents="withDependents"
+      v-model:restore-in="restoreIn"
+      :restore-offered="restoreOffered"
+      :plan="plan"
       :unit="unit"
       :ask="ask"
       @cancel="ask = null"

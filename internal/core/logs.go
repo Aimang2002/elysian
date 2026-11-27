@@ -27,6 +27,10 @@ type LogLine struct {
 	// rotated and the lines written before the rotation that had not been
 	// delivered yet could not be recovered. Text is empty.
 	Gap bool `json:"gap,omitempty"`
+	// Error marks a line the source itself classifies as an error (for
+	// journald: priority err or more severe). Sources that cannot tell
+	// leave it false.
+	Error bool `json:"error,omitempty"`
 }
 
 // LogStream yields log lines. Next blocks until a line is available; it

@@ -47,6 +47,14 @@ export interface ChangeOptions {
 export interface ActionOptions extends ChangeOptions {
   /** start: also turn on start-on-boot; stop: also turn it off. */
   setBoot?: boolean
+  /** The names of the protected units the caller confirmed (ADR-0013: an access path restart always asks). */
+  confirm?: string[]
+  /** stop of an access path unit: schedule an automatic restore, e.g. "10m". */
+  restoreIn?: string
+  /** start: also start dependencies that are not running (SPEC-0005 3.2). */
+  withDependencies?: boolean
+  /** stop: also stop the running units that depend on it. */
+  withDependents?: boolean
 }
 
 export const api = {
@@ -73,8 +81,12 @@ export const api = {
       body: {
         reason: o.reason,
         dry_run: o.dryRun,
+        ...(o.confirm?.length ? { confirm: o.confirm.join(',') } : {}),
+        ...(o.restoreIn && action === 'stop' ? { restore_in: o.restoreIn } : {}),
         ...(o.setBoot && action === 'start' ? { enable_boot: true } : {}),
         ...(o.setBoot && action === 'stop' ? { disable_boot: true } : {}),
+        ...(o.withDependencies && action === 'start' ? { with_dependencies: true } : {}),
+        ...(o.withDependents && action === 'stop' ? { with_dependents: true } : {}),
       },
       confirm: 'body',
     }),
@@ -100,7 +112,11 @@ export const api = {
    * A batch operation. With dryRun the planned job is the preview; confirm
    * lists the protected units the user typed (comma-separated by the API).
    */
-  batch: (action: BatchAction, targets: BatchTargets, o: ChangeOptions & { confirm?: string[] } = {}) =>
+  batch: (
+    action: BatchAction,
+    targets: BatchTargets,
+    o: ChangeOptions & { confirm?: string[]; withDependencies?: boolean; withDependents?: boolean } = {},
+  ) =>
     request<Job>('POST', '/actions/batch', {
       body: {
         action,
@@ -108,6 +124,8 @@ export const api = {
         reason: o.reason,
         dry_run: o.dryRun,
         ...(o.confirm?.length ? { confirm: o.confirm.join(',') } : {}),
+        ...(o.withDependencies && action === 'start' ? { with_dependencies: true } : {}),
+        ...(o.withDependents && action === 'stop' ? { with_dependents: true } : {}),
       },
       confirm: 'body',
     }),

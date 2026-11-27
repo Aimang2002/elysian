@@ -142,4 +142,13 @@ CREATE TABLE discovered_ignored (
 	PRIMARY KEY (provider, name)
 );
 `,
+	// 4: M3 fine-grained tokens (ADR-0014): statements, template, secret
+	// format, last client address. Converting old scopes into statements
+	// is done (and audited) by the auth service at start-up.
+	`
+ALTER TABLE tokens ADD COLUMN statements TEXT;
+ALTER TABLE tokens ADD COLUMN template TEXT;
+ALTER TABLE tokens ADD COLUMN format TEXT;
+ALTER TABLE tokens ADD COLUMN last_used_ip TEXT;
+`,
 }

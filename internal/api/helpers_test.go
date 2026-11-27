@@ -73,6 +73,12 @@ func newEnv(t *testing.T, mod func(*config.Config)) *env {
 	if mod != nil {
 		mod(&cfg)
 	}
+	// Never the real systemd: buses that do not exist (a dial of a default
+	// bus panics in tests).
+	if _, ok := cfg.Providers["systemd"]; !ok {
+		cfg.Providers["systemd"] = config.ProviderConfig{UserBus: "unix:path=" + filepath.Join(home, "no-user-bus"),
+			SystemBus: "unix:path=" + filepath.Join(home, "no-system-bus")}
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	a, err := app.New(ctx, cfg, app.Options{
 		BootID: func() (string, error) { return "boot-1", nil }, DisableHTTP: true,

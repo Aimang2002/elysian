@@ -33,7 +33,8 @@ type Options struct {
 	LockoutDuration  time.Duration
 }
 
-// TokenPrefix starts every API token.
+// TokenPrefix starts the pre-M3 API tokens, which stay valid until they
+// expire or are revoked (shown as "旧格式").
 const TokenPrefix = "opst_"
 
 // Service implements accounts, sessions and tokens.
@@ -88,7 +89,14 @@ func TokenPrincipal(t *core.Token) core.Principal {
 	if t.Kind == core.TokenKindAgent {
 		kind = core.PrincipalAgent
 	}
-	return core.Principal{Kind: kind, ID: t.ID, Name: t.Name, Scopes: t.Scopes, TokenID: t.ID, Tier: t.Tier}
+	stmts := t.Statements
+	tmpl := t.Template
+	if len(stmts) == 0 {
+		// Not migrated yet: the template of its old scopes.
+		tmpl = core.ScopeTemplate(t.Scopes)
+		stmts = core.TemplateStatements(tmpl)
+	}
+	return core.Principal{Kind: kind, ID: t.ID, Name: t.Name, Scopes: t.Scopes, TokenID: t.ID, Tier: t.Tier, Statements: stmts, Template: tmpl}
 }
 
 // CreateUser creates a local account.
@@ -290,9 +298,21 @@ func (s *Service) Logout(ctx context.Context, sess *core.Session) error {
 
 var errBadToken = core.NewError(core.CodeUnauthenticated, "invalid, expired or revoked token").WithHint("create a new token")
 
-// AuthenticateToken resolves a bearer token.
-func (s *Service) AuthenticateToken(ctx context.Context, secret string) (core.Principal, error) {
-	if !strings.HasPrefix(secret, TokenPrefix) || len(secret) > 200 {
+// AuthenticateToken resolves a bearer token presented from client address
+// ip (recorded as the token's last use). Both the ops_pat_ secrets and the
+// pre-M3 opst_ ones are accepted; a new-format secret with a wrong
+// checksum is refused before any lookup.
+func (s *Service) AuthenticateToken(ctx context.Context, secret, ip string) (core.Principal, error) {
+	if len(secret) > 200 {
+		return core.Principal{}, errBadToken
+	}
+	switch {
+	case strings.HasPrefix(secret, PATPrefix):
+		if !ValidPAT(secret) {
+			return core.Principal{}, errBadToken
+		}
+	case strings.HasPrefix(secret, TokenPrefix):
+	default:
 		return core.Principal{}, errBadToken
 	}
 	h := HashSecret(secret)
@@ -307,18 +327,39 @@ func (s *Service) AuthenticateToken(ctx context.Context, secret string) (core.Pr
 	if !equalHash(h, t.SecretHash) || !t.RevokedAt.IsZero() || (!t.ExpiresAt.IsZero() && !now.Before(t.ExpiresAt)) {
 		return core.Principal{}, errBadToken
 	}
-	if now.Sub(t.LastUsedAt) > time.Minute {
-		_ = s.opts.Store.TouchToken(ctx, t.ID, now)
+	if now.Sub(t.LastUsedAt) > time.Minute || t.LastUsedIP != ip {
+		_ = s.opts.Store.TouchToken(ctx, t.ID, now, ip)
 	}
 	return TokenPrincipal(t), nil
 }
 
+// Token lifetimes (ADR-0014 section 4).
+const (
+	DefaultTokenTTL = 30 * 24 * time.Hour
+	MaxTokenTTL     = 365 * 24 * time.Hour
+)
+
 // TokenRequest describes a token to create.
 type TokenRequest struct {
-	Name      string
-	Kind      core.TokenKind
-	Scopes    []core.Scope
+	Name string
+	Kind core.TokenKind
+	// Template (read, operate, admin, custom) and Statements: the grant.
+	// Without statements the template's are used. Scopes is the pre-M3
+	// form (read, operate, admin), mapped to its template.
+	Template   string
+	Statements []core.Statement
+	Scopes     []core.Scope
+	// ExpiresIn is the lifetime (0: DefaultTokenTTL; at most MaxTokenTTL).
 	ExpiresIn time.Duration
+	// NeverExpires creates a token without expiry; only allowed when
+	// AllowNever is set (an admin session that confirmed it, or the local
+	// CLI set-up).
+	NeverExpires bool
+	AllowNever   bool
+	// Creator is the principal creating the token: a token can never
+	// create one, and a user can only grant what it holds itself. The
+	// zero principal is the manager itself (ops admin).
+	Creator   core.Principal
 	CreatedBy string
 }
 
@@ -335,33 +376,101 @@ func (s *Service) CreateToken(ctx context.Context, req TokenRequest) (core.Token
 	if req.Kind != core.TokenKindToken && req.Kind != core.TokenKindAgent {
 		return core.Token{}, "", core.Errorf(core.CodeInvalidArgument, "invalid token kind %q", req.Kind)
 	}
-	if len(req.Scopes) == 0 {
-		return core.Token{}, "", core.NewError(core.CodeInvalidArgument, "at least one scope is required (read, operate, admin)")
+	if !req.Creator.IsZero() && req.Creator.Kind != core.PrincipalUser {
+		return core.Token{}, "", core.NewError(core.CodeForbidden, "only a user can create tokens; tokens cannot create tokens")
 	}
-	for _, sc := range req.Scopes {
-		switch sc {
-		case core.ScopeRead, core.ScopeOperate, core.ScopeAdmin:
-		default:
-			return core.Token{}, "", core.Errorf(core.CodeInvalidArgument, "invalid scope %q", sc)
-		}
-	}
-	if req.ExpiresIn < 0 {
-		return core.Token{}, "", core.NewError(core.CodeInvalidArgument, "expiry must be positive")
-	}
-	secret, err := randomSecret(TokenPrefix)
+	stmts, template, err := grantOf(req)
 	if err != nil {
 		return core.Token{}, "", err
 	}
+	for i, st := range stmts {
+		if err := st.Validate(); err != nil {
+			return core.Token{}, "", core.AsError(err).WithDetail("statement", i)
+		}
+	}
+	if !req.Creator.IsZero() {
+		if err := withinCreator(req.Creator, stmts); err != nil {
+			return core.Token{}, "", err
+		}
+	}
 	now := s.opts.Clock.Now()
+	var expires time.Time
+	switch {
+	case req.NeverExpires && !req.AllowNever:
+		return core.Token{}, "", core.NewError(core.CodeForbidden, "only an admin session can create a token that never expires, after confirming it")
+	case req.NeverExpires:
+		if req.Kind == core.TokenKindAgent {
+			return core.Token{}, "", core.NewError(core.CodeInvalidArgument, "agent credentials must expire")
+		}
+	case req.ExpiresIn < 0:
+		return core.Token{}, "", core.NewError(core.CodeInvalidArgument, "expiry must be positive")
+	case req.ExpiresIn > MaxTokenTTL:
+		return core.Token{}, "", core.NewError(core.CodeInvalidArgument, "a token can live at most one year (8760h)")
+	case req.ExpiresIn == 0:
+		expires = now.Add(DefaultTokenTTL)
+	default:
+		expires = now.Add(req.ExpiresIn)
+	}
+	secret, err := NewPAT()
+	if err != nil {
+		return core.Token{}, "", err
+	}
 	t := core.Token{ID: randomID("t_"), Name: name, Kind: req.Kind, SecretHash: HashSecret(secret), Scopes: req.Scopes,
-		CreatedBy: req.CreatedBy, CreatedAt: now}
-	if req.ExpiresIn > 0 {
-		t.ExpiresAt = now.Add(req.ExpiresIn)
+		Statements: stmts, Template: template, Format: core.TokenFormatPAT, CreatedBy: req.CreatedBy, CreatedAt: now, ExpiresAt: expires}
+	if t.Scopes == nil {
+		t.Scopes = []core.Scope{}
 	}
 	if err := s.opts.Store.CreateToken(ctx, t); err != nil {
 		return core.Token{}, "", err
 	}
 	return t, secret, nil
+}
+
+// grantOf resolves a request's statements and template name.
+func grantOf(req TokenRequest) ([]core.Statement, string, error) {
+	switch {
+	case len(req.Statements) > 0:
+		tmpl := req.Template
+		if tmpl == "" {
+			tmpl = core.TemplateCustom
+		}
+		return req.Statements, tmpl, nil
+	case req.Template != "" && req.Template != core.TemplateCustom:
+		st := core.TemplateStatements(req.Template)
+		if st == nil {
+			return nil, "", core.Errorf(core.CodeInvalidArgument, "unknown template %q (read, operate, admin, custom)", req.Template)
+		}
+		return st, req.Template, nil
+	case len(req.Scopes) > 0:
+		for _, sc := range req.Scopes {
+			switch sc {
+			case core.ScopeRead, core.ScopeOperate, core.ScopeAdmin:
+			default:
+				return nil, "", core.Errorf(core.CodeInvalidArgument, "invalid scope %q", sc)
+			}
+		}
+		tmpl := core.ScopeTemplate(req.Scopes)
+		return core.TemplateStatements(tmpl), tmpl, nil
+	}
+	return nil, "", core.NewError(core.CodeInvalidArgument, "a token needs a template or statements")
+}
+
+// withinCreator refuses statements that grant more than the creator holds:
+// every allowed permission must be one the creator holds on all resources
+// its statements cover (users hold their role's).
+func withinCreator(creator core.Principal, stmts []core.Statement) error {
+	own := creator.EffectiveStatements()
+	for _, st := range stmts {
+		if st.Effect != core.EffectAllow {
+			continue
+		}
+		for _, p := range st.Permissions {
+			if g := core.CheckStatements(own, p, nil); !g.Allowed {
+				return core.Errorf(core.CodeForbidden, "a token cannot get %s: its creator does not hold it", p).WithDetail("permission", string(p))
+			}
+		}
+	}
+	return nil
 }
 
 // ListTokens lists tokens without secrets.
@@ -372,6 +481,56 @@ func (s *Service) ListTokens(ctx context.Context) ([]core.Token, error) {
 // RevokeToken revokes a token.
 func (s *Service) RevokeToken(ctx context.Context, id string) error {
 	return s.opts.Store.RevokeToken(ctx, id, s.opts.Clock.Now())
+}
+
+// MigratedToken is one token MigrateTokens converted.
+type MigratedToken struct {
+	ID       string
+	Name     string
+	Scopes   []core.Scope
+	Template string
+}
+
+// MigrateTokens gives every token that still only has the pre-M3 scopes
+// the statements of its template (read, operate, admin; admin without the
+// forbidden zone). Expiry and secrets are kept. It is idempotent and
+// returns what it converted, for the audit.
+func (s *Service) MigrateTokens(ctx context.Context) ([]MigratedToken, error) {
+	toks, err := s.opts.Store.ListTokens(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var out []MigratedToken
+	for _, t := range toks {
+		if len(t.Statements) > 0 {
+			continue
+		}
+		tmpl := core.ScopeTemplate(t.Scopes)
+		stmts := core.TemplateStatements(tmpl)
+		if stmts == nil {
+			stmts = []core.Statement{}
+		}
+		if err := s.opts.Store.SetTokenGrant(ctx, t.ID, stmts, tmpl); err != nil {
+			return out, err
+		}
+		out = append(out, MigratedToken{ID: t.ID, Name: t.Name, Scopes: t.Scopes, Template: tmpl})
+	}
+	return out, nil
+}
+
+// LocalAdmin is the principal of the local channel: the oldest enabled
+// admin account, marked with the local channel.
+func (s *Service) LocalAdmin(ctx context.Context) (core.Principal, error) {
+	u, err := s.opts.Store.FirstAdmin(ctx)
+	if err != nil {
+		if core.IsCode(err, core.CodeNotFound) {
+			return core.Principal{}, core.NewError(core.CodeUnauthenticated, "no admin account exists").WithHint("create one with `ops admin create`")
+		}
+		return core.Principal{}, err
+	}
+	p := UserPrincipal(u)
+	p.Channel = core.ChannelLocal
+	return p, nil
 }
 
 // HasUsers reports whether any account exists.

@@ -229,7 +229,7 @@ metadata: { name: bticket-monitor, title: B站票务监控, group: monitor }
 spec:
   provider: systemd
   enabled: true
-  ref: { scope: user, unit: bticket-monitor.service }
+  systemd: { scope: user, unit: bticket-monitor.service }   # 纳管后不可改
 ```
 
 ### 5.3 通用字段
@@ -238,6 +238,7 @@ spec:
 |---|---|
 | `enabled` | 开机后是否应运行 |
 | `protected` | 受保护服务，停止/重启需要二次确认（见 13.3） |
+| `access_path` | 接入通道单元（见 13.3）；自动包含 `protected` 的全部行为，只能由管理员会话或本机通道设置 |
 | `depends_on` | 依赖的 Unit 及条件（`started` / `healthy`），决定批量启动顺序 |
 | `health` | 健康检查；与 Provider 无关，任何 Unit 都能配。`start_period` 是启动宽限期：实例启动后这段时间内检查失败不计入失败次数，健康显示为 `starting`，第一次通过即结束宽限期 |
 | `notify` | 该 Unit 的通知规则（覆盖全局规则） |
@@ -346,9 +347,19 @@ Provider 在启动时向注册表登记。核心对 Provider 的调用都带超�
 
 ### 6.4 systemd
 
-- 通过 D-Bus 对接，`scope: user` 走用户总线，`scope: system` 走系统总线。
-- 系统级单元的控制需要权限。启动时探测权限，没有权限则该 Unit 的 Capability 降为只读，前端自动隐藏启停按钮。
-- 订阅 `PropertiesChanged` 信号实现 `Watcher`；日志走 journald。
+对接方式见 [ADR-0015](../adr/0015-systemd-dbus.md)，行为规格见 [SPEC-0005](../specs/0005-m3-systemd.md) 3.1。
+
+- **Spec** 是 `spec.systemd: {scope, unit}`：`scope: user` 走用户总线（面板自己的用户管理器），`scope: system` 走系统总线；`unit` 以 `.service` 结尾，不能是模板单元。`Validate` 只查格式；单元不存在是预检警告。
+- **D-Bus 用 `github.com/godbus/dbus/v5`，方法有白名单**：两条总线都只能调用读取方法（`GetUnit`、`LoadUnit`、`ListUnitsByPatterns`、`Properties.Get` / `GetAll`）；用户总线另外可以调用 `ListUnitFilesByPatterns`、`Subscribe`、`StartUnit`、`StopUnit`、`RestartUnit`、`EnableUnitFiles`、`DisableUnitFiles`、`Reload`。白名单在调用处强制，测试用的伪造 systemd 记录收到的每个调用并证明没有白名单外的成员。控制方法只经用户总线的类型调用，系统总线的对象上没有这些方法。
+- **系统级单元只读**：`CapabilityLimiter` 收回启动、停止、重启、开机自启，`capability_notes` 写明 `system_scope_read_only`，界面按能力自动不显示这些按钮；对单个服务请求这些动作时，任务引擎在提交时就按能力返回 `unsupported`（对所有 Provider 都成立）。将来要控制系统级单元，先改 ADR-0015。
+- **状态映射**：`active`→运行，`activating` / `reloading`→启动中（子状态 `auto-restart` 是 systemd 按 `Restart=` 等待重启→等待重试），`deactivating`→停止中，`inactive` 且 `Result=success`→已停止，其余 `inactive` 与 `failed`→失败（`ExecMainStatus` 为退出码），单元不存在（`LoadState=not-found`）→未知（`unit_not_found`，与 `container_missing` 同样处理），总线不可用→未知（`systemd_unavailable`，`provider_unavailable`）。`NRestarts` 是重启次数，`UnitFileState` 是开机设置（`boot_setting.kind: unit_file_state`）。
+- **Watcher**：每次连上总线，先订阅信号（Manager 的 `JobRemoved`、`UnitNew`、`UnitRemoved`，单元对象的 `PropertiesChanged`，以及 systemd 的总线名换主人；用户总线再调 `Subscribe`），再全量观测，再按信号重读对应单元（不信任信号里的值，所以信号乱序无害）。systemd 会卸载没人引用的不活动单元并为此发信号，重新加载又会发信号；面板自己加载引起的这类信号不算变化，按信号重读时也不加载单元，避免"加载—卸载"循环。总线断开时只把这条总线上的单元标为未知，每次断开只发一次观测、只记一次日志，按退避重连（1 秒起，最长 30 秒），重连后全量观测。系统总线不调 `Subscribe`（不在它的白名单里），系统级单元因此另外每 10 秒观测一次。
+- **控制**（只限用户级）：`StartUnit` / `StopUnit` / `RestartUnit`（模式 `replace`，实现 `Restarter`），每个都等对应 job 的 `JobRemoved`（带超时，信号先于回复到达也能对上），以 job 结果为成败；开机自启是 `EnableUnitFiles` / `DisableUnitFiles` 后 `Reload`（实现 `BootToggler`）。自动修复默认关闭（`Defaulter`），systemd 有自己的 `Restart=`；删除只移除面板配置（`DeletePolicy`）。
+- **日志**：`journalctl [--user] -u <单元> -o json --no-pager`，带行数、起始时间，跟随时加 `-f`；参数由代码固定拼装、不经 shell。`PRIORITY` ≤ 3 的行标为错误。journalctl 不存在、失败或没有权限读系统日志时返回 `logs_unavailable` 并写明原因。可执行文件路径可配置，测试和开发实例用假的 journalctl。
+- **资源**：按单元的 `ControlGroup` 读 `/sys/fs/cgroup/<路径>` 下的 `cpu.stat`、`memory.current`、`cgroup.procs`，接入现有采样器。
+- **发现**：只列出单元文件在 `~/.config/systemd/user/` 下的用户级 service 单元（模板单元不列，它们已加载的实例列出）；系统自带的单元和系统级单元不列。**面板自己所在的单元**（由 `/proc/self/cgroup` 得出）永不发现，手写的 Spec 指向它时校验失败。纳管按 `UnitFileState` 预选开机自启，既不启动也不停止单元，也不改单元文件。
+- **开机**：用户级单元由 systemd 自己在开机时拉起，`boot.start` 看到已在运行就按"已在运行"跳过；没起来的由 `boot.start` 补启动。
+- **配置**：`providers.systemd.user_bus` / `system_bus`（D-Bus 地址，默认当前用户的会话总线和 `/run/dbus/system_bus_socket`）、`journalctl`、`cgroup_root`、`timeout`。测试进程拨号默认总线会直接 panic，开发与测试一律用伪造的 systemd（`cmd/fake-systemd`，见开发指南）。
 
 ### 6.5 预留的 Provider
 
@@ -376,6 +387,7 @@ Provider 在启动时向注册表登记。核心对 Provider 的调用都带超�
 
 - 只对"意图是运行、`sync` 为 `drifted`、阶段为 `stopped`"的 Unit 发起启动 Job（例如开机后还没起、管理器停机期间被外部停掉）。阶段为 `exited`、`failed` 的 Unit 是按自身重启策略结束的，调和器不覆盖重启策略，只展示漂移。
 - 同一个 Unit 两次自动修复之间有最小间隔，避免反复提交。
+- **等待依赖**（SPEC-0005 3.2）：发起修复前先看 Unit 的直接依赖（任何 Provider 的都算）：依赖不存在、没在运行，或 `condition: healthy` 时没健康，就不提交，状态的 `waiting_for` 写明依赖名，界面显示"等待依赖 X"；依赖的状态一变就重新看等它的 Unit，就绪时立即修复。依赖本身也漂移并允许修复时，它先被修复，于是整条链按拓扑顺序恢复。
 - 健康检查配置了 `on_unhealthy: restart` 时，每个"不健康期"只提交一次重启 Job；重启后是新的实例，健康状态从 `unknown` 重新开始计算。
 - 崩溃后的退避重启是 Provider 自身的监督行为（process Provider 按 `restart` 策略执行，Docker、systemd 用各自的机制），不经过调和器，也不生成 Job（见 [ADR-0010](../adr/0010-crash-restart-is-provider-supervision.md)）。
 - 调和器发起的 Job 使用 `system` 主体（`system:reconciler`），同样经过策略层、落库和审计。
@@ -392,7 +404,14 @@ Provider 在启动时向注册表登记。核心对 Provider 的调用都带超�
 
 ### 7.3 依赖编排
 
-`depends_on` 构成有向无环图。批量启动时按拓扑顺序、分层并行；`condition: healthy` 会等依赖健康后才启动下一层。停止时反向。保存 Spec 时检查环。只对本次 Job 范围内的依赖排序；范围外的依赖既不启动也不等待（跨范围编排在 M3）。
+`depends_on` 构成有向无环图。批量启动时按拓扑顺序、分层并行；`condition: healthy` 会等依赖健康后才启动下一层。停止时反向。保存 Spec 时检查环，并检查依赖目标存在。依赖可以跨 Provider：`depends_on` 写名字或完整 ID（例如 process 服务依赖 `local/docker/db` 或 `local/systemd/x`），完整 ID 里的 Provider 必须与那个服务一致。
+
+依赖跨出本次操作的范围时（SPEC-0005 3.2，任务引擎提交时由 `jobs.Expand` 计算）：
+
+- **启动**（单个、批量、整组）：请求带 `with_dependencies` 时，目标依赖闭包里所有没在运行的服务一起加入本次 Job（步骤标 `added: dependency`，界面写"因依赖加入"），按拓扑分层、照常等 `condition: healthy`；面板不能启动的依赖（没有 `start` 能力，例如只读的系统级单元）不加入，只给警告。不带时计划只给警告"依赖 X 未在运行"。API 默认不带，界面默认勾选。
+- **停止**：计划列出所有正在运行、且直接或间接依赖目标的服务作为警告；带 `with_dependents` 时它们一起停止（`added: dependent`），按反向拓扑先停依赖方；受保护的依赖方同样要确认名称。
+- 加入的服务和目标一起经过策略层；任何一个不被允许，整个计划被拒绝，拒绝理由写明是哪一个。加入的服务也记在 Job 的 `targets` 里。
+- 计划的 `warnings` 只是提示，不阻止执行。
 
 ### 7.4 开机
 
@@ -402,7 +421,7 @@ Provider 在启动时向注册表登记。核心对 Provider 的调用都带超�
 4. 全部就绪或超过 `boot.settle_timeout`（默认 5 分钟）时会话结束，结论写入数据库并发布 `boot.settled`；此后结论只读，管理器重启不会重算。
 5. 管理器在开机过程中重启（同一个 boot id）：会话接着跟踪；被中断的 `boot.start` 标为中断，只给还没起来的 Unit 补提交一个 `boot.start`。
 
-开发实例可以模拟一次新的开机（`ops serve --dev` 才有，见开发指南）。已知限制：`boot.start` 结束后，调和器仍会按 `auto_repair` 修复失败或被跳过的 Unit，它不看依赖关系（M3 处理）。
+开发实例可以模拟一次新的开机（`ops serve --dev` 才有，见开发指南）。`boot.start` 结束后，调和器按 `auto_repair` 修复失败或被跳过的 Unit 时同样遵守依赖（见 7.1 的"等待依赖"）：直接依赖没在运行（或 `condition: healthy` 时没健康）就不提交修复，状态的 `waiting_for` 写明在等谁，依赖就绪后的下一次核对再修复；依赖链按拓扑顺序依次修复。
 
 ---
 
@@ -551,17 +570,42 @@ Notifier 接口 `Send(ctx, Message)`，只负责"把一条消息送到某个渠�
 - 本系统的本质是"通过网页执行任意命令"，所以：编辑 Spec 仅管理员可做；所有写操作校验 CSRF；所有变更进审计。
 - 密钥不进 Spec、不进日志、不出 API。
 
-### 13.3 受保护服务
+### 13.3 受保护服务与接入通道
 
-`protected: true` 的 Unit（典型是 frp）停止或重启需要输入名称确认。原因很具体：**面板本身经 frp 的 `ops-panel` 代理对外，SSH 也经 frp 的 `shine-ssh`**，在网页上停掉 frp 等于把自己锁在外面。重启受保护服务时由后端作为一个原子 Job 完成（停 + 启都在服务器本地执行），不依赖浏览器连接保持。
+`protected: true` 的 Unit 停止或重启需要输入名称确认。原因很具体：**面板本身经 frp 对外，SSH 也经 frp**，在网页上停掉 frp 等于把自己锁在外面。
 
-### 13.4 主体与策略层
+`access_path: true` 是更强的属性（[ADR-0013](../adr/0013-access-path-and-nginx.md)）：它自动包含 `protected` 的全部行为，并且"能不能远程关掉它"由部署者在配置文件里定的档位决定，API 改不了档位。关闭类动作指停止、禁用、删除、取消纳管，以及把 `access_path` 改为 `false`。
 
-每个请求都归属于一个**主体**（Principal），类型有三种：`user`（登录的人）、`token`（脚本和 CLI）、`agent`（AI）。管理器自身的组件（调和器、健康检查、开机会话）发起的 Job 使用第四种内部主体 `system`，它不能通过 API 获得。
+| `policy.access_path` | 管理员会话（含本机通道） | 令牌、AI |
+|---|---|---|
+| `locked` | 拒绝 | 拒绝 |
+| `confirm`（默认） | 允许，输入名称确认 | 只有带 `access_path:close` 的语句才允许 |
+| `off` | 与普通受保护服务相同 | 按普通权限 |
 
-所有变更在生成 Job 之前都经过**策略层**：输入是（主体、动作、目标、上下文），输出是 `allow`、`deny` 或 `require_approval`。策略层是独立扩展点，第一版内置基于风险等级的规则。完整设计见 [AI 接入与安全](ai-access.md)。
+- 拒绝时返回 `forbidden`，原因码 `access_path_locked`，写明当前档位；演练（`dry_run`）给出同样的结论。
+- 批量与整组操作默认跳过接入通道单元，计划里写"跳过：接入通道"，其余步骤照常执行。
+- **重启**在所有档位下都允许，并且带看门狗：后端把它做成一个原子 Job（停止 → 启动 → 等待恢复），恢复由 Provider 的可选接口 `RecoveryChecker` 判定（systemd：回到 `active` 并连续运行满 10 秒；单元可以另配本机 HTTP 探测，内置判定 `frp_all_running` 要求 frpc 管理接口报告所有代理都在运行）。默认 30 秒内没恢复就再启动一次，仍失败则 Job 失败、Unit 保持"应运行"。
+- **自动恢复定时器**：`confirm` 档下关闭时可选择 N 分钟后自动恢复，定时器由 systemd 持有（`systemd-run --user --on-active=…`），面板在这期间被关掉也照样触发；手动启动时先取消定时器。
+- 界面把接入通道单元集中在总览最上方的 `ACCESS · 接入通道` 板块（带锁标记），主操作是"重启"；关闭类操作按后端返回的可用动作显示，`locked` 时注明"已由部署者锁定"。
+- 重启和恢复判定都在服务端执行，不依赖浏览器连接（面板自己也可能经过这条通道）。
 
-这一层从骨架阶段就存在，即使当时只有一个管理员、规则只有"全部允许"——以后加 AI 和多用户时不需要改调用路径。
+### 13.4 主体、权限与策略层
+
+每个请求都归属于一个**主体**（Principal），类型有四种：`user`（登录的人）、`token`（脚本和 CLI）、`agent`（AI）、`system`（管理器自身的组件：调和器、健康检查、开机会话；不能通过 API 获得）。
+
+主体持有若干**授权语句**，每条是"权限 × 资源范围 × 效果"（[ADR-0014](../adr/0014-fine-grained-permissions.md)）：
+
+- 权限是固定词表（`internal/core/permissions.go`，带版本），格式 `资源:动作`，例如 `units:read`、`units:control`、`units:stop`、`access_path:close`；`tokens:manage`、`policy:manage`、`automation:resume` 是**禁区**，只有 `user` 主体能做，任何令牌或 AI 都拿不到。
+- 资源范围三选一：全部、按来源（`providers`）、按服务（`units`）。
+- 效果 M3 只有 `allow` 和 `deny`；`require_approval` 和条件在 M5。
+
+每个 API 操作在 `api/openapi.yaml` 里用 `x-ops-permission` 标注它需要的权限，测试保证没有遗漏、取值在词表内、路由与文档一一对应。用户按角色取语句（管理员、操作员、只读），令牌按创建时的模板或逐项选择取语句。
+
+所有变更在生成 Job 之前都经过**策略层**：输入是（主体、权限、动作、目标、上下文），输出是 `allow` 或 `deny`（M5 增加 `require_approval`）。判定顺序：禁区 → 显式拒绝 → 语句覆盖与资源范围 → 接入通道档位（13.3）→ 允许；默认拒绝，批量和整组要求每个目标都被覆盖。只读接口按资源范围过滤结果而不是报错。风险等级仍然计算并写进审计，但 M3 起不再决定放行。策略层是独立扩展点。
+
+**本机通道**：面板同时监听 `$OPS_HOME/run/ops.sock`（0600），用 `SO_PEERCRED` 取对端 uid，等于面板自身 uid 时按本机管理员会话处理（渠道 `local`），其它 uid 拒绝；本地 CLI 默认走它，不再需要 `cli-token`。经 TCP 来的请求永不算本机，不论来源地址和 `X-Forwarded-For` 是什么。套接字上的请求同样过策略层和审计。
+
+完整设计见 [AI 接入与安全](ai-access.md)；M5 的内容（审批、条件、委托、临时凭证、MCP）在那里标注为"待 M5"。
 
 ---
 
@@ -575,7 +619,7 @@ Vue 3 + TypeScript + Vite + Pinia + Vue Router + Naive UI。构建产物内嵌�
 
 | 页面 | 内容 |
 |---|---|
-| **总览** | 标题区的摘要是开机信息（开机时间、已运行时长、开机结论三种形态：开机中：已就绪 N / 共 M；全部就绪及用时；有未就绪时醒目、可点开），开发实例上可模拟开机；**状态卡**用一句话给出结论（`OPS · NOMINAL` / `ATTENTION` / `DEGRADED`，某个来源连不上时为 DEGRADED 并写明原因）和四个读数（运行正常、需要处理、手动暂停、状态未知；有进行中的服务时加第五格），每个读数链接到筛选后的服务列表；**需要处理卡**按严重程度列出服务，每行只给一个主操作（由 `status/primary-action.ts` 决定，同一个函数用于列表和详情），"全部启动"先预览，没有需要处理的服务时整张卡不显示；**来源板块**按 `/providers` 的 `display` 自动生成（Docker 容器、程序与脚本，M3 之后自动出现系统服务），每行有近一小时 CPU 迷你曲线，板块头有"整组操作"菜单（启动、停止、重启本来源的全部服务，先预览）。不再有"按分组"视图，分组留在服务列表里作筛选和批量范围 |
+| **总览** | 标题区的摘要是开机信息（开机时间、已运行时长、开机结论三种形态：开机中：已就绪 N / 共 M；全部就绪及用时；有未就绪时醒目、可点开），开发实例上可模拟开机；**状态卡**用一句话给出结论（`OPS · NOMINAL` / `ATTENTION` / `DEGRADED`，某个来源连不上时为 DEGRADED 并写明原因）和四个读数（运行正常、需要处理、手动暂停、状态未知；有进行中的服务时加第五格），每个读数链接到筛选后的服务列表；**需要处理卡**按严重程度列出服务，每行只给一个主操作（由 `status/primary-action.ts` 决定，同一个函数用于列表和详情），"全部启动"先预览，没有需要处理的服务时整张卡不显示；**接入通道板块**（`ACCESS · 接入通道`，带锁标记，有这类单元时才出现）把 frpc 等接入通道单元单独列出，主操作是"重启"（带看门狗），关闭类操作按后端返回的 `access.closable` 显示，批量与整组操作跳过它们；**来源板块**按 `/providers` 的 `display` 自动生成（Docker 容器、程序与脚本，M3 之后自动出现系统服务），每行有近一小时 CPU 迷你曲线，板块头有"整组操作"菜单（启动、停止、重启本来源的全部服务，先预览）。不再有"按分组"视图，分组留在服务列表里作筛选和批量范围 |
 | **服务列表** | 筛选栏（状态——与总览读数一致的五组，来源、分组、搜索；地址里的 `?sync=` 等参数就是筛选，点总览读数或前进后退都会应用）；表格放在卡片里（行高 56，状态、名称与服务名两行、来源代码、分组、开机自启、说明、固定在右侧的操作列：一个主操作加"更多"菜单，正常的服务没有主操作）；表格视图多选后批量启动、停止、重启；"开机设置不一致"与状态说明（例如"容器不存在"）直接显示在行内；手机上改为与总览板块行相同结构的卡片列表（带迷你曲线） |
 | **批量预览与结果**（对话框） | 预览是服务器演练出的计划：分批的执行顺序、被跳过的服务及原因、受保护服务逐个输入名称；执行后实时显示每一步，结束时给出成功、失败、跳过的数量，失败的可点进详情 |
 | **服务详情** | 标题区（来源 / 服务标题、等宽的服务 ID、状态摘要、`links` 快捷入口）与操作（主操作实心、其余描边、停止用危险色描边，"更多"里是编辑、复制、删除——docker 上叫"取消纳管"；启停时可顺带改开机自启）；五格读数条（状态、已运行、PID 或容器 ID 短号、重启次数、开机自启开关）；"需重启才生效"提示与立即重启；**资源卡**（`METRICS · 资源`）：CPU 占用和内存两张 uPlot 图并排（窄屏上下排），范围 15 分钟 / 1 小时 / 6 小时 / 24 小时（记在浏览器里，默认 1 小时；15 分钟和 1 小时每 10 秒刷新、6 小时和 24 小时每分钟刷新，页面隐藏时暂停），悬停显示十字准星和提示框，缺样本处断开，没有数据或来源不报告资源时给出说明，"数据表"切换列出当前范围的点；**日志卡**：日志（深色终端面板，带时间列、"FOLLOW"指示和暂停）、事件、只读配置三个标签，从总览"查看日志"进来（`#logs`）时滚动到并聚焦这张卡；来源专属卡（面板注册表，如 docker 的镜像、容器 ID、端口、网络、日志驱动，"开机行为与容器重启策略不一致"的横幅及"以面板为准 / 以容器为准"两个按钮，开关开机自启会修改外部设置时先确认并写明旧值和新值）；能力不可用时说明原因（例如日志驱动不可读）；技术细节默认折叠 |

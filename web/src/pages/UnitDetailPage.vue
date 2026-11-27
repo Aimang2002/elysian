@@ -78,6 +78,11 @@ const panel = computed(() => (unit.value ? panelFor(unit.value.unit.spec.provide
 const title = computed(() => unit.value?.unit.metadata.title || unit.value?.unit.metadata.name || '')
 const sourceTitle = computed(() => (unit.value ? meta.displayOf(unit.value.unit.spec.provider).title : ''))
 const pres = computed(() => (unit.value ? present(unit.value) : null))
+// One line per distinct explanation: a note given for several capabilities
+// (a read-only system unit) is said once.
+const noteTexts = computed(() => [
+  ...new Set((unit.value?.status.capability_notes ?? []).map((n) => capabilityNoteText(n, t, te))),
+])
 
 const now = ref(Date.now())
 const clock = setInterval(() => (now.value = Date.now()), 30_000)
@@ -163,10 +168,10 @@ watch(
             }}</NButton>
           </div>
         </Card>
-        <Card v-if="unit.status.capability_notes?.length" data-capability-notes>
+        <Card v-if="noteTexts.length" data-capability-notes>
           <div class="notes">
-            <div v-for="(n, i) in unit.status.capability_notes" :key="i">
-              {{ capabilityNoteText(n, t, te) }}
+            <div v-for="text in noteTexts" :key="text">
+              {{ text }}
             </div>
           </div>
         </Card>

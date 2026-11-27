@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -47,11 +48,27 @@ func New(base, token string) *Client {
 	return &Client{Base: strings.TrimRight(base, "/"), Token: token, HTTP: &http.Client{Timeout: 60 * time.Second}}
 }
 
-// FromEnv builds the local CLI client. Server: OPS_SERVER, else the
-// address the running manager wrote to run/http.addr, else config listen.
-// Token: OPS_TOKEN, else OPS_HOME/cli-token (must not be readable by group
-// or others).
+// NewLocal creates a client for the manager's local unix socket: no token,
+// the manager knows the caller by its uid (SPEC-0005 3.3).
+func NewLocal(socket string) *Client {
+	tr := &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+		var d net.Dialer
+		return d.DialContext(ctx, "unix", socket)
+	}}
+	return &Client{Base: "http://ops.local", HTTP: &http.Client{Timeout: 60 * time.Second, Transport: tr}}
+}
+
+// FromEnv builds the local CLI client. Without OPS_SERVER and OPS_TOKEN it
+// uses the local socket OPS_HOME/run/ops.sock when it exists. Otherwise:
+// server OPS_SERVER, else the address the running manager wrote to
+// run/http.addr, else config listen; token OPS_TOKEN, else
+// OPS_HOME/cli-token (must not be readable by group or others).
 func FromEnv(cfg config.Config, getenv func(string) string) (*Client, error) {
+	if getenv("OPS_SERVER") == "" && getenv("OPS_TOKEN") == "" {
+		if fi, err := os.Stat(cfg.SocketPath()); err == nil && fi.Mode()&os.ModeSocket != 0 {
+			return NewLocal(cfg.SocketPath()), nil
+		}
+	}
 	base := getenv("OPS_SERVER")
 	if base == "" {
 		if b, err := os.ReadFile(cfg.HTTPAddrPath()); err == nil {

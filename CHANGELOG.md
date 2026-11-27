@@ -4,6 +4,58 @@
 
 ## 未发布
 
+### 新增（SPEC-0005 A4：接入通道）
+
+- 单元属性 `spec.access_path: true`（ADR-0013）：自动包含 `protected` 的全部行为，只有管理员会话或本机通道能设置（令牌得到 `403`）。实例配置 `policy.access_path`（`locked` / `confirm` / `off`，默认 `confirm`）与 `policy.access_path_recovery_timeout`（默认 30s），**只能改配置文件后重载或重启面板**；有测试遍历所有路由，证明没有任何接口能改这个档位，单元文档里写 `policy` 也是未知字段。
+- 关闭类动作（停止、禁用、删除、取消纳管、把 `access_path` 改成 `false`）按档位判定：`locked` 拒绝任何主体，`confirm` 下管理员会话（含本机通道）输入名称后可关闭、令牌需要 `access_path:close`，`off` 与普通受保护服务相同。拒绝时 `403 forbidden`，`details.reason_code` 为 `access_path_locked` 或 `access_path_needs_permission`，演练给出同样结论。重启在任何档位都允许。
+- `GET /units`、`GET /units/{id}` 的每一项带 `access: {path, level, closable, close_blocked_reason}`，界面按它显示动作，不自己判断档位。批量和整组操作跳过接入通道单元，步骤带 `skip_code: access_path`。
+- **看门狗重启**：重启接入通道单元是服务端原子执行的任务（停止 → 启动 → 等待恢复）。新增可选接口 `RecoveryChecker`：systemd 的判定是单元回到 `active` 并连续运行满 10 秒（`providers.systemd.recovery_stable`）；单元可配 `spec.access_check: {http, expect}`，内置判定 `frp_all_running` 要求 frpc 管理接口报告所有代理都在运行。默认 30 秒内没恢复就再启动一次，仍失败时任务失败（步骤 `error_code: access_path_recovery_failed`）、单元保持"应运行"。
+- **自动恢复定时器**：`stop` 可以带 `restore_in`（`confirm` 档下），systemd Provider 用 `systemd-run --user --on-active=<N>m --unit=ops-restore-<单元> systemctl --user start <单元>` 建临时定时器，任务的 `restore` 记录名字和触发时间；定时器由 systemd 持有，面板被停掉也照样触发，手动启动先取消它。只在伪造的 systemd 上测试（伪造的 systemctl / systemd-run 会记录每次调用）。
+- 界面：总览最上方新增 `ACCESS · 接入通道` 板块（带锁标记），接入通道单元不再出现在来源板块；行内主操作是"重启"，确认框写明会短暂断开并给出看门狗的等待时间；`locked` 或权限不足时不显示关闭类入口并写明原因。服务详情页同样按后端返回的 `access` 隐藏停止与删除。
+- `/auth/me` 的 `effective_permissions` 带上 `access_path_level`。
+
+### 新增（SPEC-0005 A3：权限地基与本机通道）
+
+- **细粒度权限**（ADR-0014 的 M3 部分）：`internal/core/permissions.go` 定义带版本的权限词表 `资源:动作`（`units:read`、`logs:read`、`units:control`、`units:stop`、`units:edit`、`units:delete`、`inbox:manage`、`groups:write`、`access_path:close`、`jobs:read`、`boots:read`、`alerts:*`、`audit:read`，以及禁区 `tokens:manage`、`policy:manage`、`automation:resume`）。`api/openapi.yaml` 的每个操作都带 `x-ops-permission`，`TestRoutesMatchOpenAPI` 保证没有遗漏、取值在词表内、路由与文档一一对应。内置策略换成语句判定：禁区 → 显式拒绝 → 语句覆盖与资源范围 → 接入通道档位 → 允许；风险等级仍然计算并写入审计，但不再决定放行。
+- 授权语句：`{permissions, resources, effect}`，资源范围为全部 / 按来源（`providers`）/ 按服务（`units`），效果 M3 只有 `allow` 和 `deny`（`require_approval` 与 `conditions` 拒绝创建，提示"M5 提供"）。三个预设模板（只读、运维、管理员；管理员不含禁区）以及旧范围到模板的迁移（写入审计，幂等）。令牌不能创建令牌，也不能授予创建者自己没有的权限。
+- 令牌：密钥改为 `ops_pat_` 加 30 位随机字符和一个 6 位 CRC32 校验位（旧 `opst_` 继续有效，列表标"旧格式"）；必须设过期时间（默认 30 天、最长 1 年，"永不过期"只有管理员会话或本机通道显式确认才行，`agent` 必须过期）；记录最近使用的时间和 IP（经可信代理的真实客户端地址）；SQLite 迁移 4 增加语句、模板、格式和最近使用的 IP。
+- **本机通道**：管理器同时监听 `$OPS_HOME/run/ops.sock`（0600），用 `SO_PEERCRED` 取对端 uid，等于自身 uid 时按本机管理员会话处理（`channel: local`），其它 uid 拒绝；本地 CLI 默认走它、不再需要 `cli-token`。经 TCP 来的请求永不算本机，不论来源地址和 `X-Forwarded-For`（有测试）。套接字上的请求照常经过策略层和审计。
+- `GET /auth/me` 返回 `effective_permissions`（词表版本、展开后的语句、渠道、接入通道档位）。只读接口（列表、总览、分组、迷你曲线、事件流、任务、收件箱）按资源范围过滤结果而不是报错。
+- 设置 → API 令牌重做成 GitHub 细粒度令牌的样子：名称、类型、有效期（7 / 30 / 90 天 / 自定义，"永不过期"只给管理员）、模板、逐行选"无 / 允许"的权限表（禁区行锁定）、资源范围（全部 / 选来源 / 选服务）；创建后只显示一次密钥并可复制；列表显示名称、模板或"自定义"、范围摘要、过期时间（没有的标"建议设置过期时间"）、最近使用的时间与 IP、格式（新 / 旧）。
+- `internal/api/permissions_test.go` 覆盖规格场景：只有 `units:read` + `units:control` 且限定 `providers: [docker]` 的令牌能重启 docker 服务、对 process 服务得到 `forbidden`、停止任何服务都是 `forbidden`、列表只返回 docker 服务；显式拒绝优先；`TestFrontendPermissions` 保证前端表单里的词表与模板和服务端一致。
+
+### 修复（SPEC-0005 A2 遗留）
+
+- 一键启动（以及其它启动操作）的提示条会写明因依赖加入的服务，例如"已提交启动：A（同时启动依赖：B）"，名字取自任务的返回计划而不是前端猜；任务详情页新增"执行计划"卡片，列出因依赖加入或因依赖方加入的服务。
+
+### 新增（SPEC-0005 A2：跨范围依赖）
+
+- 启动请求（单个、批量、整组）的 `with_dependencies`：没在运行的依赖（任何 Provider）按依赖顺序一起启动，计划里标"因依赖加入"；停止请求的 `with_dependents`：正在运行的依赖方先停止。不带时计划给出警告（`plan.warnings`：`dependency_not_running`、`dependency_not_startable`、`dependency_missing`、`dependent_running`）。加入的服务同样经过策略层，被拒绝时写明是哪一个。
+- 调和器自动修复前检查直接依赖：没就绪就不修复，状态带 `waiting_for`，界面显示"等待依赖 X"（归"进行中"），依赖就绪后自动修复；依赖链按拓扑顺序恢复。`boot.start` 之后的修复同样遵守依赖。
+- `depends_on` 用完整 ID 指向其它 Provider 的服务时，保存时核对目标存在且 Provider 一致。
+- 界面：启动确认与批量 / 整组对话框有"带上依赖"（默认勾选），停止对话框有"同时停止依赖它的服务"（默认不勾），对话框显示演练计划里加入的服务和警告。
+
+### 修复（SPEC-0005 A1 验收后）
+
+- `unit.apply` 拒绝修改已有服务里 Schema 标为 `x-ops-immutable` 的字段（Provider、`docker.container`、`systemd.scope`、`systemd.unit`）：`invalid_argument`，`details.reason: immutable_field` 并写明字段；按 Schema 通用判断，不按 Provider 写。
+- 手机上资源卡片的时间范围选择在窄屏（< 400px）里自身横向滚动，"数据表"按钮不再被截断，页面不出现横向滚动条。
+- 未纳管列表在 1280px 以下名字最多换成两行显示，不再截断。
+
+### 新增（SPEC-0005 A1：systemd Provider）
+
+- systemd Provider（ADR-0015，新增依赖 `github.com/godbus/dbus/v5` v5.2.4）：经 D-Bus 观测与控制已有的 service 单元，`spec.systemd: {scope: user|system, unit: X.service}`。状态映射与原因码 `unit_not_found`、`systemd_unavailable`；订阅 `PropertiesChanged`、`UnitNew`、`UnitRemoved`，外部的状态变化在 1 秒内推到界面；总线断开时该总线上的单元为"状态未知"（每次断开只发一次、只记一次日志），重连后全量观测一次。用户级单元可以启动、停止、重启（等 systemd job 结束，以其结果为成败）和切换开机自启（`EnableUnitFiles` / `DisableUnitFiles` 后 `Reload`）；系统级单元只读（`CapabilityLimiter` 收回启停与开机自启，`capability_notes` 为 `system_scope_read_only`），系统总线只被调用读取方法。调用的 D-Bus 方法有白名单，测试证明伪造的 systemd 只收到白名单内的调用。
+- 日志用 `journalctl -o json`（尾部、跟随、起始时间），`PRIORITY` ≤ 3 的行带 `error: true`，界面标红；读不到时返回新的错误码 `logs_unavailable`（503，`details.cause`：`journalctl_missing`、`journalctl_failed`、`permission_denied`），日志卡片写明原因，不再显示"正在重连"。
+- 资源统计读 cgroup v2（`cpu.stat`、`memory.current`、`cgroup.procs`），接入现有采样器。
+- 发现只列出 `~/.config/systemd/user/` 下的用户单元（不含模板与面板自己所在的单元，后者由 `/proc/self/cgroup` 得出，手写 Spec 指向它时校验失败，字段错误代码 `self_unit`；模板单元为 `template_unit`）；纳管按 `UnitFileState` 预选开机自启，不改动单元。自动修复对 systemd 默认关闭。
+- `/providers` 的 systemd 显示为 `SYSD` / `系统服务`，总览自动出现"系统服务"板块；"新建服务"里增加"纳管已有 systemd 服务"模板（系统级单元从这里手动纳管）和"从收件箱纳管用户单元"入口；详情页的 systemd 来源卡片显示作用域、单元文件、`ExecStart`、`Restart=`、`NRestarts`、`UnitFileState`，系统级单元注明只读，不提供开机设置的同步按钮；收件箱增加作用域、开机自启、`Restart=`、执行命令四列。
+- 配置 `providers.systemd`：`user_bus`、`system_bus`（D-Bus 地址）、`journalctl`、`cgroup_root`、`timeout`。测试进程（以及带 `OPS_TEST_FORBID_DEFAULT_SYSTEMD=1` 运行的端到端测试）拨号默认总线时直接失败，不会碰到真实的 systemd。
+- 伪造的 systemd：`internal/provider/systemd/systemdtest`（在私有 `dbus-daemon` 上实现用到的 Manager / Unit / Service 接口，记录每个调用，白名单外的调用记为违规）与开发工具 `cmd/fake-systemd`（`make fake-systemd`，带演示单元、控制命令和假的 `journalctl`）。测试需要服务器上有 `dbus-daemon`。
+
+### 变更（SPEC-0005 A1）
+
+- 对单个服务请求它的 Provider 不提供的动作（能力里没有 `start`、`stop`、`restart`，或镜像开机设置的 Provider 没有 `set_boot`）时，提交即返回 `501 unsupported`（`details.capability`），不再生成一个注定失败的任务。批量与整组操作仍按"不支持"跳过。
+- 开机自启开关：当开机设置由外部系统保存（有 `boot_setting`）而服务没有 `set_boot` 能力时，开关不可用。
+
 ### 新增（SPEC-0004 第一批：界面重做）
 
 - `GET /providers` 每项增加 `display`（`code`、`title`、`icon`、`order`），由 Provider 自己声明（`core.Displayer`）：docker 为 `DOCKER` / `Docker 容器`，process 为 `PROC` / `程序与脚本`；没有声明的 Provider 取默认值。新增来源后总览自动出现对应板块。

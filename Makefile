@@ -9,7 +9,7 @@ TESTFLAGS ?= -race -timeout 600s
 OPS_HOME  ?= $(CURDIR)/.dev
 GO_DIRS   := cmd internal
 
-.PHONY: all build build-go test lint fmt-check vet depcheck web web-gen web-fixtures web-check check dev install fake-docker clean
+.PHONY: all build build-go test lint fmt-check vet depcheck web web-gen web-fixtures web-check check dev install fake-docker fake-systemd clean
 
 all: build
 
@@ -79,6 +79,13 @@ fake-docker:
 	CGO_ENABLED=0 go build -o bin/fake-docker ./cmd/fake-docker
 	@mkdir -p $(OPS_HOME)
 	./bin/fake-docker serve -socket $(OPS_HOME)/docker.sock -control $(OPS_HOME)/fake-docker.ctl
+
+## fake-systemd: build bin/fake-systemd and run a fake systemd (user and system buses, journalctl,
+##               cgroups) for the dev instance in .dev/fake-systemd (control: bin/fake-systemd ctl <command>)
+fake-systemd:
+	CGO_ENABLED=0 go build -o bin/fake-systemd ./cmd/fake-systemd
+	@mkdir -p $(OPS_HOME)
+	./bin/fake-systemd serve -dir $(OPS_HOME)/fake-systemd
 
 ## clean: remove build outputs
 clean:

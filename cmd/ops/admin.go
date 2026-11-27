@@ -87,14 +87,15 @@ func adminCmd(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 		if *noToken {
 			return nil
 		}
-		_, secret, err := svc.CreateToken(ctx, auth.TokenRequest{Name: "local-cli", Scopes: []core.Scope{core.ScopeAdmin}, CreatedBy: "user:" + u.ID})
+		_, secret, err := svc.CreateToken(ctx, auth.TokenRequest{Name: "local-cli", Template: core.TemplateAdmin,
+			NeverExpires: true, AllowNever: true, CreatedBy: "user:" + u.ID})
 		if err != nil {
 			return err
 		}
 		if err := fsutil.AtomicWrite(cfg.CLITokenPath(), []byte(secret+"\n"), 0o600); err != nil {
 			return err
 		}
-		fmt.Fprintf(stdout, "stored the local CLI token (admin scope) in %s (mode 0600)\n", cfg.CLITokenPath())
+		fmt.Fprintf(stdout, "stored a fallback CLI token (admin template) in %s (mode 0600); the CLI normally uses the local socket\n", cfg.CLITokenPath())
 		return nil
 	case "passwd":
 		pw, err := readPassword(stdin, stderr, fmt.Sprintf("New password for %s: ", *username))

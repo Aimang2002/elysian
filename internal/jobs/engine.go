@@ -55,6 +55,12 @@ type Options struct {
 	IdempotencyTTL time.Duration
 	// HealthyWaitTimeout bounds waiting for a dependency condition.
 	HealthyWaitTimeout time.Duration
+	// AccessRecovery bounds how long an access path restart waits for the
+	// unit to recover before it starts it once more (default 30s).
+	AccessRecovery time.Duration
+	// RecoveryPoll is how often recovery is checked (default 250ms;
+	// tests shorten it).
+	RecoveryPoll time.Duration
 }
 
 // Engine is the job engine. It implements core.JobSubmitter.
@@ -78,6 +84,12 @@ var _ core.JobSubmitter = (*Engine)(nil)
 // New creates an engine with the built-in start, stop and restart
 // executors.
 func New(opts Options) *Engine {
+	if opts.AccessRecovery <= 0 {
+		opts.AccessRecovery = 30 * time.Second
+	}
+	if opts.RecoveryPoll <= 0 {
+		opts.RecoveryPoll = 250 * time.Millisecond
+	}
 	if opts.Logger == nil {
 		opts.Logger = slog.New(slog.DiscardHandler)
 	}
@@ -200,6 +212,12 @@ func requestHash(req core.JobRequest) string {
 	if req.RestartAfter {
 		extra += "\nrestart"
 	}
+	if req.WithDependencies {
+		extra += "\nwith_dependencies"
+	}
+	if req.WithDependents {
+		extra += "\nwith_dependents"
+	}
 	if len(req.Items) > 0 {
 		b, _ := json.Marshal(req.Items)
 		extra += "\n" + string(b)
@@ -250,6 +268,9 @@ func (e *Engine) Submit(ctx context.Context, req core.JobRequest) (*core.Job, er
 			}
 		}
 		req = e.normalize(req)
+		if err := e.checkImmutable(ctx, *req.Spec); err != nil {
+			return nil, err
+		}
 		if err := e.opts.Specs.Check(ctx, *req.Spec); err != nil {
 			return nil, err
 		}
@@ -257,8 +278,22 @@ func (e *Engine) Submit(ctx context.Context, req core.JobRequest) (*core.Job, er
 	if req.SetEnabled != nil && req.Action != core.ActionStart && req.Action != core.ActionStop {
 		return nil, core.NewError(core.CodeInvalidArgument, "set_enabled is only valid for start and stop")
 	}
+	if req.WithDependencies && req.Action != core.ActionStart {
+		return nil, core.NewError(core.CodeInvalidArgument, "with_dependencies is only valid for start")
+	}
+	if req.WithDependents && req.Action != core.ActionStop {
+		return nil, core.NewError(core.CodeInvalidArgument, "with_dependents is only valid for stop")
+	}
 	if req.RestartAfter && req.Action != core.ActionApply {
 		return nil, core.NewError(core.CodeInvalidArgument, "restart_after is only valid for unit.apply")
+	}
+	if req.RestoreIn.D() > 0 && req.Action != core.ActionStop {
+		return nil, core.NewError(core.CodeInvalidArgument, "restore_in is only valid for stop")
+	}
+	if req.Action == core.ActionApply {
+		if err := e.checkAccessPathAdmin(ctx, principal, req.Spec); err != nil {
+			return nil, err
+		}
 	}
 	if req.Action == core.ActionDelete {
 		for _, t := range req.Targets {
@@ -293,6 +328,34 @@ func (e *Engine) Submit(ctx context.Context, req core.JobRequest) (*core.Job, er
 		views[v.ID.Name] = v
 		targets = append(targets, v.ID)
 	}
+	if !req.SkipSatisfied && req.Action != core.ActionApply {
+		if err := e.checkCapabilities(req.Action, views); err != nil {
+			return nil, err
+		}
+	}
+	// Across the request's scope (SPEC-0005 3.2): dependencies that are
+	// not running (start) and running dependents (stop) are brought along
+	// when asked, otherwise reported as warnings.
+	added := map[string]string{}
+	var warnings []core.PlanWarning
+	if req.Action == core.ActionStart || req.Action == core.ActionStop {
+		extra, w := Expand(e.opts.Units.List(), req.Action, views, req.WithDependencies, req.WithDependents)
+		warnings = w
+		why := core.AddedDependency
+		if req.Action == core.ActionStop {
+			why = core.AddedDependent
+		}
+		names := make([]string, 0, len(extra))
+		for n := range extra {
+			names = append(names, n)
+		}
+		sort.Strings(names)
+		for _, n := range names {
+			views[n] = extra[n]
+			targets = append(targets, extra[n].ID)
+			added[n] = why
+		}
+	}
 	planAction := req.Action
 	if planAction == core.ActionBootStart {
 		planAction = core.ActionStart
@@ -301,20 +364,31 @@ func (e *Engine) Submit(ctx context.Context, req core.JobRequest) (*core.Job, er
 	if err != nil {
 		return nil, err
 	}
+	plan.Warnings = warnings
+	for li := range plan.Layers {
+		for si := range plan.Layers[li] {
+			plan.Layers[li][si].Added = added[plan.Layers[li][si].Unit.Name]
+		}
+	}
 	ptargets := make([]core.PolicyTarget, 0, len(targets))
 	for _, id := range targets {
-		v := views[id.Name]
-		ptargets = append(ptargets, core.PolicyTarget{ID: id, Protected: v.Unit.Spec.Protected, Group: v.Unit.Metadata.Group, Tags: v.Unit.Metadata.Tags})
+		ptargets = append(ptargets, e.policyTarget(req.Action, id, views[id.Name]))
 	}
 	risk := core.ActionRisk(req.Action, len(targets))
 	if req.SetEnabled != nil && risk < core.RiskR2 {
 		// Changing start-on-boot is R2; the combined job takes the higher level.
 		risk = core.RiskR2
 	}
-	decision, err := e.opts.Policy.Decide(ctx, core.PolicyRequest{Principal: principal, Action: req.Action, Risk: risk, Targets: ptargets, Reason: req.Reason, DryRun: req.DryRun})
+	// ADR-0013: stop, disable and delete close an access path; an apply
+	// that drops the attribute does too (a restart never does).
+	closes := core.ClosesAccessPath(req.Action, applyAccessPath(req, views, targets))
+	decision, err := e.opts.Policy.Decide(ctx, core.PolicyRequest{Principal: principal, Action: req.Action, Permission: core.ActionPermission(req.Action), Risk: risk, Targets: ptargets, Reason: req.Reason, DryRun: req.DryRun, ClosesAccessPath: closes})
 	if err != nil {
 		// Fail closed.
 		decision = core.Decision{Effect: core.EffectDeny, Reason: "policy error: " + err.Error(), Policy: e.opts.Policy.Name(), Risk: risk}
+	}
+	if decision.Effect == core.EffectDeny && len(added) > 0 {
+		decision = e.blameAdded(ctx, principal, req, risk, views, added, decision)
 	}
 	plan.Risk = decision.Risk
 	plan.RequiresApproval = decision.Effect == core.EffectRequireApproval
@@ -325,6 +399,7 @@ func (e *Engine) Submit(ctx context.Context, req core.JobRequest) (*core.Job, er
 		DryRun: req.DryRun, IdempotencyKey: req.IdempotencyKey, RequestID: req.RequestID,
 		Decision: &decision, Plan: plan, CreatedAt: e.opts.Clock.Now(), Spec: req.Spec,
 		RestartAfter: req.RestartAfter, SetEnabled: req.SetEnabled, InitialIntent: req.InitialIntent,
+		WithDependencies: req.WithDependencies, WithDependents: req.WithDependents, RestoreIn: req.RestoreIn,
 	}
 	if req.Action == core.ActionApply || req.Action == core.ActionDelete {
 		if before, err := e.opts.Specs.Get(ctx, targets[0].Name); err == nil {
@@ -340,7 +415,11 @@ func (e *Engine) Submit(ctx context.Context, req core.JobRequest) (*core.Job, er
 		for _, s := range layer {
 			step := core.JobStep{Unit: s.Unit, Action: s.Action, Layer: li, State: core.StepPending}
 			if req.SkipSatisfied {
-				if code, params := satisfied(s.Action, views[s.Unit.Name]); code != "" {
+				if v, ok := views[s.Unit.Name]; ok && v.Unit.Spec.AccessPath && req.Action != core.ActionBootStart {
+					// ADR-0013: batch and group operations leave the access
+					// path alone; it is only operated on its own page.
+					step.State, step.SkipCode = core.StepSkipped, core.SkipAccessPath
+				} else if code, params := satisfied(s.Action, views[s.Unit.Name]); code != "" {
 					step.State, step.SkipCode, step.SkipParams = core.StepSkipped, code, params
 				}
 			}
@@ -381,7 +460,14 @@ func (e *Engine) enqueue(ctx context.Context, req core.JobRequest, job *core.Job
 	case core.EffectDeny:
 		job.State = core.JobRejected
 		job.FinishedAt = job.CreatedAt
-		job.Error = core.Errorf(core.CodePolicyDenied, "denied by policy %s: %s", decision.Policy, decision.Reason)
+		code := core.CodePolicyDenied
+		if decision.ReasonCode == core.ReasonAccessPathLocked || decision.ReasonCode == core.ReasonAccessPathNeedsPermission {
+			// Closing an access path unit is refused by the deployment's
+			// level: forbidden with the reason code, as ADR-0013 says.
+			code = core.CodeForbidden
+		}
+		job.Error = core.Errorf(code, "denied by policy %s: %s", decision.Policy, decision.Reason).
+			WithDetail("reason_code", decision.ReasonCode)
 		e.persist(job)
 		e.audit(job, "rejected")
 		return job, job.Error
@@ -495,7 +581,7 @@ func (e *Engine) submitObjects(ctx context.Context, principal core.Principal, re
 			it.Spec = &spec
 			if id, err := core.NewUnitID(e.opts.Units.Node(), spec.Spec.Provider, spec.Metadata.Name); err == nil {
 				targets = append(targets, id)
-				ptargets = append(ptargets, core.PolicyTarget{ID: id, Protected: spec.Spec.Protected, Group: spec.Metadata.Group, Tags: spec.Metadata.Tags})
+				ptargets = append(ptargets, core.PolicyTarget{ID: id, Protected: spec.Spec.Protected || spec.Spec.AccessPath, AccessPath: spec.Spec.AccessPath, Group: spec.Metadata.Group, Tags: spec.Metadata.Tags})
 			}
 		} else {
 			it.Spec = nil
@@ -507,7 +593,7 @@ func (e *Engine) submitObjects(ctx context.Context, principal core.Principal, re
 	}
 	job.Targets = targets
 	risk := core.ActionRisk(req.Action, len(req.Items))
-	decision, err := e.opts.Policy.Decide(ctx, core.PolicyRequest{Principal: principal, Action: req.Action, Risk: risk, Targets: ptargets, Reason: req.Reason, DryRun: req.DryRun})
+	decision, err := e.opts.Policy.Decide(ctx, core.PolicyRequest{Principal: principal, Action: req.Action, Permission: core.ActionPermission(req.Action), Risk: risk, Targets: ptargets, Reason: req.Reason, DryRun: req.DryRun})
 	if err != nil {
 		decision = core.Decision{Effect: core.EffectDeny, Reason: "policy error: " + err.Error(), Policy: e.opts.Policy.Name(), Risk: risk}
 	}
@@ -570,9 +656,9 @@ func (e *Engine) release(jobID string, ids []core.UnitID) {
 }
 
 // plan orders the steps by depends_on: start and restart run dependencies
-// first, stop runs dependents first. Only dependencies inside the target
-// set are ordered; dependencies outside it are neither started nor waited
-// for (orchestration across the whole graph is M3).
+// first, stop runs dependents first. Only dependencies inside the planned
+// set are ordered; Submit first widens the set with Expand when the
+// request asks for dependencies (start) or dependents (stop).
 func (e *Engine) plan(action core.Action, views map[string]registry.View) (*core.Plan, error) {
 	names := make([]string, 0, len(views))
 	units := make([]core.Unit, 0, len(views))
@@ -873,6 +959,112 @@ func failedBlocker(j *core.Job, blockers []string) string {
 	return ""
 }
 
+// policyTarget is the policy view of a unit. An apply is judged by the
+// unit as it is now as well: dropping access_path closes the channel, so
+// the policy has to see that the unit is one (ADR-0013).
+func (e *Engine) policyTarget(action core.Action, id core.UnitID, v registry.View) core.PolicyTarget {
+	t := ptarget(v)
+	if action == core.ActionApply {
+		if cur, ok := e.opts.Units.Get(id); ok && cur.Unit.Spec.AccessPath {
+			t.AccessPath, t.Protected = true, true
+		}
+	}
+	return t
+}
+
+// ptarget is the policy view of a unit.
+func ptarget(v registry.View) core.PolicyTarget {
+	return core.PolicyTarget{ID: v.ID, Protected: v.Unit.Spec.Protected || v.Unit.Spec.AccessPath,
+		AccessPath: v.Unit.Spec.AccessPath, Group: v.Unit.Metadata.Group, Tags: v.Unit.Metadata.Tags}
+}
+
+// checkImmutable refuses an apply that changes a field the unit schema or
+// the provider's schema marks x-ops-immutable (the provider, the
+// container, the systemd unit) of an existing unit: such a change would
+// silently point the unit at a different object.
+func (e *Engine) checkImmutable(ctx context.Context, u core.Unit) error {
+	before, err := e.opts.Specs.Get(ctx, u.Metadata.Name)
+	if err != nil {
+		return nil // a new unit
+	}
+	var schema []byte
+	if p, ok := e.opts.Providers.Get(before.Spec.Provider); ok {
+		schema = p.Schema()
+	}
+	if field := core.ChangedImmutable(before, u, schema); field != "" {
+		return core.Errorf(core.CodeInvalidArgument, "%s cannot be changed after the unit was created", field).
+			WithDetail("reason", "immutable_field").WithDetail("field", field).
+			WithHint("delete the unit and create a new one to manage a different object")
+	}
+	return nil
+}
+
+// blameAdded finds which unit added through with_dependencies or
+// with_dependents the policy denies, so the rejection names it. When the
+// targets the caller asked for are denied on their own, the decision
+// stands as it is.
+func (e *Engine) blameAdded(ctx context.Context, principal core.Principal, req core.JobRequest, risk core.Risk,
+	views map[string]registry.View, added map[string]string, whole core.Decision) core.Decision {
+	var asked []core.PolicyTarget
+	for n, v := range views {
+		if added[n] == "" {
+			asked = append(asked, ptarget(v))
+		}
+	}
+	d, err := e.opts.Policy.Decide(ctx, core.PolicyRequest{Principal: principal, Action: req.Action, Permission: core.ActionPermission(req.Action), Risk: core.ActionRisk(req.Action, len(asked)), Targets: asked, Reason: req.Reason, DryRun: req.DryRun})
+	if err != nil || d.Effect == core.EffectDeny {
+		return whole
+	}
+	names := make([]string, 0, len(added))
+	for n := range added {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	for _, n := range names {
+		d, err := e.opts.Policy.Decide(ctx, core.PolicyRequest{Principal: principal, Action: req.Action, Permission: core.ActionPermission(req.Action), Risk: risk, Targets: []core.PolicyTarget{ptarget(views[n])}, Reason: req.Reason, DryRun: req.DryRun})
+		if err == nil && d.Effect == core.EffectDeny {
+			whole.Reason = fmt.Sprintf("%s %s (added as a %s) is not allowed: %s", req.Action, n, added[n], d.Reason)
+			return whole
+		}
+	}
+	whole.Reason = "with the units added for dependencies: " + whole.Reason
+	return whole
+}
+
+// capabilityFor is the capability an action needs.
+var capabilityFor = map[core.Action]core.Capability{
+	core.ActionStart: core.CapStart, core.ActionStop: core.CapStop, core.ActionRestart: core.CapRestart,
+	core.ActionEnable: core.CapSetBoot, core.ActionDisable: core.CapSetBoot, core.ActionBootPush: core.CapSetBoot,
+}
+
+// checkCapabilities refuses a request for an action a target's provider
+// never offers for that unit (a read-only system unit cannot be started):
+// the caller gets unsupported instead of a job that can only fail. Only
+// what the provider declares counts (core.UnitCapabilities), not the
+// current state. Changing start-on-boot needs set_boot only for providers
+// that mirror it into the external system. Batch requests skip such
+// units instead (SkipSatisfied).
+func (e *Engine) checkCapabilities(action core.Action, views map[string]registry.View) error {
+	need, ok := capabilityFor[action]
+	if !ok {
+		return nil
+	}
+	for _, v := range views {
+		p, err := e.provider(v)
+		if err != nil {
+			continue
+		}
+		if _, mirrors := p.(core.BootToggler); need == core.CapSetBoot && !mirrors {
+			continue
+		}
+		if !core.UnitCapabilities(p, v.Ref()).Has(need) {
+			return core.Errorf(core.CodeUnsupported, "unit %s does not support %s", v.ID, need).
+				WithDetail("capability", string(need)).WithHint("the unit is read-only for this action (see its capabilities)")
+		}
+	}
+	return nil
+}
+
 // satisfied reports whether a batch step needs no work (or cannot be done)
 // and why.
 func satisfied(action core.Action, v registry.View) (string, map[string]string) {
@@ -1003,6 +1195,8 @@ func (e *Engine) execStart(ctx context.Context, v registry.View, _ core.PlanStep
 	if err := e.opts.Units.SetIntent(ctx, v.ID, core.IntentRunning, actor(ctx)); err != nil {
 		return err
 	}
+	// A manual start cancels a pending automatic restore (ADR-0013).
+	e.cancelRestore(ctx, p, v)
 	err = p.Start(ctx, v.Ref(), core.StartOptions{})
 	e.refresh(ctx, p, v)
 	if err == nil {
@@ -1033,6 +1227,9 @@ func (e *Engine) execStop(ctx context.Context, v registry.View, _ core.PlanStep)
 	if err == nil {
 		err = e.applySetEnabled(ctx, v.ID)
 	}
+	if err == nil {
+		err = e.scheduleRestore(ctx, p, v)
+	}
 	return err
 }
 
@@ -1042,6 +1239,14 @@ func (e *Engine) execRestart(ctx context.Context, v registry.View, _ core.PlanSt
 		return err
 	}
 	if err := e.opts.Units.SetIntent(ctx, v.ID, core.IntentRunning, actor(ctx)); err != nil {
+		return err
+	}
+	if v.Unit.Spec.AccessPath {
+		// The access path gets a watchdog (ADR-0013 section 3): stop, start,
+		// wait for recovery; one more start when it does not come back.
+		e.cancelRestore(ctx, p, v)
+		err = e.restartWithWatchdog(ctx, p, v)
+		e.refresh(ctx, p, v)
 		return err
 	}
 	if r, ok := p.(core.Restarter); ok {

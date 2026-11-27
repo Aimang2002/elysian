@@ -1,0 +1,69 @@
+# systemd demo units for the fake systemd (cmd/fake-systemd), dev instance only.
+# Render with: sed "s#@REPO@#$PWD#g" testdata/demo/systemd-units.yaml.in > .dev/systemd-units.yaml
+# enabled follows each fake unit's UnitFileState, as adopting would.
+---
+apiVersion: ops/v1
+kind: Unit
+metadata: {name: demo-sysd-web, title: "systemd：网页（Restart=always，已启用）", group: services}
+spec:
+  provider: systemd
+  enabled: true
+  systemd: {scope: user, unit: demo-sysd-web.service}
+---
+apiVersion: ops/v1
+kind: Unit
+metadata: {name: demo-sysd-worker, title: "systemd：后台任务（未启用，已停止）", group: services}
+spec:
+  provider: systemd
+  enabled: false
+  systemd: {scope: user, unit: demo-sysd-worker.service}
+---
+apiVersion: ops/v1
+kind: Unit
+metadata: {name: demo-sysd-failed, title: "systemd：失败的任务（退出码 2）", group: services}
+spec:
+  provider: systemd
+  enabled: true
+  systemd: {scope: user, unit: demo-sysd-failed.service}
+---
+apiVersion: ops/v1
+kind: Unit
+metadata: {name: demo-sysd-flappy, title: "systemd：反复重启", group: services}
+spec:
+  provider: systemd
+  enabled: true
+  systemd: {scope: user, unit: demo-sysd-flappy.service}
+---
+apiVersion: ops/v1
+kind: Unit
+metadata: {name: demo-sysd-gone, title: "systemd：单元文件已删除", group: services}
+spec:
+  provider: systemd
+  enabled: true
+  systemd: {scope: user, unit: demo-sysd-missing.service}
+---
+apiVersion: ops/v1
+kind: Unit
+metadata: {name: demo-system-cron, title: "系统级：cron（只读）", group: services}
+spec:
+  provider: systemd
+  enabled: true
+  systemd: {scope: system, unit: cron.service}
+---
+apiVersion: ops/v1
+kind: Unit
+metadata: {name: demo-system-nginx, title: "系统级：nginx（只读）", group: services}
+spec:
+  provider: systemd
+  enabled: true
+  systemd: {scope: system, unit: demo-system-nginx.service}
+---
+apiVersion: ops/v1
+kind: Unit
+metadata: {name: demo-dep-api, title: "依赖示例：API（依赖 systemd 后台任务）", group: services}
+spec:
+  provider: process
+  enabled: true
+  auto_repair: true
+  depends_on: [local/systemd/demo-sysd-worker]
+  process: {command: [/bin/sh, @REPO@/testdata/fixtures/service.sh], env: {FIXTURE_INTERVAL: "2"}, stop: {timeout: 2s}}

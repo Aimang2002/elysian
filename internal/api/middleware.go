@@ -96,6 +96,9 @@ func (s *Server) withRequestID(next http.Handler) http.Handler {
 			id = newRequestID()
 		}
 		info := &reqInfo{requestID: id, clientIP: s.clientIP(r)}
+		if isLocal(r) {
+			info.clientIP = "local"
+		}
 		w.Header().Set("X-Request-ID", id)
 		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), infoKey{}, info)))
 	})
@@ -188,9 +191,24 @@ const (
 func (s *Server) authenticate(rt *route, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		info := infoFrom(r.Context())
+		if isLocal(r) {
+			// The local channel: the peer's uid was checked by
+			// LocalHandler. No cookies, so no CSRF.
+			p, err := s.d.Auth.LocalAdmin(r.Context())
+			if err != nil {
+				if !rt.public {
+					s.writeError(w, r, err)
+					return
+				}
+			} else {
+				info.principal = p
+			}
+			next.ServeHTTP(w, r)
+			return
+		}
 		if h := r.Header.Get("Authorization"); h != "" {
 			tok, ok := strings.CutPrefix(h, "Bearer ")
-			p, err := s.d.Auth.AuthenticateToken(r.Context(), strings.TrimSpace(tok))
+			p, err := s.d.Auth.AuthenticateToken(r.Context(), strings.TrimSpace(tok), info.clientIP)
 			if !ok || err != nil {
 				if !rt.public {
 					if err == nil {
@@ -259,14 +277,24 @@ func (s *Server) policy(rt *route, next http.Handler) http.Handler {
 			return
 		}
 		info := infoFrom(r.Context())
-		d, err := s.d.Policy.Decide(r.Context(), core.PolicyRequest{Principal: info.principal, Action: core.Action(rt.action), Risk: rt.risk})
+		targets := s.pathTargets(r)
+		closes := core.ClosesAccessPath(core.Action(rt.action), nil)
+		d, err := s.d.Policy.Decide(r.Context(), core.PolicyRequest{Principal: info.principal, Action: core.Action(rt.action),
+			Permission: rt.perm, Risk: rt.risk, Targets: targets, ClosesAccessPath: closes})
 		if err != nil {
 			d = core.Decision{Effect: core.EffectDeny, Reason: "policy error", Policy: s.d.Policy.Name(), Risk: rt.risk}
 		}
 		info.decision = d.Effect
 		if d.Effect != core.EffectAllow {
 			rec := &recorder{ResponseWriter: w}
-			s.writeError(rec, r, core.Errorf(core.CodePolicyDenied, "denied by policy %s: %s", d.Policy, d.Reason).WithDetail("risk", d.Risk.String()))
+			// The principal lacks the permission (or the unit is outside
+			// its resource scope): forbidden, naming what was missing.
+			err := core.Errorf(core.CodeForbidden, "denied by policy %s: %s", d.Policy, d.Reason).
+				WithDetail("risk", d.Risk.String()).WithDetail("permission", string(rt.perm))
+			if d.ReasonCode != "" {
+				err = err.WithDetail("reason_code", d.ReasonCode)
+			}
+			s.writeError(rec, r, err)
 			if rt.mutating {
 				// Denials never reach the audit stage; record them here.
 				s.recordAudit(r, rt, rec.status, &auditRecord{decision: d.Effect, details: map[string]any{"policy_reason": d.Reason}})
@@ -275,6 +303,42 @@ func (s *Server) policy(rt *route, next http.Handler) http.Handler {
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+// pathTargets is the unit (or discovered object) a route's path names, so
+// that the route check covers the resource scope: a token limited to
+// docker units cannot read the logs of a process unit.
+func (s *Server) pathTargets(r *http.Request) []core.PolicyTarget {
+	provider, name := r.PathValue("provider"), r.PathValue("name")
+	if provider == "" || name == "" {
+		return nil
+	}
+	node := r.PathValue("node")
+	if node == "" {
+		node = s.d.Units.Node() // a discovered object of this node
+	}
+	id := core.UnitID{Node: node, Provider: provider, Name: name}
+	t := core.PolicyTarget{ID: id}
+	if v, ok := s.d.Units.Get(id); ok {
+		t.Protected, t.AccessPath = v.Unit.Spec.Protected, v.Unit.Spec.AccessPath
+		t.Group, t.Tags = v.Unit.Metadata.Group, v.Unit.Metadata.Tags
+	}
+	return []core.PolicyTarget{t}
+}
+
+// visible returns whether the request's principal may read a unit (its
+// resource scope covers it): read endpoints filter by it instead of
+// failing (SPEC-0005 3.3).
+func (s *Server) visible(r *http.Request) func(core.UnitID) bool {
+	p := infoFrom(r.Context()).principal
+	if p.Kind == core.PrincipalUser || p.Kind == core.PrincipalSystem {
+		return func(core.UnitID) bool { return true }
+	}
+	return func(id core.UnitID) bool {
+		d, err := s.d.Policy.Decide(r.Context(), core.PolicyRequest{Principal: p, Action: "units.read", Permission: core.PermUnitsRead,
+			Targets: []core.PolicyTarget{{ID: id}}})
+		return err == nil && d.Effect == core.EffectAllow
+	}
 }
 
 // audit records every mutating request with principal, reason, policy
@@ -307,8 +371,17 @@ func (s *Server) recordAudit(r *http.Request, rt *route, status int, a *auditRec
 		if info.errCode != "" {
 			result += " " + string(info.errCode)
 		}
+		details := a.details
+		if p.Channel != "" {
+			// The audit keeps who acted and through which channel.
+			details = make(map[string]any, len(a.details)+1)
+			for k, v := range a.details {
+				details[k] = v
+			}
+			details["channel"] = p.Channel
+		}
 		entry := core.AuditEntry{Time: s.d.Clock.Now(), Principal: p, Action: rt.action, Targets: a.targets, Reason: a.reason,
-			Decision: a.decision, Result: result, JobID: a.jobID, RequestID: info.requestID, Details: a.details}
+			Decision: a.decision, Result: result, JobID: a.jobID, RequestID: info.requestID, Details: details}
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 5*time.Second)
 		defer cancel()
 		if err := s.d.State.AppendAudit(ctx, entry); err != nil {

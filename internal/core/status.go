@@ -122,6 +122,9 @@ type Observation struct {
 	BootSetting *BootSetting `json:"boot_setting,omitempty"`
 	// Attributes are display-only facts from the provider. They must
 	// never contain secrets (environment, mount sources, command lines).
+	// The one documented exception is a systemd unit's ExecStart, which
+	// SPEC-0005 shows on the detail card and in the inbox: it comes from a
+	// unit file the owner wrote and can already read.
 	Attributes map[string]string `json:"attributes,omitempty"`
 	// CapabilityNotes explain capabilities withheld for this unit.
 	CapabilityNotes []CapabilityNote `json:"capability_notes,omitempty"`
@@ -144,9 +147,26 @@ const (
 	ReasonContainerPaused   = "container_paused"   //
 	ReasonDockerUnavailable = "docker_unavailable" // detail
 	ReasonOOMKilled         = "oom_killed"         //
+	// ReasonUnitNotFound: the referenced systemd unit is not loaded and
+	// has no unit file (LoadState not-found); params scope, unit.
+	ReasonUnitNotFound = "unit_not_found"
+	// ReasonSystemdUnavailable: the systemd manager cannot be reached on
+	// the unit's bus; params scope, cause (socket_missing,
+	// permission_denied, connection_refused, timeout, manager_missing,
+	// disconnected, other), detail.
+	ReasonSystemdUnavailable = "systemd_unavailable"
 	// ReasonStartFailed: a process could not be started; params cause
 	// (StartCause*), path (when known), detail (the raw error).
 	ReasonStartFailed = "start_failed"
+	// ReasonAccessPathLocked: closing an access path unit is refused at the
+	// deployment's level (policy.access_path: locked); param level.
+	ReasonAccessPathLocked = "access_path_locked"
+	// ReasonAccessPathNeedsPermission: the level is confirm and the caller
+	// holds no access_path:close statement; param level.
+	ReasonAccessPathNeedsPermission = "access_path_needs_permission"
+	// ReasonAccessPathRecoveryFailed: a watchdog restart did not recover the
+	// unit within the timeout, even after a second start.
+	ReasonAccessPathRecoveryFailed = "access_path_recovery_failed"
 )
 
 // Causes of start_failed (reason param "cause").
@@ -198,6 +218,10 @@ type Status struct {
 	// RestartRequired: the instance runs with an older process-affecting
 	// configuration than the saved spec.
 	RestartRequired bool `json:"restart_required"`
+	// WaitingFor names the dependency the reconciler waits for before it
+	// repairs this unit (not running, or not healthy when the dependency's
+	// condition is healthy). Empty when it is not waiting.
+	WaitingFor string `json:"waiting_for,omitempty"`
 }
 
 // SyncInput is everything ComputeSync looks at.

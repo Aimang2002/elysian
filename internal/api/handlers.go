@@ -11,6 +11,7 @@ import (
 
 	"github.com/Aimang2002/operations/internal/auth"
 	"github.com/Aimang2002/operations/internal/core"
+	"github.com/Aimang2002/operations/internal/jobs"
 	"github.com/Aimang2002/operations/internal/registry"
 	"github.com/Aimang2002/operations/internal/stats"
 	"github.com/Aimang2002/operations/internal/store/specfs"
@@ -27,6 +28,49 @@ type meResponse struct {
 	Principal        core.Principal `json:"principal"`
 	CSRFToken        string         `json:"csrf_token,omitempty"`
 	SessionExpiresAt time.Time      `json:"session_expires_at,omitzero"`
+	// EffectivePermissions are the principal's expanded statements
+	// (ADR-0014 section 5).
+	EffectivePermissions core.EffectivePermissions `json:"effective_permissions"`
+}
+
+func effective(p core.Principal, level core.AccessPathLevel) core.EffectivePermissions {
+	st := p.EffectiveStatements()
+	if st == nil {
+		st = []core.Statement{}
+	}
+	return core.EffectivePermissions{Version: core.PermissionsVersion, Statements: st, Channel: p.Channel,
+		AccessPathLevel: string(level)}
+}
+
+// accessInfo tells the interface what the caller may do with an access path
+// unit (ADR-0013). The frontend shows the actions from here and never
+// decides the level itself.
+type accessInfo struct {
+	Path  bool   `json:"path"`
+	Level string `json:"level"`
+	// Closable is false when stop, disable, delete or dropping access_path
+	// would be refused; CloseBlockedReason is the stable reason code
+	// (access_path_locked, access_path_needs_permission).
+	Closable           bool   `json:"closable"`
+	CloseBlockedReason string `json:"close_blocked_reason,omitempty"`
+}
+
+// unitView is a unit as the API returns it: the registry view plus what the
+// caller may do with it.
+type unitView struct {
+	registry.View
+	Access *accessInfo `json:"access,omitempty"`
+}
+
+func (s *Server) withAccess(r *http.Request, v registry.View) unitView {
+	out := unitView{View: v}
+	if !v.Unit.Spec.AccessPath {
+		return out
+	}
+	info := infoFrom(r.Context())
+	ok, code := core.ClosableAccessPath(s.d.AccessPathLevel, info.principal, info.principal.EffectiveStatements(), []core.UnitID{v.ID})
+	out.Access = &accessInfo{Path: true, Level: string(s.d.AccessPathLevel), Closable: ok, CloseBlockedReason: code}
+	return out
 }
 
 func (s *Server) login(w http.ResponseWriter, r *http.Request) error {
@@ -51,7 +95,8 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) error {
 	info.principal = res.Principal
 	s.d.Bus.Publish(core.Event{Type: core.EventAuthLogin, Actor: res.Principal.String(), Data: map[string]any{"username": req.Username, "source": info.clientIP}})
 	s.setCookies(w, res.Secret, res.CSRFToken, res.ExpiresAt)
-	writeJSON(w, http.StatusOK, meResponse{Principal: res.Principal, CSRFToken: res.CSRFToken, SessionExpiresAt: res.ExpiresAt})
+	writeJSON(w, http.StatusOK, meResponse{Principal: res.Principal, CSRFToken: res.CSRFToken, SessionExpiresAt: res.ExpiresAt,
+		EffectivePermissions: effective(res.Principal, s.d.AccessPathLevel)})
 	return nil
 }
 
@@ -69,7 +114,7 @@ func (s *Server) logout(w http.ResponseWriter, r *http.Request) error {
 
 func (s *Server) me(w http.ResponseWriter, r *http.Request) error {
 	info := infoFrom(r.Context())
-	resp := meResponse{Principal: info.principal}
+	resp := meResponse{Principal: info.principal, EffectivePermissions: effective(info.principal, s.d.AccessPathLevel)}
 	if info.viaCookie {
 		resp.CSRFToken = auth.DeriveCSRF(info.sessionID)
 		resp.SessionExpiresAt = info.session.ExpiresAt
@@ -118,10 +163,15 @@ type tokenCreated struct {
 
 func (s *Server) createToken(w http.ResponseWriter, r *http.Request) error {
 	var req struct {
-		Name      string         `json:"name"`
-		Kind      core.TokenKind `json:"kind"`
-		Scopes    []core.Scope   `json:"scopes"`
-		ExpiresIn string         `json:"expires_in"`
+		Name       string           `json:"name"`
+		Kind       core.TokenKind   `json:"kind"`
+		Template   string           `json:"template"`
+		Statements []core.Statement `json:"statements"`
+		// Scopes is the pre-M3 form (read, operate, admin).
+		Scopes              []core.Scope `json:"scopes"`
+		ExpiresIn           string       `json:"expires_in"`
+		NeverExpires        bool         `json:"never_expires"`
+		ConfirmNeverExpires bool         `json:"confirm_never_expires"`
 	}
 	if err := decodeJSON(r, &req, false); err != nil {
 		return err
@@ -135,11 +185,25 @@ func (s *Server) createToken(w http.ResponseWriter, r *http.Request) error {
 		ttl = d
 	}
 	info := infoFrom(r.Context())
-	t, secret, err := s.d.Auth.CreateToken(r.Context(), auth.TokenRequest{Name: req.Name, Kind: req.Kind, Scopes: req.Scopes, ExpiresIn: ttl, CreatedBy: info.principal.String()})
+	if req.NeverExpires && ttl > 0 {
+		return core.NewError(core.CodeInvalidArgument, "never_expires and expires_in exclude each other")
+	}
+	// "Never" only for an admin session (browser or local channel) that
+	// confirmed it explicitly.
+	p := info.principal
+	adminSession := p.Kind == core.PrincipalUser && p.Role == core.RoleAdmin && (info.viaCookie || p.Channel == core.ChannelLocal)
+	if req.NeverExpires && !req.ConfirmNeverExpires {
+		return core.NewError(core.CodeInvalidArgument, "a token that never expires needs confirm_never_expires: true").
+			WithHint("prefer an expiry; tokens that never expire stay dangerous when they leak")
+	}
+	t, secret, err := s.d.Auth.CreateToken(r.Context(), auth.TokenRequest{Name: req.Name, Kind: req.Kind, Template: req.Template,
+		Statements: req.Statements, Scopes: req.Scopes, ExpiresIn: ttl, NeverExpires: req.NeverExpires, AllowNever: adminSession,
+		Creator: p, CreatedBy: p.String()})
 	if err != nil {
 		return err
 	}
-	info.audit.details = map[string]any{"token_id": t.ID, "token_name": t.Name, "scopes": t.Scopes, "kind": t.Kind}
+	info.audit.details = map[string]any{"token_id": t.ID, "token_name": t.Name, "template": t.Template, "statements": t.Statements,
+		"kind": t.Kind, "expires_at": t.ExpiresAt}
 	writeJSON(w, http.StatusCreated, tokenCreated{Token: t, Secret: secret})
 	return nil
 }
@@ -272,7 +336,7 @@ func (s *Server) groupDefs(ctx context.Context) ([]core.Group, []core.SpecProble
 }
 
 func (s *Server) overview(w http.ResponseWriter, r *http.Request) error {
-	views := s.d.Units.List()
+	views := s.visibleUnits(r)
 	var counts syncCounts
 	for _, v := range views {
 		counts.add(v.Status)
@@ -296,7 +360,7 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request) error {
 
 func (s *Server) listGroups(w http.ResponseWriter, r *http.Request) error {
 	defs, _ := s.groupDefs(r.Context())
-	writeJSON(w, http.StatusOK, map[string]any{"items": groups(s.d.Units.List(), defs)})
+	writeJSON(w, http.StatusOK, map[string]any{"items": groups(s.visibleUnits(r), defs)})
 	return nil
 }
 
@@ -374,6 +438,19 @@ func (s *Server) listProviders(w http.ResponseWriter, _ *http.Request) error {
 	return nil
 }
 
+// visibleUnits are the units the request's principal may read.
+func (s *Server) visibleUnits(r *http.Request) []registry.View {
+	see := s.visible(r)
+	all := s.d.Units.List()
+	out := make([]registry.View, 0, len(all))
+	for _, v := range all {
+		if see(v.ID) {
+			out = append(out, v)
+		}
+	}
+	return out
+}
+
 func (s *Server) listNodes(w http.ResponseWriter, _ *http.Request) error {
 	writeJSON(w, http.StatusOK, map[string]any{"items": []map[string]any{{"name": s.d.Units.Node(), "self": true}}})
 	return nil
@@ -392,9 +469,9 @@ func (s *Server) listUnits(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	text := strings.ToLower(q.Get("q"))
-	items := []registry.View{}
+	items := []unitView{}
 	next := ""
-	for _, v := range s.d.Units.List() {
+	for _, v := range s.visibleUnits(r) {
 		if after != "" && v.ID.String() <= after {
 			continue
 		}
@@ -411,7 +488,7 @@ func (s *Server) listUnits(w http.ResponseWriter, r *http.Request) error {
 			next = encodeCursor(items[len(items)-1].ID.String())
 			break
 		}
-		items = append(items, v)
+		items = append(items, s.withAccess(r, v))
 	}
 	resp := map[string]any{"items": items}
 	if next != "" {
@@ -435,7 +512,7 @@ func (s *Server) getUnit(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	writeJSON(w, http.StatusOK, v)
+	writeJSON(w, http.StatusOK, s.withAccess(r, v))
 	return nil
 }
 
@@ -572,6 +649,12 @@ type actionRequest struct {
 	DryRun      bool   `json:"dry_run"`
 	EnableBoot  bool   `json:"enable_boot"`
 	DisableBoot bool   `json:"disable_boot"`
+	// WithDependencies (start) and WithDependents (stop): SPEC-0005 3.2.
+	WithDependencies bool `json:"with_dependencies"`
+	WithDependents   bool `json:"with_dependents"`
+	// RestoreIn (stop of an access path unit, confirm level) schedules an
+	// automatic restore that many minutes from now, e.g. "10m".
+	RestoreIn string `json:"restore_in"`
 }
 
 func (s *Server) unitAction(action core.Action) handlerFunc {
@@ -593,7 +676,15 @@ func (s *Server) unitAction(action core.Action) handlerFunc {
 			return err
 		}
 		req := core.JobRequest{Action: action, Targets: []core.UnitID{v.ID}, Reason: reason,
-			DryRun: body.DryRun || boolParam(r, "dry_run"), Confirm: body.Confirm}
+			DryRun: body.DryRun || boolParam(r, "dry_run"), Confirm: body.Confirm,
+			WithDependencies: body.WithDependencies, WithDependents: body.WithDependents}
+		if body.RestoreIn != "" {
+			d, err := time.ParseDuration(body.RestoreIn)
+			if err != nil || d <= 0 {
+				return core.NewError(core.CodeInvalidArgument, "restore_in must be a positive duration like 10m")
+			}
+			req.RestoreIn = core.Duration(d)
+		}
 		switch {
 		case body.EnableBoot && body.DisableBoot:
 			return core.NewError(core.CodeInvalidArgument, "enable_boot and disable_boot exclude each other")
@@ -608,7 +699,7 @@ func (s *Server) unitAction(action core.Action) handlerFunc {
 		}
 		var confirm []string
 		if action == core.ActionStop || action == core.ActionRestart {
-			confirm = protectedNames([]registry.View{v})
+			confirm = protectedNames(s.withDependents(req, []registry.View{v}))
 		}
 		return s.submit(w, r, req, confirm)
 	}
@@ -623,9 +714,11 @@ func (s *Server) batch(w http.ResponseWriter, r *http.Request) error {
 			Tag   string   `json:"tag"`
 			All   bool     `json:"all"`
 		} `json:"targets"`
-		Reason  string `json:"reason"`
-		Confirm string `json:"confirm"`
-		DryRun  bool   `json:"dry_run"`
+		Reason           string `json:"reason"`
+		Confirm          string `json:"confirm"`
+		DryRun           bool   `json:"dry_run"`
+		WithDependencies bool   `json:"with_dependencies"`
+		WithDependents   bool   `json:"with_dependents"`
 	}
 	if err := decodeJSON(r, &body, false); err != nil {
 		return err
@@ -682,22 +775,60 @@ func (s *Server) batch(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	req := core.JobRequest{Action: action, Targets: ids, Reason: reason, DryRun: body.DryRun || boolParam(r, "dry_run"), Confirm: body.Confirm, SkipSatisfied: true,
+		WithDependencies: body.WithDependencies, WithDependents: body.WithDependents}
 	var confirm []string
 	if action != core.ActionStart {
-		confirm = protectedNames(views)
+		// Batch and group operations skip access path units (ADR-0013), so
+		// their names are not asked for: they are never stopped or restarted
+		// through such an operation.
+		confirm = protectedNames(withoutAccessPaths(s.withDependents(req, views)))
 	}
-	req := core.JobRequest{Action: action, Targets: ids, Reason: reason, DryRun: body.DryRun || boolParam(r, "dry_run"), Confirm: body.Confirm, SkipSatisfied: true}
 	return s.submit(w, r, req, confirm)
 }
 
+// withDependents adds the running dependents a stop request with
+// with_dependents also stops, so that protected ones need confirmation
+// too.
+func (s *Server) withDependents(req core.JobRequest, views []registry.View) []registry.View {
+	if req.Action != core.ActionStop || !req.WithDependents {
+		return views
+	}
+	targets := make(map[string]registry.View, len(views))
+	for _, v := range views {
+		targets[v.ID.Name] = v
+	}
+	added, _ := jobs.Expand(s.d.Units.List(), core.ActionStop, targets, false, true)
+	out := append([]registry.View(nil), views...)
+	for _, v := range added {
+		out = append(out, v)
+	}
+	return out
+}
+
+// protectedNames are the units whose name the caller must type: protected
+// units and, because an access path implies protected (ADR-0013), access
+// path units too.
 func protectedNames(views []registry.View) []string {
 	var out []string
 	for _, v := range views {
-		if v.Unit.Spec.Protected {
+		if v.Unit.Spec.Protected || v.Unit.Spec.AccessPath {
 			out = append(out, v.ID.Name)
 		}
 	}
 	sort.Strings(out)
+	return out
+}
+
+// withoutAccessPaths drops access path units: batch and group operations
+// leave them alone, so they are not part of the confirmation either.
+func withoutAccessPaths(views []registry.View) []registry.View {
+	out := views[:0:0]
+	for _, v := range views {
+		if !v.Unit.Spec.AccessPath {
+			out = append(out, v)
+		}
+	}
 	return out
 }
 
@@ -808,6 +939,22 @@ func (s *Server) listJobs(w http.ResponseWriter, r *http.Request) error {
 	if items == nil {
 		items = []*core.Job{}
 	}
+	// A job is listed when the principal may read every unit it touched.
+	see := s.visible(r)
+	kept := items[:0:0]
+	for _, j := range items {
+		ok := true
+		for _, t := range j.Targets {
+			ok = ok && see(t)
+		}
+		for _, o := range j.Objects {
+			ok = ok && see(core.UnitID{Node: s.d.Units.Node(), Provider: o.Provider, Name: o.Name})
+		}
+		if ok {
+			kept = append(kept, j)
+		}
+	}
+	items = kept
 	resp := map[string]any{"items": items}
 	if len(items) == limit {
 		last := items[len(items)-1]
@@ -983,10 +1130,11 @@ func (s *Server) unitStats(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
-func (s *Server) sparklines(w http.ResponseWriter, _ *http.Request) error {
+func (s *Server) sparklines(w http.ResponseWriter, r *http.Request) error {
 	units := map[string][]*float64{}
+	see := s.visible(r)
 	for id, vals := range s.d.Stats.Sparklines() {
-		if v, ok := s.d.Units.Get(id); ok && v.Capabilities.Has(core.CapStats) {
+		if v, ok := s.d.Units.Get(id); ok && v.Capabilities.Has(core.CapStats) && see(id) {
 			units[id.String()] = vals
 		}
 	}

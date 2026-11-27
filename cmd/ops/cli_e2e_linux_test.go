@@ -26,7 +26,7 @@ func TestCLIEndToEnd(t *testing.T) {
 	home := t.TempDir()
 	t.Cleanup(func() { killRecordedAll(home) })
 	noRealDocker(t, home)
-	env := append(os.Environ(), "OPS_HOME="+home, "OPS_LISTEN=127.0.0.1:0", "OPS_SERVER=", "OPS_TOKEN=", forbidDocker)
+	env := append(os.Environ(), "OPS_HOME="+home, "OPS_LISTEN=127.0.0.1:0", "OPS_SERVER=", "OPS_TOKEN=", forbidDocker, forbidSystemd)
 	ops := func(stdin string, args ...string) (string, error) {
 		cmd := exec.Command(bin, args...)
 		cmd.Env = env
@@ -63,6 +63,21 @@ func TestCLIEndToEnd(t *testing.T) {
 		t.Fatalf("apply: %v\n%s", err, out)
 	}
 	waitFor(t, "unit listed", func() bool { out, _ := ops("", "status"); return strings.Contains(out, "svc") })
+
+	// The CLI talks over the local socket (mode 0600) and needs no token.
+	sock := filepath.Join(home, "run", "ops.sock")
+	if fi, err := os.Stat(sock); err != nil || fi.Mode()&os.ModeSocket == 0 || fi.Mode().Perm() != 0o600 {
+		t.Fatalf("socket: %v %v", fi, err)
+	}
+	if err := os.Rename(filepath.Join(home, "cli-token"), filepath.Join(home, "cli-token.away")); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := ops("", "status"); err != nil || !strings.Contains(out, "svc") {
+		t.Fatalf("status over the socket without cli-token: %v %s", err, out)
+	}
+	if err := os.Rename(filepath.Join(home, "cli-token.away"), filepath.Join(home, "cli-token")); err != nil {
+		t.Fatal(err)
+	}
 
 	// Watch the event stream with the local token while starting.
 	token, _ := os.ReadFile(filepath.Join(home, "cli-token"))
@@ -102,7 +117,7 @@ func TestCLIEndToEnd(t *testing.T) {
 	ro := lines[len(lines)-1]
 	cmd := exec.Command(bin, "stop", "svc")
 	cmd.Env = append(env, "OPS_TOKEN="+ro)
-	if out, err := cmd.CombinedOutput(); err == nil || !strings.Contains(string(out), "policy_denied") {
+	if out, err := cmd.CombinedOutput(); err == nil || !strings.Contains(string(out), "forbidden") {
 		t.Fatalf("read-only stop: %v %s", err, out)
 	}
 

@@ -61,6 +61,11 @@ func (s *Store) GetUserByName(ctx context.Context, username string) (*core.User,
 	return s.scanUser(s.db.QueryRowContext(ctx, `SELECT `+userCols+` FROM users WHERE username = ?`, username))
 }
 
+// FirstAdmin implements core.UserStore.
+func (s *Store) FirstAdmin(ctx context.Context) (*core.User, error) {
+	return s.scanUser(s.db.QueryRowContext(ctx, `SELECT `+userCols+` FROM users WHERE role = 'admin' AND disabled = 0 ORDER BY created_at, id LIMIT 1`))
+}
+
 // UpdateUserPassword implements core.UserStore.
 func (s *Store) UpdateUserPassword(ctx context.Context, id, hash string) error {
 	res, err := s.db.ExecContext(ctx, `UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?`, hash, ts(s.clock.Now()), id)
@@ -150,24 +155,32 @@ func (s *Store) CreateToken(ctx context.Context, t core.Token) error {
 	if err != nil {
 		return fmt.Errorf("encode scopes: %w", err)
 	}
-	_, err = s.db.ExecContext(ctx, `INSERT INTO tokens(id, name, kind, secret_hash, scopes, tier, created_by, created_at, expires_at, last_used_at, revoked_at)
-		VALUES (?,?,?,?,?,?,?,?,?,?,?)`, t.ID, t.Name, string(t.Kind), t.SecretHash, string(scopes), nullStr(t.Tier), nullStr(t.CreatedBy),
-		ts(t.CreatedAt), ts(t.ExpiresAt), ts(t.LastUsedAt), ts(t.RevokedAt))
+	stmts, err := json.Marshal(t.Statements)
+	if err != nil {
+		return fmt.Errorf("encode statements: %w", err)
+	}
+	if t.Statements == nil {
+		stmts = nil
+	}
+	_, err = s.db.ExecContext(ctx, `INSERT INTO tokens(id, name, kind, secret_hash, scopes, tier, created_by, created_at, expires_at, last_used_at, revoked_at,
+		statements, template, format, last_used_ip)
+		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, t.ID, t.Name, string(t.Kind), t.SecretHash, string(scopes), nullStr(t.Tier), nullStr(t.CreatedBy),
+		ts(t.CreatedAt), ts(t.ExpiresAt), ts(t.LastUsedAt), ts(t.RevokedAt), nullStr(string(stmts)), nullStr(t.Template), nullStr(t.Format), nullStr(t.LastUsedIP))
 	if err != nil {
 		return fmt.Errorf("create token: %w", err)
 	}
 	return nil
 }
 
-const tokenCols = `id, name, kind, secret_hash, scopes, tier, created_by, created_at, expires_at, last_used_at, revoked_at`
+const tokenCols = `id, name, kind, secret_hash, scopes, tier, created_by, created_at, expires_at, last_used_at, revoked_at, statements, template, format, last_used_ip`
 
 type scanner interface{ Scan(...any) error }
 
 func scanToken(r scanner) (*core.Token, error) {
 	var t core.Token
 	var kind, scopes string
-	var tier, by, created, expires, used, revoked sql.NullString
-	if err := r.Scan(&t.ID, &t.Name, &kind, &t.SecretHash, &scopes, &tier, &by, &created, &expires, &used, &revoked); err != nil {
+	var tier, by, created, expires, used, revoked, stmts, tmpl, format, ip sql.NullString
+	if err := r.Scan(&t.ID, &t.Name, &kind, &t.SecretHash, &scopes, &tier, &by, &created, &expires, &used, &revoked, &stmts, &tmpl, &format, &ip); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, core.NewError(core.CodeNotFound, "token not found")
 		}
@@ -176,6 +189,13 @@ func scanToken(r scanner) (*core.Token, error) {
 	t.Kind, t.Tier, t.CreatedBy = core.TokenKind(kind), tier.String, by.String
 	t.CreatedAt, t.ExpiresAt, t.LastUsedAt, t.RevokedAt = parseTS(created), parseTS(expires), parseTS(used), parseTS(revoked)
 	_ = json.Unmarshal([]byte(scopes), &t.Scopes)
+	if stmts.String != "" {
+		_ = json.Unmarshal([]byte(stmts.String), &t.Statements)
+	}
+	t.Template, t.Format, t.LastUsedIP = tmpl.String, format.String, ip.String
+	if t.Format == "" {
+		t.Format = core.TokenFormatLegacy
+	}
 	return &t, nil
 }
 
@@ -220,9 +240,25 @@ func (s *Store) RevokeToken(ctx context.Context, id string, at time.Time) error 
 }
 
 // TouchToken implements core.TokenStore.
-func (s *Store) TouchToken(ctx context.Context, id string, at time.Time) error {
-	if _, err := s.db.ExecContext(ctx, `UPDATE tokens SET last_used_at = ? WHERE id = ?`, ts(at), id); err != nil {
+func (s *Store) TouchToken(ctx context.Context, id string, at time.Time, ip string) error {
+	if _, err := s.db.ExecContext(ctx, `UPDATE tokens SET last_used_at = ?, last_used_ip = ? WHERE id = ?`, ts(at), nullStr(ip), id); err != nil {
 		return fmt.Errorf("touch token: %w", err)
+	}
+	return nil
+}
+
+// SetTokenGrant implements core.TokenStore.
+func (s *Store) SetTokenGrant(ctx context.Context, id string, statements []core.Statement, template string) error {
+	b, err := json.Marshal(statements)
+	if err != nil {
+		return fmt.Errorf("encode statements: %w", err)
+	}
+	res, err := s.db.ExecContext(ctx, `UPDATE tokens SET statements = ?, template = ? WHERE id = ?`, string(b), nullStr(template), id)
+	if err != nil {
+		return fmt.Errorf("set token grant: %w", err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return core.NewError(core.CodeNotFound, "token not found")
 	}
 	return nil
 }

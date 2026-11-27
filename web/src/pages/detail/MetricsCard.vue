@@ -184,6 +184,23 @@ const historyNote = computed(() => {
 .table-toggle {
   border: 1px solid var(--line-2);
   height: 34px;
+  flex: none;
+}
+/* Narrow phones: the ranges scroll inside their own track, so 数据表 stays
+   whole and the page never scrolls sideways. */
+@media (max-width: 399px) {
+  .range {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .range::-webkit-scrollbar {
+    display: none;
+  }
+  .range .seg {
+    flex: none;
+  }
 }
 .history {
   margin: 0;

@@ -12,6 +12,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"gopkg.in/yaml.v3"
@@ -49,6 +50,7 @@ type Config struct {
 	HTTP     HTTPConfig     `yaml:"http"`
 	Auth     AuthConfig     `yaml:"auth"`
 	Stats    StatsConfig    `yaml:"stats"`
+	Policy   PolicyConfig   `yaml:"policy"`
 }
 
 // HTTPConfig tunes the HTTP server.
@@ -75,6 +77,28 @@ type HTTPConfig struct {
 	Heartbeat core.Duration `yaml:"heartbeat"`
 }
 
+// PolicyConfig holds the instance-level policy settings. They can only be
+// changed in the configuration file and applied by reloading or restarting
+// the panel; no API changes them (ADR-0013).
+type PolicyConfig struct {
+	// AccessPath is how the deployment protects its access path units
+	// (frpc): locked refuses every remote close, confirm (the default)
+	// lets an admin session close one after typing its name, off treats
+	// them like ordinary protected units.
+	AccessPath string `yaml:"access_path"`
+	// AccessPathRecoveryTimeout bounds a watchdog restart's wait for the
+	// unit to come back before it is started once more (default 30s).
+	AccessPathRecoveryTimeout core.Duration `yaml:"access_path_recovery_timeout"`
+}
+
+// AccessPathLevel parses policy.access_path (default confirm).
+func (c PolicyConfig) AccessPathLevel() (core.AccessPathLevel, error) {
+	if c.AccessPath == "" {
+		return core.AccessPathConfirm, nil
+	}
+	return core.ParseAccessPathLevel(c.AccessPath)
+}
+
 // AuthConfig tunes authentication.
 type AuthConfig struct {
 	// SessionTTL is the lifetime of a browser session.
@@ -99,6 +123,27 @@ type ProviderConfig struct {
 	// discovering provider (default 60s; changes reported by the provider
 	// trigger discovery at once).
 	DiscoverInterval core.Duration `yaml:"discover_interval,omitempty"`
+	// UserBus and SystemBus are the D-Bus addresses of the user and the
+	// system manager (systemd only; default the session bus of the
+	// manager's user and unix:path=/run/dbus/system_bus_socket). The
+	// development instance points them at fake-systemd.
+	UserBus   string `yaml:"user_bus,omitempty"`
+	SystemBus string `yaml:"system_bus,omitempty"`
+	// Journalctl is the journalctl executable (systemd only; default
+	// "journalctl" from PATH).
+	Journalctl string `yaml:"journalctl,omitempty"`
+	// CgroupRoot is where cgroup v2 is mounted (systemd only; default
+	// /sys/fs/cgroup).
+	CgroupRoot string `yaml:"cgroup_root,omitempty"`
+	// Systemctl and SystemdRun are the binaries of the automatic restore
+	// timer (systemd only; default from PATH). The fake systemd replaces
+	// them in tests and in the development instance.
+	Systemctl  string `yaml:"systemctl,omitempty"`
+	SystemdRun string `yaml:"systemd_run,omitempty"`
+	// RecoveryStable is how long a unit must keep running after a restart
+	// before an access path watchdog counts it as recovered (systemd only;
+	// default 10s, ADR-0013). Tests shorten it.
+	RecoveryStable core.Duration `yaml:"recovery_stable,omitempty"`
 }
 
 // Provider returns the configuration of one provider kind.
@@ -165,8 +210,9 @@ func Default(home string) Config {
 			WriteTimeout: core.Duration(60 * time.Second), IdleTimeout: core.Duration(120 * time.Second),
 			Heartbeat: core.Duration(15 * time.Second),
 		},
-		Auth:  AuthConfig{SessionTTL: core.Duration(24 * time.Hour)},
-		Stats: StatsConfig{Interval: core.Duration(10 * time.Second), Keep: 360},
+		Auth:   AuthConfig{SessionTTL: core.Duration(24 * time.Hour)},
+		Policy: PolicyConfig{AccessPath: string(core.AccessPathConfirm), AccessPathRecoveryTimeout: core.Duration(30 * time.Second)},
+		Stats:  StatsConfig{Interval: core.Duration(10 * time.Second), Keep: 360},
 	}
 }
 
@@ -254,11 +300,25 @@ func (c Config) Validate() error {
 		if pc.Socket != "" && !filepath.IsAbs(pc.Socket) {
 			v.Add("providers."+kind+".socket", "must be an absolute path")
 		}
+		if pc.RecoveryStable.D() < 0 {
+			v.Add("providers."+kind+".recovery_stable", "must not be negative")
+		}
 		if pc.Timeout.D() < 0 {
 			v.Add("providers."+kind+".timeout", "must not be negative")
 		}
 		if d := pc.DiscoverInterval.D(); d != 0 && d < time.Second {
 			v.Add("providers."+kind+".discover_interval", "must be at least 1s")
+		}
+		for _, f := range [][2]string{{"journalctl", pc.Journalctl}, {"cgroup_root", pc.CgroupRoot},
+			{"systemctl", pc.Systemctl}, {"systemd_run", pc.SystemdRun}} {
+			if f[1] != "" && !filepath.IsAbs(f[1]) {
+				v.Add("providers."+kind+"."+f[0], "must be an absolute path")
+			}
+		}
+		for _, f := range [][2]string{{"user_bus", pc.UserBus}, {"system_bus", pc.SystemBus}} {
+			if f[1] != "" && !strings.HasPrefix(f[1], "unix:") {
+				v.Add("providers."+kind+"."+f[0], "must be a unix: D-Bus address (unix:path=/run/user/1000/bus)")
+			}
 		}
 	}
 	if c.Flapping.Restarts < 1 || c.Flapping.Window.D() < time.Second {
@@ -278,6 +338,12 @@ func (c Config) Validate() error {
 	}
 	if c.HTTP.ReadHeaderTimeout.D() <= 0 || c.HTTP.ReadTimeout.D() <= 0 || c.HTTP.WriteTimeout.D() <= 0 || c.HTTP.IdleTimeout.D() <= 0 || c.HTTP.Heartbeat.D() <= 0 {
 		v.Add("http", "timeouts and heartbeat must be positive")
+	}
+	if _, err := c.Policy.AccessPathLevel(); err != nil {
+		v.Add("policy.access_path", "%v", err)
+	}
+	if c.Policy.AccessPathRecoveryTimeout.D() <= 0 {
+		v.Add("policy.access_path_recovery_timeout", "must be positive")
 	}
 	if c.Auth.SessionTTL.D() < time.Minute {
 		v.Add("auth.session_ttl", "must be at least 1m")
@@ -311,6 +377,11 @@ func (c Config) CLITokenPath() string { return filepath.Join(c.Home, "cli-token"
 // HTTPAddrPath is OPS_HOME/run/http.addr: the address the running manager
 // listens on, written by ops serve for local CLI clients.
 func (c Config) HTTPAddrPath() string { return filepath.Join(c.RunDir(), "http.addr") }
+
+// SocketPath is OPS_HOME/run/ops.sock: the local channel (mode 0600),
+// where processes of the manager's own user are the local admin
+// (SPEC-0005 3.3).
+func (c Config) SocketPath() string { return filepath.Join(c.RunDir(), "ops.sock") }
 
 // ProviderEnabled reports whether a provider kind is enabled.
 func (c Config) ProviderEnabled(kind string) bool {

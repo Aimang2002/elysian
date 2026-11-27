@@ -82,7 +82,9 @@ type fixture struct {
 	engine *Engine
 }
 
-func setup(t *testing.T) *fixture {
+func setup(t *testing.T) *fixture { return setupWith(t, policy.Builtin{}) }
+
+func setupWith(t *testing.T, pol core.Policy) *fixture {
 	t.Helper()
 	store, err := sqlite.Open(context.Background(), filepath.Join(t.TempDir(), "ops.db"), core.SystemClock{})
 	if err != nil {
@@ -98,7 +100,7 @@ func setup(t *testing.T) *fixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	engine := New(Options{Units: units, Providers: providers, Policy: policy.Builtin{}, Store: store, Specs: specs, Bus: bus, Clock: core.SystemClock{},
+	engine := New(Options{Units: units, Providers: providers, Policy: pol, Store: store, Specs: specs, Bus: bus, Clock: core.SystemClock{},
 		StepTimeout: 5 * time.Second, HealthyWaitTimeout: 2 * time.Second})
 	t.Cleanup(func() { engine.Close(5 * time.Second) })
 	return &fixture{t: t, mem: mem, units: units, store: store, specs: specs, engine: engine}

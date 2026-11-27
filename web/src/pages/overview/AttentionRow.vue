@@ -22,7 +22,9 @@ import StatusDot from '@/ui/StatusDot.vue'
 const props = defineProps<{ unit: UnitView }>()
 const { t, te } = useI18n()
 const phone = useNarrow('(max-width: 767px)')
-const { busy, ask, alsoBoot, request, run } = useUnitActions(() => props.unit)
+const { busy, ask, alsoBoot, withDependencies, withDependents, plan, request, run } = useUnitActions(
+  () => props.unit,
+)
 
 const p = computed(() => present(props.unit))
 const detail = computed(() => describeUnit(props.unit, t, te))
@@ -89,6 +91,9 @@ const buttons = computed(() =>
     </div>
     <UnitActionDialog
       v-model:also-boot="alsoBoot"
+      v-model:with-dependencies="withDependencies"
+      v-model:with-dependents="withDependents"
+      :plan="plan"
       :unit="unit"
       :ask="ask"
       @cancel="ask = null"

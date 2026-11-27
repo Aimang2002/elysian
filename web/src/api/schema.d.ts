@@ -230,7 +230,10 @@ export interface paths {
         get: operations["getUnit"];
         /**
          * Replace a unit's spec
-         * @description Replaces the spec (name and provider must match the path). Generic fields (title, group,
+         * @description Replaces the spec (name and provider must match the path). Fields the schemas mark
+         *     `x-ops-immutable` (the provider, `docker.container`, `systemd.scope`, `systemd.unit`)
+         *     cannot change: such a request fails with 400 invalid_argument, `details.reason`
+         *     immutable_field and `details.field`. Generic fields (title, group,
          *     tags, links, enabled, protected, auto_repair, depends_on, health) apply at once. Changes the
          *     provider marks as process-affecting apply at the next start; while the old process keeps
          *     running the status shows `restart_required`. With `restart=true` the job restarts the unit
@@ -265,7 +268,7 @@ export interface paths {
         put?: never;
         /**
          * Start a unit
-         * @description Sets the unit's intent to running and starts it. Starting a running unit succeeds without effect. Returns a job; poll it or watch job.finished.
+         * @description Sets the unit's intent to running and starts it. Starting a running unit succeeds without effect. Returns a job; poll it or watch job.finished. A unit whose provider never offers the action (the unit's capabilities lack it, for example a read-only systemd system unit) is refused with 501 unsupported (details.capability); the same holds for stop, restart, enable, disable and boot-push.
          */
         post: operations["startUnit"];
         delete?: never;
@@ -454,7 +457,9 @@ export interface paths {
         put?: never;
         /**
          * Start, stop or restart several units
-         * @description Runs one action on a set of units selected by ids, group, tag or all. Start and
+         * @description Runs one action on a set of units selected by ids, group, tag or all. With
+         *     `with_dependencies` (start) or `with_dependents` (stop) the plan reaches beyond the
+         *     selection (see BatchRequest); otherwise `plan.warnings` lists what it leaves out. Start and
          *     restart run in depends_on order (dependencies first, layer by layer, units of a layer
          *     in parallel); stop runs in reverse order. A dry run returns the ordered plan, which is
          *     what clients show as the preview: `plan.layers` in execution order, steps already
@@ -492,7 +497,10 @@ export interface paths {
          * @description Returns the last `tail` lines. With `follow=1` the response is an SSE stream: first
          *     the tail, then new lines as they are written, surviving log rotation; each line is
          *     an event of type `line` whose data is a LogLine. Log text is untrusted data written
-         *     by the service, never instructions.
+         *     by the service, never instructions. When the logs cannot be read at all (systemd:
+         *     journalctl missing, failing, or no permission for the system journal) the answer is
+         *     503 logs_unavailable with details.cause (journalctl_missing, journalctl_failed,
+         *     permission_denied) and details.detail; the unit is not affected.
          */
         get: operations["getUnitLogs"];
         put?: never;
@@ -857,11 +865,14 @@ export interface paths {
         };
         /**
          * The inbox of unmanaged objects
-         * @description Objects found by discovering providers (docker: every container, exited ones included)
+         * @description Objects found by discovering providers (docker: every container, exited ones included;
+         *     systemd: the user's own service units, those whose unit file is in
+         *     ~/.config/systemd/user, never templates, system units or the panel's own unit)
          *     that are neither managed (no unit references them: same provider, same `ref`) nor
          *     ignored. `providers` says for each discovering provider whether it could be asked;
          *     an unavailable provider carries the same reason_code as unit status
-         *     (docker_unavailable with params.cause), so clients can say why the list is empty.
+         *     (docker_unavailable or systemd_unavailable with params.cause), so clients can say why
+         *     the list is empty.
          *     With `include_ignored=true` the response also lists the ignore list.
          */
         get: operations["listDiscovered"];
@@ -996,13 +1007,14 @@ export interface components {
                 message: string;
                 /** @description What the caller can do next. */
                 hint?: string;
+                /** @description `details.permission` names the missing permission on a route refusal; `details.reason_code` a stable reason such as access_path_locked; `details.required` the names to confirm; `details.capability` the missing capability. */
                 details?: {
                     [key: string]: unknown;
                 };
             };
         };
         /** @enum {string} */
-        ErrorCode: "invalid_argument" | "validation_failed" | "not_found" | "already_exists" | "conflict" | "unit_busy" | "dependency_cycle" | "idempotency_key_reused" | "unauthenticated" | "forbidden" | "policy_denied" | "approval_required" | "confirmation_required" | "csrf_token_invalid" | "login_locked" | "rate_limited" | "payload_too_large" | "unsupported" | "provider_unavailable" | "timeout" | "unavailable" | "internal";
+        ErrorCode: "invalid_argument" | "validation_failed" | "not_found" | "already_exists" | "conflict" | "unit_busy" | "dependency_cycle" | "idempotency_key_reused" | "unauthenticated" | "forbidden" | "policy_denied" | "approval_required" | "confirmation_required" | "csrf_token_invalid" | "login_locked" | "rate_limited" | "payload_too_large" | "unsupported" | "provider_unavailable" | "logs_unavailable" | "timeout" | "unavailable" | "internal";
         /** @enum {string} */
         Risk: "R0" | "R1" | "R2" | "R3" | "forbidden";
         /** @enum {string} */
@@ -1039,6 +1051,18 @@ export interface components {
                 provider: string;
                 enabled?: boolean;
                 protected?: boolean;
+                /** @description This unit is the deployment's access path (frpc, ADR-0013). It implies protected; whether it may be closed remotely depends on the panel's policy.access_path. Only an admin session or the local channel may set it. */
+                access_path?: boolean;
+                /** @description Optional local HTTP probe that decides whether an access path unit recovered after a restart. */
+                access_check?: {
+                    /** @description Usually a loopback address such as http://127.0.0.1:7400/api/status. */
+                    http?: string;
+                    /**
+                     * @description The built-in judgement; frp_all_running requires every proxy the frpc admin API reports to be running.
+                     * @enum {string}
+                     */
+                    expect?: "frp_all_running";
+                };
                 auto_repair?: boolean;
                 depends_on?: {
                     unit: string;
@@ -1095,11 +1119,13 @@ export interface components {
             completed?: boolean;
             /** @description The unit is expected to exit when done (oneshot); it counts as started or ready only once completed. */
             runs_to_completion?: boolean;
+            /** @description The reconciler would repair this unit (should run, stopped, auto_repair) but waits for this direct dependency to run (and be healthy when its condition is healthy); the repair follows once it is ready. Absent otherwise. */
+            waiting_for?: string;
             /** @description The unit is running with an older version of its process-affecting configuration; a restart applies the saved spec. Which fields count is decided by the provider. */
             restart_required?: boolean;
             /** @description Free-text detail (English); prefer reason_code for display. */
             message?: string;
-            /** @description Stable code explaining the observed state; clients localise it with reason_params. container_missing (the referenced container does not exist; params.container), container_paused (the container is paused), docker_unavailable (the Docker daemon cannot be reached or does not support the API version; params.cause is one of socket_missing, permission_denied, connection_refused, api_version_unsupported, timeout, other; params.detail is technical detail for a disclosure, not for the main text), oom_killed (the last exit was an out-of-memory kill), start_failed (a process unit could not be started; params.cause is one of executable_missing, not_executable, workdir_missing, permission_denied, other; params.path when known; params.detail technical detail). */
+            /** @description Stable code explaining the observed state; clients localise it with reason_params. container_missing (the referenced container does not exist; params.container), container_paused (the container is paused), docker_unavailable (the Docker daemon cannot be reached or does not support the API version; params.cause is one of socket_missing, permission_denied, connection_refused, api_version_unsupported, timeout, other; params.detail is technical detail for a disclosure, not for the main text), oom_killed (the last exit was an out-of-memory kill), start_failed (a process unit could not be started; params.cause is one of executable_missing, not_executable, workdir_missing, permission_denied, other; params.path when known; params.detail technical detail), unit_not_found (the referenced systemd unit has no unit file; params.scope, params.unit), systemd_unavailable (the user or system manager cannot be reached over D-Bus; with provider_unavailable true; params.scope is user or system, params.cause one of socket_missing, permission_denied, connection_refused, timeout, manager_missing, disconnected, other; params.detail technical detail). */
             reason_code?: string;
             reason_params?: {
                 [key: string]: string;
@@ -1117,9 +1143,9 @@ export interface components {
             recent_restarts?: number;
             /** @description The flapping window */
             restart_window_seconds?: number;
-            /** @description Present when the provider mirrors start-on-boot into the external system (a docker container's restart policy, later a systemd unit's enablement). */
+            /** @description Present when the provider mirrors start-on-boot into the external system (a docker container's restart policy, a systemd unit's unit file state). */
             boot_setting?: {
-                /** @description What the setting is, for display: restart_policy. */
+                /** @description What the setting is, for display: restart_policy (docker), unit_file_state (systemd: enabled, disabled, static, ...). */
                 kind: string;
                 /** @description Current value, for example unless-stopped. */
                 value: string;
@@ -1132,14 +1158,14 @@ export interface components {
             };
             /** @description spec.enabled disagrees with boot_setting.enabled (changed outside the panel). Resolve with the boot-push or boot-pull action; never repaired automatically. */
             boot_mismatch?: boolean;
-            /** @description Display-only facts from the provider (docker: image, container_id, created, restart_policy, network_mode, ports, log_driver). Never contains environment variables, mount sources or command lines. */
+            /** @description Display-only facts from the provider (docker: image, container_id, created, restart_policy, network_mode, ports, log_driver; systemd: scope, unit, description, fragment_path, exec_start, restart, unit_file_state, n_restarts, state). Never contains environment variables or mount sources; the only command line is a systemd unit's exec_start (the first ExecStart of a unit file the owner wrote, shown on the detail card as SPEC-0005 asks; at most 512 characters). */
             attributes?: {
                 [key: string]: string;
             };
             /** @description Why a capability the provider normally has is not offered for this unit. */
             capability_notes?: {
                 capability: components["schemas"]["Capability"];
-                /** @description log_driver_unsupported (params.driver). */
+                /** @description log_driver_unsupported (params.driver); system_scope_read_only (a systemd system unit: no start, stop, restart or set_boot). */
                 code: string;
                 params?: {
                     [key: string]: string;
@@ -1149,12 +1175,13 @@ export interface components {
             observed_at: string;
         };
         UnitView: {
+            access?: components["schemas"]["AccessInfo"];
             id: string;
             unit: components["schemas"]["UnitSpec"];
             status: components["schemas"]["Status"];
             capabilities: components["schemas"]["Capability"][];
             auto_repair: boolean;
-            /** @description Deleting the unit stops it first (process). False means deleting only removes the panel's configuration and leaves the object as it is (docker: "取消纳管"). */
+            /** @description Deleting the unit stops it first (process). False means deleting only removes the panel's configuration and leaves the object as it is (docker, systemd: "取消纳管"). */
             delete_stops?: boolean;
         };
         ActionRequest: {
@@ -1162,32 +1189,44 @@ export interface components {
             /** @description The unit name; required to stop or restart a protected unit. */
             confirm?: string;
             dry_run?: boolean;
+            /** @description Stop of an access path unit at the confirm level: also schedule an automatic restore this long from now (for example 10m). The timer is held by the provider's own system (systemd), so it fires even if the panel is stopped. Wrong for any other action. */
+            restore_in?: string;
             /** @description start only: also set spec.enabled to true (the job is then at least R2). */
             enable_boot?: boolean;
             /** @description stop only: also set spec.enabled to false. */
             disable_boot?: boolean;
+            /**
+             * @description start only: also start every unit in the targets' dependency closure (any provider) that is not running, in depends_on order; they appear in the plan with `added: dependency` and go through the policy like the targets (one denied unit rejects the whole job, naming it). Units the panel cannot start stay out with a `dependency_not_startable` warning. Without it the plan only warns (`dependency_not_running`).
+             * @default false
+             */
+            with_dependencies: boolean;
+            /**
+             * @description stop only: also stop every running unit that depends on a target, directly or not, dependents first (`added: dependent`); protected ones need confirmation like targets. Without it the plan only warns (`dependent_running`).
+             * @default false
+             */
+            with_dependents: boolean;
         };
         ObjectRef: {
             provider: string;
-            /** @description The provider's own name of the object (docker: the container name). */
+            /** @description The provider's own name of the object (docker: the container name; systemd: the unit name). */
             name: string;
         };
         Discovered: {
             provider: string;
             name: string;
             title?: string;
-            /** @description What a unit stores to reference the object (docker: {container}). */
+            /** @description What a unit stores to reference the object (docker: {container}; systemd: {scope, unit}). */
             ref: {
                 [key: string]: unknown;
             };
             phase: components["schemas"]["Phase"];
-            /** @description Spec fragment the provider suggests (docker: enabled from the restart policy, docker.container). */
+            /** @description Spec fragment the provider suggests (docker: enabled from the restart policy, docker.container; systemd: enabled from UnitFileState, systemd.scope and systemd.unit). */
             suggested: {
                 [key: string]: unknown;
             };
             /** @description The default unit name (the object name in lower case); may be invalid */
             suggested_name: string;
-            /** @description Display-only facts, same whitelist as unit status attributes (docker: image, state, ports, restart_policy, log_driver, container_id). Clients show keys they have no label for as they are. */
+            /** @description Display-only facts, same whitelist as unit status attributes (docker: image, state, ports, restart_policy, log_driver, container_id; systemd: scope, unit_file_state, restart, exec_start, state). Clients show keys they have no label for as they are. */
             attributes: {
                 [key: string]: string;
             };
@@ -1266,6 +1305,16 @@ export interface components {
             /** @description Comma-separated names of the protected units included. */
             confirm?: string;
             dry_run?: boolean;
+            /**
+             * @description start only: also start every unit in the targets' dependency closure (any provider) that is not running, in depends_on order; they appear in the plan with `added: dependency` and go through the policy like the targets (one denied unit rejects the whole job, naming it). Units the panel cannot start stay out with a `dependency_not_startable` warning. Without it the plan only warns (`dependency_not_running`).
+             * @default false
+             */
+            with_dependencies: boolean;
+            /**
+             * @description stop only: also stop every running unit that depends on a target, directly or not, dependents first (`added: dependent`); protected ones need confirmation like targets. Without it the plan only warns (`dependent_running`).
+             * @default false
+             */
+            with_dependents: boolean;
         };
         Principal: {
             /** @enum {string} */
@@ -1276,6 +1325,14 @@ export interface components {
             role?: "admin" | "operator" | "viewer";
             scopes?: ("read" | "operate" | "admin")[];
             token_id?: string;
+            /** @description The token's template (read */
+            template?: string;
+            statements?: components["schemas"]["Statement"][];
+            /**
+             * @description Set only for the local unix socket channel.
+             * @enum {string}
+             */
+            channel?: "local";
         };
         Decision: {
             /** @enum {string} */
@@ -1295,6 +1352,21 @@ export interface components {
             }[];
             /** @description Unit names in the job whose failure skips this step (dependencies when starting, dependents when stopping). */
             blocked_by?: string[];
+            /**
+             * @description Set for a unit that is not one of the requested targets: added by with_dependencies ("因依赖加入") or with_dependents.
+             * @enum {string}
+             */
+            added?: "dependency" | "dependent";
+        };
+        PlanWarning: {
+            /** @enum {string} */
+            code: "dependency_not_running" | "dependency_not_startable" | "dependency_missing" | "dependent_running";
+            /** @description The dependency (or dependent) the warning is about. */
+            unit: string;
+            /** @description The planned unit that needs it (or that it depends on). */
+            for?: string;
+            /** @description English text; clients localise the code. */
+            message: string;
         };
         Plan: {
             layers: components["schemas"]["PlanStep"][][];
@@ -1302,6 +1374,8 @@ export interface components {
             requires_approval: boolean;
             /** @description Protected units that need confirmation. */
             confirm_required?: string[];
+            /** @description Starting: dependencies outside the plan that are not running (or missing); stopping: running dependents outside the plan. They do not stop the job. */
+            warnings?: components["schemas"]["PlanWarning"][];
         };
         JobStep: {
             /** @description The unit of a unit step. */
@@ -1371,6 +1445,22 @@ export interface components {
             restart_after?: boolean;
             /** @description A start or stop job that also changes spec.enabled. */
             set_enabled?: boolean;
+            /** @description The start job also starts dependencies that were not running; they are in `targets` too. */
+            with_dependencies?: boolean;
+            /** @description The stop job also stops running dependents; they are in `targets` too. */
+            with_dependents?: boolean;
+            /** @description The requested automatic restore of a stop job (see ActionRequest). */
+            restore_in?: string;
+            /** @description The timer a provider created for the automatic restore of an access path unit. */
+            restore?: {
+                /** @description The provider's timer name, for example ops-restore-frpc. */
+                timer: string;
+                /**
+                 * Format: date-time
+                 * @description When it fires.
+                 */
+                at: string;
+            };
             steps?: components["schemas"]["JobStep"][];
             error?: {
                 code?: components["schemas"]["ErrorCode"];
@@ -1409,6 +1499,8 @@ export interface components {
             text: string;
             /** @description A marker, not a line (text is empty): the file was rotated and lines written before the rotation that had not been read yet could not be recovered, so some lines may be missing here. Followed streams send it as `event: gap`. */
             gap?: boolean;
+            /** @description The source itself classifies the line as an error (systemd: journald priority err or more severe, PRIORITY <= 3). Sources that cannot tell omit it. */
+            error?: boolean;
         };
         StatsSample: {
             /** Format: date-time */
@@ -1441,6 +1533,7 @@ export interface components {
         };
         Me: {
             principal: components["schemas"]["Principal"];
+            effective_permissions: components["schemas"]["EffectivePermissions"];
             /** @description Present for browser sessions; send it as X-CSRF-Token on write requests. */
             csrf_token?: string;
             /** Format: date-time */
@@ -1451,14 +1544,28 @@ export interface components {
             name: string;
             /** @enum {string} */
             kind: "token" | "agent";
-            scopes: ("read" | "operate" | "admin")[];
+            /** @description read, operate, admin or custom. */
+            template?: string;
+            statements: components["schemas"]["Statement"][];
+            /** @description The pre-M3 grant, kept for the record; the statements decide. */
+            scopes?: ("read" | "operate" | "admin")[];
+            /**
+             * @description `pat`: an `ops_pat_` secret with a checksum; `legacy`: a pre-M3 `opst_` secret, still valid until it expires or is revoked. The interface marks legacy ones.
+             * @enum {string}
+             */
+            format: "pat" | "legacy";
             created_by?: string;
             /** Format: date-time */
             created_at: string;
-            /** Format: date-time */
+            /**
+             * Format: date-time
+             * @description Tokens get 30 days by default and at most one year. Absent only for a token an admin created before M3 without one, or with an explicitly confirmed "never"; the interface marks those as needing an expiry.
+             */
             expires_at?: string;
             /** Format: date-time */
             last_used_at?: string;
+            /** @description Client address of the last use (through trusted proxies */
+            last_used_ip?: string;
             /** Format: date-time */
             revoked_at?: string;
         };
@@ -1469,9 +1576,78 @@ export interface components {
              * @enum {string}
              */
             kind: "token" | "agent";
-            scopes: ("read" | "operate" | "admin")[];
-            /** @description Lifetime such as 720h; omit for no expiry. */
+            /**
+             * @description A preset (ADR-0014 section 4); `custom` needs statements.
+             * @enum {string}
+             */
+            template?: "read" | "operate" | "admin" | "custom";
+            /** @description The grant; overrides the template. A token cannot hold more than its creator. */
+            statements?: components["schemas"]["Statement"][];
+            /** @description The pre-M3 form, mapped to the matching template. */
+            scopes?: ("read" | "operate" | "admin")[];
+            /** @description Lifetime such as 720h. Default 30 days (720h), at most one year (8760h). */
             expires_in?: string;
+            /** @description Only an admin browser session or the local channel may create one, and only with `confirm_never_expires: true`; agent credentials must expire. */
+            never_expires?: boolean;
+            /** @description Explicit confirmation of `never_expires`. */
+            confirm_never_expires?: boolean;
+        };
+        /**
+         * @description A permission of the vocabulary (ADR-0014 section 1), "resource:action". The vocabulary is versioned (`EffectivePermissions.version`); unknown names are refused when a token is created, and the forbidden zone (tokens:manage, policy:manage, automation:resume) can be held by no token or agent.
+         * @enum {string}
+         */
+        Permission: "units:read" | "logs:read" | "units:control" | "units:stop" | "units:edit" | "units:delete" | "inbox:manage" | "groups:write" | "access_path:close" | "jobs:read" | "boots:read" | "alerts:read" | "alerts:ack" | "alerts:rules" | "audit:read" | "tokens:manage" | "policy:manage" | "automation:resume";
+        /** @description The resource scope of a statement; exactly one of all, providers or units. */
+        PermissionResources: {
+            /** @description Every unit. */
+            all?: boolean;
+            /** @description Every unit of these providers. */
+            providers?: string[];
+            /** @description These unit ids. */
+            units?: string[];
+        };
+        /** @description One authorization statement (ADR-0014 section 2): permissions a principal holds (or is refused) on a resource scope. An explicit deny wins over any allow; a request no allow statement covers is refused. */
+        Statement: {
+            permissions: components["schemas"]["Permission"][];
+            resources: components["schemas"]["PermissionResources"];
+            /**
+             * @description `require_approval` and conditions arrive in M5 and are refused until then.
+             * @enum {string}
+             */
+            effect: "allow" | "deny";
+        };
+        /** @description What the caller may do with an access path unit (ADR-0013). The interface shows the close actions from here and never decides the level itself. */
+        AccessInfo: {
+            /** @description The unit is the deployment's access path. */
+            path: boolean;
+            /**
+             * @description policy.access_path of this panel.
+             * @enum {string}
+             */
+            level: "locked" | "confirm" | "off";
+            /** @description False when stop, disable, delete or dropping access_path would be refused; restarting is always allowed. */
+            closable: boolean;
+            /**
+             * @description The stable reason no close action is available.
+             * @enum {string}
+             */
+            close_blocked_reason?: "access_path_locked" | "access_path_needs_permission";
+        };
+        /** @description What the caller may do, expanded (ADR-0014 sections 2 and 5), so that an AI agent can know before acting; the same chain decides every request. */
+        EffectivePermissions: {
+            /** @description Version of the permission vocabulary. */
+            version: number;
+            statements: components["schemas"]["Statement"][];
+            /**
+             * @description Set for the local unix socket channel ($OPS_HOME/run/ops.sock), absent otherwise.
+             * @enum {string}
+             */
+            channel?: "local";
+            /**
+             * @description The deployment's access path level for this principal (ADR-0013).
+             * @enum {string}
+             */
+            access_path_level?: "locked" | "confirm" | "off";
         };
         TokenCreated: components["schemas"]["Token"] & {
             /** @description Shown only once. */
@@ -1623,7 +1799,7 @@ export interface components {
             field?: string;
             /** @description English fallback text. Clients show their own wording for `code`. */
             message: string;
-            /** @description Stable field error code; clients localise it with `params`. unknown_field (suggestion), required (example), type (expected: string, string_list, map, scalar, integer, boolean, duration, size, mapping; value), one_of (values), absolute_path, empty, invalid_name (value), min (min), range (min, max), not_less (other), unknown_ref (kind: unit, runner, runtime, provider, probe, group; value; known), self_dependency, const (value), duplicate (value), invalid (value; the message is the only detail). */
+            /** @description Stable field error code; clients localise it with `params`. unknown_field (suggestion), required (example), type (expected: string, string_list, map, scalar, integer, boolean, duration, size, mapping; value), one_of (values), absolute_path, empty, invalid_name (value), min (min), range (min, max), not_less (other), unknown_ref (kind: unit, runner, runtime, provider, probe, group; value; known), self_dependency, const (value), duplicate (value), template_unit (value: a systemd template unit such as foo@.service), self_unit (value: the unit the panel itself runs in, which it can never manage), invalid (value; the message is the only detail). */
             code?: string;
             params?: {
                 [key: string]: string;
@@ -2131,10 +2307,12 @@ export interface operations {
         };
         responses: {
             202: components["responses"]["Job"];
+            400: components["responses"]["Error"];
             401: components["responses"]["Error"];
             403: components["responses"]["Error"];
             404: components["responses"]["Error"];
             409: components["responses"]["Error"];
+            501: components["responses"]["Error"];
         };
     };
     stopUnit: {
@@ -2161,11 +2339,13 @@ export interface operations {
         };
         responses: {
             202: components["responses"]["Job"];
+            400: components["responses"]["Error"];
             401: components["responses"]["Error"];
             403: components["responses"]["Error"];
             404: components["responses"]["Error"];
             409: components["responses"]["Error"];
             428: components["responses"]["Error"];
+            501: components["responses"]["Error"];
         };
     };
     restartUnit: {
@@ -2197,6 +2377,7 @@ export interface operations {
             404: components["responses"]["Error"];
             409: components["responses"]["Error"];
             428: components["responses"]["Error"];
+            501: components["responses"]["Error"];
         };
     };
     enableUnit: {
@@ -2227,6 +2408,7 @@ export interface operations {
             403: components["responses"]["Error"];
             404: components["responses"]["Error"];
             409: components["responses"]["Error"];
+            501: components["responses"]["Error"];
         };
     };
     disableUnit: {
@@ -2257,6 +2439,7 @@ export interface operations {
             403: components["responses"]["Error"];
             404: components["responses"]["Error"];
             409: components["responses"]["Error"];
+            501: components["responses"]["Error"];
         };
     };
     bootPushUnit: {
@@ -2405,6 +2588,7 @@ export interface operations {
             401: components["responses"]["Error"];
             404: components["responses"]["Error"];
             501: components["responses"]["Error"];
+            503: components["responses"]["Error"];
         };
     };
     listUnitEvents: {

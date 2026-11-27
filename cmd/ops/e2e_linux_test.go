@@ -78,7 +78,7 @@ spec:
 
 	// A second manager on the same OPS_HOME is refused.
 	second := exec.Command(bin, "serve")
-	second.Env = append(os.Environ(), "OPS_HOME="+home, "OPS_LISTEN=127.0.0.1:0", forbidDocker)
+	second.Env = append(os.Environ(), "OPS_HOME="+home, "OPS_LISTEN=127.0.0.1:0", forbidDocker, forbidSystemd)
 	out, err := second.CombinedOutput()
 	if err == nil || !strings.Contains(string(out), "another manager is already running") {
 		t.Fatalf("second manager: %v\n%s", err, out)
@@ -168,7 +168,7 @@ func startManager(t *testing.T, bin, home, name string) *manager {
 	}
 	defer f.Close()
 	cmd := exec.Command(bin, "serve")
-	cmd.Env = append(os.Environ(), "OPS_HOME="+home, "OPS_LOG_LEVEL=debug", "OPS_LISTEN=127.0.0.1:0", forbidDocker)
+	cmd.Env = append(os.Environ(), "OPS_HOME="+home, "OPS_LOG_LEVEL=debug", "OPS_LISTEN=127.0.0.1:0", forbidDocker, forbidSystemd)
 	cmd.Stdout, cmd.Stderr = f, f
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if err := cmd.Start(); err != nil {
@@ -200,14 +200,20 @@ func buildOps(t *testing.T) string {
 	return bin
 }
 
-// forbidDocker makes the binary panic if it dials the real Docker socket.
-const forbidDocker = "OPS_TEST_FORBID_DEFAULT_DOCKER=1"
+// forbidDocker and forbidSystemd make the binary panic if it dials the
+// real Docker socket or a real systemd bus.
+const (
+	forbidDocker  = "OPS_TEST_FORBID_DEFAULT_DOCKER=1"
+	forbidSystemd = "OPS_TEST_FORBID_DEFAULT_SYSTEMD=1"
+)
 
 // noRealDocker points the docker provider of a test manager at a socket
-// that does not exist (the provider connects as soon as it runs).
+// that does not exist (the provider connects as soon as it runs), and the
+// systemd provider at buses that do not exist.
 func noRealDocker(t *testing.T, home string) {
 	t.Helper()
-	cfg := "providers:\n  docker:\n    socket: " + filepath.Join(home, "no-docker.sock") + "\n"
+	cfg := "providers:\n  docker:\n    socket: " + filepath.Join(home, "no-docker.sock") + "\n" +
+		"  systemd:\n    user_bus: unix:path=" + filepath.Join(home, "no-user-bus") + "\n    system_bus: unix:path=" + filepath.Join(home, "no-system-bus") + "\n"
 	if err := os.WriteFile(filepath.Join(home, "config.yaml"), []byte(cfg), 0o600); err != nil {
 		t.Fatal(err)
 	}

@@ -6,6 +6,7 @@ package reconcile
 import (
 	"context"
 	"log/slog"
+	"sort"
 	"sync"
 	"time"
 
@@ -61,6 +62,9 @@ type Reconciler struct {
 	mu        sync.Mutex
 	repairAt  map[core.UnitID]time.Time
 	unhealthy map[core.UnitID]bool
+	// waiting maps units the reconciler would repair to the dependency
+	// they wait for.
+	waiting map[core.UnitID]string
 }
 
 // New creates a reconciler.
@@ -78,7 +82,7 @@ func New(opts Options) *Reconciler {
 		opts.RepairBackoff = 10 * time.Second
 	}
 	return &Reconciler{opts: opts, log: opts.Logger.With("component", "reconciler"),
-		repairAt: map[core.UnitID]time.Time{}, unhealthy: map[core.UnitID]bool{}, retry: make(chan core.UnitID, 256)}
+		repairAt: map[core.UnitID]time.Time{}, unhealthy: map[core.UnitID]bool{}, waiting: map[core.UnitID]string{}, retry: make(chan core.UnitID, 256)}
 }
 
 // Init loads all specs into the unit table and adopts every unit from its
@@ -151,6 +155,7 @@ func (r *Reconciler) remove(ctx context.Context, u core.Unit) {
 	r.mu.Lock()
 	delete(r.repairAt, id)
 	delete(r.unhealthy, id)
+	delete(r.waiting, id)
 	r.mu.Unlock()
 }
 
@@ -182,6 +187,7 @@ func (r *Reconciler) Run(ctx context.Context) error {
 		case obs := <-obsCh:
 			r.opts.Units.Observe(obs)
 			r.evaluate(ctx, obs.ID)
+			r.evaluateWaiting(ctx, obs.ID)
 		case c, ok := <-r.specCh:
 			if !ok {
 				return nil
@@ -192,6 +198,7 @@ func (r *Reconciler) Run(ctx context.Context) error {
 				return nil
 			}
 			r.evaluate(ctx, ev.Unit)
+			r.evaluateWaiting(ctx, ev.Unit)
 		case id := <-r.retry:
 			r.evaluate(ctx, id)
 		case <-ticker.C():
@@ -253,6 +260,15 @@ func (r *Reconciler) evaluate(ctx context.Context, id core.UnitID) {
 	st := v.Status
 	h := v.Unit.Spec.Health
 
+	// Dependencies first (SPEC-0005 3.2): a unit to repair whose direct
+	// dependencies are not ready waits; a look after they become ready
+	// repairs it.
+	candidate := st.Intent == core.IntentRunning && st.Sync == core.SyncDrifted && st.Phase == core.PhaseStopped && v.AutoRepair
+	waitFor := ""
+	if candidate {
+		waitFor = r.unready(v)
+	}
+
 	r.mu.Lock()
 	restart := false
 	if st.Health == core.HealthUnhealthy && h != nil && h.EffectiveOnUnhealthy() == core.OnUnhealthyRestart &&
@@ -266,19 +282,67 @@ func (r *Reconciler) evaluate(ctx context.Context, id core.UnitID) {
 	}
 	repair := false
 	now := r.opts.Clock.Now()
-	if st.Intent == core.IntentRunning && st.Sync == core.SyncDrifted && st.Phase == core.PhaseStopped && v.AutoRepair {
-		if last, ok := r.repairAt[id]; !ok || now.Sub(last) >= r.opts.RepairBackoff {
-			r.repairAt[id] = now
-			repair = true
+	if candidate {
+		if waitFor == "" {
+			if last, ok := r.repairAt[id]; !ok || now.Sub(last) >= r.opts.RepairBackoff {
+				r.repairAt[id] = now
+				repair = true
+			}
 		}
 	}
+	if waitFor != "" {
+		r.waiting[id] = waitFor
+	} else {
+		delete(r.waiting, id)
+	}
 	r.mu.Unlock()
+	r.opts.Units.SetWaiting(id, waitFor)
 
 	if restart {
 		r.submit(ctx, core.ActionRestart, id, core.ReasonUnhealthy, core.P("message", st.HealthMessage), "health check failed (on_unhealthy: restart): "+st.HealthMessage)
 	}
 	if repair {
 		r.submit(ctx, core.ActionStart, id, core.ReasonAutoRepair, nil, "auto-repair: intent is running but the unit is stopped")
+	}
+}
+
+// unready returns the first direct dependency of v that is not ready:
+// missing, not running (a completed oneshot counts), or not healthy when
+// the dependency's condition is healthy (a unit without a health check
+// counts as healthy, as in the job engine). Any provider's unit may be a
+// dependency.
+func (r *Reconciler) unready(v registry.View) string {
+	for _, d := range v.Unit.Spec.DependsOn {
+		name := core.DependencyName(d)
+		dv, ok := r.opts.Units.GetByName(name)
+		if !ok {
+			return name
+		}
+		st := dv.Status
+		running := st.Phase == core.PhaseRunning || (st.Phase == core.PhaseExited && st.Completed)
+		if !running {
+			return name
+		}
+		if d.EffectiveCondition() == core.ConditionHealthy && st.Health != core.HealthHealthy && st.Health != core.HealthDisabled {
+			return name
+		}
+	}
+	return ""
+}
+
+// evaluateWaiting looks again at the units waiting for dep.
+func (r *Reconciler) evaluateWaiting(ctx context.Context, dep core.UnitID) {
+	r.mu.Lock()
+	var ids []core.UnitID
+	for id, name := range r.waiting {
+		if name == dep.Name {
+			ids = append(ids, id)
+		}
+	}
+	r.mu.Unlock()
+	sort.Slice(ids, func(i, j int) bool { return ids[i].String() < ids[j].String() })
+	for _, id := range ids {
+		r.evaluate(ctx, id)
 	}
 }
 

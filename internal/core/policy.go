@@ -78,10 +78,20 @@ const (
 	EffectRequireApproval Effect = "require_approval"
 )
 
+// Refusal is a policy refusal with a stable reason code (for example
+// access_path_locked) so that clients can localise it.
+type Refusal struct {
+	Code    string
+	Message string
+}
+
 // Decision is the result of a policy evaluation.
 type Decision struct {
 	Effect Effect `json:"effect"`
 	Reason string `json:"reason,omitempty"`
+	// ReasonCode is a stable reason for a refusal (for example
+	// access_path_locked), when the policy has one.
+	ReasonCode string `json:"reason_code,omitempty"`
 	// Policy names the policy that decided.
 	Policy string `json:"policy"`
 	Risk   Risk   `json:"risk"`
@@ -89,21 +99,30 @@ type Decision struct {
 
 // PolicyTarget is what a policy may know about a target unit.
 type PolicyTarget struct {
-	ID        UnitID   `json:"id"`
-	Protected bool     `json:"protected"`
-	Group     string   `json:"group,omitempty"`
-	Tags      []string `json:"tags,omitempty"`
+	ID        UnitID `json:"id"`
+	Protected bool   `json:"protected"`
+	// AccessPath marks the unit as the deployment's access path (ADR-0013).
+	AccessPath bool     `json:"access_path,omitempty"`
+	Group      string   `json:"group,omitempty"`
+	Tags       []string `json:"tags,omitempty"`
 }
 
 // PolicyRequest is the input of a policy decision: who wants to do what to
 // which targets, and why.
 type PolicyRequest struct {
-	Principal Principal      `json:"principal"`
-	Action    Action         `json:"action"`
-	Risk      Risk           `json:"risk"`
-	Targets   []PolicyTarget `json:"targets"`
-	Reason    string         `json:"reason,omitempty"`
-	DryRun    bool           `json:"dry_run,omitempty"`
+	Principal Principal `json:"principal"`
+	Action    Action    `json:"action"`
+	// Permission is what the request needs (x-ops-permission of the
+	// operation, ActionPermission of a job). PermNone: any principal.
+	Permission Permission     `json:"permission"`
+	Risk       Risk           `json:"risk"`
+	Targets    []PolicyTarget `json:"targets"`
+	Reason     string         `json:"reason,omitempty"`
+	DryRun     bool           `json:"dry_run,omitempty"`
+	// ClosesAccessPath is set by the caller when the request would close an
+	// access path unit (stop, disable, delete, or an apply dropping
+	// access_path). Restarting is never a close.
+	ClosesAccessPath bool `json:"closes_access_path,omitempty"`
 }
 
 // Policy decides whether a change may run. It is consulted before every job

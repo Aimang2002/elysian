@@ -84,6 +84,12 @@ func startCfg(t *testing.T, home, bootID string, resync, settle time.Duration, d
 	if mod != nil {
 		mod(&cfg)
 	}
+	// Never the real systemd: buses that do not exist (a dial of a default
+	// bus panics in tests).
+	if _, ok := cfg.Providers["systemd"]; !ok {
+		cfg.Providers["systemd"] = config.ProviderConfig{UserBus: "unix:path=" + filepath.Join(home, "no-user-bus"),
+			SystemBus: "unix:path=" + filepath.Join(home, "no-system-bus")}
+	}
 	cfg.Logs.RotateCheck = core.Duration(100 * time.Millisecond)
 	ctx, cancel := context.WithCancel(context.Background())
 	a, err := New(ctx, cfg, Options{

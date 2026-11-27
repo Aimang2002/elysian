@@ -39,6 +39,7 @@ import (
 	"github.com/Aimang2002/operations/internal/provider/process/runner"
 	"github.com/Aimang2002/operations/internal/provider/process/runner/native"
 	"github.com/Aimang2002/operations/internal/provider/process/runtime"
+	"github.com/Aimang2002/operations/internal/provider/systemd"
 	"github.com/Aimang2002/operations/internal/reconcile"
 	"github.com/Aimang2002/operations/internal/registry"
 	"github.com/Aimang2002/operations/internal/stats"
@@ -97,6 +98,9 @@ type App struct {
 
 	// Policy is the active policy, consulted before every job.
 	Policy core.Policy
+	// AccessPathLevel is policy.access_path (ADR-0013), fixed until the
+	// panel is reloaded or restarted.
+	AccessPathLevel core.AccessPathLevel
 
 	Units      *registry.Units
 	Discovery  *discovery.Service
@@ -115,6 +119,7 @@ type App struct {
 	opts     Options
 	recorder *events.Recorder
 	process  *process.Provider
+	systemd  *systemd.Provider
 	lock     *os.File
 	ready    chan struct{}
 }
@@ -189,8 +194,22 @@ func New(ctx context.Context, cfg config.Config, opts Options) (_ *App, err erro
 			Socket: dc.Socket, Timeout: dc.Timeout.D(), Clock: opts.Clock, Logger: opts.Logger,
 		}))
 	}
+	if cfg.ProviderEnabled(systemd.Kind) {
+		sc := cfg.Provider(systemd.Kind)
+		a.systemd = systemd.New(systemd.Options{
+			UserBus: sc.UserBus, SystemBus: sc.SystemBus, Journalctl: sc.Journalctl, CgroupRoot: sc.CgroupRoot,
+			Systemctl: sc.Systemctl, SystemdRun: sc.SystemdRun, RecoveryStable: sc.RecoveryStable.D(),
+			Timeout: sc.Timeout.D(), Clock: opts.Clock, Logger: opts.Logger,
+		})
+		_ = a.Providers.Register(systemd.Kind, a.systemd)
+	}
 	a.Probes = probe.NewRegistry(opts.Clock)
-	a.Policies = policy.NewRegistry()
+	level, err := cfg.Policy.AccessPathLevel()
+	if err != nil {
+		return nil, err
+	}
+	a.AccessPathLevel = level
+	a.Policies = policy.NewRegistry(level)
 	a.Policy, _ = a.Policies.Get(policy.BuiltinName)
 	a.Auth, err = auth.New(auth.Options{Store: a.State, Clock: opts.Clock, Logger: opts.Logger,
 		SessionTTL: cfg.Auth.SessionTTL.D(), Params: opts.PasswordParams})
@@ -198,6 +217,9 @@ func New(ctx context.Context, cfg config.Config, opts Options) (_ *App, err erro
 		return nil, err
 	}
 	a.AuthProviders = auth.NewRegistry(a.Auth)
+	if err := a.migrateTokens(ctx); err != nil {
+		return nil, err
+	}
 	// Registered from M4 (webhook and OneBot notifiers, alert rules) and
 	// M6 (responders).
 	a.Notifiers = core.NewRegistry[core.Notifier]("notifier")
@@ -236,7 +258,7 @@ func New(ctx context.Context, cfg config.Config, opts Options) (_ *App, err erro
 	a.Jobs = jobs.New(jobs.Options{
 		Units: a.Units, Providers: a.Providers, Policy: a.Policy, Store: a.State, Specs: a.Specs, Bus: a.Bus, Clock: opts.Clock,
 		Logger: opts.Logger, StepTimeout: cfg.Jobs.StepTimeout.D(), IdempotencyTTL: cfg.Jobs.IdempotencyTTL.D(),
-		HealthyWaitTimeout: cfg.Jobs.HealthyWaitTimeout.D(),
+		HealthyWaitTimeout: cfg.Jobs.HealthyWaitTimeout.D(), AccessRecovery: cfg.Policy.AccessPathRecoveryTimeout.D(),
 	})
 	intervals := map[string]time.Duration{}
 	for kind, pc := range cfg.Providers {
@@ -253,7 +275,8 @@ func New(ctx context.Context, cfg config.Config, opts Options) (_ *App, err erro
 		Config: cfg, Clock: opts.Clock, Logger: opts.Logger, Version: version.Version,
 		Units: a.Units, Jobs: a.Jobs, Specs: a.Specs, Groups: a.Groups, State: a.State, Bus: a.Bus, Providers: a.Providers, Probes: a.Probes,
 		Policy: a.Policy, Auth: a.Auth, Stats: a.Stats, Discovery: a.Discovery, Ready: a.ready, Static: webui.Handler(),
-		Boot: a.Boot, DevMode: opts.DevMode,
+		AccessPathLevel: a.AccessPathLevel,
+		Boot:            a.Boot, DevMode: opts.DevMode,
 	})
 	if err != nil {
 		return nil, err
@@ -264,6 +287,26 @@ func New(ctx context.Context, cfg config.Config, opts Options) (_ *App, err erro
 		RepairBackoff: opts.RepairBackoff,
 	})
 	return a, nil
+}
+
+// migrateTokens converts pre-M3 tokens (scopes read, operate, admin) into
+// the statements of their templates (ADR-0014; admin loses the forbidden
+// zone) and records each conversion in the audit.
+func (a *App) migrateTokens(ctx context.Context) error {
+	done, err := a.Auth.MigrateTokens(ctx)
+	if err != nil {
+		return fmt.Errorf("migrate tokens: %w", err)
+	}
+	for _, t := range done {
+		a.Log.Info("token migrated to fine-grained permissions", "token", t.ID, "name", t.Name, "template", t.Template)
+		entry := core.AuditEntry{Time: a.Clock.Now(), Principal: core.SystemPrincipal("migration"), Action: "tokens.migrate",
+			Decision: core.EffectAllow, Result: "migrated",
+			Details: map[string]any{"token_id": t.ID, "token_name": t.Name, "scopes": t.Scopes, "template": t.Template, "permissions_version": core.PermissionsVersion}}
+		if err := a.State.AppendAudit(ctx, entry); err != nil {
+			return fmt.Errorf("audit token migration: %w", err)
+		}
+	}
+	return nil
 }
 
 // takeLock makes sure only one manager runs per OPS_HOME. The lock file is
@@ -360,6 +403,9 @@ func (a *App) Run(ctx context.Context) error {
 	if a.process != nil {
 		a.process.Close()
 	}
+	if a.systemd != nil {
+		a.systemd.Close()
+	}
 	stopRecorder()
 	<-recDone
 	return nil
@@ -385,6 +431,11 @@ func (a *App) listen(ctx context.Context, wg *sync.WaitGroup) error {
 		BaseContext:       func(net.Listener) context.Context { return baseCtx },
 		ErrorLog:          slog.NewLogLogger(a.Log.Handler(), slog.LevelWarn),
 	}
+	if err := a.listenLocal(ctx, wg, baseCtx); err != nil {
+		_ = ln.Close()
+		cancelBase()
+		return fmt.Errorf("local socket %s: %w", a.Config.SocketPath(), err)
+	}
 	addr := ln.Addr().String()
 	if err := os.WriteFile(a.Config.HTTPAddrPath(), []byte("http://"+addr+"\n"), 0o600); err != nil {
 		a.Log.Warn("write http.addr", "err", err)
@@ -405,6 +456,60 @@ func (a *App) listen(ctx context.Context, wg *sync.WaitGroup) error {
 		defer cancel()
 		_ = srv.Shutdown(sctx)
 		_ = os.Remove(a.Config.HTTPAddrPath())
+	}()
+	return nil
+}
+
+// listenLocal serves the API on the local unix socket (mode 0600): the
+// local channel of SPEC-0005 3.3, authenticated by the peer's uid.
+func (a *App) listenLocal(ctx context.Context, wg *sync.WaitGroup, baseCtx context.Context) error {
+	path := a.Config.SocketPath()
+	if fi, err := os.Lstat(path); err == nil {
+		if fi.Mode()&os.ModeSocket == 0 {
+			return fmt.Errorf("%s exists and is not a socket", path)
+		}
+		_ = os.Remove(path) // left by a manager that did not exit cleanly (we hold the lock)
+	}
+	ln, err := net.Listen("unix", path)
+	if err != nil {
+		return err
+	}
+	if err := os.Chmod(path, 0o600); err != nil {
+		_ = ln.Close()
+		return err
+	}
+	h := a.Config.HTTP
+	srv := &http.Server{
+		Handler:           a.API.LocalHandler(os.Getuid()),
+		ReadHeaderTimeout: h.ReadHeaderTimeout.D(),
+		ReadTimeout:       h.ReadTimeout.D(),
+		WriteTimeout:      h.WriteTimeout.D(),
+		IdleTimeout:       h.IdleTimeout.D(),
+		MaxHeaderBytes:    64 << 10,
+		BaseContext:       func(net.Listener) context.Context { return baseCtx },
+		ConnContext: func(c context.Context, conn net.Conn) context.Context {
+			if uid, ok := peerUID(conn); ok {
+				return api.WithPeerUID(c, uid)
+			}
+			return c
+		},
+		ErrorLog: slog.NewLogLogger(a.Log.Handler(), slog.LevelWarn),
+	}
+	a.Log.Info("local socket listening", "path", path)
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			a.Log.Error("local socket server stopped", "err", err)
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		<-ctx.Done()
+		sctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = srv.Shutdown(sctx)
+		_ = os.Remove(path)
 	}()
 	return nil
 }

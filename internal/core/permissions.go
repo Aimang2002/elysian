@@ -1,0 +1,305 @@
+package core
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+)
+
+// Permission is one entry of the permission vocabulary (ADR-0014 section
+// 1): "resource:action". Every API operation needs exactly one
+// (x-ops-permission in api/openapi.yaml).
+type Permission string
+
+// PermissionsVersion is the version of the vocabulary. Entries are only
+// ever appended; a rename keeps the old name for two versions.
+const PermissionsVersion = 1
+
+// The permission vocabulary.
+const (
+	PermUnitsRead       Permission = "units:read"
+	PermLogsRead        Permission = "logs:read"
+	PermUnitsControl    Permission = "units:control"
+	PermUnitsStop       Permission = "units:stop"
+	PermUnitsEdit       Permission = "units:edit"
+	PermUnitsDelete     Permission = "units:delete"
+	PermInboxManage     Permission = "inbox:manage"
+	PermGroupsWrite     Permission = "groups:write"
+	PermAccessPathClose Permission = "access_path:close"
+	PermJobsRead        Permission = "jobs:read"
+	PermBootsRead       Permission = "boots:read"
+	PermAlertsRead      Permission = "alerts:read"
+	PermAlertsAck       Permission = "alerts:ack"
+	PermAlertsRules     Permission = "alerts:rules"
+	PermAuditRead       Permission = "audit:read"
+	// The forbidden zone: only user principals may ever do these.
+	PermTokensManage     Permission = "tokens:manage"
+	PermPolicyManage     Permission = "policy:manage"
+	PermAutomationResume Permission = "automation:resume"
+)
+
+// PermNone marks the operations every authenticated principal may use on
+// itself (and the public ones): health, login, logout, /auth/me, changing
+// one's own password. It is not part of the vocabulary and can never be
+// granted.
+const PermNone Permission = "none"
+
+// AllPermissions is the vocabulary in display order.
+var AllPermissions = []Permission{
+	PermUnitsRead, PermLogsRead, PermUnitsControl, PermUnitsStop, PermUnitsEdit, PermUnitsDelete,
+	PermInboxManage, PermGroupsWrite, PermAccessPathClose, PermJobsRead, PermBootsRead,
+	PermAlertsRead, PermAlertsAck, PermAlertsRules, PermAuditRead,
+	PermTokensManage, PermPolicyManage, PermAutomationResume,
+}
+
+// ForbiddenZone lists the permissions no token, agent or system principal
+// can hold; they cannot be granted (ADR-0014).
+var ForbiddenZone = []Permission{PermTokensManage, PermPolicyManage, PermAutomationResume}
+
+// PermissionRisk is each permission's risk level.
+var PermissionRisk = map[Permission]Risk{
+	PermUnitsRead: RiskR0, PermLogsRead: RiskR0, PermUnitsControl: RiskR1, PermUnitsStop: RiskR2,
+	PermUnitsEdit: RiskR3, PermUnitsDelete: RiskR3, PermInboxManage: RiskR3, PermGroupsWrite: RiskR2,
+	PermAccessPathClose: RiskR3, PermJobsRead: RiskR0, PermBootsRead: RiskR0, PermAlertsRead: RiskR0,
+	PermAlertsAck: RiskR1, PermAlertsRules: RiskR3, PermAuditRead: RiskR0,
+	PermTokensManage: RiskForbidden, PermPolicyManage: RiskForbidden, PermAutomationResume: RiskForbidden,
+}
+
+// Known reports whether p is in the vocabulary.
+func (p Permission) Known() bool { return slices.Contains(AllPermissions, p) }
+
+// Forbidden reports whether p is in the forbidden zone.
+func (p Permission) Forbidden() bool { return slices.Contains(ForbiddenZone, p) }
+
+// ActionPermission is the permission a job action needs.
+func ActionPermission(a Action) Permission {
+	switch a {
+	case ActionStart, ActionRestart, ActionBootStart:
+		return PermUnitsControl
+	case ActionStop, ActionEnable, ActionDisable, ActionBootPush, ActionBootPull:
+		return PermUnitsStop
+	case ActionApply:
+		return PermUnitsEdit
+	case ActionDelete:
+		return PermUnitsDelete
+	case ActionAdopt, ActionIgnore, ActionUnignore:
+		return PermInboxManage
+	}
+	return PermUnitsEdit
+}
+
+// Resources is the resource scope of a statement: exactly one of all, a
+// list of providers or a list of unit ids.
+type Resources struct {
+	All       bool     `json:"all,omitempty" yaml:"all,omitempty"`
+	Providers []string `json:"providers,omitempty" yaml:"providers,omitempty"`
+	Units     []string `json:"units,omitempty" yaml:"units,omitempty"`
+}
+
+// Covers reports whether id is inside the scope.
+func (r Resources) Covers(id UnitID) bool {
+	switch {
+	case r.All:
+		return true
+	case len(r.Providers) > 0:
+		return slices.Contains(r.Providers, id.Provider)
+	default:
+		return slices.Contains(r.Units, id.String())
+	}
+}
+
+// CoversProvider reports whether every unit of a provider is inside the
+// scope (for objects that are not units yet, such as discovered ones).
+func (r Resources) CoversProvider(provider string) bool {
+	return r.All || slices.Contains(r.Providers, provider)
+}
+
+// Statement grants (or denies) permissions on resources (ADR-0014 section
+// 2). M3 supports the effects allow and deny; require_approval and
+// conditions arrive in M5 and are refused until then.
+type Statement struct {
+	Permissions []Permission   `json:"permissions"`
+	Resources   Resources      `json:"resources"`
+	Effect      Effect         `json:"effect"`
+	Conditions  map[string]any `json:"conditions,omitempty"`
+}
+
+// Validate checks a statement a token may hold.
+func (s Statement) Validate() error {
+	if len(s.Permissions) == 0 {
+		return NewError(CodeInvalidArgument, "a statement needs at least one permission")
+	}
+	for _, p := range s.Permissions {
+		switch {
+		case !p.Known():
+			return Errorf(CodeInvalidArgument, "unknown permission %q (vocabulary version %d)", p, PermissionsVersion).WithDetail("permission", string(p))
+		case p.Forbidden():
+			return Errorf(CodeInvalidArgument, "permission %q is in the forbidden zone and cannot be granted", p).WithDetail("permission", string(p))
+		}
+	}
+	switch s.Effect {
+	case EffectAllow, EffectDeny:
+	case EffectRequireApproval:
+		return NewError(CodeInvalidArgument, "effect require_approval arrives in M5 (M5 提供)")
+	default:
+		return Errorf(CodeInvalidArgument, "effect must be allow or deny, not %q", s.Effect)
+	}
+	if len(s.Conditions) > 0 {
+		return NewError(CodeInvalidArgument, "conditions arrive in M5 (M5 提供)")
+	}
+	n := 0
+	if s.Resources.All {
+		n++
+	}
+	if len(s.Resources.Providers) > 0 {
+		n++
+	}
+	if len(s.Resources.Units) > 0 {
+		n++
+	}
+	if n != 1 {
+		return NewError(CodeInvalidArgument, "resources must be exactly one of all, providers or units")
+	}
+	for _, u := range s.Resources.Units {
+		if _, err := ParseUnitID(u); err != nil {
+			return Errorf(CodeInvalidArgument, "resources.units: %v", err)
+		}
+	}
+	for _, p := range s.Resources.Providers {
+		if strings.TrimSpace(p) == "" {
+			return NewError(CodeInvalidArgument, "resources.providers: empty provider name")
+		}
+	}
+	return nil
+}
+
+// Templates (ADR-0014 section 4): the starting points of a token and the
+// targets of the migration of the old scopes.
+const (
+	TemplateRead    = "read"
+	TemplateOperate = "operate"
+	TemplateAdmin   = "admin"
+	TemplateCustom  = "custom"
+)
+
+var templatePerms = map[string][]Permission{
+	TemplateRead: {PermUnitsRead, PermLogsRead, PermJobsRead, PermBootsRead, PermAlertsRead, PermAuditRead},
+	TemplateOperate: {PermUnitsRead, PermLogsRead, PermJobsRead, PermBootsRead, PermAlertsRead, PermAuditRead,
+		PermUnitsControl, PermUnitsStop, PermGroupsWrite, PermAlertsAck},
+}
+
+// TemplatePermissions lists a template's permissions (admin: the whole
+// vocabulary outside the forbidden zone).
+func TemplatePermissions(name string) ([]Permission, bool) {
+	if name == TemplateAdmin {
+		var out []Permission
+		for _, p := range AllPermissions {
+			if !p.Forbidden() {
+				out = append(out, p)
+			}
+		}
+		return out, true
+	}
+	p, ok := templatePerms[name]
+	return append([]Permission(nil), p...), ok
+}
+
+// TemplateStatements is a template as statements on all resources.
+func TemplateStatements(name string) []Statement {
+	p, ok := TemplatePermissions(name)
+	if !ok {
+		return nil
+	}
+	return []Statement{{Permissions: p, Resources: Resources{All: true}, Effect: EffectAllow}}
+}
+
+// ScopeTemplate maps an old token scope (read, operate, admin) to its
+// template; the highest scope wins.
+func ScopeTemplate(scopes []Scope) string {
+	switch {
+	case slices.Contains(scopes, ScopeAdmin):
+		return TemplateAdmin
+	case slices.Contains(scopes, ScopeOperate):
+		return TemplateOperate
+	case slices.Contains(scopes, ScopeRead):
+		return TemplateRead
+	}
+	return ""
+}
+
+// RoleStatements are the statements of a user role: admin holds every
+// permission including the forbidden zone; operator and viewer hold the
+// operate and read templates.
+func RoleStatements(r Role) []Statement {
+	switch r {
+	case RoleAdmin:
+		return []Statement{{Permissions: append([]Permission(nil), AllPermissions...), Resources: Resources{All: true}, Effect: EffectAllow}}
+	case RoleOperator:
+		return TemplateStatements(TemplateOperate)
+	case RoleViewer:
+		return TemplateStatements(TemplateRead)
+	}
+	return nil
+}
+
+// Grant is the outcome of checking statements for one permission and a
+// set of targets.
+type Grant struct {
+	Allowed bool
+	// Reason explains a refusal and names the target when there is one.
+	Reason string
+}
+
+// CheckStatements applies statements to a request: an explicit deny wins
+// over any allow; otherwise every target must be covered by an allow
+// statement holding the permission (default deny). Without targets a
+// statement holding the permission on any resource suffices (the caller
+// filters or checks the concrete units).
+func CheckStatements(stmts []Statement, perm Permission, targets []UnitID) Grant {
+	for _, s := range stmts {
+		if s.Effect != EffectDeny || !slices.Contains(s.Permissions, perm) {
+			continue
+		}
+		if len(targets) == 0 && s.Resources.All {
+			return Grant{Reason: fmt.Sprintf("%s is explicitly denied", perm)}
+		}
+		for _, t := range targets {
+			if s.Resources.Covers(t) {
+				return Grant{Reason: fmt.Sprintf("%s on %s is explicitly denied", perm, t)}
+			}
+		}
+	}
+	holds := false
+	for _, s := range stmts {
+		if s.Effect == EffectAllow && slices.Contains(s.Permissions, perm) {
+			holds = true
+		}
+	}
+	if !holds {
+		return Grant{Reason: fmt.Sprintf("no statement grants %s", perm)}
+	}
+	for _, t := range targets {
+		covered := false
+		for _, s := range stmts {
+			if s.Effect == EffectAllow && slices.Contains(s.Permissions, perm) && s.Resources.Covers(t) {
+				covered = true
+				break
+			}
+		}
+		if !covered {
+			return Grant{Reason: fmt.Sprintf("%s does not cover %s", perm, t)}
+		}
+	}
+	return Grant{Allowed: true}
+}
+
+// EffectivePermissions is /auth/me's view of what a principal may do.
+type EffectivePermissions struct {
+	Version    int         `json:"version"`
+	Statements []Statement `json:"statements"`
+	// Channel is "local" for the local unix socket, "" otherwise.
+	Channel string `json:"channel,omitempty"`
+	// AccessPathLevel is the deployment's access path level for this
+	// principal (A4); empty until then.
+	AccessPathLevel string `json:"access_path_level,omitempty"`
+}

@@ -49,7 +49,9 @@ const type = computed(() => schemaType(props.schema))
 const key = computed(() => pathKey(props.path))
 const label = computed(() => (typeof props.schema.title === 'string' ? props.schema.title : props.name))
 const help = computed(() => (typeof props.schema.description === 'string' ? props.schema.description : ''))
-const disabled = computed(() => a.value.immutable && !ctx.creating.value)
+const disabled = computed(
+  () => (a.value.immutable && !ctx.creating.value) || (a.value.adminOnly && !ctx.admin.value),
+)
 const enumValues = computed(() =>
   Array.isArray(props.schema.enum) ? (props.schema.enum as unknown[]) : null,
 )

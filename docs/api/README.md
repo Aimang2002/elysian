@@ -20,6 +20,7 @@
 | 实时 | SSE；支持 `Last-Event-ID` |
 | 认证 | 浏览器用会话 Cookie；程序用 `Authorization: Bearer <令牌>` |
 | 风险标注 | 每个操作带 `x-ops-risk`（R0 至 R3），见 [AI 接入与安全](../architecture/ai-access.md) |
+| 权限标注 | 每个操作带 `x-ops-permission`（`资源:动作`，词表见 `components/schemas/Permission`）；`none` 表示任何已认证主体对自己可用，不能授予 |
 
 ## 先写接口、后写实现
 
@@ -28,7 +29,8 @@
 ## 修改接口的步骤
 
 1. 在规格里写明接口变更。
-2. 修改 `api/openapi.yaml`，包括 `summary`、`description` 和 `x-ops-risk`。
+2. 修改 `api/openapi.yaml`，包括 `summary`、`description`、`x-ops-risk` 和 `x-ops-permission`。
+   新权限名先加进 `components/schemas/Permission` 的枚举和 `internal/core/permissions.go` 的词表（词表只追加）。
 3. 重新生成前端类型。
 4. 实现后端，补测试。
 5. 更新 `CHANGELOG.md`。
@@ -88,6 +90,30 @@
 - **删除语义由 Provider 声明**：`delete_stops` 为假时（docker），删除只移除面板里的配置，不停止也不删除容器（界面上叫"取消纳管"）；为真时（process）先停止再删除。
 - 自动修复对 docker 默认关闭（Docker 自己有重启策略）；新建 docker 服务从不启动或停止容器。
 - 读日志是 R0，日志里可能有隐私内容（例如聊天消息），脱敏在 M5。
+
+### 跨范围依赖（M3 A2）
+
+- 启动（`POST .../actions/start`、`POST /actions/batch` 的 `start`）可带 `with_dependencies: true`：目标依赖闭包里没在运行的服务（任何 Provider）一起启动，先依赖、后目标，`condition: healthy` 照常等待。它们出现在计划里，步骤带 `added: dependency`，也记在 Job 的 `targets` 里；面板不能启动的依赖不加入。默认 `false`（界面默认勾选）。
+- 停止（单个或批量 `stop`）可带 `with_dependents: true`：正在运行、直接或间接依赖目标的服务先停止（`added: dependent`）；其中受保护的同样要在 `confirm` 里写名字。默认 `false`。
+- 两个参数只对各自的动作有效，用错是 `400 invalid_argument`。
+- 计划的 `plan.warnings` 列出范围外的问题，不阻止执行：`dependency_not_running`（依赖 X 未在运行）、`dependency_not_startable`、`dependency_missing`、`dependent_running`；每项带 `unit`（被提到的服务）、`for`（需要它或依赖它的服务）、英文 `message`。
+- 加入的服务和目标一起过策略层；不允许时整个任务被拒绝（`policy_denied`），消息写明是哪一个服务。
+- 状态的 `waiting_for`：调和器想修复这个服务（应运行、已停止、允许自动修复），但它的直接依赖没就绪，所以在等；依赖就绪后自动修复。
+- `depends_on` 可以写完整 ID 指向别的 Provider 的服务（`local/docker/db`）；ID 里的 Provider 与那个服务不符，或目标不存在，保存时都是字段错误 `unknown_ref`。
+- 修改已有服务时，Schema 标了 `x-ops-immutable` 的字段（Provider、`docker.container`、`systemd.scope`、`systemd.unit`）不能改：`400 invalid_argument`，`details.reason: immutable_field`，`details.field` 是字段路径。
+
+### systemd（M3 A1）
+
+- systemd 服务的 Spec 是 `spec.systemd: {scope, unit}`：`scope` 为 `user`（用户级，经用户总线）或 `system`（系统级，经系统总线）；`unit` 是以 `.service` 结尾的单元名，不能是模板单元（字段错误代码 `template_unit`），也不能是面板自己所在的单元（`self_unit`）。两者创建后不可改（表单只读，与容器名相同）。单元是否存在是预检警告 `unit_not_found`。
+- 状态映射：`active`→运行，`activating`/`reloading`→启动中（`activating` 且子状态 `auto-restart`，即等待 systemd 自己的 `Restart=` 再拉起时→等待重试），`deactivating`→停止中，`inactive` 且结果成功→已停止，`inactive` 且结果失败或 `failed`→失败（`ExecMainStatus` 为退出码，被信号结束时为信号），单元不存在→未知（`reason_code: unit_not_found`，参数 `scope`、`unit`），总线不可用→未知（`provider_unavailable` 为真，`reason_code: systemd_unavailable`，参数 `scope`、`cause`：`socket_missing`、`permission_denied`、`connection_refused`、`timeout`、`manager_missing`、`disconnected`、`other`，`detail`）。用户总线不可用只影响用户级单元，系统总线同理。
+- `boot_setting` 的 `kind` 为 `unit_file_state`：`value` 是 `UnitFileState`（`enabled`、`disabled`、`static` 等），`on_value` / `off_value` 为 `enabled` / `disabled`。`enable` / `disable` 对用户级单元调用 `EnableUnitFiles` / `DisableUnitFiles` 再 `Reload`；没有 `[Install]` 段的单元不能切换（`unsupported`）。`boot_mismatch`、`boot-push`、`boot-pull` 与 docker 相同。
+- `attributes`：`scope`、`unit`、`description`、`fragment_path`、`exec_start`（第一条 `ExecStart` 的命令行，最多 512 个字符；SPEC-0005 要求在详情和收件箱里显示，它来自所有者自己写的单元文件）、`restart`（`Restart=`）、`unit_file_state`、`n_restarts`、`state`（`ActiveState (SubState)`）。不含环境变量。
+- **系统级单元只读**：能力里没有 `start`、`stop`、`restart`、`set_boot`，`capability_notes` 对这四项给出 `system_scope_read_only`。对单个服务请求这些动作（`start`、`stop`、`restart`、`enable`、`disable`、`boot-push`）一律在提交时返回 `501 unsupported`（`details.capability`），不生成任务；这条规则对所有 Provider 都成立，按能力判断。批量和整组操作照旧把它们记为"不支持"跳过。
+- 启动、停止、重启分别是 `StartUnit` / `StopUnit` / `RestartUnit`（模式 `replace`），等对应的 systemd job 结束（`JobRemoved`），以 job 的结果为成败：失败为 `conflict`，等待超时（默认 90 秒）为 `timeout`。
+- 自动修复对 systemd 默认关闭（systemd 有自己的 `Restart=`）；纳管不启动、不停止单元，也不改单元文件；删除只移除面板里的配置（`delete_stops` 为假）。
+- 日志经 `journalctl [--user] -u <单元> -o json` 读取：`LogLine` 增加 `error`（journald 优先级 err 或更严重时为真）。读不到时返回 `503 logs_unavailable`，`details.cause` 为 `journalctl_missing`、`journalctl_failed` 或 `permission_denied`（例如系统级单元的日志需要 `adm` 组），`details.detail` 是 journalctl 的原话；服务本身不受影响。
+- 资源来自单元的 cgroup（`ControlGroup` 下的 `cpu.stat`、`memory.current`、`cgroup.procs`），与其它来源一样进 `GET /units/{id}/stats` 和迷你曲线。
+- 收件箱：systemd 只列出单元文件在 `~/.config/systemd/user/` 下的用户级 service 单元（模板单元本身不列，它们已加载的实例列出），不含面板自己的单元，从不列系统级单元（系统级单元在"新建服务 → 纳管已有 systemd 服务"里手动填写）。对象名是单元名，`ref` 为 `{scope, unit}`，`suggested.enabled` 取自 `UnitFileState`，`suggested_name` 为去掉 `.service`、转小写、`@` 换成 `-` 后的名字。属性为 `scope`、`unit_file_state`、`restart`、`exec_start`、`state`。
 
 ### 发现与收件箱（M2）
 
@@ -167,22 +193,48 @@
 | `auth.failed` | `username`、`source`、`locked`（是否因此被锁定） |
 | `stream.reset` | 只出现在 SSE 流里，不落库：`reason` |
 
-## 令牌作用域与接口
+## 权限与接口（M3 起）
 
-风险等级来自各接口的 `x-ops-risk`。内置策略：`read` 可做 R0，`operate` 可做 R0 至 R2，`admin` 全部可做；`agent` 类令牌在任何作用域下都不能做 `forbidden` 级操作，且对受保护 Unit 的任何操作按 R3 处理。用户角色：`admin` 全部可做，`operator` 至 R2，`viewer` 只有 R0。
+每个接口需要的权限就是它的 `x-ops-permission`（`api/openapi.yaml`），下面按类别列一遍。角色和令牌持有的授权语句决定它们能不能做，判定顺序见 [AI 接入与安全](../architecture/ai-access.md) 第 5 节；风险等级仍然记录，但不再决定放行。
 
-| 接口 | 风险 | read | operate | admin |
-|---|---|---|---|---|
-| 所有 GET（含 SSE、日志、统计、审计） | R0 | ✓ | ✓ | ✓ |
-| `POST .../actions/start`、`.../actions/restart` | R1（受保护 Unit 对 agent 为 R3） | | ✓ | ✓ |
-| `POST .../actions/stop`、`POST /actions/batch` | R2 | | ✓ | ✓ |
-| `POST .../actions/enable`、`.../actions/disable`；启停时带 `enable_boot` / `disable_boot` | R2 | | ✓ | ✓ |
-| `POST /units`、`PUT /units/{id}`、`DELETE /units/{id}` | R3 | | | ✓ |
-| `PUT /groups/{name}`、`DELETE /groups/{name}` | R2 | | ✓ | ✓ |
-| `POST .../actions/boot-push`、`.../actions/boot-pull` | R2 | | ✓ | ✓ |
-| `POST /discovered/...`（纳管、忽略、取消忽略，单个与批量） | R3 | | | ✓ |
-| `POST /dev/simulate-boot`（仅 `--dev`） | R3 | | | ✓ |
-| `GET/POST /tokens`、`DELETE /tokens/{id}` | forbidden | | | ✓（agent 不可） |
-| `GET /schemas/unit`、`GET /audit/jobs` | R0 | ✓ | ✓ | ✓ |
-| `POST /auth/login`、`POST /auth/logout`、`GET /auth/me`、`GET /healthz` | R0 | 不需要作用域 |  |  |
-| `POST /auth/password` | R0 | 只接受用户主体，只能改自己的口令，需要当前口令 |  |  |
+| 接口 | `x-ops-permission` | 风险 |
+|---|---|---|
+| 所有 GET（含 SSE、日志、统计、审计、任务、开机记录） | `units:read`、`logs:read`、`jobs:read`、`boots:read`、`audit:read` | R0 |
+| `POST .../actions/start`、`.../actions/restart` | `units:control` | R1 |
+| `POST .../actions/stop`、`.../actions/enable`、`.../actions/disable`、`.../actions/boot-push`、`.../actions/boot-pull` | `units:stop` | R2 |
+| `POST /actions/batch`、整组操作 | `units:control`（停止的步骤另需 `units:stop`） | R2 |
+| `POST /units`、`PUT /units/{id}`、`POST /dev/simulate-boot` | `units:edit` | R3 |
+| `DELETE /units/{id}` | `units:delete` | R3 |
+| `PUT /groups/{name}`、`DELETE /groups/{name}` | `groups:write` | R2 |
+| `POST /discovered/...`（纳管、忽略、取消忽略，单个与批量） | `inbox:manage` | R3 |
+| `GET/POST /tokens`、`DELETE /tokens/{token_id}` | `tokens:manage`（禁区：只有 `user`） | forbidden |
+| `POST /auth/login`、`/auth/logout`、`GET /auth/me`、`GET /healthz`、`POST /auth/password` | `none` | R0 |
+
+- 角色：`admin` 持有词表里除禁区的全部权限，`operator` 是运维模板，`viewer` 是只读模板。
+- 路由层拒绝返回 `403 forbidden`（`details.permission` 是缺的权限）；任务引擎层的拒绝（例如批量里有未覆盖的目标）返回 `policy_denied`，并写明是哪个服务。
+- 只读接口按资源范围**过滤**结果，不报错：令牌只能看 `providers: [docker]` 时，列表、总览、分组、迷你曲线、事件流、任务、收件箱都只含范围内的服务。
+
+### 令牌（M3）
+
+- `POST /tokens` 用 `template`（`read` / `operate` / `admin` / `custom`）或 `statements` 给出授权；`scopes` 是旧形式，按模板映射，保持兼容。
+- 过期：`expires_in`（默认 30 天，最长 1 年）；`never_expires` 加 `confirm_never_expires` 只有管理员会话或本机通道能用。
+- 密钥形如 `ops_pat_` 加 30 位随机字符和一个 6 位 CRC32 校验位，只在响应里出现一次；旧的 `opst_` 密钥继续有效，列表里 `format: legacy`。
+- 令牌不能创建令牌（`403`）；不能授予自己都没有的权限（`403`）。
+- 列表与详情的字段：`template`、`statements`、`format`、`expires_at`、`last_used_at`、`last_used_ip`、`created_by`。
+- 未知权限名、禁区权限、`require_approval`、`conditions` 都是 `400 invalid_argument`（后两者提示"M5 提供"）。
+- `GET /auth/me` 的 `effective_permissions`：`version`（词表版本）、`statements`（展开后的语句）、`channel`（本机通道为 `local`）、`access_path_level`。
+
+### 接入通道（M3 A4）
+
+- 单元属性 `spec.access_path: true`（自动包含 `protected`：停止、重启、删除都要带名称确认）。只有管理员会话或本机通道能设置或清除它；令牌会得到 `403 forbidden`。把单元从 `access_path: true` 改成 `false` 也算"关闭"。
+- 实例配置 `policy.access_path`（`locked` / `confirm` / `off`，默认 `confirm`）**只能改配置文件后重载或重启面板**；没有接口能改它，单元文档里写 `policy` 是未知字段。
+- 关闭类动作：`POST .../actions/stop`、`.../actions/disable`、`DELETE /units/{id}`，以及丢掉 `access_path` 的 `PUT /units/{id}`。被拒绝时返回 `403 forbidden`，`details.reason_code` 为 `access_path_locked`（`locked` 档）或 `access_path_needs_permission`（`confirm` 档下令牌没有 `access_path:close`）；`dry_run` 给出同样的结论。重启（`.../actions/restart`）在任何档位都允许。
+- `GET /units`、`GET /units/{id}` 的每一项带 `access`：`{path, level, closable, close_blocked_reason}`。界面据此显示关闭类动作，自己不判断档位。
+- 批量与整组操作（`POST /actions/batch`）跳过接入通道单元，步骤带 `skip_code: access_path`（界面写"跳过：接入通道"），其余步骤照常执行；受保护服务的 `confirm` 也不含它们。
+- **看门狗重启**：对 `access_path` 单元的 `restart` 在服务端原子执行（停止 → 启动 → 等待恢复）。恢复由 Provider 的可选接口 `RecoveryChecker` 判定：systemd 要求单元回到 `active` 并连续运行满 10 秒（`providers.systemd.recovery_stable`）；单元配了 `spec.access_check` 时，本机 HTTP 探测也要通过（`expect: frp_all_running` 要求 frpc 管理接口报告所有代理都在 `running`）。默认 30 秒（`policy.access_path_recovery_timeout`）内没恢复就再启动一次；仍失败时任务失败、步骤的 `error_code` 是 `access_path_recovery_failed`，单元保持"应运行"。
+- **自动恢复**：`POST .../actions/stop` 可以带 `restore_in`（例如 `10m`，只在 `confirm` 档下对 `access_path` 单元有意义）。Provider 用 `systemd-run --user --on-active=<N>m --unit=ops-restore-<单元> systemctl --user start <单元>` 建一个临时定时器；任务的 `restore` 记录 `{timer, at}`。定时器由 systemd 持有，面板被停掉也照样触发；手动启动先取消它。不支持定时器的 Provider 返回 `501 unsupported`。
+- 重启和恢复判定都在服务端执行，不依赖浏览器连接（面板自己也经过这条通道）。
+
+### 本机通道
+
+面板在 `$OPS_HOME/run/ops.sock`（0600）上提供同一套 API。同一 uid 的进程连上来就是本机管理员会话（`principal.channel: "local"`），其它 uid 被拒绝；本地 CLI 默认用它，不需要令牌。经 TCP 的请求永远不算本机，即使来源是 127.0.0.1 或带了 `X-Forwarded-For`。

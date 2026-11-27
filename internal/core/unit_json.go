@@ -7,8 +7,8 @@ import (
 	"math"
 )
 
-var specKnown = map[string]bool{"provider": true, "enabled": true, "protected": true, "auto_repair": true,
-	"depends_on": true, "health": true, "notify": true, "links": true}
+var specKnown = map[string]bool{"provider": true, "enabled": true, "protected": true, "access_path": true,
+	"access_check": true, "auto_repair": true, "depends_on": true, "health": true, "notify": true, "links": true}
 
 var healthKnown = map[string]bool{"type": true, "interval": true, "timeout": true, "failures": true, "start_period": true, "on_unhealthy": true}
 
