@@ -1,0 +1,20 @@
+# Panel-only frpc (ADR-0013). Runs next to the main frpc, so adding or changing
+# the panel tunnel never restarts the frpc that carries SSH.
+serverAddr = "<frps host>"
+serverPort = 7000
+auth.token = "<same token as the main frpc>"   # keep this file mode 0600
+loginFailExit = false
+log.to = "/home/<user>/Operations.v2/frp-panel/frpc.log"
+log.level = "info"
+log.maxDays = 7
+
+# Local admin API for status checks and hot reload. Loopback only.
+webServer.addr = "127.0.0.1"
+webServer.port = 7401
+
+[[proxies]]
+name = "ops-panel-v2"
+type = "tcp"
+localIP = "127.0.0.1"
+localPort = 7778
+remotePort = 18778        # bound on the VPS; keep it closed in the VPS firewall

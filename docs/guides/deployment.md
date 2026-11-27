@@ -100,7 +100,42 @@ systemctl --user start ops
 ssh -L 7778:127.0.0.1:7778 <用户>@<服务器>      # 然后打开 http://127.0.0.1:7778
 ```
 
-经 frp 和 nginx 对外在 M3 处理（需要改 frpc 配置，会使 SSH 闪断）。届时的设置：`http.secure_cookies: true`；`http.trusted_proxies` 只列本机 frpc 的转发来源；nginx 传 `X-Forwarded-For` 并对 SSE 路径关闭缓冲（服务端已发送 `X-Accel-Buffering: no`）。
+## 经域名访问（frp + VPS 上的 nginx）
+
+约定见 [ADR-0013](../adr/0013-access-path-and-nginx.md)。链路如下：
+
+浏览器 →（HTTPS）→ VPS 上的 nginx → VPS `127.0.0.1:18778` → frps → **面板专用 frpc** → 服务器 `127.0.0.1:7778`
+
+**面板专用 frpc**
+
+它与承载 SSH 的主 frpc 分开运行，所以增改面板隧道时不会重启主 frpc，SSH 不会断。
+
+| 项 | 位置 |
+|---|---|
+| 程序与配置 | `~/Operations.v2/frp-panel/`（`frpc`、`frpc.toml`，后者权限 0600，连接凭证与主 frpc 相同） |
+| systemd 用户服务 | `~/.config/systemd/user/frpc-panel.service`，退出后总是重启，开机自启 |
+| 模板 | 仓库 `deploy/frp/frpc-panel.toml.example`、`deploy/frp/frpc-panel.service` |
+| 状态 | `curl -s http://127.0.0.1:7401/api/status`（本机管理接口，只监听回环地址） |
+| 日志 | `~/Operations.v2/frp-panel/frpc.log` |
+
+**VPS 上的 nginx**
+
+- 模板在仓库 `deploy/nginx/ops-panel.conf.example`。把其中的域名换成自己的，先用 certbot 申请证书，再重载 nginx。
+- 18778 端口只允许 VPS 本机访问；防火墙对外放行 80（证书验证）和 443。
+
+**域名可以访问之后，再改面板配置**（`config.yaml`），然后执行 `systemctl --user restart ops`：
+
+```yaml
+listen: 127.0.0.1:7778
+http:
+  secure_cookies: true            # 只在 HTTPS 下发送登录 Cookie
+  trusted_proxies: ["127.0.0.1/32"] # frpc 从本机连接，只采信它带来的 X-Forwarded-For
+```
+
+注意：
+
+- 改完之后，内网的 `http://<IP>:7778` 不再可用。监听只在本机，而且浏览器不会在明文 HTTP 下发送安全 Cookie。
+- 退回的方法：把这三项改回去，再重启面板。被托管的服务不受影响。
 
 ## Docker（M2）
 
