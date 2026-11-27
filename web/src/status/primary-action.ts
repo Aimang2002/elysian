@@ -61,6 +61,10 @@ export function primaryActions(u: ActionInput): ActionChoice {
       return solid({ primary: 'detail', secondary: null })
     case 'held':
       return caps.has('start') ? { primary: 'start', secondary: null, emphasis: 'outline' } : NONE
+    case 'waiting':
+      // It starts by itself once its dependency is ready; starting it now
+      // brings the dependency along.
+      return caps.has('start') ? { primary: 'start', secondary: null, emphasis: 'outline' } : NONE
     default:
       return NONE
   }

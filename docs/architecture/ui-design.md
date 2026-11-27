@@ -186,6 +186,7 @@
 | `flapping` | warn | 频繁重启 | 需要处理 |
 | 运行中但不健康 | danger | 不健康 | 需要处理 |
 | `converging` | busy | 启动中 / 停止中 / 等待重试 | 进行中 |
+| `drifted` 且调和器在等依赖（`waiting_for`） | busy | 等待依赖（说明：等待依赖 X 就绪） | 进行中 |
 | `held` | muted | 已暂停 | 手动暂停 |
 | `unknown`（来源不可用） | unknown | 状态未知 | 状态未知 |
 | `unknown`（容器不存在等已知原因） | danger | 按原因码显示 | 需要处理 |

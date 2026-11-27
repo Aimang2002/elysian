@@ -23,6 +23,7 @@ export type PresentKey =
   | 'starting'
   | 'stopping'
   | 'retrying'
+  | 'waiting'
   | 'held'
   | 'unknown'
 
@@ -53,7 +54,15 @@ export interface Presentation {
 export interface PresentInput {
   status: Pick<
     UnitStatus,
-    'sync' | 'phase' | 'health' | 'drift' | 'flapping' | 'reason_code' | 'provider_unavailable' | 'completed'
+    | 'sync'
+    | 'phase'
+    | 'health'
+    | 'drift'
+    | 'flapping'
+    | 'reason_code'
+    | 'provider_unavailable'
+    | 'completed'
+    | 'waiting_for'
   >
   unit?: { spec: Pick<UnitView['unit']['spec'], 'enabled'> }
 }
@@ -109,6 +118,9 @@ export function present(u: PresentInput): Presentation {
 
   if (s.sync === 'drifted') {
     if (s.drift === 'should_stop') return make('should_stop', 'warn', 'attention')
+    // The reconciler holds the repair until a dependency is ready (SPEC-0005
+    // 3.2): it will start by itself; the dependency is what needs looking at.
+    if (s.waiting_for) return make('waiting', 'busy', 'busy')
     if (s.phase === 'running' && s.health === 'unhealthy') return make('unhealthy', 'danger', 'attention')
     return make('should_run', 'danger', 'attention')
   }

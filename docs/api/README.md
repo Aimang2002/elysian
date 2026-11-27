@@ -89,6 +89,17 @@
 - 自动修复对 docker 默认关闭（Docker 自己有重启策略）；新建 docker 服务从不启动或停止容器。
 - 读日志是 R0，日志里可能有隐私内容（例如聊天消息），脱敏在 M5。
 
+### 跨范围依赖（M3 A2）
+
+- 启动（`POST .../actions/start`、`POST /actions/batch` 的 `start`）可带 `with_dependencies: true`：目标依赖闭包里没在运行的服务（任何 Provider）一起启动，先依赖、后目标，`condition: healthy` 照常等待。它们出现在计划里，步骤带 `added: dependency`，也记在 Job 的 `targets` 里；面板不能启动的依赖不加入。默认 `false`（界面默认勾选）。
+- 停止（单个或批量 `stop`）可带 `with_dependents: true`：正在运行、直接或间接依赖目标的服务先停止（`added: dependent`）；其中受保护的同样要在 `confirm` 里写名字。默认 `false`。
+- 两个参数只对各自的动作有效，用错是 `400 invalid_argument`。
+- 计划的 `plan.warnings` 列出范围外的问题，不阻止执行：`dependency_not_running`（依赖 X 未在运行）、`dependency_not_startable`、`dependency_missing`、`dependent_running`；每项带 `unit`（被提到的服务）、`for`（需要它或依赖它的服务）、英文 `message`。
+- 加入的服务和目标一起过策略层；不允许时整个任务被拒绝（`policy_denied`），消息写明是哪一个服务。
+- 状态的 `waiting_for`：调和器想修复这个服务（应运行、已停止、允许自动修复），但它的直接依赖没就绪，所以在等；依赖就绪后自动修复。
+- `depends_on` 可以写完整 ID 指向别的 Provider 的服务（`local/docker/db`）；ID 里的 Provider 与那个服务不符，或目标不存在，保存时都是字段错误 `unknown_ref`。
+- 修改已有服务时，Schema 标了 `x-ops-immutable` 的字段（Provider、`docker.container`、`systemd.scope`、`systemd.unit`）不能改：`400 invalid_argument`，`details.reason: immutable_field`，`details.field` 是字段路径。
+
 ### systemd（M3 A1）
 
 - systemd 服务的 Spec 是 `spec.systemd: {scope, unit}`：`scope` 为 `user`（用户级，经用户总线）或 `system`（系统级，经系统总线）；`unit` 是以 `.service` 结尾的单元名，不能是模板单元（字段错误代码 `template_unit`），也不能是面板自己所在的单元（`self_unit`）。两者创建后不可改（表单只读，与容器名相同）。单元是否存在是预检警告 `unit_not_found`。

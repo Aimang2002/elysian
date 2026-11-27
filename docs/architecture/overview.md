@@ -386,6 +386,7 @@ Provider 在启动时向注册表登记。核心对 Provider 的调用都带超�
 
 - 只对"意图是运行、`sync` 为 `drifted`、阶段为 `stopped`"的 Unit 发起启动 Job（例如开机后还没起、管理器停机期间被外部停掉）。阶段为 `exited`、`failed` 的 Unit 是按自身重启策略结束的，调和器不覆盖重启策略，只展示漂移。
 - 同一个 Unit 两次自动修复之间有最小间隔，避免反复提交。
+- **等待依赖**（SPEC-0005 3.2）：发起修复前先看 Unit 的直接依赖（任何 Provider 的都算）：依赖不存在、没在运行，或 `condition: healthy` 时没健康，就不提交，状态的 `waiting_for` 写明依赖名，界面显示"等待依赖 X"；依赖的状态一变就重新看等它的 Unit，就绪时立即修复。依赖本身也漂移并允许修复时，它先被修复，于是整条链按拓扑顺序恢复。
 - 健康检查配置了 `on_unhealthy: restart` 时，每个"不健康期"只提交一次重启 Job；重启后是新的实例，健康状态从 `unknown` 重新开始计算。
 - 崩溃后的退避重启是 Provider 自身的监督行为（process Provider 按 `restart` 策略执行，Docker、systemd 用各自的机制），不经过调和器，也不生成 Job（见 [ADR-0010](../adr/0010-crash-restart-is-provider-supervision.md)）。
 - 调和器发起的 Job 使用 `system` 主体（`system:reconciler`），同样经过策略层、落库和审计。
@@ -402,7 +403,14 @@ Provider 在启动时向注册表登记。核心对 Provider 的调用都带超�
 
 ### 7.3 依赖编排
 
-`depends_on` 构成有向无环图。批量启动时按拓扑顺序、分层并行；`condition: healthy` 会等依赖健康后才启动下一层。停止时反向。保存 Spec 时检查环。只对本次 Job 范围内的依赖排序；范围外的依赖既不启动也不等待（跨范围编排在 M3）。
+`depends_on` 构成有向无环图。批量启动时按拓扑顺序、分层并行；`condition: healthy` 会等依赖健康后才启动下一层。停止时反向。保存 Spec 时检查环，并检查依赖目标存在。依赖可以跨 Provider：`depends_on` 写名字或完整 ID（例如 process 服务依赖 `local/docker/db` 或 `local/systemd/x`），完整 ID 里的 Provider 必须与那个服务一致。
+
+依赖跨出本次操作的范围时（SPEC-0005 3.2，任务引擎提交时由 `jobs.Expand` 计算）：
+
+- **启动**（单个、批量、整组）：请求带 `with_dependencies` 时，目标依赖闭包里所有没在运行的服务一起加入本次 Job（步骤标 `added: dependency`，界面写"因依赖加入"），按拓扑分层、照常等 `condition: healthy`；面板不能启动的依赖（没有 `start` 能力，例如只读的系统级单元）不加入，只给警告。不带时计划只给警告"依赖 X 未在运行"。API 默认不带，界面默认勾选。
+- **停止**：计划列出所有正在运行、且直接或间接依赖目标的服务作为警告；带 `with_dependents` 时它们一起停止（`added: dependent`），按反向拓扑先停依赖方；受保护的依赖方同样要确认名称。
+- 加入的服务和目标一起经过策略层；任何一个不被允许，整个计划被拒绝，拒绝理由写明是哪一个。加入的服务也记在 Job 的 `targets` 里。
+- 计划的 `warnings` 只是提示，不阻止执行。
 
 ### 7.4 开机
 
@@ -412,7 +420,7 @@ Provider 在启动时向注册表登记。核心对 Provider 的调用都带超�
 4. 全部就绪或超过 `boot.settle_timeout`（默认 5 分钟）时会话结束，结论写入数据库并发布 `boot.settled`；此后结论只读，管理器重启不会重算。
 5. 管理器在开机过程中重启（同一个 boot id）：会话接着跟踪；被中断的 `boot.start` 标为中断，只给还没起来的 Unit 补提交一个 `boot.start`。
 
-开发实例可以模拟一次新的开机（`ops serve --dev` 才有，见开发指南）。已知限制：`boot.start` 结束后，调和器仍会按 `auto_repair` 修复失败或被跳过的 Unit，它不看依赖关系（M3 处理）。
+开发实例可以模拟一次新的开机（`ops serve --dev` 才有，见开发指南）。`boot.start` 结束后，调和器按 `auto_repair` 修复失败或被跳过的 Unit 时同样遵守依赖（见 7.1 的"等待依赖"）：直接依赖没在运行（或 `condition: healthy` 时没健康）就不提交修复，状态的 `waiting_for` 写明在等谁，依赖就绪后的下一次核对再修复；依赖链按拓扑顺序依次修复。
 
 ---
 

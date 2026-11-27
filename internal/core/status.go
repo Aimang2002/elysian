@@ -209,6 +209,10 @@ type Status struct {
 	// RestartRequired: the instance runs with an older process-affecting
 	// configuration than the saved spec.
 	RestartRequired bool `json:"restart_required"`
+	// WaitingFor names the dependency the reconciler waits for before it
+	// repairs this unit (not running, or not healthy when the dependency's
+	// condition is healthy). Empty when it is not waiting.
+	WaitingFor string `json:"waiting_for,omitempty"`
 }
 
 // SyncInput is everything ComputeSync looks at.

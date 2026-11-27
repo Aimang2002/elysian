@@ -812,7 +812,9 @@ describe('app shell', () => {
     const dry = requests.filter((r) => r.url.startsWith('/api/v1/actions/batch'))
     expect(dry).toHaveLength(1)
     const sent = JSON.parse(dry[0]!.body!) as { action: string; dry_run: boolean; targets: { ids: string[] } }
-    expect(sent).toMatchObject({ action: 'start', dry_run: true })
+    // Starting brings dependencies along unless unticked (SPEC-0005 3.2).
+    expect(sent).toMatchObject({ action: 'start', dry_run: true, with_dependencies: true })
+    expect(document.querySelector('[data-with-dependencies]')).not.toBeNull()
     expect(new Set(sent.targets.ids)).toEqual(
       new Set(['local/process/down', 'local/docker/gone', 'local/process/broken']),
     )
@@ -1128,9 +1130,14 @@ describe('app shell', () => {
     await settle()
     document.querySelector<HTMLButtonElement>('[data-action-confirm]')!.click()
     await settle()
-    const stop = requests.filter((r) => r.url.endsWith('/actions/stop'))
+    // The dialog previews the plan (a dry run), then the stop itself.
+    const stops = requests.filter((r) => r.url.endsWith('/actions/stop'))
+    const dry = stops.filter((r) => JSON.parse(r.body!).dry_run === true)
+    const stop = stops.filter((r) => JSON.parse(r.body!).dry_run !== true)
+    expect(dry.length).toBeGreaterThan(0)
     expect(stop).toHaveLength(1)
     expect(JSON.parse(stop[0]!.body!)).toMatchObject({ disable_boot: true })
+    expect(JSON.parse(stop[0]!.body!).with_dependents).toBeUndefined()
   })
 
   it('duplicates a unit with an empty name and the same settings', async () => {

@@ -4,6 +4,19 @@
 
 ## 未发布
 
+### 新增（SPEC-0005 A2：跨范围依赖）
+
+- 启动请求（单个、批量、整组）的 `with_dependencies`：没在运行的依赖（任何 Provider）按依赖顺序一起启动，计划里标"因依赖加入"；停止请求的 `with_dependents`：正在运行的依赖方先停止。不带时计划给出警告（`plan.warnings`：`dependency_not_running`、`dependency_not_startable`、`dependency_missing`、`dependent_running`）。加入的服务同样经过策略层，被拒绝时写明是哪一个。
+- 调和器自动修复前检查直接依赖：没就绪就不修复，状态带 `waiting_for`，界面显示"等待依赖 X"（归"进行中"），依赖就绪后自动修复；依赖链按拓扑顺序恢复。`boot.start` 之后的修复同样遵守依赖。
+- `depends_on` 用完整 ID 指向其它 Provider 的服务时，保存时核对目标存在且 Provider 一致。
+- 界面：启动确认与批量 / 整组对话框有"带上依赖"（默认勾选），停止对话框有"同时停止依赖它的服务"（默认不勾），对话框显示演练计划里加入的服务和警告。
+
+### 修复（SPEC-0005 A1 验收后）
+
+- `unit.apply` 拒绝修改已有服务里 Schema 标为 `x-ops-immutable` 的字段（Provider、`docker.container`、`systemd.scope`、`systemd.unit`）：`invalid_argument`，`details.reason: immutable_field` 并写明字段；按 Schema 通用判断，不按 Provider 写。
+- 手机上资源卡片的时间范围选择在窄屏（< 400px）里自身横向滚动，"数据表"按钮不再被截断，页面不出现横向滚动条。
+- 未纳管列表在 1280px 以下名字最多换成两行显示，不再截断。
+
 ### 新增（SPEC-0005 A1：systemd Provider）
 
 - systemd Provider（ADR-0015，新增依赖 `github.com/godbus/dbus/v5` v5.2.4）：经 D-Bus 观测与控制已有的 service 单元，`spec.systemd: {scope: user|system, unit: X.service}`。状态映射与原因码 `unit_not_found`、`systemd_unavailable`；订阅 `PropertiesChanged`、`UnitNew`、`UnitRemoved`，外部的状态变化在 1 秒内推到界面；总线断开时该总线上的单元为"状态未知"（每次断开只发一次、只记一次日志），重连后全量观测一次。用户级单元可以启动、停止、重启（等 systemd job 结束，以其结果为成败）和切换开机自启（`EnableUnitFiles` / `DisableUnitFiles` 后 `Reload`）；系统级单元只读（`CapabilityLimiter` 收回启停与开机自启，`capability_notes` 为 `system_scope_read_only`），系统总线只被调用读取方法。调用的 D-Bus 方法有白名单，测试证明伪造的 systemd 只收到白名单内的调用。

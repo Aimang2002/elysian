@@ -184,6 +184,14 @@ type JobRequest struct {
 	// (adoption: the object's state at that moment). Not part of the
 	// idempotency hash: it is derived by the server, not requested.
 	InitialIntent Intent `json:"initial_intent,omitempty"`
+	// WithDependencies (start only) adds every unit of the targets'
+	// dependency closure that is not running to the job, ordered by
+	// depends_on; without it the plan only warns about them.
+	WithDependencies bool `json:"with_dependencies,omitempty"`
+	// WithDependents (stop only) adds every running unit that depends on
+	// a target, directly or not, to the job, stopped first; without it
+	// the plan only warns about them.
+	WithDependents bool `json:"with_dependents,omitempty"`
 }
 
 // PlanStep is one unit action inside a plan; steps of discovered.* jobs
@@ -198,6 +206,42 @@ type PlanStep struct {
 	// BlockedBy lists units of the job whose failure skips this step: its
 	// dependencies when starting, its dependents when stopping.
 	BlockedBy []string `json:"blocked_by,omitempty"`
+	// Added says why a unit that was not a target is in the plan:
+	// AddedDependency (with_dependencies) or AddedDependent
+	// (with_dependents).
+	Added string `json:"added,omitempty"`
+}
+
+// Why a unit was added to a plan (PlanStep.Added).
+const (
+	AddedDependency = "dependency"
+	AddedDependent  = "dependent"
+)
+
+// Plan warning codes (PlanWarning.Code).
+const (
+	// WarnDependencyNotRunning: a unit in the targets' dependency closure
+	// is not running and the request does not bring it along.
+	WarnDependencyNotRunning = "dependency_not_running"
+	// WarnDependencyNotStartable: a dependency is not running and the
+	// panel cannot start it (its provider does not offer start).
+	WarnDependencyNotStartable = "dependency_not_startable"
+	// WarnDependencyMissing: depends_on names a unit that does not exist.
+	WarnDependencyMissing = "dependency_missing"
+	// WarnDependentRunning: a running unit depends on a unit being
+	// stopped and the request does not stop it too.
+	WarnDependentRunning = "dependent_running"
+)
+
+// PlanWarning is something the caller should know before running a plan
+// that does not stop it from running.
+type PlanWarning struct {
+	Code string `json:"code"`
+	// Unit is the unit the warning is about (the dependency or the
+	// dependent); For is the planned unit that needs it or depends on it.
+	Unit    string `json:"unit"`
+	For     string `json:"for,omitempty"`
+	Message string `json:"message"`
 }
 
 // Plan is the ordered execution plan of a job: layers run one after the
@@ -209,6 +253,9 @@ type Plan struct {
 	// ConfirmRequired lists protected units whose names the caller must
 	// confirm (filled in by the API layer).
 	ConfirmRequired []string `json:"confirm_required,omitempty"`
+	// Warnings are dependencies that are not running (starting) and
+	// running dependents (stopping) the plan leaves alone.
+	Warnings []PlanWarning `json:"warnings,omitempty"`
 }
 
 // JobStep records the execution of one plan step.
@@ -263,11 +310,15 @@ type Job struct {
 	RestartAfter bool  `json:"restart_after,omitempty"`
 	SetEnabled   *bool `json:"set_enabled,omitempty"`
 	// InitialIntent: see JobRequest.
-	InitialIntent Intent     `json:"initial_intent,omitempty"`
-	Preflight     *Preflight `json:"preflight,omitempty"`
-	CreatedAt     time.Time  `json:"created_at"`
-	StartedAt     time.Time  `json:"started_at,omitzero"`
-	FinishedAt    time.Time  `json:"finished_at,omitzero"`
+	InitialIntent Intent `json:"initial_intent,omitempty"`
+	// WithDependencies, WithDependents: see JobRequest. Units added by
+	// them are in Targets too; their plan steps say why (PlanStep.Added).
+	WithDependencies bool       `json:"with_dependencies,omitempty"`
+	WithDependents   bool       `json:"with_dependents,omitempty"`
+	Preflight        *Preflight `json:"preflight,omitempty"`
+	CreatedAt        time.Time  `json:"created_at"`
+	StartedAt        time.Time  `json:"started_at,omitzero"`
+	FinishedAt       time.Time  `json:"finished_at,omitzero"`
 }
 
 // JobSubmitter submits jobs. The job engine implements it; responders,

@@ -42,6 +42,8 @@ export function describeUnit(
     case 'reason':
     case 'unknown':
       return reason
+    case 'waiting':
+      return t('describe.waiting', { unit: u.status.waiting_for ?? '' })
     default:
       return ''
   }
@@ -54,7 +56,7 @@ export function describeUnit(
  */
 export function rowMeta(u: UnitView, now: number, t: T, te: Te): string {
   const p = present(u)
-  if (p.group === 'attention') return describeUnit(u, t, te)
+  if (p.group === 'attention' || p.key === 'waiting') return describeUnit(u, t, te)
   // A source that cannot be asked is explained once, by the overview's verdict, not on every row.
   if (p.group === 'unknown') return ''
   const s = u.status

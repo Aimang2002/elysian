@@ -2,7 +2,7 @@
 
 | 项 | 内容 |
 |---|---|
-| 状态 | 实现中（A1 已实现，待浏览器验收；2026-11-27 批准） |
+| 状态 | 实现中（A1 已验收，A2 已实现、待浏览器验收；2026-11-27 批准） |
 | 日期 | 2026-11-27 |
 | 里程碑 | M3 |
 | 依据 | [总体设计](../architecture/overview.md) 6.4、7.1–7.4、13.3–13.4、第 18–19 节；[AI 接入与安全](../architecture/ai-access.md)；[ADR-0013](../adr/0013-access-path-and-nginx.md)（接入通道）；[ADR-0014](../adr/0014-fine-grained-permissions.md)（细粒度权限）；[ADR-0015](../adr/0015-systemd-dbus.md)（本规格新提，systemd 对接方式）；ADR-0004、ADR-0006、ADR-0010、ADR-0011；SPEC-0003 |
@@ -198,6 +198,13 @@ spec:
 - 这样也补上了总体设计 7.4 的已知限制：`boot.start` 之后的修复同样遵守依赖。
 
 **跨 Provider**：`depends_on` 可以用完整 ID 指向别的 Provider 的 Unit（例如 process 依赖 docker 容器）。现有的环检测、拓扑排序和上面的规则都适用；保存时检查目标存在。
+
+**实现时的澄清（A2）**：
+
+- 计划步骤的 `added`（`dependency` / `dependent`）标出因依赖加入的服务；它们也记在 Job 的 `targets` 里。计划警告 `plan.warnings` 的代码：`dependency_not_running`、`dependency_not_startable`（没有 `start` 能力的依赖不加入，只警告）、`dependency_missing`、`dependent_running`。
+- "被带上的 Unit 同样经过策略层"：整体判定拒绝时，任务引擎再分别判定原目标和每个加入的服务，拒绝理由写明是哪一个加入的服务。
+- "等待依赖 X"是状态字段 `waiting_for`，界面上归"进行中"（它会自己恢复，要处理的是依赖本身）。
+- 单个服务的启动（没有确认对话框时）默认带上依赖；需要确认的启动和停止对话框里有对应的勾选框，并显示演练计划里的加入项和警告。
 
 ### 3.3 A3：权限地基（ADR-0014 的 M3 部分）
 

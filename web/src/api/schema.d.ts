@@ -230,7 +230,10 @@ export interface paths {
         get: operations["getUnit"];
         /**
          * Replace a unit's spec
-         * @description Replaces the spec (name and provider must match the path). Generic fields (title, group,
+         * @description Replaces the spec (name and provider must match the path). Fields the schemas mark
+         *     `x-ops-immutable` (the provider, `docker.container`, `systemd.scope`, `systemd.unit`)
+         *     cannot change: such a request fails with 400 invalid_argument, `details.reason`
+         *     immutable_field and `details.field`. Generic fields (title, group,
          *     tags, links, enabled, protected, auto_repair, depends_on, health) apply at once. Changes the
          *     provider marks as process-affecting apply at the next start; while the old process keeps
          *     running the status shows `restart_required`. With `restart=true` the job restarts the unit
@@ -454,7 +457,9 @@ export interface paths {
         put?: never;
         /**
          * Start, stop or restart several units
-         * @description Runs one action on a set of units selected by ids, group, tag or all. Start and
+         * @description Runs one action on a set of units selected by ids, group, tag or all. With
+         *     `with_dependencies` (start) or `with_dependents` (stop) the plan reaches beyond the
+         *     selection (see BatchRequest); otherwise `plan.warnings` lists what it leaves out. Start and
          *     restart run in depends_on order (dependencies first, layer by layer, units of a layer
          *     in parallel); stop runs in reverse order. A dry run returns the ordered plan, which is
          *     what clients show as the preview: `plan.layers` in execution order, steps already
@@ -1101,6 +1106,8 @@ export interface components {
             completed?: boolean;
             /** @description The unit is expected to exit when done (oneshot); it counts as started or ready only once completed. */
             runs_to_completion?: boolean;
+            /** @description The reconciler would repair this unit (should run, stopped, auto_repair) but waits for this direct dependency to run (and be healthy when its condition is healthy); the repair follows once it is ready. Absent otherwise. */
+            waiting_for?: string;
             /** @description The unit is running with an older version of its process-affecting configuration; a restart applies the saved spec. Which fields count is decided by the provider. */
             restart_required?: boolean;
             /** @description Free-text detail (English); prefer reason_code for display. */
@@ -1172,6 +1179,16 @@ export interface components {
             enable_boot?: boolean;
             /** @description stop only: also set spec.enabled to false. */
             disable_boot?: boolean;
+            /**
+             * @description start only: also start every unit in the targets' dependency closure (any provider) that is not running, in depends_on order; they appear in the plan with `added: dependency` and go through the policy like the targets (one denied unit rejects the whole job, naming it). Units the panel cannot start stay out with a `dependency_not_startable` warning. Without it the plan only warns (`dependency_not_running`).
+             * @default false
+             */
+            with_dependencies: boolean;
+            /**
+             * @description stop only: also stop every running unit that depends on a target, directly or not, dependents first (`added: dependent`); protected ones need confirmation like targets. Without it the plan only warns (`dependent_running`).
+             * @default false
+             */
+            with_dependents: boolean;
         };
         ObjectRef: {
             provider: string;
@@ -1272,6 +1289,16 @@ export interface components {
             /** @description Comma-separated names of the protected units included. */
             confirm?: string;
             dry_run?: boolean;
+            /**
+             * @description start only: also start every unit in the targets' dependency closure (any provider) that is not running, in depends_on order; they appear in the plan with `added: dependency` and go through the policy like the targets (one denied unit rejects the whole job, naming it). Units the panel cannot start stay out with a `dependency_not_startable` warning. Without it the plan only warns (`dependency_not_running`).
+             * @default false
+             */
+            with_dependencies: boolean;
+            /**
+             * @description stop only: also stop every running unit that depends on a target, directly or not, dependents first (`added: dependent`); protected ones need confirmation like targets. Without it the plan only warns (`dependent_running`).
+             * @default false
+             */
+            with_dependents: boolean;
         };
         Principal: {
             /** @enum {string} */
@@ -1301,6 +1328,21 @@ export interface components {
             }[];
             /** @description Unit names in the job whose failure skips this step (dependencies when starting, dependents when stopping). */
             blocked_by?: string[];
+            /**
+             * @description Set for a unit that is not one of the requested targets: added by with_dependencies ("因依赖加入") or with_dependents.
+             * @enum {string}
+             */
+            added?: "dependency" | "dependent";
+        };
+        PlanWarning: {
+            /** @enum {string} */
+            code: "dependency_not_running" | "dependency_not_startable" | "dependency_missing" | "dependent_running";
+            /** @description The dependency (or dependent) the warning is about. */
+            unit: string;
+            /** @description The planned unit that needs it (or that it depends on). */
+            for?: string;
+            /** @description English text; clients localise the code. */
+            message: string;
         };
         Plan: {
             layers: components["schemas"]["PlanStep"][][];
@@ -1308,6 +1350,8 @@ export interface components {
             requires_approval: boolean;
             /** @description Protected units that need confirmation. */
             confirm_required?: string[];
+            /** @description Starting: dependencies outside the plan that are not running (or missing); stopping: running dependents outside the plan. They do not stop the job. */
+            warnings?: components["schemas"]["PlanWarning"][];
         };
         JobStep: {
             /** @description The unit of a unit step. */
@@ -1377,6 +1421,10 @@ export interface components {
             restart_after?: boolean;
             /** @description A start or stop job that also changes spec.enabled. */
             set_enabled?: boolean;
+            /** @description The start job also starts dependencies that were not running; they are in `targets` too. */
+            with_dependencies?: boolean;
+            /** @description The stop job also stops running dependents; they are in `targets` too. */
+            with_dependents?: boolean;
             steps?: components["schemas"]["JobStep"][];
             error?: {
                 code?: components["schemas"]["ErrorCode"];
@@ -2139,6 +2187,7 @@ export interface operations {
         };
         responses: {
             202: components["responses"]["Job"];
+            400: components["responses"]["Error"];
             401: components["responses"]["Error"];
             403: components["responses"]["Error"];
             404: components["responses"]["Error"];
@@ -2170,6 +2219,7 @@ export interface operations {
         };
         responses: {
             202: components["responses"]["Job"];
+            400: components["responses"]["Error"];
             401: components["responses"]["Error"];
             403: components["responses"]["Error"];
             404: components["responses"]["Error"];

@@ -11,6 +11,7 @@ import (
 
 	"github.com/Aimang2002/operations/internal/auth"
 	"github.com/Aimang2002/operations/internal/core"
+	"github.com/Aimang2002/operations/internal/jobs"
 	"github.com/Aimang2002/operations/internal/registry"
 	"github.com/Aimang2002/operations/internal/stats"
 	"github.com/Aimang2002/operations/internal/store/specfs"
@@ -572,6 +573,9 @@ type actionRequest struct {
 	DryRun      bool   `json:"dry_run"`
 	EnableBoot  bool   `json:"enable_boot"`
 	DisableBoot bool   `json:"disable_boot"`
+	// WithDependencies (start) and WithDependents (stop): SPEC-0005 3.2.
+	WithDependencies bool `json:"with_dependencies"`
+	WithDependents   bool `json:"with_dependents"`
 }
 
 func (s *Server) unitAction(action core.Action) handlerFunc {
@@ -593,7 +597,8 @@ func (s *Server) unitAction(action core.Action) handlerFunc {
 			return err
 		}
 		req := core.JobRequest{Action: action, Targets: []core.UnitID{v.ID}, Reason: reason,
-			DryRun: body.DryRun || boolParam(r, "dry_run"), Confirm: body.Confirm}
+			DryRun: body.DryRun || boolParam(r, "dry_run"), Confirm: body.Confirm,
+			WithDependencies: body.WithDependencies, WithDependents: body.WithDependents}
 		switch {
 		case body.EnableBoot && body.DisableBoot:
 			return core.NewError(core.CodeInvalidArgument, "enable_boot and disable_boot exclude each other")
@@ -608,7 +613,7 @@ func (s *Server) unitAction(action core.Action) handlerFunc {
 		}
 		var confirm []string
 		if action == core.ActionStop || action == core.ActionRestart {
-			confirm = protectedNames([]registry.View{v})
+			confirm = protectedNames(s.withDependents(req, []registry.View{v}))
 		}
 		return s.submit(w, r, req, confirm)
 	}
@@ -623,9 +628,11 @@ func (s *Server) batch(w http.ResponseWriter, r *http.Request) error {
 			Tag   string   `json:"tag"`
 			All   bool     `json:"all"`
 		} `json:"targets"`
-		Reason  string `json:"reason"`
-		Confirm string `json:"confirm"`
-		DryRun  bool   `json:"dry_run"`
+		Reason           string `json:"reason"`
+		Confirm          string `json:"confirm"`
+		DryRun           bool   `json:"dry_run"`
+		WithDependencies bool   `json:"with_dependencies"`
+		WithDependents   bool   `json:"with_dependents"`
 	}
 	if err := decodeJSON(r, &body, false); err != nil {
 		return err
@@ -682,12 +689,32 @@ func (s *Server) batch(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	req := core.JobRequest{Action: action, Targets: ids, Reason: reason, DryRun: body.DryRun || boolParam(r, "dry_run"), Confirm: body.Confirm, SkipSatisfied: true,
+		WithDependencies: body.WithDependencies, WithDependents: body.WithDependents}
 	var confirm []string
 	if action != core.ActionStart {
-		confirm = protectedNames(views)
+		confirm = protectedNames(s.withDependents(req, views))
 	}
-	req := core.JobRequest{Action: action, Targets: ids, Reason: reason, DryRun: body.DryRun || boolParam(r, "dry_run"), Confirm: body.Confirm, SkipSatisfied: true}
 	return s.submit(w, r, req, confirm)
+}
+
+// withDependents adds the running dependents a stop request with
+// with_dependents also stops, so that protected ones need confirmation
+// too.
+func (s *Server) withDependents(req core.JobRequest, views []registry.View) []registry.View {
+	if req.Action != core.ActionStop || !req.WithDependents {
+		return views
+	}
+	targets := make(map[string]registry.View, len(views))
+	for _, v := range views {
+		targets[v.ID.Name] = v
+	}
+	added, _ := jobs.Expand(s.d.Units.List(), core.ActionStop, targets, false, true)
+	out := append([]registry.View(nil), views...)
+	for _, v := range added {
+		out = append(out, v)
+	}
+	return out
 }
 
 func protectedNames(views []registry.View) []string {

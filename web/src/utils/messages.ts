@@ -55,6 +55,17 @@ export function skipText(
   return te(`batch.skip.${code}`) ? t(`batch.skip.${code}`, p) : code
 }
 
+/** A plan warning (a dependency left out of a start, a dependent of a stop), in the user's language. */
+export function planWarningText(
+  w: { code: string; unit: string; for?: string; message: string },
+  t: T,
+  te: Te,
+  unitName: (name: string) => string = (x) => x,
+): string {
+  const key = `plan.warning.${w.code}`
+  return te(key) ? t(key, { unit: unitName(w.unit), for: unitName(w.for ?? '') }) : w.message
+}
+
 /**
  * Why an object step (discovered.*) failed, in the user's language; other
  * steps keep their error text.

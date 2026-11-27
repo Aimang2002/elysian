@@ -1,15 +1,29 @@
 <script setup lang="ts">
 // The confirmation of stopping a unit, or of starting one that does not
-// start on boot (with the "also turn start-on-boot off / on" choice).
+// start on boot (with the "also turn start-on-boot off / on" choice), and
+// what the action reaches beyond the unit: dependencies brought along
+// (start, ticked by default) or running dependents (stop), with the
+// warnings of the server's dry-run plan.
 import { NButton, NCheckbox, NModal, NSpace } from 'naive-ui'
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 
-import type { UnitView } from '@/api/types'
+import type { Job, UnitView } from '@/api/types'
+import PlanNotes from '@/components/PlanNotes.vue'
 import { bootSettingLabel } from '@/utils/messages'
 
-const props = defineProps<{ unit: UnitView; ask: 'start' | 'stop' | null }>()
+const props = defineProps<{ unit: UnitView; ask: 'start' | 'stop' | null; plan?: Job | null }>()
 const alsoBoot = defineModel<boolean>('alsoBoot', { required: true })
+const withDependencies = defineModel<boolean>('withDependencies', { default: true })
+const withDependents = defineModel<boolean>('withDependents', { default: false })
+// The dependency option matters only when there are dependencies (start)
+// or dependents (stop) the plan mentions.
+const hasDeps = computed(() => (props.unit.unit.spec.depends_on?.length ?? 0) > 0)
+const planTouches = computed(
+  () =>
+    (props.plan?.plan?.layers ?? []).some((l) => l.some((s) => s.added)) ||
+    (props.plan?.plan?.warnings?.length ?? 0) > 0,
+)
 const emit = defineEmits<{ cancel: []; confirm: [action: 'start' | 'stop', setBoot: boolean] }>()
 const { t, te } = useI18n()
 
@@ -48,6 +62,13 @@ const setting = computed(() => props.unit.status.boot_setting)
             })
           }}
         </p>
+        <NCheckbox
+          v-if="planTouches || withDependents"
+          v-model:checked="withDependents"
+          class="dep"
+          data-with-dependents
+          >{{ t('plan.withDependents') }}</NCheckbox
+        >
       </template>
       <template v-else>
         <p>{{ t('boot.startText') }}</p>
@@ -65,7 +86,11 @@ const setting = computed(() => props.unit.status.boot_setting)
             })
           }}
         </p>
+        <NCheckbox v-if="hasDeps" v-model:checked="withDependencies" class="dep" data-with-dependencies>{{
+          t('plan.withDependencies')
+        }}</NCheckbox>
       </template>
+      <PlanNotes :job="plan ?? null" />
     </div>
     <template #footer>
       <NSpace justify="end">
@@ -85,5 +110,9 @@ const setting = computed(() => props.unit.status.boot_setting)
 <style scoped>
 .hint {
   font-size: var(--fs-xs);
+}
+.dep {
+  display: flex;
+  margin-top: 8px;
 }
 </style>

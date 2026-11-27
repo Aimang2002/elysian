@@ -3,7 +3,7 @@
 import { defineStore } from 'pinia'
 import { computed, ref, shallowRef } from 'vue'
 
-import { api } from '@/api/client'
+import { api, type ActionOptions } from '@/api/client'
 import { compareAttention, countGroups, occurredAt, present } from '@/status/present'
 import { buildUrl } from '@/api/http'
 import type {
@@ -301,7 +301,7 @@ export const useUnitsStore = defineStore('units', () => {
     devMode.value = false
   }
 
-  async function act(id: string, action: UnitAction, opts: { reason?: string; setBoot?: boolean } = {}) {
+  async function act(id: string, action: UnitAction, opts: ActionOptions = {}) {
     const job = await api.unitAction(id, action, opts)
     scheduleRefresh(id)
     return job

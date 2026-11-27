@@ -474,6 +474,24 @@ func (u *Units) Observe(obs core.Observation) {
 	}
 }
 
+// SetWaiting records the dependency the reconciler waits for before it
+// repairs the unit ("" when it waits for nothing) and announces a change
+// with unit.status_changed.
+func (u *Units) SetWaiting(id core.UnitID, dependency string) {
+	u.mu.Lock()
+	e, ok := u.entries[id]
+	if !ok || e.status.WaitingFor == dependency {
+		u.mu.Unlock()
+		return
+	}
+	e.status.WaitingFor = dependency
+	reason := e.status.ReasonCode
+	mismatch := e.status.BootMismatch
+	u.mu.Unlock()
+	u.publish(core.Event{Type: core.EventUnitStatusChanged, Unit: id, Data: map[string]any{
+		"reason_code": reason, "boot_mismatch": mismatch, "waiting_for": dependency}})
+}
+
 // ObserveError marks a unit unknown because its provider failed.
 func (u *Units) ObserveError(id core.UnitID, err error) {
 	v, ok := u.Get(id)

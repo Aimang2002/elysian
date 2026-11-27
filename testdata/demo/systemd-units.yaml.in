@@ -57,3 +57,13 @@ spec:
   provider: systemd
   enabled: true
   systemd: {scope: system, unit: demo-system-nginx.service}
+---
+apiVersion: ops/v1
+kind: Unit
+metadata: {name: demo-dep-api, title: "依赖示例：API（依赖 systemd 后台任务）", group: services}
+spec:
+  provider: process
+  enabled: true
+  auto_repair: true
+  depends_on: [local/systemd/demo-sysd-worker]
+  process: {command: [/bin/sh, @REPO@/testdata/fixtures/service.sh], env: {FIXTURE_INTERVAL: "2"}, stop: {timeout: 2s}}

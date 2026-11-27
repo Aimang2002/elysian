@@ -71,8 +71,10 @@ func (v *Validator) ValidateUnit(u core.Unit, set []core.Unit) error {
 		}
 	}
 	names := map[string]bool{}
+	providerOf := map[string]string{}
 	for _, x := range set {
 		names[x.Metadata.Name] = true
+		providerOf[x.Metadata.Name] = x.Spec.Provider
 	}
 	for i, d := range u.Spec.DependsOn {
 		field := "spec.depends_on." + strconv.Itoa(i)
@@ -86,8 +88,14 @@ func (v *Validator) ValidateUnit(u core.Unit, set []core.Unit) error {
 			ve.AddC(field+".unit", core.FieldUnknownRef, core.P("kind", "unit", "value", d.Unit), "unknown unit %q", d.Unit)
 		}
 		if strings.Contains(d.Unit, "/") {
-			if id, err := core.ParseUnitID(d.Unit); err != nil || id.Node != v.node {
+			id, err := core.ParseUnitID(d.Unit)
+			switch {
+			case err != nil || id.Node != v.node:
 				ve.AddC(field+".unit", core.FieldInvalid, core.P("value", d.Unit), "must be a unit name or an id on node %q", v.node)
+			case names[name] && providerOf[name] != id.Provider:
+				// A full id names the provider too: it must be the unit's
+				// (any provider may be a dependency of any other).
+				ve.AddC(field+".unit", core.FieldUnknownRef, core.P("kind", "unit", "value", d.Unit), "unknown unit %q (%s is a %s unit)", d.Unit, name, providerOf[name])
 			}
 		}
 		switch d.EffectiveCondition() {

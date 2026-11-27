@@ -135,8 +135,18 @@ const columns = computed<DataTableColumns<Discovered>>(() => [
     key: 'name',
     title: t('inbox.name'),
     minWidth: 200,
-    ellipsis: { tooltip: true },
-    render: (d) => h('span', { class: 'mono strong', 'data-inbox-row': d.name }, d.name),
+    // Below 1280px names wrap onto (at most) two lines instead of being cut.
+    ellipsis: compact.value ? false : { tooltip: true },
+    render: (d) =>
+      h(
+        'span',
+        {
+          class: compact.value ? 'mono strong name-wrap' : 'mono strong',
+          title: d.name,
+          'data-inbox-row': d.name,
+        },
+        d.name,
+      ),
   },
   { key: 'provider', title: t('inbox.source'), width: 76, render: (d) => providerLabel(d.provider) },
   {
@@ -337,6 +347,15 @@ onMounted(() => void store.load())
 }
 .strong {
   font-weight: 600;
+}
+:deep(.name-wrap) {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 .one-line {
   min-width: 0;

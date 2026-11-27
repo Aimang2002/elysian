@@ -181,6 +181,14 @@ const rows: Array<{
     label: 'present.reason.unit_not_found',
   },
   {
+    name: 'drifted but waiting for a dependency: in progress, not a problem of its own',
+    in: input({ sync: 'drifted', drift: 'should_run', phase: 'stopped', waiting_for: 'db' }),
+    key: 'waiting',
+    tone: 'busy',
+    group: 'busy',
+    label: 'present.label.waiting',
+  },
+  {
     name: 'systemd unreachable: unknown, not a problem of the unit',
     in: input({
       sync: 'unknown',

@@ -200,6 +200,12 @@ func requestHash(req core.JobRequest) string {
 	if req.RestartAfter {
 		extra += "\nrestart"
 	}
+	if req.WithDependencies {
+		extra += "\nwith_dependencies"
+	}
+	if req.WithDependents {
+		extra += "\nwith_dependents"
+	}
 	if len(req.Items) > 0 {
 		b, _ := json.Marshal(req.Items)
 		extra += "\n" + string(b)
@@ -250,12 +256,21 @@ func (e *Engine) Submit(ctx context.Context, req core.JobRequest) (*core.Job, er
 			}
 		}
 		req = e.normalize(req)
+		if err := e.checkImmutable(ctx, *req.Spec); err != nil {
+			return nil, err
+		}
 		if err := e.opts.Specs.Check(ctx, *req.Spec); err != nil {
 			return nil, err
 		}
 	}
 	if req.SetEnabled != nil && req.Action != core.ActionStart && req.Action != core.ActionStop {
 		return nil, core.NewError(core.CodeInvalidArgument, "set_enabled is only valid for start and stop")
+	}
+	if req.WithDependencies && req.Action != core.ActionStart {
+		return nil, core.NewError(core.CodeInvalidArgument, "with_dependencies is only valid for start")
+	}
+	if req.WithDependents && req.Action != core.ActionStop {
+		return nil, core.NewError(core.CodeInvalidArgument, "with_dependents is only valid for stop")
 	}
 	if req.RestartAfter && req.Action != core.ActionApply {
 		return nil, core.NewError(core.CodeInvalidArgument, "restart_after is only valid for unit.apply")
@@ -298,6 +313,29 @@ func (e *Engine) Submit(ctx context.Context, req core.JobRequest) (*core.Job, er
 			return nil, err
 		}
 	}
+	// Across the request's scope (SPEC-0005 3.2): dependencies that are
+	// not running (start) and running dependents (stop) are brought along
+	// when asked, otherwise reported as warnings.
+	added := map[string]string{}
+	var warnings []core.PlanWarning
+	if req.Action == core.ActionStart || req.Action == core.ActionStop {
+		extra, w := Expand(e.opts.Units.List(), req.Action, views, req.WithDependencies, req.WithDependents)
+		warnings = w
+		why := core.AddedDependency
+		if req.Action == core.ActionStop {
+			why = core.AddedDependent
+		}
+		names := make([]string, 0, len(extra))
+		for n := range extra {
+			names = append(names, n)
+		}
+		sort.Strings(names)
+		for _, n := range names {
+			views[n] = extra[n]
+			targets = append(targets, extra[n].ID)
+			added[n] = why
+		}
+	}
 	planAction := req.Action
 	if planAction == core.ActionBootStart {
 		planAction = core.ActionStart
@@ -305,6 +343,12 @@ func (e *Engine) Submit(ctx context.Context, req core.JobRequest) (*core.Job, er
 	plan, err := e.plan(planAction, views)
 	if err != nil {
 		return nil, err
+	}
+	plan.Warnings = warnings
+	for li := range plan.Layers {
+		for si := range plan.Layers[li] {
+			plan.Layers[li][si].Added = added[plan.Layers[li][si].Unit.Name]
+		}
 	}
 	ptargets := make([]core.PolicyTarget, 0, len(targets))
 	for _, id := range targets {
@@ -321,6 +365,9 @@ func (e *Engine) Submit(ctx context.Context, req core.JobRequest) (*core.Job, er
 		// Fail closed.
 		decision = core.Decision{Effect: core.EffectDeny, Reason: "policy error: " + err.Error(), Policy: e.opts.Policy.Name(), Risk: risk}
 	}
+	if decision.Effect == core.EffectDeny && len(added) > 0 {
+		decision = e.blameAdded(ctx, principal, req, risk, views, added, decision)
+	}
 	plan.Risk = decision.Risk
 	plan.RequiresApproval = decision.Effect == core.EffectRequireApproval
 
@@ -330,6 +377,7 @@ func (e *Engine) Submit(ctx context.Context, req core.JobRequest) (*core.Job, er
 		DryRun: req.DryRun, IdempotencyKey: req.IdempotencyKey, RequestID: req.RequestID,
 		Decision: &decision, Plan: plan, CreatedAt: e.opts.Clock.Now(), Spec: req.Spec,
 		RestartAfter: req.RestartAfter, SetEnabled: req.SetEnabled, InitialIntent: req.InitialIntent,
+		WithDependencies: req.WithDependencies, WithDependents: req.WithDependents,
 	}
 	if req.Action == core.ActionApply || req.Action == core.ActionDelete {
 		if before, err := e.opts.Specs.Get(ctx, targets[0].Name); err == nil {
@@ -575,9 +623,9 @@ func (e *Engine) release(jobID string, ids []core.UnitID) {
 }
 
 // plan orders the steps by depends_on: start and restart run dependencies
-// first, stop runs dependents first. Only dependencies inside the target
-// set are ordered; dependencies outside it are neither started nor waited
-// for (orchestration across the whole graph is M3).
+// first, stop runs dependents first. Only dependencies inside the planned
+// set are ordered; Submit first widens the set with Expand when the
+// request asks for dependencies (start) or dependents (stop).
 func (e *Engine) plan(action core.Action, views map[string]registry.View) (*core.Plan, error) {
 	names := make([]string, 0, len(views))
 	units := make([]core.Unit, 0, len(views))
@@ -876,6 +924,62 @@ func failedBlocker(j *core.Job, blockers []string) string {
 		}
 	}
 	return ""
+}
+
+// checkImmutable refuses an apply that changes a field the unit schema or
+// the provider's schema marks x-ops-immutable (the provider, the
+// container, the systemd unit) of an existing unit: such a change would
+// silently point the unit at a different object.
+func (e *Engine) checkImmutable(ctx context.Context, u core.Unit) error {
+	before, err := e.opts.Specs.Get(ctx, u.Metadata.Name)
+	if err != nil {
+		return nil // a new unit
+	}
+	var schema []byte
+	if p, ok := e.opts.Providers.Get(before.Spec.Provider); ok {
+		schema = p.Schema()
+	}
+	if field := core.ChangedImmutable(before, u, schema); field != "" {
+		return core.Errorf(core.CodeInvalidArgument, "%s cannot be changed after the unit was created", field).
+			WithDetail("reason", "immutable_field").WithDetail("field", field).
+			WithHint("delete the unit and create a new one to manage a different object")
+	}
+	return nil
+}
+
+// blameAdded finds which unit added through with_dependencies or
+// with_dependents the policy denies, so the rejection names it. When the
+// targets the caller asked for are denied on their own, the decision
+// stands as it is.
+func (e *Engine) blameAdded(ctx context.Context, principal core.Principal, req core.JobRequest, risk core.Risk,
+	views map[string]registry.View, added map[string]string, whole core.Decision) core.Decision {
+	ptarget := func(v registry.View) core.PolicyTarget {
+		return core.PolicyTarget{ID: v.ID, Protected: v.Unit.Spec.Protected, Group: v.Unit.Metadata.Group, Tags: v.Unit.Metadata.Tags}
+	}
+	var asked []core.PolicyTarget
+	for n, v := range views {
+		if added[n] == "" {
+			asked = append(asked, ptarget(v))
+		}
+	}
+	d, err := e.opts.Policy.Decide(ctx, core.PolicyRequest{Principal: principal, Action: req.Action, Risk: core.ActionRisk(req.Action, len(asked)), Targets: asked, Reason: req.Reason, DryRun: req.DryRun})
+	if err != nil || d.Effect == core.EffectDeny {
+		return whole
+	}
+	names := make([]string, 0, len(added))
+	for n := range added {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	for _, n := range names {
+		d, err := e.opts.Policy.Decide(ctx, core.PolicyRequest{Principal: principal, Action: req.Action, Risk: risk, Targets: []core.PolicyTarget{ptarget(views[n])}, Reason: req.Reason, DryRun: req.DryRun})
+		if err == nil && d.Effect == core.EffectDeny {
+			whole.Reason = fmt.Sprintf("%s %s (added as a %s) is not allowed: %s", req.Action, n, added[n], d.Reason)
+			return whole
+		}
+	}
+	whole.Reason = "with the units added for dependencies: " + whole.Reason
+	return whole
 }
 
 // capabilityFor is the capability an action needs.

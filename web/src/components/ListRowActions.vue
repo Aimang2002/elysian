@@ -17,7 +17,9 @@ import { primaryActions, type ActionKind } from '@/status/primary-action'
 const props = defineProps<{ unit: UnitView }>()
 const { t } = useI18n()
 const router = useRouter()
-const { busy, ask, alsoBoot, request, run } = useUnitActions(() => props.unit)
+const { busy, ask, alsoBoot, withDependencies, withDependents, plan, request, run } = useUnitActions(
+  () => props.unit,
+)
 
 const caps = computed(() => new Set(props.unit.capabilities))
 const active = computed(() =>
@@ -80,6 +82,9 @@ function main(kind: ActionKind): void {
     </NDropdown>
     <UnitActionDialog
       v-model:also-boot="alsoBoot"
+      v-model:with-dependencies="withDependencies"
+      v-model:with-dependents="withDependents"
+      :plan="plan"
       :unit="unit"
       :ask="ask"
       @cancel="ask = null"
