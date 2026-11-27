@@ -13,7 +13,7 @@
 | M1 | 可用：网页增删改、分组、批量、开机摘要 | [SPEC-0002](specs/0002-m1-usable.md) | 已完成 |
 | M2 | Docker 接入与纳管 | [SPEC-0003](specs/0003-m2-docker.md) | 已完成 |
 | UI | 界面重做 | [SPEC-0004](specs/0004-ui-redesign.md) | 已完成 |
-| M3 | systemd 接入、跨范围依赖、接入通道、权限地基、切换下线旧管理器 | [SPEC-0005](specs/0005-m3-systemd.md)（草案） | 未开始 |
+| M3 | systemd 接入、跨范围依赖、接入通道、权限地基、切换下线旧管理器 | [SPEC-0005](specs/0005-m3-systemd.md) | 进行中 |
 | M4 | 告警与通知 | 待写 | 未开始 |
 | M5 | AI 接入 | 待写 | 未开始 |
 | M6 | 多节点、插件、自动处置 | 待写 | 未开始 |
