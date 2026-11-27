@@ -34,3 +34,4 @@
 | [0012](0012-charts-and-fonts.md) | 图表：迷你曲线自绘 SVG，完整图表用 uPlot；等宽字体本地打包 | 已采纳 |
 | [0013](0013-access-path-and-nginx.md) | 接入通道单元由策略分级保护；面板经 VPS 上的 nginx 按域名对外 | 已采纳 |
 | [0014](0014-fine-grained-permissions.md) | 细粒度权限：权限 × 资源范围 × 效果，面向 AI 运维与告警处置设计 | 已采纳 |
+| [0015](0015-systemd-dbus.md) | systemd 经 D-Bus 对接（引入 godbus/dbus），日志用 journalctl，资源读 cgroup | 提议 |
