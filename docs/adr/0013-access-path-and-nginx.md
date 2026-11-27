@@ -2,7 +2,7 @@
 
 | 项 | 内容 |
 |---|---|
-| 状态 | 提议 |
+| 状态 | 已采纳 |
 | 日期 | 2026-11-27 |
 | 关联 | [总体设计](../architecture/overview.md) 13.3（受保护服务）、第 18 节（迁移）；[AI 接入与安全](../architecture/ai-access.md)；[部署指南](../guides/deployment.md)；ADR-0006、ADR-0008、ADR-0010、ADR-0014（细粒度权限） |
 

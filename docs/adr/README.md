@@ -32,5 +32,5 @@
 | [0010](0010-crash-restart-is-provider-supervision.md) | 崩溃后的自动重启属于 Provider 监督，不走 Job | 已采纳 |
 | [0011](0011-docker-engine-api.md) | 经 unix socket 直接调用 Docker Engine API，不引入官方 SDK | 已采纳 |
 | [0012](0012-charts-and-fonts.md) | 图表：迷你曲线自绘 SVG，完整图表用 uPlot；等宽字体本地打包 | 已采纳 |
-| [0013](0013-access-path-and-nginx.md) | 接入通道单元由策略分级保护；面板经 VPS 上的 nginx 按域名对外 | 提议 |
-| [0014](0014-fine-grained-permissions.md) | 细粒度权限：权限 × 资源范围 × 效果，面向 AI 运维与告警处置设计 | 提议 |
+| [0013](0013-access-path-and-nginx.md) | 接入通道单元由策略分级保护；面板经 VPS 上的 nginx 按域名对外 | 已采纳 |
+| [0014](0014-fine-grained-permissions.md) | 细粒度权限：权限 × 资源范围 × 效果，面向 AI 运维与告警处置设计 | 已采纳 |

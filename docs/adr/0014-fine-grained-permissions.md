@@ -2,7 +2,7 @@
 
 | 项 | 内容 |
 |---|---|
-| 状态 | 提议 |
+| 状态 | 已采纳 |
 | 日期 | 2026-11-27 |
 | 关联 | [AI 接入与安全](../architecture/ai-access.md)（第 3–8 节将据此改写）；[告警设计](../architecture/alerting.md)；ADR-0007、ADR-0008、ADR-0013 |
 
