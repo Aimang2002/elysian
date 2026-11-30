@@ -2,7 +2,7 @@
 
 | 项 | 内容 |
 |---|---|
-| 状态 | 草案 |
+| 状态 | 已批准（2026-11-30） |
 | 日期 | 2026-11-30 |
 | 里程碑 | M4 |
 | 依据 | [告警设计](../architecture/alerting.md)；[AI 接入与安全](../architecture/ai-access.md)；[ADR-0014](../adr/0014-fine-grained-permissions.md)（`alerts:*` 权限；本规格把告警自动处置移到 M5）；[ADR-0013](../adr/0013-access-path-and-nginx.md)；[界面设计规范](../architecture/ui-design.md)；SPEC-0005 |
