@@ -276,7 +276,7 @@ func newHarness(t *testing.T, o harnessOpts) *harness {
 	h.bus = events.NewBus(h.clock, 0, nil)
 	opts := Options{Home: h.home, Store: h.store, Boots: h.store, Bus: h.bus, Clock: h.clock, Units: h.units,
 		Notifiers: notify.NewRegistry(nil), Secrets: notify.FileSecrets{Path: filepath.Join(h.home, notify.SecretsFileName)},
-		Location: cst, BootID: "boot-1", BootSettled: true, StartupDelay: -1, RetryBase: time.Millisecond, SendTimeout: 2 * time.Second}
+		Location: cst, BootID: "boot-1", BootSettled: true, StartupDelay: -1, RestartHold: -1, FlapHold: -1, RetryBase: time.Millisecond, SendTimeout: 2 * time.Second}
 	if o.mod != nil {
 		o.mod(&opts)
 	}

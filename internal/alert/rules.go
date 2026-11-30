@@ -6,6 +6,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/Aimang2002/operations/internal/core"
 	"github.com/Aimang2002/operations/internal/probe"
@@ -142,7 +143,7 @@ func condFlapping(_ core.AlertRule, v registry.View) (bool, string, string, map[
 	if !s.Flapping {
 		return false, "", "", nil
 	}
-	return true, fmt.Sprintf("%d 秒内重启了 %d 次", s.RestartWindowSeconds, s.RecentRestarts), "flapping",
+	return true, fmt.Sprintf("%s内重启了 %d 次", humanDuration(time.Duration(s.RestartWindowSeconds)*time.Second), s.RecentRestarts), "flapping",
 		map[string]string{"restarts": fmt.Sprint(s.RecentRestarts), "window_seconds": fmt.Sprint(s.RestartWindowSeconds)}
 }
 

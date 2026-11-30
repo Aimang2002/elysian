@@ -161,6 +161,20 @@ OPS_HOME=$PWD/.dev ./bin/ops logs -f some-unit
   在设置页改渠道时同样只能填 `127.0.0.1:7791` 的地址。夜间时段内 `warning` 不推送（时间线记 `held`），早上 8 点后在接收端能看到"夜间汇总"。
 - **演示告警**：开发实例的演示服务自然会产生告警：`demo-broken`（应开未开）、`demo-crashy` 与 `demo-sysd-flappy`（反复重启，`critical`）、依赖 `demo-broken` 的 `demo-needs-broken`（被依赖抑制）、`demo-docker-gone` 与 `demo-sysd-gone`（对象不存在）。让一条告警恢复：`./bin/fake-docker ctl -control .dev/fake-docker.ctl stop demo-docker-web` 等两分钟出现"应开未开"，再在面板上启动它；或者把 `disk_usage` 的 `warning_percent` 临时调到比当前使用率低，再调回去。模拟开机（总览上的按钮或 `POST /dev/simulate-boot`）会在结束时发出标注"模拟"的开机报告。
 
+### 外部哨兵（`ops sentinel`）
+
+哨兵只在开发环境里测试，**不登录 VPS、不在 VPS 上做任何事**。`internal/sentinel` 的测试用本地的假健康接口和假 Bark / Server酱 接收端加手动时钟，覆盖"连续 3 次失败才通知、失联期间每 30 分钟提醒、恢复时附时长、启动自检"。需要手动看效果时，在 `.dev/sentinel/` 下写一份配置，健康地址指向开发实例、渠道指向 `fake-notify`：
+
+```yaml
+# .dev/sentinel/config.yaml
+url: http://127.0.0.1:7790/api/v1/healthz
+interval: 5s
+channels:
+  - {name: bark, type: bark, url: "http://127.0.0.1:7791/bark", secret_ref: bark_key}
+```
+
+`.dev/sentinel/secrets.yaml`（0600）写 `bark_key: dev-fake-bark-key`，然后 `./bin/ops sentinel --config .dev/sentinel/config.yaml --secrets .dev/sentinel/secrets.yaml --check`；去掉 `--check` 就在前台运行，停掉开发实例几次检查后，`curl -s http://127.0.0.1:7791/` 里会出现"服务器失联"。
+
 ### 对真实 Docker 只做只读核对
 
 服务器上的真实容器在跑机器人等服务。实现者对真实守护进程**只能**做列出容器、查看容器、单次资源、事件、版本这些只读调用来核对数据格式；**不读真实容器的日志**（可能有聊天内容），**不打印、不保存、不提交查看容器的返回**（里面有带密钥的环境变量，要看结构就只打印字段名），**不创建、修改、启动、停止、删除任何容器、镜像、卷或网络**。测试数据一律手写的假数据。
@@ -197,7 +211,7 @@ OPS_HOME=$PWD/.dev ./bin/ops logs -f some-unit
 
 | 包 | 职责 |
 |---|---|
-| `cmd/ops` | 唯一入口：`serve`、`admin`、`import-legacy`、`version`，以及 API 客户端命令 `status`、`start`、`stop`、`restart`、`logs`、`apply`、`delete`、`token` |
+| `cmd/ops` | 唯一入口：`serve`、`admin`、`import-legacy`、`sentinel`（外部哨兵）、`version`，以及 API 客户端命令 `status`、`start`、`stop`、`restart`、`logs`、`apply`、`delete`、`token` |
 | `internal/core` | 领域模型（UnitID、Unit/Spec、Phase/Health/Intent/Sync 与 `ComputeSync`、Capability、Event、Job、Principal、错误码、时钟）、依赖图算法、全部扩展点接口和泛型注册表 `Registry[T]`。不导入仓库内任何其它包 |
 | `internal/app` | 组装层：创建所有注册表和存储、检测开机会话、装配 Unit 表、Job 引擎、调和器、健康检查调度器、认证服务、资源采样和 HTTP 接口，`Run` 启动后台循环并在就绪后开始监听 |
 | `internal/api` | HTTP 层：`/api/v1` 路由与中间件、统一错误、SSE、静态前端托管；与 `api/openapi.yaml` 一一对应 |
@@ -205,6 +219,7 @@ OPS_HOME=$PWD/.dev ./bin/ops logs -f some-unit
 | `internal/stats` | 资源统计环形缓冲；磁盘使用率采样（`statfs`） |
 | `internal/alert` | 告警（SPEC-0006）：内置规则、生命周期与持久化、抑制与静默、路由、重试、10 秒合并、夜间免打扰与汇总、开机报告；单一循环处理事件、定时与 API 操作 |
 | `internal/notify` | 通知渠道（`qq`、`bark`、`serverchan`、`webhook`）与 `secrets.yaml` 读取；错误里不出现密钥 |
+| `internal/sentinel` | 外部哨兵（`ops sentinel`）：健康检查、失联与恢复通知，只用 Bark / Server酱 |
 | `cmd/fake-notify` | 开发用的伪造通知接收端（见上文） |
 | `internal/client` | CLI 使用的 API 客户端（含 SSE 读取） |
 | `internal/legacy` | 旧 `services.d/*.json` 到 Unit Spec 的转换 |

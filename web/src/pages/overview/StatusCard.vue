@@ -4,6 +4,7 @@
 // the matching filter. 进行中 only appears while something is in progress.
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { RouterLink } from 'vue-router'
 
 import type { Group, Tone } from '@/status/present'
 import Card from '@/ui/Card.vue'
@@ -19,6 +20,8 @@ const props = defineProps<{
   /** One line under the sentence; may contain several sources. */
   explain: string
   counts: Record<Group, number>
+  /** Firing, not yet acknowledged alerts; 0 hides the link. */
+  alerts?: number
 }>()
 const { t } = useI18n()
 
@@ -43,6 +46,9 @@ const readouts = computed(() => {
       <span v-if="explain" class="explain" :class="{ keep: verdict.kind === 'degraded' }"
         ><slot name="explain">{{ explain }}</slot></span
       >
+      <RouterLink v-if="(alerts ?? 0) > 0" :to="{ name: 'alerts' }" class="alerts" data-status-alerts>{{
+        t('alerts.statusLink', { n: alerts })
+      }}</RouterLink>
     </div>
     <div class="readouts" :style="{ '--cols': readouts.length }">
       <Readout
@@ -86,6 +92,20 @@ const readouts = computed(() => {
 .explain {
   font-size: var(--fs-sm);
   color: var(--text-2);
+}
+.alerts {
+  align-self: flex-start;
+  padding: 2px 10px;
+  border: 1px solid var(--danger-line);
+  border-radius: var(--r-pill);
+  background: var(--danger-soft);
+  color: var(--danger);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  text-decoration: none;
+}
+.alerts:hover {
+  text-decoration: underline;
 }
 .readouts {
   display: grid;

@@ -1,0 +1,247 @@
+<script setup lang="ts">
+// Settings → alert rules (SPEC-0006 3.7): enabled, severity, how long the
+// condition must hold, and the rule's own thresholds. Each rule saves on
+// its own; the server writes the difference from the default to alerts.d.
+import { NButton, NInput, NInputNumber, NSelect, NSwitch, useMessage } from 'naive-ui'
+import { computed, onMounted, ref } from 'vue'
+import { useI18n } from 'vue-i18n'
+
+import { api } from '@/api/client'
+import type { AlertRule, AlertRuleUpdate, Severity } from '@/api/types'
+import StateView from '@/components/StateView.vue'
+import Notice from '@/ui/Notice.vue'
+import { ruleLabel } from '@/utils/alerts'
+import { errorMessage } from '@/utils/errors'
+
+interface Draft {
+  enabled: boolean
+  severity: Severity
+  for: string
+  warning: number | null
+  critical: number | null
+  mounts: string
+  ignore: string
+}
+
+const { t, te } = useI18n()
+const message = useMessage()
+const rules = ref<AlertRule[]>([])
+const problems = ref<string[]>([])
+const drafts = ref<Record<string, Draft>>({})
+const loading = ref(false)
+const loaded = ref(false)
+const error = ref<unknown>(null)
+const saving = ref<string | null>(null)
+
+const severityOptions = computed(() =>
+  (['info', 'warning', 'critical'] as const).map((v) => ({ value: v, label: t(`alerts.severity.${v}`) })),
+)
+
+const list = (v: unknown): string[] =>
+  Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []
+const num = (v: unknown): number | null => (typeof v === 'number' ? v : null)
+const split = (s: string): string[] =>
+  s
+    .split(/[,，\s]+/)
+    .map((x) => x.trim())
+    .filter(Boolean)
+
+function draftOf(r: AlertRule): Draft {
+  const p = r.params ?? {}
+  return {
+    enabled: r.enabled,
+    severity: r.severity,
+    for: r.for,
+    warning: num(p.warning_percent),
+    critical: num(p.critical_percent),
+    mounts: list(p.mounts).join(', '),
+    ignore: list(p.ignore_proxies).join(', '),
+  }
+}
+
+async function load(): Promise<void> {
+  loading.value = true
+  try {
+    const r = await api.listAlertRules()
+    rules.value = r.items
+    problems.value = r.problems
+    drafts.value = Object.fromEntries(r.items.map((x) => [x.name, draftOf(x)]))
+    error.value = null
+    loaded.value = true
+  } catch (e) {
+    error.value = e
+  } finally {
+    loading.value = false
+  }
+}
+onMounted(load)
+
+function dirty(r: AlertRule): boolean {
+  return JSON.stringify(drafts.value[r.name]) !== JSON.stringify(draftOf(r))
+}
+
+async function save(r: AlertRule): Promise<void> {
+  const d = drafts.value[r.name]
+  if (!d) return
+  const body: AlertRuleUpdate = { enabled: d.enabled, severity: d.severity, for: d.for.trim() }
+  if (r.name === 'disk_usage')
+    body.params = { warning_percent: d.warning, critical_percent: d.critical, mounts: split(d.mounts) }
+  if (r.name === 'access_path_degraded') body.params = { ignore_proxies: split(d.ignore) }
+  saving.value = r.name
+  try {
+    const next = await api.putAlertRule(r.name, body)
+    rules.value = rules.value.map((x) => (x.name === r.name ? next : x))
+    drafts.value[r.name] = draftOf(next)
+    message.success(t('notify.saved'))
+  } catch (e) {
+    message.error(errorMessage(e, t, te))
+  } finally {
+    saving.value = null
+  }
+}
+</script>
+
+<template>
+  <StateView :loading="!loaded && loading" :error="error" @retry="load">
+    <Notice v-for="p in problems" :key="p" tone="warn" class="problem">{{ p }}</Notice>
+    <div class="rules">
+      <div v-for="r in rules" :key="r.name" class="rule" :data-rule="r.name">
+        <div class="head">
+          <span class="name">{{ ruleLabel(r.name, t, te) }}</span>
+          <span class="id mono">{{ r.name }}</span>
+        </div>
+        <div v-if="drafts[r.name]" class="controls">
+          <label class="ctl">
+            <span class="lbl">{{ t('notify.ruleCols.enabled') }}</span>
+            <NSwitch v-model:value="drafts[r.name]!.enabled" data-rule-enabled />
+          </label>
+          <label class="ctl">
+            <span class="lbl">{{ t('notify.ruleCols.severity') }}</span>
+            <NSelect
+              v-model:value="drafts[r.name]!.severity"
+              :options="severityOptions"
+              size="small"
+              class="sel"
+              data-rule-severity
+            />
+          </label>
+          <label class="ctl">
+            <span class="lbl">{{ t('notify.ruleCols.for') }}</span>
+            <NInput
+              v-model:value="drafts[r.name]!.for"
+              size="small"
+              class="for mono"
+              :placeholder="t('notify.forHint')"
+              data-rule-for
+            />
+          </label>
+          <template v-if="r.name === 'disk_usage'">
+            <label class="ctl">
+              <span class="lbl">{{ t('notify.params.warning_percent') }}</span>
+              <NInputNumber
+                v-model:value="drafts[r.name]!.warning"
+                size="small"
+                :min="1"
+                :max="100"
+                class="pct"
+              />
+            </label>
+            <label class="ctl">
+              <span class="lbl">{{ t('notify.params.critical_percent') }}</span>
+              <NInputNumber
+                v-model:value="drafts[r.name]!.critical"
+                size="small"
+                :min="1"
+                :max="100"
+                class="pct"
+              />
+            </label>
+            <label class="ctl wide">
+              <span class="lbl">{{ t('notify.params.mounts') }}</span>
+              <NInput v-model:value="drafts[r.name]!.mounts" size="small" class="mono" />
+            </label>
+          </template>
+          <label v-if="r.name === 'access_path_degraded'" class="ctl wide">
+            <span class="lbl">{{ t('notify.params.ignore_proxies') }}</span>
+            <NInput v-model:value="drafts[r.name]!.ignore" size="small" class="mono" placeholder="samba" />
+          </label>
+          <NButton
+            size="small"
+            type="primary"
+            :disabled="!dirty(r)"
+            :loading="saving === r.name"
+            class="save"
+            data-rule-save
+            @click="save(r)"
+            >{{ t('common.save') }}</NButton
+          >
+        </div>
+      </div>
+    </div>
+  </StateView>
+</template>
+
+<style scoped>
+.problem {
+  margin: 0 20px 12px;
+}
+.rule {
+  display: grid;
+  grid-template-columns: minmax(160px, 220px) minmax(0, 1fr);
+  align-items: center;
+  gap: 8px 16px;
+  padding: 12px 20px;
+  border-top: 1px solid var(--line);
+}
+.head {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.name {
+  font-weight: 600;
+}
+.id {
+  font-size: var(--fs-xs);
+  color: var(--text-3);
+}
+.controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 8px 14px;
+}
+.ctl {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.lbl {
+  font-size: var(--fs-xs);
+  color: var(--text-3);
+}
+.sel {
+  width: 108px;
+}
+.for {
+  width: 90px;
+}
+.pct {
+  width: 100px;
+}
+.wide {
+  flex: 1 1 180px;
+}
+.save {
+  margin-left: auto;
+}
+@media (max-width: 767px) {
+  .rule {
+    grid-template-columns: minmax(0, 1fr);
+    padding: 12px 16px;
+  }
+  .problem {
+    margin-inline: 16px;
+  }
+}
+</style>

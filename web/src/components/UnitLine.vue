@@ -9,6 +9,7 @@ import { useI18n } from 'vue-i18n'
 import { RouterLink } from 'vue-router'
 
 import type { UnitView } from '@/api/types'
+import AlertMarker from '@/components/AlertMarker.vue'
 import { usePhone } from '@/composables/useNarrow'
 import { unitRoute } from '@/router'
 import { rowMeta } from '@/status/describe'
@@ -45,7 +46,7 @@ const fill = computed(() => (pr.value.group === 'attention' ? pr.value.tone : nu
   >
     <StatusDot :tone="pr.tone" />
     <span class="who">
-      <span class="title">{{ title }}</span>
+      <span class="title">{{ title }} <AlertMarker :unit="unit.id" /></span>
       <span class="sub"
         ><span class="mono">{{ unit.unit.metadata.name }}</span
         ><template v-if="meta"> · {{ meta }}</template></span

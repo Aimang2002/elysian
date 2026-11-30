@@ -53,6 +53,41 @@ export type DiscoveryProvider = S['DiscoveryProvider']
 export type IgnoredObject = S['IgnoredObject']
 export type ObjectRef = S['ObjectRef']
 export type AdoptRequest = S['AdoptRequest']
+export type Severity = S['Severity']
+export type AlertState = S['AlertState']
+export type Alert = S['Alert']
+export type AlertCounts = S['AlertCounts']
+export type AlertTimelineEntry = S['AlertTimelineEntry']
+export type AlertRule = S['AlertRule']
+export type AlertRuleUpdate = S['AlertRuleUpdate']
+export type Silence = S['Silence']
+export type SilenceMatch = S['SilenceMatch']
+export type SilenceRequest = S['SilenceRequest']
+export type ChannelConfig = S['ChannelConfig']
+export type ChannelView = S['ChannelView']
+export type NotifyChannels = S['NotifyChannels']
+export type NotifyChannelsUpdate = S['NotifyChannelsUpdate']
+export type NotifyRoutes = S['NotifyRoutes']
+export type NotifyRoutesUpdate = S['NotifyRoutesUpdate']
+export type Route = S['Route']
+export type QuietHours = S['QuietHours']
+export type ChannelTestResult = S['ChannelTestResult']
+
+/** GET /alerts. */
+export interface AlertPage {
+  items: Alert[]
+  counts: AlertCounts
+  next_cursor?: string
+}
+
+export interface AlertQuery {
+  state?: string
+  severity?: string
+  unit?: string
+  rule?: string
+  cursor?: string
+  limit?: number
+}
 
 /** What a batch operation acts on (the union of the selectors). */
 export interface BatchTargets {

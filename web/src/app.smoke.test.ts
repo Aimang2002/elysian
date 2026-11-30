@@ -374,6 +374,22 @@ const groupList = [
   },
 ]
 
+const alerts: Array<Record<string, unknown> & { state: string }> = [
+  {
+    id: 'al_web',
+    fingerprint: 'unit_down|local/process/web',
+    rule: 'unit_down',
+    unit: 'local/process/web',
+    target: 'local/process/web',
+    severity: 'warning',
+    state: 'firing',
+    summary: '应该运行但没有运行（当前 failed）',
+    starts_at: '2026-11-30T10:00:00Z',
+    fired_at: '2026-11-30T10:02:00Z',
+    notifications: 1,
+  },
+]
+
 async function fakeFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
   const url = String(input)
   const method = init?.method ?? 'GET'
@@ -407,6 +423,103 @@ async function fakeFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
   if (path === '/api/v1/stats/sparklines')
     return jsonResponse(200, { window: '1h', points: 24, units: sparklines })
   if (path === '/api/v1/discovered') return jsonResponse(200, inbox)
+  if (path === '/api/v1/alerts')
+    return jsonResponse(200, {
+      items: url.includes('state=resolved') ? [] : alerts,
+      counts: {
+        pending: 0,
+        firing: alerts.filter((a) => a.state === 'firing').length,
+        acknowledged: 0,
+        unacknowledged: alerts.filter((a) => a.state === 'firing').length,
+      },
+    })
+  if (path === '/api/v1/alerts/al_web')
+    return jsonResponse(200, {
+      alert: alerts[0],
+      timeline: [
+        { id: 1, alert_id: 'al_web', time: '2026-11-30T10:00:00Z', kind: 'pending' },
+        { id: 2, alert_id: 'al_web', time: '2026-11-30T10:02:00Z', kind: 'fired', detail: 'warning' },
+        { id: 3, alert_id: 'al_web', time: '2026-11-30T10:02:10Z', kind: 'notified', channel: 'qq' },
+      ],
+    })
+  if (path === '/api/v1/alerts/al_web/ack' && method === 'POST') {
+    alerts[0] = { ...alerts[0]!, state: 'acknowledged', acknowledged_by: 'user:u1' }
+    return jsonResponse(200, alerts[0])
+  }
+  if (path === '/api/v1/silences') {
+    if (method === 'POST')
+      return jsonResponse(201, {
+        id: 'si_1',
+        match: { rules: ['unit_down'] },
+        starts_at: '2026-11-30T10:00:00Z',
+        ends_at: '2026-11-30T11:00:00Z',
+      })
+    return jsonResponse(200, { items: [] })
+  }
+  if (path === '/api/v1/alert-rules')
+    return jsonResponse(200, {
+      items: [
+        {
+          name: 'unit_down',
+          kind: 'unit_down',
+          enabled: true,
+          builtin: true,
+          severity: 'warning',
+          for: '2m0s',
+        },
+        {
+          name: 'disk_usage',
+          kind: 'disk_usage',
+          enabled: true,
+          builtin: true,
+          severity: 'warning',
+          for: '0s',
+          params: { mounts: ['/'], warning_percent: 90, critical_percent: 95 },
+        },
+      ],
+      problems: [],
+    })
+  if (path === '/api/v1/notify/channels')
+    return jsonResponse(200, {
+      public_url: '',
+      sentinel_note: '',
+      kinds: ['bark', 'qq', 'serverchan', 'webhook'],
+      channels: [
+        {
+          name: 'qq',
+          type: 'qq',
+          url: 'http://127.0.0.1:7791/qq',
+          secret_ref: 'napcat_token',
+          user_id: '1',
+          secret_configured: true,
+          available: true,
+          status: { last_ok: true, consecutive_failures: 0 },
+        },
+        {
+          name: 'bark',
+          type: 'bark',
+          secret_ref: 'bark_key',
+          secret_configured: false,
+          available: false,
+          unavailable_reason: 'secret_missing',
+          status: {
+            last_ok: false,
+            last_at: '2026-11-30T10:00:00Z',
+            last_error: 'bark: HTTP 500',
+            consecutive_failures: 3,
+          },
+        },
+      ],
+    })
+  if (path === '/api/v1/notify/routes')
+    return jsonResponse(200, {
+      routes: [{ name: 'critical', match: { severities: ['critical'] }, channels: ['qq', 'bark'] }],
+      quiet_hours: { enabled: true, start: '23:00', end: '08:00' },
+      warnings: [{ route: 'critical', code: 'critical_single_channel', available: 1 }],
+      time_zone: 'Local',
+    })
+  if (path === '/api/v1/notify/channels/qq/test' && method === 'POST')
+    return jsonResponse(200, { channel: 'qq', ok: true, duration_ms: 3 })
   if (path === '/api/v1/discovered/docker/Inbox-Backup/adopt') {
     const body = JSON.parse(String(init?.body ?? '{}')) as { name?: string }
     if (body.name === 'inbox-backup')
@@ -738,6 +851,7 @@ describe('app shell', () => {
       ['overview', '01'],
       ['units', '02'],
       ['inbox', '03'],
+      ['alerts', '07'],
       ['jobs', '04'],
       ['boots', '05'],
       ['settings', '06'],
@@ -746,6 +860,7 @@ describe('app shell', () => {
       '总览',
       '服务',
       '未纳管',
+      '告警',
       '任务',
       '开机记录',
       '设置',
@@ -766,6 +881,7 @@ describe('app shell', () => {
     const sheet = document.querySelector('[data-more-sheet]')!
     expect([...sheet.querySelectorAll('[data-more]')].map((r) => r.getAttribute('data-more'))).toEqual([
       'inbox',
+      'alerts',
       'boots',
       'settings',
     ])
@@ -1476,6 +1592,62 @@ describe('app shell', () => {
     await settle()
     expect(document.body.textContent).toContain('已取消纳管')
     expect(document.body.textContent).not.toContain('已提交删除')
+  })
+
+  it('shows the alert center: badge, groups, detail with timeline, acknowledge and the suggested action', async () => {
+    const { router } = await import('@/router')
+    const { useAlertsStore } = await import('@/stores/alerts')
+    await useAlertsStore().load()
+    await settle()
+    expect(root.querySelector('[data-nav="alerts"] [data-nav-badge]')!.textContent).toContain('1')
+    // The overview's status card links to the alert center; the unit row is marked.
+    await router.push('/')
+    await settle()
+    expect(root.querySelector('[data-status-alerts]')!.textContent).toContain('1 条告警')
+    expect(
+      root.querySelector(
+        '[data-unit-row="local/process/web"] [data-alert-marker], [data-attention-row="local/process/web"] [data-alert-marker]',
+      ),
+    ).not.toBeNull()
+    await router.push('/alerts')
+    await settle()
+    expect(root.querySelector('[data-alert-group="warning"]')).not.toBeNull()
+    const row = root.querySelector('[data-alert-row="al_web"]')!
+    expect(row.textContent).toContain('应开未开')
+    expect(row.textContent).toContain('告警中')
+    expect(root.querySelector('[data-channel-failing]')!.textContent).toContain('bark')
+    await router.push('/alerts/al_web')
+    await settle()
+    const tl = [...root.querySelectorAll('[data-alert-timeline] [data-entry]')].map((e) =>
+      e.getAttribute('data-entry'),
+    )
+    expect(tl).toEqual(['pending', 'fired', 'notified'])
+    expect(root.querySelector('[data-alert-timeline]')!.textContent).toContain('已通知 qq')
+    // The suggested action is the unit's primary action, clicked by a person.
+    expect(root.querySelector('[data-alert-suggest] [data-attention-row="local/process/web"]')).not.toBeNull()
+    root.querySelector<HTMLButtonElement>('[data-ack]')!.click()
+    await settle()
+    expect(requests.some((r) => r.method === 'POST' && r.url.includes('/alerts/al_web/ack'))).toBe(true)
+    alerts[0] = { ...alerts[0]!, state: 'firing', acknowledged_by: undefined }
+  })
+
+  it('shows the alert rules and the channels without secrets, with test and the critical warning', async () => {
+    const { router } = await import('@/router')
+    await router.push('/settings')
+    await settle()
+    expect(root.querySelector('[data-rule="unit_down"]')!.textContent).toContain('应开未开')
+    expect(root.querySelector('[data-rule="disk_usage"]')).not.toBeNull()
+    const qq = root.querySelector('[data-channel="qq"]')!
+    expect(qq.querySelector('[data-secret-state]')!.textContent).toBe('已配置')
+    expect(root.querySelector('[data-channel="bark"] [data-secret-state]')!.textContent).toBe('未配置')
+    expect(root.querySelector('[data-channel="bark"] [data-available]')!.textContent).toBe('缺凭证')
+    expect(root.querySelector('[data-channel="bark"] [data-last-result]')!.textContent).toContain(
+      'bark: HTTP 500',
+    )
+    expect(root.querySelector('[data-route-warning]')!.textContent).toContain('critical')
+    qq.querySelector<HTMLButtonElement>('[data-channel-test]')!.click()
+    await settle()
+    expect(requests.some((r) => r.method === 'POST' && r.url.includes('/notify/channels/qq/test'))).toBe(true)
   })
 
   it('lists the inbox with a nav badge that follows discovered.changed, columns from attributes', async () => {

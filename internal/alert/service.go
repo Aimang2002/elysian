@@ -381,7 +381,7 @@ func (m *Manager) Routes() RoutesView {
 			warnings = append(warnings, RouteWarning{Route: r.Name, Code: "critical_single_channel", Available: n})
 		}
 	}
-	return RoutesView{Routes: cfg.Routes, QuietHours: cfg.QuietHours, Warnings: warnings, TimeZone: m.opts.Location.String()}
+	return RoutesView{Routes: cfg.Routes, QuietHours: cfg.QuietHours, Warnings: warnings, TimeZone: m.opts.Clock.Now().In(m.opts.Location).Format("MST -07:00")}
 }
 
 // PutRoutes replaces the routes and the quiet hours.

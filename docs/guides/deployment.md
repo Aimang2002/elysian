@@ -82,11 +82,11 @@ systemctl --user restart ops
 
 ## 备份与恢复
 
-需要备份的是：`config.yaml`、`units.d/`、`groups.d/`、`secrets.yaml`（如有）、`data/ops.db`。`run/` 和 `logs/` 不必备份。
+需要备份的是：`config.yaml`、`units.d/`、`groups.d/`、`alerts.d/`、`notify.yaml`、`secrets.yaml`（如有）、`data/ops.db`。`run/` 和 `logs/` 不必备份。
 
 ```bash
 systemctl --user stop ops                  # 只停管理器，服务继续运行；保证 ops.db 不在写入中
-tar -C ~/Operations.v2 -czf ~/ops-backup-$(date +%F).tar.gz config.yaml units.d groups.d data $( [ -f ~/Operations.v2/secrets.yaml ] && echo secrets.yaml )
+tar -C ~/Operations.v2 -czf ~/ops-backup-$(date +%F).tar.gz config.yaml units.d groups.d data $(cd ~/Operations.v2 && ls -d alerts.d notify.yaml secrets.yaml 2>/dev/null)
 systemctl --user start ops
 ```
 
@@ -196,6 +196,51 @@ spec:
 
 - 面板要求守护进程支持 Engine API `v1.44`（当前服务器：1.40–1.54）。不支持时 docker 服务显示"Docker 不可用"及原因，进程类服务不受影响。
 - 读容器日志属于只读操作（R0），日志里可能有隐私内容（例如聊天消息）；脱敏在 M5。
+
+## 告警通知（M4）
+
+告警的渠道、路由和夜间时段在 `~/Operations.v2/notify.yaml`（可以在"设置 → 通知渠道与路由"里改，不含任何密钥）；规则对默认值的覆盖在 `alerts.d/`。**渠道的密钥只写在服务器上的 `~/Operations.v2/secrets.yaml`，由所有者自己填写**，面板和接口永远只显示"已配置 / 未配置"。
+
+1. 建文件并收紧权限（权限不是 0600 时整个文件不会被使用，设置页会提示）：
+
+   ```bash
+   install -m 600 /dev/null ~/Operations.v2/secrets.yaml   # 已存在就只执行 chmod 600
+   ```
+
+2. 用编辑器填写，名字与渠道的 `secret_ref` 对应（默认配置用的名字如下，用不到的删掉）：
+
+   ```yaml
+   napcat_token: <NapCat 的 OneBot HTTP access token，没设就不填>
+   bark_key: <Bark App 里的设备 key>
+   serverchan_key: <Server酱 的 SendKey>
+   # webhook_key: <自定义 webhook 的签名密钥>
+   ```
+
+   改完立即生效，不用重启面板。
+3. 在"设置 → 通知渠道与路由"里补全渠道：QQ 渠道填 NapCat 的 OneBot HTTP 地址（例如 `http://127.0.0.1:3000`）和自己的 QQ 号，"依赖的服务"填 NapCat 的服务 ID（例如 `local/docker/napcat`）；Bark、Server酱 的地址留空即用官方服务器。"面板地址"填 `https://ops.example.com`，通知里的链接用它。
+4. 每个渠道点"发送测试"，确认手机上收到。`critical` 的路由至少要有两个可用渠道（QQ 加 Bark 或 Server酱），否则设置页会警告。
+
+## 外部哨兵（VPS）
+
+服务器整台失联时它发不出任何通知，所以由 VPS 上的 `ops sentinel` 盯着它：每 60 秒请求一次 `https://ops.example.com/api/v1/healthz`，连续 3 次失败发"服务器失联"，之后每 30 分钟提醒一次，恢复后发"服务器已恢复"并附失联时长。它只用 Bark / Server酱（不依赖这台服务器），不需要数据库，也不需要面板的任何令牌。以下命令在 **VPS** 上由所有者执行：
+
+```bash
+# 二进制就是 ops（同一个文件），拷到 VPS
+install -m 755 ops ~/.local/bin/ops
+mkdir -p ~/.config/ops-sentinel ~/.config/systemd/user
+cp deploy/sentinel/config.yaml.example ~/.config/ops-sentinel/config.yaml
+install -m 600 /dev/null ~/.config/ops-sentinel/secrets.yaml
+# 编辑 secrets.yaml：bark_key: ... / serverchan_key: ...；按需编辑 config.yaml 的 channels
+~/.local/bin/ops sentinel --check     # 校验配置和凭证
+~/.local/bin/ops sentinel --test      # 每个渠道发一条测试消息
+cp deploy/sentinel/ops-sentinel.service ~/.config/systemd/user/
+systemctl --user daemon-reload
+systemctl --user enable --now ops-sentinel
+loginctl enable-linger "$USER"        # 没有登录会话时也保持运行
+journalctl --user -u ops-sentinel -f  # 看日志
+```
+
+启动后会收到一条"哨兵已启动"（`startup_notice: false` 可关闭）。演练失联：在**服务器本机**执行 `systemctl --user stop frpc-panel` 停掉面板隧道几分钟（接入通道档位是 `locked`，面板上不能关），约 3 分钟后收到"服务器失联"，再 `systemctl --user start frpc-panel`，下一次检查成功后收到"服务器已恢复"；SSH 走主 frpc，不受影响。哨兵的状态不回写面板，"设置 → 通知渠道与路由"里的"哨兵说明"只用于记录它部署在哪里。
 
 ## 迁移
 

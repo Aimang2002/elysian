@@ -82,6 +82,13 @@ type Options struct {
 	SendTimeout    time.Duration // one delivery attempt [15s]
 	RepeatCritical time.Duration // reminder interval [30m]
 	RepeatWarning  time.Duration // reminder interval [2h]
+	// After a manager restart, an alert loaded from the database is not
+	// resolved during RestartHold [2m] (health checks have not run yet),
+	// and a flapping one not during FlapHold [10m, the flapping window]:
+	// the restart history that made it flap is not kept across restarts.
+	// A negative value turns the hold off.
+	RestartHold time.Duration
+	FlapHold    time.Duration
 }
 
 // ChannelStatus is a channel's latest delivery result.
@@ -122,6 +129,7 @@ type Manager struct {
 	cfg          NotifyConfig
 	cfgErr       error
 	alerts       map[string]*core.Alert // active alerts by fingerprint
+	hold         map[string]time.Time   // loaded alerts not resolved before
 	silences     []core.Silence
 	bootActive   bool
 	queues       map[string]*queue
@@ -178,8 +186,10 @@ func New(opts Options) *Manager {
 	def(&opts.SendTimeout, 15*time.Second)
 	def(&opts.RepeatCritical, 30*time.Minute)
 	def(&opts.RepeatWarning, 2*time.Hour)
+	def(&opts.RestartHold, 2*time.Minute)
+	def(&opts.FlapHold, 10*time.Minute)
 	m := &Manager{opts: opts, log: opts.Logger.With("component", "alert"), ops: make(chan op),
-		alerts: map[string]*core.Alert{}, queues: map[string]*queue{}, chStatus: map[string]ChannelStatus{}}
+		alerts: map[string]*core.Alert{}, hold: map[string]time.Time{}, queues: map[string]*queue{}, chStatus: map[string]ChannelStatus{}}
 	m.access = newAccessRule(opts.Units)
 	m.evals = map[string]core.AlertEvaluator{}
 	for _, e := range m.builtinEvaluators() {
@@ -315,6 +325,13 @@ func (m *Manager) start(ctx context.Context) {
 	for i := len(active) - 1; i >= 0; i-- { // oldest first; a newer duplicate wins
 		a := active[i]
 		m.alerts[a.Fingerprint] = &a
+		hold := m.opts.RestartHold
+		if a.RuleID == RuleUnitFlapping {
+			hold = m.opts.FlapHold
+		}
+		if hold > 0 {
+			m.hold[a.Fingerprint] = now.Add(hold)
+		}
 	}
 	m.loadChannelStatus(ctx)
 	m.bootActive = !m.opts.BootSettled
@@ -414,6 +431,10 @@ func (m *Manager) apply(ctx context.Context, r core.AlertRule, s core.AlertSigna
 		if a == nil {
 			return
 		}
+		if until, held := m.hold[s.Fingerprint]; held && r.Enabled && now.Before(until) {
+			return // loaded at start-up: the state behind it is not known yet
+		}
+		delete(m.hold, s.Fingerprint)
 		if a.State == core.AlertPending {
 			delete(m.alerts, s.Fingerprint) // pending alerts leave no record
 			return
@@ -421,6 +442,7 @@ func (m *Manager) apply(ctx context.Context, r core.AlertRule, s core.AlertSigna
 		m.resolve(ctx, a, now)
 		return
 	}
+	delete(m.hold, s.Fingerprint)
 	sev := s.Severity
 	if sev == "" {
 		sev = r.Severity

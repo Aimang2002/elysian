@@ -154,8 +154,17 @@ func TestManagerRestartDoesNotRenotify(t *testing.T) {
 	h.stop()
 
 	// Restart: web is still down, db recovered while the manager was away.
+	// The state behind a loaded alert is not trusted during the restart
+	// hold (health checks and restart history start over).
 	units.set("db", true, nil)
-	h2 := newHarness(t, harnessOpts{home: home, units: units, recv: recv, start: h.clock.Now().Add(time.Minute)})
+	h2 := newHarness(t, harnessOpts{home: home, units: units, recv: recv, start: h.clock.Now().Add(time.Minute),
+		mod: func(o *Options) { o.RestartHold = 2 * time.Minute }})
+	if act := h2.active(); len(act) != 2 {
+		t.Fatalf("both kept during the restart hold: %+v", act)
+	}
+	h2.advance(time.Minute)
+	recv.stays(t, 1)
+	h2.advance(time.Minute)
 	act := h2.active()
 	if len(act) != 1 || act[0].Unit.Name != "web" || act[0].State != core.AlertFiring {
 		t.Fatalf("after restart: %+v", act)

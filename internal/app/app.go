@@ -309,6 +309,9 @@ func (a *App) managerStateFile() string { return filepath.Join(a.Config.RunDir()
 func (a *App) newAlerts() *alert.Manager {
 	o := a.opts.Alert
 	prev, _ := os.ReadFile(a.managerStateFile())
+	if o.FlapHold == 0 {
+		o.FlapHold = a.Config.Flapping.Window.D()
+	}
 	o.Home, o.Store, o.Boots, o.Bus, o.Clock, o.Logger, o.Units = a.Config.Home, a.State, a.State, a.Bus, a.Clock, a.Log, a.Units
 	if o.Notifiers == nil {
 		o.Notifiers = a.Notifiers
