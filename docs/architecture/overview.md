@@ -452,19 +452,23 @@ spec.problems_changed                      job.started   job.updated   job.finis
 groups.changed       discovered.changed
 boot.started         boot.updated          boot.settled
 auth.login           auth.failed
+alert.pending        alert.fired           alert.acknowledged
+alert.resolved       alert.suppressed      notify.failed
 ```
 
 `spec.invalid` 表示 `units.d/` 下某个文件校验失败（原有服务不受影响），载荷里带文件名和逐字段的错误。`spec.problems_changed` 在加载失败的文件集合发生任何变化时发布（文件变为无效、修好、或无效文件被删除），载荷是当前完整的问题列表，客户端用它替换已显示的错误，不会留下过期的提示。
 
 `discovered.changed` 在收件箱内容（对象集合、属性与状态、来源可用性）变化时发布，载荷是当前数量，前端据此刷新导航角标与收件箱。阶段、健康、状态事件只在值真的变化时发布（`from` 与 `to` 不同）。
 
-订阅者：SSE 推送、事件落库（历史时间线）、通知路由、指标。新增订阅者不影响发布方。
+`alert.*` 是告警生命周期的每一步（M4），`notify.failed` 是一条通知重试后仍然失败；AI 将来订阅它们来响应告警。
+
+订阅者：SSE 推送、事件落库（历史时间线）、告警子系统、指标。新增订阅者不影响发布方。
 
 ### 9.2 通知
 
-Notifier 接口 `Send(ctx, Message)`，只负责"把一条消息送到某个渠道"。内置 `webhook`；`onebot` 可直接复用机器上的 NapCat 推送到 QQ。预留邮件、Telegram 等。
+Notifier 接口 `Send(ctx, Message)`，只负责"把一条消息送到某个渠道"；`NotifierFactory` 按渠道配置创建它。内置 `qq`（OneBot 11 HTTP，复用机器上的 NapCat）、`bark`、`serverchan` 和带 HMAC 签名的 `webhook`（M4）。渠道配置在 `notify.yaml`，密钥只在 `secrets.yaml`（0600），接口从不返回原文。预留邮件、Telegram 等。
 
-什么情况下发、发给谁、如何去重和静默，由告警子系统决定，见 [告警](alerting.md)。
+什么情况下发、发给谁、如何去重、静默、合并、夜间免打扰，以及开机报告，由告警子系统决定，见 [告警](alerting.md)。服务器整台失联时由 VPS 上的 `ops sentinel` 发通知（告警设计第 8 节）。
 
 ### 9.3 审计
 
@@ -666,12 +670,12 @@ Vue 3 + TypeScript + Vite + Pinia + Vue Router + Naive UI。构建产物内嵌�
 | 运行环境预设 | `Runtime` | python-venv、shell-login | node-nvm、conda、uv |
 | 健康检查 | `Probe` | tcp、http、cmd | log、script、grpc |
 | 日志来源 | `LogSource` | file、docker、journald | 远程节点 |
-| 通知渠道 | `Notifier` | webhook、onebot | 邮件、Telegram |
+| 通知渠道 | `NotifierFactory` / `Notifier` | qq（OneBot）、bark、serverchan、webhook | 邮件、Telegram |
 | 认证方式 | `AuthProvider` | 本地账号 + 令牌 | TOTP、OIDC |
 | 存储 | `SpecStore` / `StateStore` | 文件 + SQLite | 中心化存储 |
 | 授权策略 | `Policy` | 基于风险等级的规则 | 外部策略引擎 |
-| 告警规则 | `AlertEvaluator` | 漂移、不健康、反复重启、开机未就绪 | 资源阈值、日志模式、外部告警接入 |
-| 自动处置 | `Responder` | 无（只通知） | 预设动作、AI 代理 |
+| 告警规则 | `AlertEvaluator` | 十条内置规则（应开未开、不健康、反复重启、对象不存在、来源不可用、开机未就绪、管理器异常重启、磁盘使用率、接入通道断开等） | 日志模式、外部告警接入 |
+| 自动处置 | `Responder` | 无（M4 只通知，建议操作由人点击） | 预设动作、AI 代理（M5） |
 | AI 接入协议 | — | REST | MCP 服务（`ops mcp`） |
 | 前端详情面板 | 组件注册表 | 通用面板 | 各 Provider 专属面板 |
 
@@ -730,7 +734,9 @@ operations/
 ~/Operations/
 ├── ops                      # 二进制
 ├── config.yaml
-├── secrets.yaml             # 600
+├── secrets.yaml             # 600，通知渠道等的密钥
+├── notify.yaml              # 通知渠道、路由、夜间时段（不含密钥）
+├── alerts.d/                # 告警规则对默认值的覆盖
 ├── units.d/
 ├── data/ops.db
 ├── logs/

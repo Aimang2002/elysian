@@ -316,6 +316,12 @@ export default {
     auth_login: '登录',
     auth_failed: '登录失败',
     discovered_changed: '未纳管收件箱变化',
+    alert_pending: '告警待定',
+    alert_fired: '告警触发',
+    alert_acknowledged: '告警已确认',
+    alert_resolved: '告警恢复',
+    alert_suppressed: '告警被抑制',
+    notify_failed: '通知发送失败',
   },
   inbox: {
     title: '未纳管',

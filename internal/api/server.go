@@ -19,6 +19,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Aimang2002/operations/internal/alert"
 	"github.com/Aimang2002/operations/internal/auth"
 	"github.com/Aimang2002/operations/internal/config"
 	"github.com/Aimang2002/operations/internal/core"
@@ -68,6 +69,8 @@ type Deps struct {
 	DevMode bool
 	// AccessPathLevel is policy.access_path (ADR-0013, SPEC-0005 A4).
 	AccessPathLevel core.AccessPathLevel
+	// Alerts is the alerting subsystem (SPEC-0006); nil disables its routes.
+	Alerts *alert.Manager
 }
 
 // BootSimulator starts a simulated boot (dev instances only).
@@ -220,6 +223,19 @@ func (s *Server) routeTable() []*route {
 		{method: "POST", path: "/discovered/{provider}/{name}/unignore", action: string(core.ActionUnignore), perm: core.ActionPermission(core.ActionUnignore), risk: r3, mutating: true, h: s.ignoreOne(core.ActionUnignore)},
 		{method: "POST", path: "/discovered/adopt", action: string(core.ActionAdopt), perm: core.ActionPermission(core.ActionAdopt), risk: r3, mutating: true, h: s.adoptBatch},
 		{method: "POST", path: "/discovered/ignore", action: string(core.ActionIgnore), perm: core.ActionPermission(core.ActionIgnore), risk: r3, mutating: true, h: s.ignoreBatch},
+		{method: "GET", path: "/alerts", action: "alerts.list", perm: core.PermAlertsRead, risk: r0, h: s.listAlerts},
+		{method: "GET", path: "/alerts/{alert_id}", action: "alerts.get", perm: core.PermAlertsRead, risk: r0, h: s.getAlert},
+		{method: "POST", path: "/alerts/{alert_id}/ack", action: "alerts.ack", perm: core.PermAlertsAck, risk: r1, mutating: true, h: s.ackAlert},
+		{method: "GET", path: "/alert-rules", action: "alerts.rules.list", perm: core.PermAlertsRead, risk: r0, h: s.listAlertRules},
+		{method: "PUT", path: "/alert-rules/{name}", action: "alerts.rules.put", perm: core.PermAlertsRules, risk: r3, mutating: true, h: s.putAlertRule},
+		{method: "GET", path: "/silences", action: "silences.list", perm: core.PermAlertsRead, risk: r0, h: s.listSilences},
+		{method: "POST", path: "/silences", action: "silences.create", perm: core.PermAlertsAck, risk: r1, mutating: true, h: s.createSilence},
+		{method: "DELETE", path: "/silences/{silence_id}", action: "silences.delete", perm: core.PermAlertsAck, risk: r1, mutating: true, h: s.deleteSilence},
+		{method: "GET", path: "/notify/channels", action: "notify.channels.get", perm: core.PermAlertsRead, risk: r0, h: s.getChannels},
+		{method: "PUT", path: "/notify/channels", action: "notify.channels.put", perm: core.PermAlertsRules, risk: r3, mutating: true, h: s.putChannels},
+		{method: "GET", path: "/notify/routes", action: "notify.routes.get", perm: core.PermAlertsRead, risk: r0, h: s.getRoutes},
+		{method: "PUT", path: "/notify/routes", action: "notify.routes.put", perm: core.PermAlertsRules, risk: r3, mutating: true, h: s.putRoutes},
+		{method: "POST", path: "/notify/channels/{name}/test", action: "notify.channels.test", perm: core.PermAlertsRules, risk: r3, mutating: true, h: s.testChannel},
 	}
 }
 

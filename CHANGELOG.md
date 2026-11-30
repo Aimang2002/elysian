@@ -4,6 +4,16 @@
 
 ## 未发布
 
+### 新增（SPEC-0006 A1：告警引擎）
+
+- **告警**（`internal/alert`）：十条内置规则（`unit_down`、`unit_should_stop`、`unit_unhealthy`、`unit_flapping`、`unit_missing`、`provider_unavailable`、`boot_not_ready`、`manager_restarted`、新增的 `disk_usage` 与 `access_path_degraded`），订阅事件总线评估，另每分钟按当前状态全量评估一次作为兜底；生命周期 `pending` → `firing` → `acknowledged` → `resolved`，指纹 = 规则 + 目标，`pending` 只在内存、条件消失不留记录。SQLite 迁移 5 增加 `alerts`、`alert_timeline`、`silences`、`alert_meta`。管理器重启后活动告警按当前状态恢复，不重复通知。
+- 规则默认值在代码里，`$OPS_HOME/alerts.d/<规则>.yaml` 只存覆盖的字段；内置规则只能停用。受保护服务和接入通道的服务类告警升一级。`access_path_degraded` 复用看门狗的 `frp_all_running` 探测（移到 `internal/probe`），可用 `ignore_proxies` 忽略代理；`disk_usage` 由采样器用 `statfs` 每分钟采样。
+- 抑制与静默：手动暂停不告警、开机宽限期（只记录，开机报告汇总）、依赖抑制（注明是哪个依赖）、按服务 / 来源 / 规则 / 严重程度的静默（到期自动解除）、重复提醒（critical 30 分钟、warning 2 小时）、同一渠道 10 秒合并。
+- **通知**（`internal/notify`）：`qq`（OneBot 11 HTTP）、`bark`、`serverchan`、`webhook`（HMAC-SHA256 签名）四种渠道；配置在 `$OPS_HOME/notify.yaml`，密钥只在 `$OPS_HOME/secrets.yaml`（0600）并以 `secret_ref` 引用，任何接口都不返回原文（有测试遍历所有读接口）。渠道可声明 `depends_on_unit`（QQ 依赖 NapCat），该服务不在运行时自动只走其它渠道；发送失败指数退避重试 3 次，最终失败记时间线并发布 `notify.failed`。夜间免打扰默认 23:00–08:00 只发 `critical`，结束时发"夜间汇总"。消息格式 `🔴 critical · 迅雷 · 反复重启` + 原因 + 时间 + 面板链接（`public_url`）。
+- **开机报告**：开机会话结束时，全部就绪发 `info` 报告（默认推送 QQ），有服务没就绪由 `boot_not_ready` 以 `critical` 推送；新开机且上次管理器没有正常退出时注明可能断电（`run/manager.state`）；模拟开机标注"模拟"。
+- 接口（先改 `api/openapi.yaml`）：`GET /alerts`、`GET /alerts/{id}`、`POST /alerts/{id}/ack`、`GET /alert-rules`、`PUT /alert-rules/{name}`、`GET/POST/DELETE /silences`、`GET/PUT /notify/channels`、`GET/PUT /notify/routes`、`POST /notify/channels/{name}/test`，权限 `alerts:read` / `alerts:ack` / `alerts:rules`，只读接口按资源范围过滤。事件 `alert.pending`、`alert.fired`、`alert.acknowledged`、`alert.resolved`、`alert.suppressed`、`notify.failed`。
+- 开发：`cmd/fake-notify`（`make fake-notify`）是本地伪造的通知接收端，开发实例的渠道全部指向它，见开发指南。
+
 ### 新增（SPEC-0005 A4：接入通道）
 
 - 单元属性 `spec.access_path: true`（ADR-0013）：自动包含 `protected` 的全部行为，只有管理员会话或本机通道能设置（令牌得到 `403`）。实例配置 `policy.access_path`（`locked` / `confirm` / `off`，默认 `confirm`）与 `policy.access_path_recovery_timeout`（默认 30s），**只能改配置文件后重载或重启面板**；有测试遍历所有路由，证明没有任何接口能改这个档位，单元文档里写 `policy` 也是未知字段。

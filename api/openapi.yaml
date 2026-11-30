@@ -41,6 +41,7 @@ tags:
   - name: groups
   - name: dev
   - name: discovery
+  - name: alerts
 paths:
   /healthz:
     get:
@@ -1196,6 +1197,277 @@ paths:
         "400": {$ref: "#/components/responses/Error"}
         "401": {$ref: "#/components/responses/Error"}
         "403": {$ref: "#/components/responses/Error"}
+  /alerts:
+    get:
+      operationId: listAlerts
+      tags: [alerts]
+      summary: List alerts
+      description: Alerts newest first, including pending ones (kept only in memory until they fire). Filtered to the units and providers the principal's `alerts:read` covers; alerts about the disk, a boot or the manager need an unrestricted `alerts:read`. `counts` are the visible active alerts (the navigation badge is `unacknowledged`).
+      x-ops-risk: R0
+      x-ops-permission: alerts:read
+      parameters:
+        - {name: state, in: query, description: "Comma-separated states; `active` means pending, firing and acknowledged.", schema: {type: string}}
+        - {name: severity, in: query, description: Comma-separated severities., schema: {type: string}}
+        - {name: unit, in: query, description: Comma-separated unit ids., schema: {type: string}}
+        - {name: rule, in: query, description: Comma-separated rule names., schema: {type: string}}
+        - {$ref: "#/components/parameters/Limit"}
+        - {$ref: "#/components/parameters/Cursor"}
+      responses:
+        "200":
+          description: A page of alerts.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, counts]
+                properties:
+                  items: {type: array, items: {$ref: "#/components/schemas/Alert"}}
+                  counts: {$ref: "#/components/schemas/AlertCounts"}
+                  next_cursor: {type: string}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+  /alerts/{alert_id}:
+    get:
+      operationId: getAlert
+      tags: [alerts]
+      summary: Get one alert with its timeline
+      description: "The timeline: pending, fired, each channel notified (or failed, skipped, held for the morning digest), suppressed or silenced, acknowledged, resolved."
+      x-ops-risk: R0
+      x-ops-permission: alerts:read
+      parameters:
+        - {name: alert_id, in: path, required: true, schema: {type: string}}
+      responses:
+        "200":
+          description: The alert.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [alert, timeline]
+                properties:
+                  alert: {$ref: "#/components/schemas/Alert"}
+                  timeline: {type: array, items: {$ref: "#/components/schemas/AlertTimelineEntry"}}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+  /alerts/{alert_id}/ack:
+    post:
+      operationId: ackAlert
+      tags: [alerts]
+      summary: Acknowledge an alert
+      description: A firing alert becomes `acknowledged` and is no longer repeated; it still resolves (with a recovery notification) when its condition ends. One-shot alerts (`manager_restarted`) are resolved by acknowledging them. Acknowledging an acknowledged alert returns it unchanged; a pending or resolved one is a conflict.
+      x-ops-risk: R1
+      x-ops-permission: alerts:ack
+      parameters:
+        - {name: alert_id, in: path, required: true, schema: {type: string}}
+      responses:
+        "200":
+          description: The acknowledged alert.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Alert"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}
+  /alert-rules:
+    get:
+      operationId: listAlertRules
+      tags: [alerts]
+      summary: List the alert rules
+      description: The built-in rules with the owner's overrides from `$OPS_HOME/alerts.d/*.yaml` applied. `problems` names rule files that were skipped.
+      x-ops-risk: R0
+      x-ops-permission: alerts:read
+      responses:
+        "200":
+          description: The rules.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, problems]
+                properties:
+                  items: {type: array, items: {$ref: "#/components/schemas/AlertRule"}}
+                  problems: {type: array, items: {type: string}}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+  /alert-rules/{name}:
+    put:
+      operationId: putAlertRule
+      tags: [alerts]
+      summary: Change a rule
+      description: Changes the given fields of a built-in rule (others keep their value) and writes the difference from the default to `alerts.d/<name>.yaml`. Built-in rules cannot be deleted, only disabled; disabling resolves the rule's alerts.
+      x-ops-risk: R3
+      x-ops-permission: alerts:rules
+      parameters:
+        - {name: name, in: path, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/AlertRuleUpdate"}
+      responses:
+        "200":
+          description: The rule as it is now.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/AlertRule"}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+  /silences:
+    get:
+      operationId: listSilences
+      tags: [alerts]
+      summary: List silences
+      description: Silences that have not ended yet (`all=true` adds ended ones).
+      x-ops-risk: R0
+      x-ops-permission: alerts:read
+      parameters:
+        - {name: all, in: query, schema: {type: boolean, default: false}}
+      responses:
+        "200":
+          description: The silences.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: {type: array, items: {$ref: "#/components/schemas/Silence"}}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+    post:
+      operationId: createSilence
+      tags: [alerts]
+      summary: Silence matching alerts
+      description: Matching alerts are still recorded but not notified until the silence ends (it lifts by itself). At least one matcher; give `ends_at` or `duration` (at most 90 days). A token limited to some units may only silence those units.
+      x-ops-risk: R1
+      x-ops-permission: alerts:ack
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/SilenceRequest"}
+      responses:
+        "201":
+          description: The silence.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Silence"}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+  /silences/{silence_id}:
+    delete:
+      operationId: deleteSilence
+      tags: [alerts]
+      summary: End a silence now
+      x-ops-risk: R1
+      x-ops-permission: alerts:ack
+      description: Matching firing alerts that were never notified are notified on the next tick.
+      parameters:
+        - {name: silence_id, in: path, required: true, schema: {type: string}}
+      responses:
+        "204": {description: Ended.}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+  /notify/channels:
+    get:
+      operationId: getNotifyChannels
+      tags: [alerts]
+      summary: Notification channels
+      description: The channels from `$OPS_HOME/notify.yaml` (defaults when it is missing). Secrets are never returned; `secret_configured` says whether `secrets.yaml` holds the referenced one.
+      x-ops-risk: R0
+      x-ops-permission: alerts:read
+      responses:
+        "200":
+          description: The channels.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/NotifyChannels"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+    put:
+      operationId: putNotifyChannels
+      tags: [alerts]
+      summary: Replace the notification channels
+      description: Replaces the channels, the public URL used in links and the sentinel note. Channels name their secret with `secret_ref`; the secret itself goes into `secrets.yaml` on the server, never through the API. Routes must keep referring to existing channels.
+      x-ops-risk: R3
+      x-ops-permission: alerts:rules
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/NotifyChannelsUpdate"}
+      responses:
+        "200":
+          description: The channels as they are now.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/NotifyChannels"}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+  /notify/routes:
+    get:
+      operationId: getNotifyRoutes
+      tags: [alerts]
+      summary: Notification routes and quiet hours
+      description: "`warnings` flags a general critical route with fewer than two available channels (critical_single_channel)."
+      x-ops-risk: R0
+      x-ops-permission: alerts:read
+      responses:
+        "200":
+          description: The routes.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/NotifyRoutes"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+    put:
+      operationId: putNotifyRoutes
+      tags: [alerts]
+      summary: Replace the routes and quiet hours
+      x-ops-risk: R3
+      x-ops-permission: alerts:rules
+      description: A notification goes to the union of the channels of every matching route.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/NotifyRoutesUpdate"}
+      responses:
+        "200":
+          description: The routes as they are now.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/NotifyRoutes"}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+  /notify/channels/{name}/test:
+    post:
+      operationId: testNotifyChannel
+      tags: [alerts]
+      summary: Send a test message
+      description: Sends one test message through the channel at once (one attempt, no coalescing, quiet hours ignored) and records the result as the channel's latest delivery. A channel that cannot be used answers `ok false` with the reason; it is not an HTTP error.
+      x-ops-risk: R3
+      x-ops-permission: alerts:rules
+      parameters:
+        - {name: name, in: path, required: true, schema: {type: string}}
+      responses:
+        "200":
+          description: The result.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ChannelTestResult"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
 components:
   securitySchemes:
     session:
@@ -2229,3 +2501,202 @@ components:
         job_id: {type: string}
         request_id: {type: string}
         details: {type: object, additionalProperties: true}
+    Severity: {type: string, enum: [info, warning, critical]}
+    AlertState: {type: string, enum: [pending, firing, acknowledged, resolved]}
+    Alert:
+      type: object
+      required: [id, fingerprint, rule, target, severity, state, summary, starts_at, notifications]
+      properties:
+        id: {type: string}
+        fingerprint: {type: string, description: Rule and target; one active alert per fingerprint.}
+        rule: {type: string, description: Rule name (unit_down, unit_should_stop, unit_unhealthy, unit_flapping, unit_missing, provider_unavailable, boot_not_ready, manager_restarted, disk_usage, access_path_degraded).}
+        unit: {type: string, description: Unit id for alerts about a unit.}
+        target: {type: string, description: "Unit id, provider kind, path, boot id or `manager`."}
+        severity: {$ref: "#/components/schemas/Severity"}
+        state: {$ref: "#/components/schemas/AlertState"}
+        summary: {type: string, description: Human-readable reason (Chinese).}
+        reason_code: {type: string}
+        reason_params: {type: object, additionalProperties: {type: string}}
+        labels: {type: object, additionalProperties: {type: string}}
+        starts_at: {type: string, format: date-time, description: When the condition was first seen.}
+        fired_at: {type: string, format: date-time}
+        acknowledged_at: {type: string, format: date-time}
+        acknowledged_by: {type: string}
+        resolved_at: {type: string, format: date-time}
+        last_notified_at: {type: string, format: date-time}
+        notifications: {type: integer}
+        suppressed:
+          type: object
+          required: [code]
+          description: "Why the alert is not notified on its own: boot_grace (a boot is in progress; the boot report summarizes) or dependency (`unit` already has a firing alert, `alert_id`)."
+          properties:
+            code: {type: string, enum: [boot_grace, dependency]}
+            unit: {type: string}
+            alert_id: {type: string}
+        silenced_by: {type: string, description: Id of the silence that mutes it.}
+    AlertCounts:
+      type: object
+      required: [pending, firing, acknowledged, unacknowledged]
+      properties:
+        pending: {type: integer}
+        firing: {type: integer}
+        acknowledged: {type: integer}
+        unacknowledged: {type: integer}
+    AlertTimelineEntry:
+      type: object
+      required: [id, alert_id, time, kind]
+      properties:
+        id: {type: integer}
+        alert_id: {type: string}
+        time: {type: string, format: date-time}
+        kind: {type: string, enum: [pending, fired, notified, notify_failed, held, no_channel, channel_skipped, suppressed, silenced, escalated, acknowledged, resolved]}
+        channel: {type: string}
+        reminder: {type: boolean}
+        recovery: {type: boolean}
+        detail: {type: string, description: "notify_failed: the error (never a secret); channel_skipped: disabled, invalid, secrets_file, secret_missing, dependency_missing, dependency_down, undefined; no_channel: no_route or no_available_channel."}
+        actor: {type: string}
+    AlertRule:
+      type: object
+      required: [name, kind, enabled, builtin, severity, for]
+      properties:
+        name: {type: string}
+        kind: {type: string}
+        enabled: {type: boolean}
+        builtin: {type: boolean}
+        severity: {$ref: "#/components/schemas/Severity"}
+        for: {type: string, description: How long the condition must hold before the alert fires ("2m0s"; "0s" at once).}
+        params: {type: object, additionalProperties: true, description: "disk_usage: mounts, warning_percent, critical_percent; access_path_degraded: ignore_proxies."}
+    AlertRuleUpdate:
+      type: object
+      additionalProperties: false
+      properties:
+        enabled: {type: boolean}
+        severity: {$ref: "#/components/schemas/Severity"}
+        for: {type: string, description: Duration between 0s and 24h.}
+        params: {type: object, additionalProperties: true}
+    SilenceMatch:
+      type: object
+      properties:
+        units: {type: array, items: {type: string}}
+        providers: {type: array, items: {type: string}}
+        rules: {type: array, items: {type: string}}
+        severities: {type: array, items: {$ref: "#/components/schemas/Severity"}}
+    Silence:
+      type: object
+      required: [id, match, starts_at, ends_at]
+      properties:
+        id: {type: string}
+        match: {$ref: "#/components/schemas/SilenceMatch"}
+        starts_at: {type: string, format: date-time}
+        ends_at: {type: string, format: date-time}
+        comment: {type: string}
+        created_by: {type: string}
+    SilenceRequest:
+      type: object
+      required: [match]
+      additionalProperties: false
+      properties:
+        match: {$ref: "#/components/schemas/SilenceMatch"}
+        ends_at: {type: string, format: date-time}
+        duration: {type: string, description: 'Instead of ends_at: "1h", "4h", "24h".'}
+        comment: {type: string, maxLength: 500}
+    ChannelConfig:
+      type: object
+      required: [name, type]
+      properties:
+        name: {type: string}
+        type: {type: string, description: "qq (OneBot 11 HTTP), bark, serverchan, webhook."}
+        url: {type: string, description: "OneBot HTTP API (qq), server (bark, serverchan; default their public servers) or target (webhook)."}
+        secret_ref: {type: string, description: Name of the secret in secrets.yaml (OneBot access token, Bark key, Server酱 sendkey, webhook signing key).}
+        user_id: {type: string}
+        group_id: {type: string}
+        depends_on_unit: {type: string, description: Unit id the channel needs (QQ needs NapCat); while it does not run the channel is skipped.}
+        disabled: {type: boolean}
+    ChannelStatus:
+      type: object
+      required: [last_ok, consecutive_failures]
+      properties:
+        last_at: {type: string, format: date-time}
+        last_ok: {type: boolean}
+        last_error: {type: string}
+        consecutive_failures: {type: integer}
+    ChannelView:
+      allOf:
+        - {$ref: "#/components/schemas/ChannelConfig"}
+        - type: object
+          required: [available, status]
+          properties:
+            secret_configured: {type: boolean, description: Absent when the channel has no secret_ref.}
+            available: {type: boolean}
+            unavailable_reason: {type: string, enum: [disabled, unknown_type, invalid, secrets_file, secret_missing, dependency_missing, dependency_down]}
+            status: {$ref: "#/components/schemas/ChannelStatus"}
+    NotifyChannels:
+      type: object
+      required: [public_url, sentinel_note, channels, kinds]
+      properties:
+        public_url: {type: string}
+        sentinel_note: {type: string}
+        channels: {type: array, items: {$ref: "#/components/schemas/ChannelView"}}
+        kinds: {type: array, items: {type: string}}
+        secrets_problem: {type: string}
+        config_problem: {type: string}
+    NotifyChannelsUpdate:
+      type: object
+      required: [channels]
+      additionalProperties: false
+      properties:
+        public_url: {type: string}
+        sentinel_note: {type: string}
+        channels: {type: array, items: {$ref: "#/components/schemas/ChannelConfig"}}
+    RouteMatch:
+      type: object
+      properties:
+        severities: {type: array, items: {$ref: "#/components/schemas/Severity"}}
+        rules: {type: array, items: {type: string}, description: Rule names; boot_report matches the boot report of a boot where everything became ready.}
+        providers: {type: array, items: {type: string}}
+        units: {type: array, items: {type: string}}
+    Route:
+      type: object
+      required: [name, match, channels]
+      properties:
+        name: {type: string}
+        match: {$ref: "#/components/schemas/RouteMatch"}
+        channels: {type: array, items: {type: string}}
+    QuietHours:
+      type: object
+      required: [enabled, start, end]
+      properties:
+        enabled: {type: boolean}
+        start: {type: string, description: HH:MM, server time zone.}
+        end: {type: string}
+    RouteWarning:
+      type: object
+      required: [route, code, available]
+      properties:
+        route: {type: string}
+        code: {type: string, enum: [critical_single_channel]}
+        available: {type: integer}
+    NotifyRoutes:
+      type: object
+      required: [routes, quiet_hours, warnings, time_zone]
+      properties:
+        routes: {type: array, items: {$ref: "#/components/schemas/Route"}}
+        quiet_hours: {$ref: "#/components/schemas/QuietHours"}
+        warnings: {type: array, items: {$ref: "#/components/schemas/RouteWarning"}}
+        time_zone: {type: string}
+    NotifyRoutesUpdate:
+      type: object
+      required: [routes, quiet_hours]
+      additionalProperties: false
+      properties:
+        routes: {type: array, items: {$ref: "#/components/schemas/Route"}}
+        quiet_hours: {$ref: "#/components/schemas/QuietHours"}
+    ChannelTestResult:
+      type: object
+      required: [channel, ok, duration_ms]
+      properties:
+        channel: {type: string}
+        ok: {type: boolean}
+        error: {type: string}
+        reason: {type: string, description: Why the channel cannot be used (as unavailable_reason).}
+        duration_ms: {type: integer}

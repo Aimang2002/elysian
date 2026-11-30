@@ -28,6 +28,16 @@ const (
 	// EventDiscoveredChanged: the inbox changed (objects, their
 	// attributes or state, provider availability); data count, providers.
 	EventDiscoveredChanged EventType = "discovered.changed"
+	// Alerting (SPEC-0006 3.6); data: alert id, rule, severity, target,
+	// state (and code for alert.suppressed).
+	EventAlertPending      EventType = "alert.pending"
+	EventAlertFired        EventType = "alert.fired"
+	EventAlertAcknowledged EventType = "alert.acknowledged"
+	EventAlertResolved     EventType = "alert.resolved"
+	EventAlertSuppressed   EventType = "alert.suppressed"
+	// EventNotifyFailed: a notification failed after its retries; data
+	// channel, error (never a secret), alert ids.
+	EventNotifyFailed EventType = "notify.failed"
 )
 
 // EventTypes lists every event type; SSE clients must subscribe to each
@@ -37,6 +47,7 @@ var EventTypes = []EventType{
 	EventSpecInvalid, EventSpecProblems, EventJobStarted, EventJobFinished, EventJobUpdated,
 	EventGroupsChanged, EventBootUpdated, EventBootStarted, EventBootSettled, EventAuthLogin, EventAuthFailed,
 	EventDiscoveredChanged,
+	EventAlertPending, EventAlertFired, EventAlertAcknowledged, EventAlertResolved, EventAlertSuppressed, EventNotifyFailed,
 }
 
 // EventVersion is the payload version of all event types defined here.
