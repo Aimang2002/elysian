@@ -8,7 +8,53 @@
 - **API 优先**：网页、命令行、自动化和 AI 使用同一套接口，权限、审批、审计可控。
 - **单文件部署**：Go 后端内嵌 Vue 3 前端，运行时不依赖任何解释器。
 
-> 当前状态：设计已评审，M0（骨架）尚未开始实现。进度见 [路线图](docs/roadmap.md)。
+> 当前状态：M0–M3（骨架、进程托管、Docker、systemd）已完成并在作者的服务器上运行；M4（告警与外部哨兵）在验收中。进度见 [路线图](docs/roadmap.md)。
+
+## 部署架构
+
+下图是作者自己的部署，可作为参考：面板跑在没有公网 IP 的内网服务器上，经 frp 隧道和 VPS 上的 nginx 对外提供 HTTPS；VPS 上另有一个哨兵，在整台服务器失联时发邮件。
+
+```mermaid
+flowchart LR
+    subgraph USER["使用者"]
+        browser["浏览器 / 手机"]
+        qqgroup["QQ 运维群"]
+        mailbox["邮箱"]
+    end
+
+    subgraph VPS["VPS（公网）"]
+        nginx["nginx :443<br/>TLS 证书 · 反向代理"]
+        frps["frps<br/>转发端口只监听 127.0.0.1"]
+        sentinel["ops sentinel<br/>每 60 秒检查 /api/v1/healthz"]
+    end
+
+    subgraph LAN["内网服务器（无公网 IP）"]
+        frpcPanel["frpc-panel.service<br/>只转发面板 · 接入通道（锁定）"]
+        frpc["frpc.service<br/>SSH 等其它端口 · 接入通道"]
+        ops["ops serve<br/>127.0.0.1:7778<br/>Go 单文件 + 内嵌前端 + SQLite"]
+        sock["run/ops.sock<br/>本机通道"]
+        cli["ops 命令行 / 本机 AI 代理"]
+        units["被管理的服务<br/>自有进程 · Docker · systemd"]
+        onebot["LLOneBot<br/>OneBot 11 HTTP"]
+    end
+
+    browser -- "HTTPS" --> nginx
+    nginx -- "127.0.0.1:18778" --> frps
+    frpcPanel -. "主动连出，建立隧道" .-> frps
+    frpc -. "主动连出，建立隧道" .-> frps
+    frpcPanel -- "127.0.0.1:7778" --> ops
+    cli -- "unix socket（SO_PEERCRED）" --> sock --> ops
+    ops -- "启动 · 停止 · 监控 · 日志" --> units
+    ops -- "告警" --> onebot -- "群消息" --> qqgroup
+    sentinel -- "HTTPS 健康检查" --> nginx
+    sentinel -- "失联 / 恢复（SMTP）" --> mailbox
+```
+
+- **只出不进**：内网服务器不开放任何入站端口；两个 frpc 主动连到 VPS，VPS 上的转发端口只监听本机，由 nginx 对外，或经 VPS 防火墙放行。
+- **面板自己的通道与其它通道分开**：`frpc-panel` 只转发面板，被标记为"接入通道"并锁定，网页和接口都不能停掉它，避免误操作把自己关在门外（[ADR-0013](docs/adr/0013-access-path-and-nginx.md)）。
+- **本机通道**：本机的命令行和 AI 代理走 unix socket，按进程的用户身份认证；经 TCP 来的请求一律不算本机（[ADR-0014](docs/adr/0014-fine-grained-permissions.md)）。
+- **两层告警**：服务层面的问题由面板发到 QQ 运维群；整台服务器断电、断网或隧道全断时面板发不出通知，由 VPS 上的哨兵发邮件（[SPEC-0006](docs/specs/0006-m4-alerting.md)）。
+- 部署步骤见[部署指南](docs/guides/deployment.md)。
 
 ## 文档
 
@@ -34,7 +80,6 @@ deploy/         部署相关文件
 docs/           文档
 ```
 
-代码目录在 M0 实现时创建。
 
 ## 开发方式
 
