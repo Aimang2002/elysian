@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Aimang2002/operations/internal/auth"
 	"github.com/Aimang2002/operations/internal/core"
 )
 
@@ -171,6 +172,22 @@ func TestDelegation(t *testing.T) {
 	ep := me.body["effective_permissions"].(map[string]any)
 	if me.body["principal"].(map[string]any)["kind"] != "agent" || ep["bounds"] == nil || len(ep["chain"].([]any)) != 3 {
 		t.Fatalf("me %s", me.raw)
+	}
+	// A ticket of a delegated session carries the whole chain.
+	if _, err := e.app.Auth.UpdateAgent(context.Background(), "helper", auth.AgentRequest{Creator: core.Principal{Kind: core.PrincipalUser, ID: "x", Role: core.RoleAdmin},
+		Statements: []core.Statement{
+			{Permissions: []core.Permission{core.PermUnitsRead, core.PermJobsRead, core.PermUnitsControl}, Resources: allRes, Effect: core.EffectAllow},
+			{Permissions: []core.Permission{core.PermUnitsStop}, Resources: allRes, Effect: core.EffectRequireApproval}}}); err != nil {
+		t.Fatal(err)
+	}
+	admin.waitUnit("/units/local/process/svc", func(s map[string]any) bool { return s["phase"] == "running" })
+	tr := ases.do("POST", "/units/local/process/svc/actions/stop", nil, nil)
+	if tr.status != http.StatusAccepted || tr.body["approval_id"] == nil {
+		t.Fatalf("delegated stop %d %s", tr.status, tr.raw)
+	}
+	tk := admin.do("GET", "/approvals/"+tr.body["approval_id"].(string), nil, nil)
+	if c := tk.body["approval"].(map[string]any)["chain"].([]any); len(c) != 3 || c[1] != "agent:"+agentID {
+		t.Fatalf("ticket chain %v", c)
 	}
 	// A narrowed session: only reads.
 	nses, _ := session(t, admin, map[string]any{"agent": "helper", "statements": []any{

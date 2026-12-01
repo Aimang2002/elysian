@@ -121,7 +121,7 @@ func (e *Engine) requestApproval(ctx context.Context, req core.JobRequest, job *
 	}
 	now := e.opts.Clock.Now()
 	a := core.Approval{ID: "apr_" + randomHex(8), JobID: job.ID, State: core.ApprovalPending, Principal: principal,
-		Chain: []string{principal.String()}, Reason: job.Reason, Action: job.Action, Targets: job.Targets, Objects: job.Objects,
+		Chain: principal.ChainList(), Reason: job.Reason, Action: job.Action, Targets: job.Targets, Objects: job.Objects,
 		Plan: job.Plan, PlanHash: job.Plan.Hash, Risk: job.Decision.Risk, CreatedAt: now, ExpiresAt: now.Add(e.opts.ApprovalExpiry)}
 	if e.opts.Quiet != nil {
 		if end, in := e.opts.Quiet(now); in {
