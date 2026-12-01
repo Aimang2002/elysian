@@ -350,6 +350,7 @@ export default {
   // Approval tickets (SPEC-0007 3.2).
   approvals: {
     title: '待审批',
+    filterLabel: '按状态筛选',
     summary: '{n} 张审批单等待处理',
     summaryNone: '没有等待处理的审批单',
     filter: {

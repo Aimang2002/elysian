@@ -2,7 +2,7 @@
 // 08 待审批 (SPEC-0007 3.7): approval tickets, pending first by default,
 // with a state filter. A row opens the ticket; deciding happens there,
 // next to the plan. Live through approval.* events.
-import { NButton, NRadioButton, NRadioGroup } from 'naive-ui'
+import { NButton } from 'naive-ui'
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { RouterLink } from 'vue-router'
@@ -28,10 +28,9 @@ const clock = setInterval(() => (now.value = Date.now()), 15_000)
 onBeforeUnmount(() => clearInterval(clock))
 
 const filters = ['pending', 'approved', 'rejected', 'expired', 'invalidated', ''] as const
-const filter = computed({
-  get: () => store.filter,
-  set: (v: string) => void store.setFilter(v),
-})
+function choose(f: string): void {
+  if (f !== store.filter) void store.setFilter(f)
+}
 const summary = computed(() =>
   store.pending > 0 ? t('approvals.summary', { n: store.pending }) : t('approvals.summaryNone'),
 )
@@ -50,15 +49,21 @@ onMounted(() => void store.load())
 
 <template>
   <div class="approvals" data-approvals-page>
-    <PageHead :crumb="navCrumb(t, 'approvals')" :title="t('approvals.title')" :summary="summary">
-      <template #actions>
-        <NRadioGroup v-model:value="filter" size="small" data-approval-filter>
-          <NRadioButton v-for="f in filters" :key="f" :value="f" :data-filter="f || 'all'">{{
-            t(`approvals.filter.${f || 'all'}`)
-          }}</NRadioButton>
-        </NRadioGroup>
-      </template>
-    </PageHead>
+    <PageHead :crumb="navCrumb(t, 'approvals')" :title="t('approvals.title')" :summary="summary" />
+    <div class="chips" role="toolbar" :aria-label="t('approvals.filterLabel')" data-approval-filter>
+      <button
+        v-for="f in filters"
+        :key="f"
+        type="button"
+        class="chip"
+        :class="{ on: store.filter === f }"
+        :aria-pressed="store.filter === f"
+        :data-filter="f || 'all'"
+        @click="choose(f)"
+      >
+        {{ t(`approvals.filter.${f || 'all'}`) }}
+      </button>
+    </div>
     <Notice v-if="automation.paused && store.pending > 0" tone="warn" data-approvals-paused>{{
       t('approvals.pausedNote')
     }}</Notice>
@@ -122,6 +127,46 @@ onMounted(() => void store.load())
 .count {
   font-size: var(--fs-sm);
   color: var(--text-2);
+}
+/* The state filter: real buttons that wrap, never wider than the page. */
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+.chip {
+  height: 30px;
+  padding: 0 12px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--r-pill);
+  background: transparent;
+  color: var(--text-2);
+  font: inherit;
+  font-size: var(--fs-sm);
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background var(--ease),
+    color var(--ease);
+}
+.chip:hover {
+  background: var(--hover);
+}
+.chip:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.chip.on {
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+  color: var(--text);
+  font-weight: 600;
+}
+@media (max-width: 767px) {
+  .chip {
+    height: 36px;
+  }
 }
 .more {
   align-self: flex-start;

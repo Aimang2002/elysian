@@ -47,7 +47,14 @@ async function resume(): Promise<void> {
 </script>
 
 <template>
-  <NPopover v-if="store.state" v-model:show="open" trigger="click" placement="bottom-end" :show-arrow="false">
+  <NPopover
+    v-if="store.state"
+    v-model:show="open"
+    trigger="click"
+    placement="bottom-end"
+    :show-arrow="false"
+    raw
+  >
     <template #trigger>
       <button
         type="button"
@@ -136,12 +143,21 @@ async function resume(): Promise<void> {
 .light.paused .word {
   color: var(--text-2);
 }
+/* Raw popover: the panel is its own opaque surface (--pop, like menus and
+   dialogs), so nothing behind it shows through. */
 .panel {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  width: 280px;
-  padding: 4px 2px;
+  width: 300px;
+  max-width: calc(100vw - 32px);
+  margin-top: 6px;
+  padding: 14px 16px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--r-md);
+  background: var(--pop);
+  box-shadow: var(--shadow-pop);
+  color: var(--text);
 }
 .eyebrow {
   font-family: var(--font-mono);

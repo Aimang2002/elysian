@@ -1718,6 +1718,17 @@ describe('app shell', () => {
     expect(row.textContent).toContain('claude-local（agent:t_ai）')
     expect(row.textContent).toContain('待审批')
     expect(row.textContent).toContain('还剩')
+    // The state filter is a row of real, focusable toggle buttons.
+    const chips = [...root.querySelectorAll<HTMLButtonElement>('[data-approval-filter] [data-filter]')]
+    expect(chips.map((c) => [c.tagName, c.getAttribute('aria-pressed')])[0]).toEqual(['BUTTON', 'true'])
+    const allChip = root.querySelector<HTMLButtonElement>('[data-filter="all"]')!
+    expect(allChip.getAttribute('aria-pressed')).toBe('false')
+    allChip.click()
+    await settle()
+    expect(allChip.getAttribute('aria-pressed')).toBe('true')
+    expect(requests.some((r) => r.url.includes('/approvals') && !r.url.includes('state='))).toBe(true)
+    root.querySelector<HTMLButtonElement>('[data-filter="pending"]')!.click()
+    await settle()
     await router.push('/approvals/apr_1')
     await settle()
     expect(root.querySelector('[data-approval-plan] [data-plan-step]')!.textContent).toContain(
