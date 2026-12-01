@@ -27,6 +27,7 @@ import (
 // manager restart neither repeats nor forgets attempts).
 type remediation struct {
 	Runbook string    `json:"runbook"`
+	Unit    string    `json:"unit"`
 	Attempt int       `json:"attempt"` // attempts made
 	NextAt  time.Time `json:"next_at"`
 	JobID   string    `json:"job_id,omitempty"` // in flight
@@ -50,6 +51,40 @@ type RunbookRun struct {
 
 const metaRemediation = "remediation:"
 const metaRunbookRun = "runbook:"
+
+// metaEpisode keeps the times of a runbook's actions on a unit: the
+// attempts count per unit over EpisodeWindow, not per alert, because an
+// action often resolves the alert for a moment (a restarted unit's health
+// starts again) and a new alert would otherwise start the count afresh —
+// the "越修越重启" loop the runbook must not become.
+const metaEpisode = "remediation-unit:"
+
+// EpisodeWindow is how long a runbook's attempts on a unit are counted
+// together.
+const EpisodeWindow = time.Hour
+
+func (m *Manager) episode(ctx context.Context, book, unit string, now time.Time) []time.Time {
+	v, ok, err := m.opts.Store.GetAlertMeta(ctx, metaEpisode+book+"|"+unit)
+	if err != nil || !ok || v == "" {
+		return nil
+	}
+	var all, out []time.Time
+	_ = json.Unmarshal([]byte(v), &all)
+	for _, t := range all {
+		if now.Sub(t) < EpisodeWindow {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
+func (m *Manager) addEpisode(ctx context.Context, book, unit string, now time.Time) {
+	list := append(m.episode(ctx, book, unit, now), now)
+	b, _ := json.Marshal(list)
+	if err := m.opts.Store.SetAlertMeta(ctx, metaEpisode+book+"|"+unit, string(b)); err != nil {
+		m.log.Error("save remediation episode", "runbook", book, "unit", unit, "err", err)
+	}
+}
 
 // JITPrincipal is the just-in-time grant of an alert's runbook: kind
 // system, id alert/<rule>, only units:control on the alert's unit, with
@@ -140,7 +175,13 @@ func (m *Manager) remediate(ctx context.Context, now time.Time) {
 		st, ok := m.remState(ctx, a)
 		steps := book.steps()
 		if !ok {
-			st = &remediation{Runbook: book.Name, NextAt: now.Add(steps[0].WaitBefore.D())}
+			st = &remediation{Runbook: book.Name, Unit: a.Unit.String(), NextAt: now.Add(steps[0].WaitBefore.D())}
+			// Attempts already made on this unit within the episode window
+			// (an earlier alert the action resolved for a moment) count.
+			st.Attempt = min(len(m.episode(ctx, book.Name, st.Unit, now)), len(steps))
+			if st.Attempt >= len(steps) {
+				st.NextAt = now
+			}
 			m.remed[a.ID] = st
 			m.saveRem(ctx, a.ID, st)
 		}
@@ -207,6 +248,7 @@ func (m *Manager) remediate(ctx context.Context, now time.Time) {
 		}
 		st.JobID = job.ID
 		m.saveRem(ctx, a.ID, st)
+		m.addEpisode(ctx, book.Name, st.Unit, now)
 		m.timeline(ctx, core.AlertTimelineEntry{AlertID: a.ID, Time: now, Kind: core.TimelineRemediation,
 			Detail: remDetail(step.Action, attempt, len(steps), job.ID), Actor: jit.String()})
 		run.Result, run.JobID = "submitted", job.ID
@@ -245,10 +287,7 @@ func (m *Manager) onJobFinished(ctx context.Context, ev core.Event, now time.Tim
 		if st.Attempt > 0 && st.Attempt <= len(steps) {
 			action = steps[st.Attempt-1].Action
 		}
-		run := RunbookRun{Time: now, AlertID: id, Action: action, Attempt: st.Attempt, Attempts: len(steps), JobID: ev.JobID}
-		if a != nil {
-			run.Unit = a.Unit.String()
-		}
+		run := RunbookRun{Time: now, AlertID: id, Unit: st.Unit, Action: action, Attempt: st.Attempt, Attempts: len(steps), JobID: ev.JobID}
 		if state != string(core.JobSucceeded) {
 			st.Done = true
 			m.saveRem(ctx, id, st)

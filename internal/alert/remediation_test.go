@@ -273,3 +273,39 @@ func TestRunbookToggle(t *testing.T) {
 		}
 	}
 }
+
+// TestRunbookEpisode: an action that resolves the alert for a moment does
+// not reset the count: a new alert on the same unit within the episode
+// window finds the attempts used up and reports "未能恢复" instead of
+// acting again.
+func TestRunbookEpisode(t *testing.T) {
+	h, jobs := remHarness(t, true, 1, nil)
+	h.advance(61 * time.Second)
+	h.finish("j_1", core.JobSucceeded)
+	h.units.set("web", true, nil) // recovered for a moment
+	h.resync()
+	h.advance(time.Second)
+	h.units.set("web", false, nil) // and down again
+	h.resync()
+	h.advance(2 * time.Minute) // a new unit_down fires
+	var id string
+	for _, a := range h.active() {
+		if a.RuleID == RuleUnitDown && a.State == core.AlertFiring {
+			id = a.ID
+		}
+	}
+	if id == "" {
+		t.Fatalf("no new alert: %+v", h.active())
+	}
+	h.advance(5 * time.Minute)
+	if jobs.count() != 1 {
+		t.Fatalf("acted again within the episode: %d", jobs.count())
+	}
+	if !strings.Contains(strings.Join(h.timelineKinds(id), ","), core.TimelineRemediationExhausted) {
+		t.Fatalf("timeline %v", h.timelineKinds(id))
+	}
+	runs := h.m.LastRuns(context.Background(), []string{"restart-once"})
+	if r := runs["restart-once"]; r.Result != "exhausted" || r.Unit != "local/process/web" {
+		t.Fatalf("last run %+v", r)
+	}
+}
