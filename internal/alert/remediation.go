@@ -313,9 +313,17 @@ func (m *Manager) remediationNotice(a *core.Alert, b Runbook, critical bool, wha
 	}
 }
 
-// Runbooks returns the runbooks with their last action.
+// Runbooks returns the runbooks with their last action. It reads the
+// loop's configuration (not the published snapshot, which a request right
+// after start-up could see before the first one).
 func (m *Manager) Runbooks(ctx context.Context) ([]RunbookView, error) {
-	cfg, cfgErr := m.cfgCopy()
+	var cfg NotifyConfig
+	if err := m.do(ctx, func(time.Time) {
+		cfg = m.cfg
+		cfg.Runbooks = slices.Clone(m.cfg.Runbooks)
+	}); err != nil {
+		return nil, err
+	}
 	names := make([]string, 0, len(cfg.Runbooks))
 	for _, b := range cfg.Runbooks {
 		names = append(names, b.Name)
@@ -329,7 +337,6 @@ func (m *Manager) Runbooks(ctx context.Context) ([]RunbookView, error) {
 		}
 		out = append(out, v)
 	}
-	_ = cfgErr
 	return out, nil
 }
 
