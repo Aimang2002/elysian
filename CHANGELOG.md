@@ -4,6 +4,13 @@
 
 ## 未发布
 
+### 新增（SPEC-0007 第三批：MCP）
+
+- **`ops mcp`**（`internal/mcp`）：stdio 形式的 MCP 服务，跑在 AI 所在的机器上。本机 `ops mcp --agent <名字>` 经本机套接字委托给代理（`user → agent → session`）；远程 `ops mcp --url https://… --credential-file <文件>` 用代理的长期凭证换会话并在过期前续期，凭证文件必须是 0600。协议子集自己实现（不引入 SDK）：`initialize`、`ping`、`tools/list`、`tools/call`、`notifications/tools/list_changed`。
+- 工具构建时从 `api/openapi.yaml` 生成到 `internal/mcp/tools.json`（`make mcp-gen`），测试保证与接口一致、每个接口要么是工具要么被明确排除（禁区、登录与会话、事件流、`/dev/*`、`/healthz`）。连接时按 `/auth/me` 过滤，标出需要人批准的工具，权限变化后通知。变更类工具必须带 `reason`，默认先演练、再带 `plan_id` 执行；需要审批时返回审批单编号和链接。结果里来自被管理服务的数据都放在 `<untrusted_data>` 块里。
+- **`make release`**：`dist/ops-linux-amd64`、`dist/ops-darwin-arm64` 和 `SHA256SUMS`；macOS 版只做客户端（`serve` 只在 Linux 上）。
+- 新文档 [接入 AI](docs/guides/ai.md)：服务器上的 Claude Code、Mac 上的 Claude 桌面端。
+
 ### 变更（SPEC-0007 第二批验收）
 
 - 不能再新建 `kind: agent` 的令牌（提示改用 AI 代理）；已有的在过期或吊销前照常可用，令牌列表标为"旧式 AI 令牌"，创建令牌的表单去掉了"类型"。

@@ -9,7 +9,7 @@ TESTFLAGS ?= -race -timeout 600s
 OPS_HOME  ?= $(CURDIR)/.dev
 GO_DIRS   := cmd internal
 
-.PHONY: all build build-go test lint fmt-check vet depcheck web web-gen web-fixtures web-check check dev install fake-docker fake-systemd fake-notify clean
+.PHONY: all build build-go test lint fmt-check vet depcheck web web-gen web-fixtures web-check check dev install fake-docker fake-systemd fake-notify clean release mcp-gen
 
 all: build
 
@@ -61,6 +61,18 @@ web-check:
 
 ## check: everything CI would run
 check: lint build depcheck test web-check
+
+## mcp-gen: regenerate internal/mcp/tools.json (the MCP tools) from api/openapi.yaml
+mcp-gen:
+	$(GO) generate ./internal/mcp
+
+## release: build the release binaries into dist/: ops-linux-amd64 (the panel and clients)
+##          and ops-darwin-arm64 (clients: `ops mcp --url`, the CLI), with SHA256SUMS
+release: web
+	@mkdir -p dist
+	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 $(GO) build -trimpath -ldflags '$(LDFLAGS)' -o dist/ops-linux-amd64 ./cmd/ops
+	CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 $(GO) build -trimpath -ldflags '$(LDFLAGS)' -o dist/ops-darwin-arm64 ./cmd/ops
+	cd dist && sha256sum ops-linux-amd64 ops-darwin-arm64 > SHA256SUMS
 
 ## dev: run a development instance with OPS_HOME=.dev on 127.0.0.1:7790 (with --dev)
 dev: build

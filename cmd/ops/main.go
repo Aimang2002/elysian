@@ -26,6 +26,9 @@ daemon and local administration (no running manager needed):
   admin passwd [--username U] change an account password
   import-legacy --from DIR    convert old services.d/*.json into units.d/*.yaml
   sentinel [--config F]       external watchdog for another machine (VPS): notify when the panel is unreachable
+  mcp --agent NAME            MCP server (stdio) for an AI on this server, delegated to the agent
+  mcp --url U --credential-file F
+                              MCP server (stdio) for an AI elsewhere, with the agent's credential
   version                     print the version
 
 API clients (use $OPS_TOKEN or $OPS_HOME/cli-token, and $OPS_SERVER or the running manager):
@@ -74,6 +77,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		err = deleteCmd(args[1:], stdout, stderr)
 	case "token":
 		err = tokenCmd(args[1:], stdout, stderr)
+	case "mcp":
+		err = mcpCmd(args[1:], stdin, stdout, stderr)
 	default:
 		fmt.Fprintf(stderr, "ops: unknown command %q\n", args[0])
 		usage(stderr)
