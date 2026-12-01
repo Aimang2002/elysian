@@ -1,6 +1,6 @@
 // Package notify implements the notification channels of SPEC-0006 3.4:
-// qq (OneBot 11 HTTP, as served by NapCat), bark, serverchan and a signed
-// generic webhook, plus the secrets file the channels read their keys from.
+// qq (OneBot 11 HTTP, as served by NapCat or LLOneBot), bark, serverchan, a
+// signed generic webhook and, for the sentinel only, email (email.go), plus the secrets file the channels read their keys from.
 //
 // Notifiers only deliver; deciding what to send, deduplication, silencing
 // and retries belong to the alerting subsystem. No error a notifier

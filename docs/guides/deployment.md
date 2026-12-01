@@ -210,19 +210,19 @@ spec:
 2. 用编辑器填写，名字与渠道的 `secret_ref` 对应（默认配置用的名字如下，用不到的删掉）：
 
    ```yaml
-   napcat_token: <NapCat 的 OneBot HTTP access token，没设就不填>
+   onebot_token: <LLOneBot（或 NapCat）的 OneBot HTTP access token，没设就不填>
    bark_key: <Bark App 里的设备 key>
    serverchan_key: <Server酱 的 SendKey>
    # webhook_key: <自定义 webhook 的签名密钥>
    ```
 
    改完立即生效，不用重启面板。
-3. 在"设置 → 通知渠道与路由"里补全渠道：QQ 渠道填 NapCat 的 OneBot HTTP 地址（例如 `http://127.0.0.1:3000`）和自己的 QQ 号，"依赖的服务"填 NapCat 的服务 ID（例如 `local/docker/napcat`）；Bark、Server酱 的地址留空即用官方服务器。"面板地址"填 `https://ops.example.com`，通知里的链接用它。
-4. 每个渠道点"发送测试"，确认手机上收到。`critical` 的路由至少要有两个可用渠道（QQ 加 Bark 或 Server酱），否则设置页会警告。
+3. 在"设置 → 通知渠道与路由"里补全渠道：QQ 渠道填 LLOneBot（或 NapCat）的 OneBot 11 HTTP 地址（例如 `http://127.0.0.1:3000`）和接收通知的**群号**（发给个人则填 QQ 号），"依赖的服务"填这个 QQ 客户端的服务 ID（没有纳管就留空）；Bark、Server酱 的地址留空即用官方服务器。"面板地址"填 `https://ops.example.com`，通知里的链接用它。
+4. 每个渠道点"发送测试"，确认收到。`critical` 路由可用渠道少于两个时设置页会提示；只用 QQ 时，QQ 客户端挂掉会让面板告警发不出去，而整台服务器失联由下面的哨兵发邮件兜底。
 
 ## 外部哨兵（VPS）
 
-服务器整台失联时它发不出任何通知，所以由 VPS 上的 `ops sentinel` 盯着它：每 60 秒请求一次 `https://ops.example.com/api/v1/healthz`，连续 3 次失败发"服务器失联"，之后每 30 分钟提醒一次，恢复后发"服务器已恢复"并附失联时长。它只用 Bark / Server酱（不依赖这台服务器），不需要数据库，也不需要面板的任何令牌。以下命令在 **VPS** 上由所有者执行：
+服务器整台失联时它发不出任何通知，所以由 VPS 上的 `ops sentinel` 盯着它：每 60 秒请求一次 `https://ops.example.com/api/v1/healthz`，连续 3 次失败发"服务器失联"，之后每 30 分钟提醒一次，恢复后发"服务器已恢复"并附失联时长。它只用邮件、Bark、Server酱（不依赖这台服务器），不需要数据库，也不需要面板的任何令牌。以下命令在 **VPS** 上由所有者执行：
 
 ```bash
 # 二进制就是 ops（同一个文件），拷到 VPS
@@ -230,7 +230,8 @@ install -m 755 ops ~/.local/bin/ops
 mkdir -p ~/.config/ops-sentinel ~/.config/systemd/user
 cp deploy/sentinel/config.yaml.example ~/.config/ops-sentinel/config.yaml
 install -m 600 /dev/null ~/.config/ops-sentinel/secrets.yaml
-# 编辑 secrets.yaml：bark_key: ... / serverchan_key: ...；按需编辑 config.yaml 的 channels
+# 编辑 secrets.yaml：smtp_password: <邮箱的 SMTP 密码或授权码>（用 Bark / Server酱 时另填 bark_key / serverchan_key）
+# 编辑 config.yaml 的 channels：smtp_host、username、to 等，见样例里的说明
 ~/.local/bin/ops sentinel --check     # 校验配置和凭证
 ~/.local/bin/ops sentinel --test      # 每个渠道发一条测试消息
 cp deploy/sentinel/ops-sentinel.service ~/.config/systemd/user/

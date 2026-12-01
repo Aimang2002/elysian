@@ -55,7 +55,7 @@ type ChannelConfig struct {
 	// UserID or GroupID is the QQ target (qq only).
 	UserID  string `json:"user_id,omitempty" yaml:"user_id,omitempty"`
 	GroupID string `json:"group_id,omitempty" yaml:"group_id,omitempty"`
-	// DependsOnUnit is a managed unit the channel needs (QQ needs NapCat);
+	// DependsOnUnit is a managed unit the channel needs (QQ needs its OneBot client);
 	// while it does not run, the channel counts as unavailable.
 	DependsOnUnit string `json:"depends_on_unit,omitempty" yaml:"depends_on_unit,omitempty"`
 	// Disabled channels receive nothing.

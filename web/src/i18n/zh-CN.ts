@@ -476,7 +476,7 @@ export default {
       name: '名称',
       type: '类型',
       url: '地址',
-      urlHint: 'QQ 填 NapCat 的 OneBot HTTP 地址；Bark、Server酱留空用官方服务器',
+      urlHint: 'QQ 填 OneBot HTTP 地址（LLOneBot、NapCat）；Bark、Server酱留空用官方服务器',
       secret_ref: '凭证引用名',
       secretHint: 'secrets.yaml 里的名字，例如 bark_key',
       user_id: 'QQ 号',

@@ -294,7 +294,7 @@ func DefaultNotifyConfig() NotifyConfig {
 		Channels: []core.ChannelConfig{
 			// No URL and no QQ number yet: the owner fills them in (B1),
 			// so a fresh install never sends anywhere by itself.
-			{Name: "qq", Type: "qq", SecretRef: "napcat_token"},
+			{Name: "qq", Type: "qq", SecretRef: "onebot_token"},
 			{Name: "bark", Type: "bark", SecretRef: "bark_key"},
 			{Name: "serverchan", Type: "serverchan", SecretRef: "serverchan_key"},
 		},

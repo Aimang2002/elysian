@@ -36,7 +36,9 @@ func sentinelCmd(args []string, stdout, stderr io.Writer) error {
 	secrets := notify.FileSecrets{Path: *secretsPath}
 	var refs []string
 	for _, ch := range cfg.Channels {
-		refs = append(refs, ch.SecretRef)
+		if ch.SecretRef != "" { // only a loopback (development) mail server goes without one
+			refs = append(refs, ch.SecretRef)
+		}
 	}
 	have, err := secrets.Configured(refs...)
 	if err != nil {

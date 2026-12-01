@@ -2,7 +2,7 @@
 
 | 项 | 内容 |
 |---|---|
-| 状态 | 已批准（2026-11-30） |
+| 状态 | 已批准（2026-11-30）；2026-12-01 修订：哨兵加邮件渠道，QQ 改用 LLOneBot 推送到运维群（见第 8 节） |
 | 日期 | 2026-11-30 |
 | 里程碑 | M4 |
 | 依据 | [告警设计](../architecture/alerting.md)；[AI 接入与安全](../architecture/ai-access.md)；[ADR-0014](../adr/0014-fine-grained-permissions.md)（`alerts:*` 权限；本规格把告警自动处置移到 M5）；[ADR-0013](../adr/0013-access-path-and-nginx.md)；[界面设计规范](../architecture/ui-design.md)；SPEC-0005 |
@@ -45,7 +45,7 @@ M4 完成后，所有者**不用打开面板就能知道服务器出了什么事
 | 告警触发后自动执行操作（运行手册、`system:alert` 即时授权、AI 处置） | 移到 M5，与 AI 一起做（见 3.9） |
 | 日志关键字匹配规则、外部系统推入的告警 | 以后需要时再做 |
 | CPU、内存阈值规则 | 不做；资源曲线已经可以查看。只做磁盘 |
-| 邮件渠道 | 不做；Bark 与 Server酱已能覆盖 |
+| 面板的邮件渠道 | 不做。邮件只给哨兵用（2026-12-01 修订，见 3.8） |
 | 多用户的通知偏好 | 不做；当前只有一个管理员 |
 
 ## 3. 设计
@@ -116,21 +116,21 @@ M4 完成后，所有者**不用打开面板就能知道服务器出了什么事
 
 | 类型 | 说明 |
 |---|---|
-| `qq` | 经 NapCat 的 OneBot 11 HTTP 接口（`send_private_msg` / `send_group_msg`）发送；可配置目标 QQ 号或群号 |
+| `qq` | 经 OneBot 11 HTTP 接口（`send_private_msg` / `send_group_msg`）发送，NapCat、LLOneBot 等实现都可以；可配置目标 QQ 号或群号 |
 | `bark` | iPhone 推送，`POST https://api.day.app/<key>`（服务器地址可配置）；`critical` 用时效性通知级别 |
 | `serverchan` | Server酱，`POST https://sctapi.ftqq.com/<sendkey>.send` |
 | `webhook` | 通用 JSON POST，可配置签名密钥（HMAC-SHA256，放在请求头里） |
 
 **凭证**：
 
-- 渠道的密钥（NapCat 访问令牌、Bark key、Server酱 sendkey、webhook 签名密钥）只写在服务器上的 `$OPS_HOME/secrets.yaml`，文件权限 0600，由所有者自己填写。
+- 渠道的密钥（OneBot 访问令牌、Bark key、Server酱 sendkey、webhook 签名密钥）只写在服务器上的 `$OPS_HOME/secrets.yaml`，文件权限 0600，由所有者自己填写。
 - 渠道配置里只用 `secret_ref: bark_key` 这样的引用。
 - **任何 API 都不返回密钥原文**，界面只显示"已配置"或"未配置"。
 
 **渠道互相依赖的提示**：
 
-- `qq` 渠道依赖 NapCat 这个被管理的服务。
-- 渠道配置可以声明 `depends_on_unit: local/docker/napcat`。这个服务不在运行时，该渠道视为不可用，通知自动只走其它渠道；界面上会提示。
+- `qq` 渠道依赖提供 OneBot 接口的 QQ 客户端（NapCat、LLOneBot）。
+- 渠道配置可以声明 `depends_on_unit`，例如 `local/docker/napcat`，或 LLOneBot 所在 QQ 客户端的服务 ID。这个服务不在运行时，该渠道视为不可用，通知自动只走其它渠道；界面上会提示。
 - `critical` 路由如果只有一个可用渠道，设置页给出警告。
 
 **发送失败**：
@@ -205,7 +205,10 @@ M4 完成后，所有者**不用打开面板就能知道服务器出了什么事
   - 连续 3 次失败，就发出"服务器失联"（`critical`）；
   - 之后第一次成功，发出"服务器已恢复"，附失联时长；
   - 失联期间每 30 分钟提醒一次。
-- **渠道**：只能用不依赖这台服务器的渠道（Bark 或 Server酱，也可以两个都配）。配置与凭证放在 VPS 上的 `~/.config/ops-sentinel/`，凭证文件权限 0600。
+- **渠道**：只能用不依赖这台服务器的渠道：Bark、Server酱、**邮件**，可以多个都配。
+  - 邮件走 SMTP，配置 `smtp_host`、`smtp_port`、`security`、`username`、`from`、`to`；密码（或邮箱的授权码）用 `secret_ref` 引用。
+  - `security` 是 `tls`（默认，端口 465）或 `starttls`（端口 587），始终校验服务器证书；`none`（明文）只允许本机回环地址，供开发用。
+  - 所有者的选择：哨兵用邮件（2026-12-01）。配置与凭证放在 VPS 上的 `~/.config/ops-sentinel/`，凭证文件权限 0600。
 - **自检**：启动时发一条"哨兵已启动"（可关闭），确认渠道可用。
 - **夜间**：失联属于 `critical`，不受免打扰限制。
 - 哨兵状态不回写面板：它独立于面板运行。面板的"设置 → 通知渠道"页可以填写哨兵的说明信息，只用于展示。
@@ -294,9 +297,22 @@ ADR-0014 第 6 节把"`system` 主体、运行手册与告警的即时授权"放
 
 | # | 问题 | 决定 |
 |---|---|---|
-| 1 | QQ 通知发给谁 | 私聊所有者本人（QQ 号在 B1 填写） |
-| 2 | 独立渠道 | 实现 Bark 与 Server酱两种，B1 时所有者任选或两个都配 |
+| 1 | QQ 通知发给谁 | ~~私聊所有者本人~~ → 2026-12-01 修订：用 LLOneBot 的账号推送到运维群（群号在 B1 填写） |
+| 2 | 独立渠道 | 实现 Bark 与 Server酱两种；2026-12-01 修订：哨兵另加邮件，所有者选邮件 |
 | 3 | 夜间免打扰 | 23:00–08:00，只发 `critical`，早上发汇总 |
 | 4 | 自动处置 | 移到 M5；M4 只做由人点击的建议操作 |
 | 5 | VPS 哨兵 | 做 |
 | 6 | 实现者 | DeepSeek（按交接文档实现），架构师只做最后的验收；A1、A2 两批 |
+
+## 8. 修订记录
+
+### 2026-12-01：哨兵用邮件，QQ 用 LLOneBot 推送到运维群
+
+所有者的要求："哨兵可以通过邮件来联系我，普通运维警告（非物理问题）则可以使用 QQ 来实现，不用 NapCat，用 LLOneBot，基于账号给一个运维群做推送。"
+
+- **哨兵**：新增邮件渠道（见 3.8）。整台服务器失联这类"物理问题"由哨兵发邮件。Bark、Server酱 仍然可用，但不是必需。
+- **面板**：通知走 `qq` 渠道，`group_id` 填运维群号，`url` 填 LLOneBot 的 OneBot 11 HTTP 地址。LLOneBot 与 NapCat 说同一种协议，代码不需要改。
+- **默认凭证名**：`napcat_token` 改为 `onebot_token`。上线前没有部署过 `secrets.yaml`，不影响已有数据。
+- **`critical` 只有 QQ 一个渠道时**，设置页仍然会提示"少于两个可用渠道"。这是提醒，不是错误：QQ 客户端挂掉时面板告警会发不出去，但服务器整台失联仍由哨兵的邮件兜底。
+- **测试**：邮件用本地的假 SMTP 服务器（`internal/notify/smtptest`），覆盖隐式 TLS、STARTTLS、本机明文、错误密码的脱敏、拒绝不受信任的证书；开发实例的 `cmd/fake-notify` 增加明文 SMTP 监听 `127.0.0.1:7792`。
+

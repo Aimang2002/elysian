@@ -130,6 +130,8 @@ OPS_HOME=$PWD/.dev ./bin/ops logs -f some-unit
 
 ### 伪造的通知接收端与开发实例的告警
 
+伪造接收端 `cmd/fake-notify` 还在 `127.0.0.1:7792` 监听明文 SMTP（`-smtp` 可改，空值关闭），收到的邮件同样记到 `messages.jsonl`，`service` 为 `email`。开发用的哨兵配置 `.dev/sentinel/config.yaml` 用 `security: none` 指向它（只有回环地址允许明文）。
+
 开发和测试**从不向真实的通知服务发请求**（NapCat、`api.day.app`、`sctapi.ftqq.com`、任何外部 webhook）。代码里的默认服务器地址是真实的，所以开发实例的每个渠道都必须显式指向本地的伪造接收端；默认的 `qq` 渠道没有地址和 QQ 号，在填好之前不可用。
 
 - **Go 测试**：`internal/alert` 和 `internal/notify` 的测试用 `httptest` 起本地接收端，断言请求的方法、路径、请求体、令牌和 webhook 签名；`internal/api/alerts_test.go` 遍历所有读接口，断言响应里不出现假凭证。告警逻辑用手动推进的时钟（`testClock`）表驱动测试，不 sleep 等待。
@@ -142,12 +144,12 @@ OPS_HOME=$PWD/.dev ./bin/ops logs -f some-unit
   ```
 
   它像真实服务一样应答（OneBot 的 `retcode`、Bark 的 `code: 200`、Server酱的 `code: 0`），把每条消息追加到 `.dev/fake-notify/messages.jsonl`，路径里的密钥只记长度。查看收到的消息：`curl -s http://127.0.0.1:7791/`（纯文本，最新的在前）或 `curl -s http://127.0.0.1:7791/messages`（JSON）；`curl -X POST 'http://127.0.0.1:7791/control/fail?n=4'` 让接下来 4 个请求返回 500（看重试和 `notify.failed`），`POST /control/clear` 清空记录。`-webhook-key` 给出时校验 webhook 签名，结果记在每条消息的 `auth`。
-- **开发实例的配置**：`.dev/secrets.yaml`（权限 0600）只放假凭证，例如 `napcat_token: dev-fake-napcat-token`、`bark_key: dev-fake-bark-key`、`serverchan_key: dev-fake-sendkey`、`webhook_key: dev-fake-hmac-key`；`.dev/notify.yaml` 把渠道指向接收端：
+- **开发实例的配置**：`.dev/secrets.yaml`（权限 0600）只放假凭证，例如 `onebot_token: dev-fake-onebot-token`、`bark_key: dev-fake-bark-key`、`serverchan_key: dev-fake-sendkey`、`webhook_key: dev-fake-hmac-key`；`.dev/notify.yaml` 把渠道指向接收端：
 
   ```yaml
   public_url: http://127.0.0.1:7790
   channels:
-    - {name: qq, type: qq, url: http://127.0.0.1:7791/qq, secret_ref: napcat_token, user_id: "10001"}
+    - {name: qq, type: qq, url: http://127.0.0.1:7791/qq, secret_ref: onebot_token, group_id: "20002"}
     - {name: bark, type: bark, url: http://127.0.0.1:7791/bark, secret_ref: bark_key}
     - {name: serverchan, type: serverchan, url: http://127.0.0.1:7791/serverchan, secret_ref: serverchan_key}
     - {name: webhook, type: webhook, url: http://127.0.0.1:7791/webhook, secret_ref: webhook_key}
@@ -163,7 +165,7 @@ OPS_HOME=$PWD/.dev ./bin/ops logs -f some-unit
 
 ### 外部哨兵（`ops sentinel`）
 
-哨兵只在开发环境里测试，**不登录 VPS、不在 VPS 上做任何事**。`internal/sentinel` 的测试用本地的假健康接口和假 Bark / Server酱 接收端加手动时钟，覆盖"连续 3 次失败才通知、失联期间每 30 分钟提醒、恢复时附时长、启动自检"。需要手动看效果时，在 `.dev/sentinel/` 下写一份配置，健康地址指向开发实例、渠道指向 `fake-notify`：
+哨兵只在开发环境里测试，**不登录 VPS、不在 VPS 上做任何事**。`internal/sentinel` 的测试用本地的假健康接口和假 Bark / Server酱 / SMTP 接收端加手动时钟，覆盖"连续 3 次失败才通知、失联期间每 30 分钟提醒、恢复时附时长、启动自检"。需要手动看效果时，在 `.dev/sentinel/` 下写一份配置，健康地址指向开发实例、渠道指向 `fake-notify`：
 
 ```yaml
 # .dev/sentinel/config.yaml
@@ -219,7 +221,7 @@ channels:
 | `internal/stats` | 资源统计环形缓冲；磁盘使用率采样（`statfs`） |
 | `internal/alert` | 告警（SPEC-0006）：内置规则、生命周期与持久化、抑制与静默、路由、重试、10 秒合并、夜间免打扰与汇总、开机报告；单一循环处理事件、定时与 API 操作 |
 | `internal/notify` | 通知渠道（`qq`、`bark`、`serverchan`、`webhook`）与 `secrets.yaml` 读取；错误里不出现密钥 |
-| `internal/sentinel` | 外部哨兵（`ops sentinel`）：健康检查、失联与恢复通知，只用 Bark / Server酱 |
+| `internal/sentinel` | 外部哨兵（`ops sentinel`）：健康检查、失联与恢复通知，只用邮件 / Bark / Server酱 |
 | `cmd/fake-notify` | 开发用的伪造通知接收端（见上文） |
 | `internal/client` | CLI 使用的 API 客户端（含 SSE 读取） |
 | `internal/legacy` | 旧 `services.d/*.json` 到 Unit Spec 的转换 |

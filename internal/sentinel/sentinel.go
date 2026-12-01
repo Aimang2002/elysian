@@ -1,7 +1,7 @@
 // Package sentinel is the external watchdog of SPEC-0006 3.8 (`ops
 // sentinel`): it runs on another machine (the VPS), asks the panel's health
 // endpoint once a minute and notifies through channels that do not depend
-// on the server (Bark, Server酱) when the server stops answering, every 30
+// on the server (Bark, Server酱, email) when the server stops answering, every 30
 // minutes while it stays unreachable, and once it is back. It needs no
 // database and no permission on the panel.
 package sentinel
@@ -40,9 +40,17 @@ type Config struct {
 	Repeat core.Duration `yaml:"repeat"`
 	// StartupNotice sends "哨兵已启动" when the sentinel starts [true].
 	StartupNotice *bool `yaml:"startup_notice"`
-	// Channels: bark and serverchan only (they do not depend on the
-	// server); their secret_ref names entries of the secrets file.
-	Channels []core.ChannelConfig `yaml:"channels"`
+	// Channels: bark, serverchan and email only (they do not depend on
+	// the server); their secret_ref names entries of the secrets file.
+	Channels []Channel `yaml:"channels"`
+}
+
+// Channel is one sentinel channel: the common channel fields plus, for
+// type email, the SMTP settings (smtp_host, smtp_port, security, username,
+// from, to).
+type Channel struct {
+	core.ChannelConfig `yaml:",inline"`
+	notify.SMTPConfig  `yaml:",inline"`
 }
 
 // DefaultDir is ~/.config/ops-sentinel (or $XDG_CONFIG_HOME/ops-sentinel).
@@ -96,13 +104,19 @@ func (c *Config) applyDefaults() {
 // Validate checks the config.
 func (c Config) Validate() error {
 	if len(c.Channels) == 0 {
-		return errors.New("sentinel config: at least one channel (bark or serverchan) is required")
+		return errors.New("sentinel config: at least one channel (bark, serverchan or email) is required")
 	}
 	for _, ch := range c.Channels {
-		if ch.Type != notify.KindBark && ch.Type != notify.KindServerChan {
-			return fmt.Errorf("sentinel config: channel %s: only bark and serverchan are allowed (they do not depend on the server)", ch.Name)
+		var err error
+		switch ch.Type {
+		case notify.KindBark, notify.KindServerChan:
+			err = notify.Validate(ch.ChannelConfig, true)
+		case notify.KindEmail:
+			err = notify.ValidateEmail(ch.ChannelConfig, ch.SMTPConfig)
+		default:
+			return fmt.Errorf("sentinel config: channel %s: only bark, serverchan and email are allowed (they do not depend on the server)", ch.Name)
 		}
-		if err := notify.Validate(ch, true); err != nil {
+		if err != nil {
 			return fmt.Errorf("sentinel config: %w", err)
 		}
 	}
@@ -169,8 +183,16 @@ func New(opts Options) (*Sentinel, error) {
 	}
 	s := &Sentinel{opts: opts, cfg: cfg, log: opts.Logger.With("component", "sentinel")}
 	for _, ch := range cfg.Channels {
-		f, _ := opts.Notifiers.Get(ch.Type)
-		n, err := f.New(ch, opts.Secrets)
+		var (
+			n   core.Notifier
+			err error
+		)
+		if ch.Type == notify.KindEmail {
+			n, err = notify.NewEmail(ch.ChannelConfig, ch.SMTPConfig, opts.Secrets)
+		} else {
+			f, _ := opts.Notifiers.Get(ch.Type)
+			n, err = f.New(ch.ChannelConfig, opts.Secrets)
+		}
 		if err != nil {
 			return nil, err
 		}

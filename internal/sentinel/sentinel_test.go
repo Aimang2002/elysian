@@ -79,7 +79,7 @@ func TestSentinelOutageAndRecovery(t *testing.T) {
 
 	clock := &manualClock{now: time.Date(2026, 12, 1, 3, 0, 0, 0, time.UTC)}
 	s, err := New(Options{Clock: clock, Secrets: secrets{"bark_key": "sentinel-fake-key"}, Location: time.UTC,
-		Config: Config{URL: health.URL, Channels: []core.ChannelConfig{{Name: "bark", Type: "bark", URL: bark.URL, SecretRef: "bark_key"}}}})
+		Config: Config{URL: health.URL, Channels: []Channel{{ChannelConfig: core.ChannelConfig{Name: "bark", Type: "bark", URL: bark.URL, SecretRef: "bark_key"}}}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -153,7 +153,7 @@ func TestSentinelStartupNoticeAndConfig(t *testing.T) {
 	health := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {}))
 	defer health.Close()
 	s, err := New(Options{Clock: &manualClock{now: time.Now()}, Secrets: secrets{"sc": "SCTfake"},
-		Config: Config{URL: health.URL, Channels: []core.ChannelConfig{{Name: "sc", Type: "serverchan", URL: sc.URL, SecretRef: "sc"}}}})
+		Config: Config{URL: health.URL, Channels: []Channel{{ChannelConfig: core.ChannelConfig{Name: "sc", Type: "serverchan", URL: sc.URL, SecretRef: "sc"}}}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -172,8 +172,8 @@ func TestSentinelStartupNoticeAndConfig(t *testing.T) {
 	// Only channels that do not depend on the server.
 	for _, bad := range []Config{
 		{},
-		{Channels: []core.ChannelConfig{{Name: "q", Type: "qq", URL: "http://x", UserID: "1"}}},
-		{Channels: []core.ChannelConfig{{Name: "b", Type: "bark"}}}, // no secret_ref
+		{Channels: []Channel{{ChannelConfig: core.ChannelConfig{Name: "q", Type: "qq", URL: "http://x", UserID: "1"}}}},
+		{Channels: []Channel{{ChannelConfig: core.ChannelConfig{Name: "b", Type: "bark"}}}}, // no secret_ref
 	} {
 		if _, err := New(Options{Config: bad}); err == nil {
 			t.Fatalf("accepted %+v", bad)

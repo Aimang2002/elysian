@@ -1,5 +1,5 @@
 // Command fake-notify is a local stand-in for every notification service the
-// alerting subsystem talks to (OneBot/NapCat, Bark, Server酱, webhooks), for
+// alerting subsystem talks to (OneBot, Bark, Server酱, webhooks, SMTP), for
 // the development instance and manual tests. It never forwards anything: it
 // answers like the real services and records each message.
 //
@@ -11,6 +11,9 @@
 //	bark:       url http://127.0.0.1:7791/bark        -> POST /bark/<key>
 //	serverchan: url http://127.0.0.1:7791/serverchan  -> POST /serverchan/<sendkey>.send
 //	webhook:    url http://127.0.0.1:7791/webhook     -> POST /webhook
+//
+//	email:      -smtp 127.0.0.1:7792 (plain SMTP, any password; the sentinel's
+//	            dev config uses security none, allowed for loopback only)
 //
 // Messages are appended to <dir>/messages.jsonl and listed, newest first, at
 // GET / (plain text) and GET /messages (JSON). The keys in the request path
@@ -26,6 +29,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -35,6 +39,7 @@ import (
 	"time"
 
 	"github.com/Aimang2002/operations/internal/notify"
+	"github.com/Aimang2002/operations/internal/notify/smtptest"
 )
 
 // Message is one recorded request.
@@ -63,6 +68,7 @@ func main() {
 	listen := flag.String("listen", "127.0.0.1:7791", "listen address (loopback only)")
 	dir := flag.String("dir", ".dev/fake-notify", "directory for messages.jsonl and the pid file")
 	webhookKey := flag.String("webhook-key", "", "verify webhook signatures with this key")
+	smtpListen := flag.String("smtp", "127.0.0.1:7792", "plain SMTP listen address (loopback only; empty: off)")
 	flag.Parse()
 	if !strings.HasPrefix(*listen, "127.0.0.1:") && !strings.HasPrefix(*listen, "localhost:") {
 		log.Fatal("fake-notify listens on loopback only")
@@ -73,6 +79,20 @@ func main() {
 	s := &server{file: filepath.Join(*dir, "messages.jsonl"), webhookKey: *webhookKey}
 	s.load()
 	_ = os.WriteFile(filepath.Join(*dir, "fake-notify.pid"), []byte(strconv.Itoa(os.Getpid())+"\n"), 0o640)
+	if *smtpListen != "" {
+		if !strings.HasPrefix(*smtpListen, "127.0.0.1:") && !strings.HasPrefix(*smtpListen, "localhost:") {
+			log.Fatal("fake-notify listens on loopback only")
+		}
+		ln, err := net.Listen("tcp", *smtpListen)
+		if err != nil {
+			log.Fatal(err)
+		}
+		smtptest.Serve(ln, smtptest.Options{Mode: "none", OnMessage: func(m smtptest.Message) {
+			s.record(Message{Time: m.Time, Service: "email", Path: "smtp " + m.From + " -> " + strings.Join(m.To, ","),
+				Title: m.Subject, Text: m.Body})
+		}})
+		log.Printf("fake-notify SMTP on %s", *smtpListen)
+	}
 	log.Printf("fake-notify on http://%s, recording to %s", *listen, s.file)
 	srv := &http.Server{Addr: *listen, Handler: s, ReadHeaderTimeout: 5 * time.Second}
 	log.Fatal(srv.ListenAndServe())
@@ -162,14 +182,9 @@ func (s *server) receive(w http.ResponseWriter, r *http.Request) {
 	if failing {
 		s.fail--
 	}
-	m.Failed = failing
-	s.msgs = append(s.msgs, m)
-	if f, err := os.OpenFile(s.file, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o640); err == nil {
-		b, _ := json.Marshal(m)
-		_, _ = f.Write(append(b, '\n'))
-		_ = f.Close()
-	}
 	s.mu.Unlock()
+	m.Failed = failing
+	s.record(m)
 	log.Printf("%s %s failed=%v: %s", m.Service, m.Path, failing, firstLine(m.Title+" "+m.Text))
 	if failing {
 		http.Error(w, "fake failure", http.StatusInternalServerError)
@@ -185,6 +200,18 @@ func (s *server) receive(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.WriteString(w, `{"code":0,"message":""}`)
 	default:
 		_, _ = io.WriteString(w, `{"ok":true}`)
+	}
+}
+
+// record keeps m and appends it to messages.jsonl.
+func (s *server) record(m Message) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.msgs = append(s.msgs, m)
+	if f, err := os.OpenFile(s.file, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o640); err == nil {
+		b, _ := json.Marshal(m)
+		_, _ = f.Write(append(b, '\n'))
+		_ = f.Close()
 	}
 }
 
