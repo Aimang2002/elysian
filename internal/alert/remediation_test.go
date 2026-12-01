@@ -181,8 +181,9 @@ func TestRunbookExhausted(t *testing.T) {
 	if !strings.Contains(kinds, core.TimelineRemediationExhausted) {
 		t.Fatalf("timeline %s", kinds)
 	}
+	// Deliveries run on their own goroutines: wait for both channels.
 	deadline := time.Now().Add(3 * time.Second)
-	for !strings.Contains(qqTexts(t, h.recv), "自动处置未能恢复") && time.Now().Before(deadline) {
+	for (!strings.Contains(qqTexts(t, h.recv), "自动处置未能恢复") || len(byPrefix(h.recv.all(), "/bark/")) == 0) && time.Now().Before(deadline) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	if text := qqTexts(t, h.recv); !strings.Contains(text, "critical") || !strings.Contains(text, "自动处置未能恢复") {
