@@ -186,6 +186,20 @@ func (p *panel) unit(name, script string) {
 	p.wait(j.ID)
 }
 
+// settle waits until no job holds the unit and it runs.
+func (p *panel) settle(id core.UnitID) {
+	p.t.Helper()
+	for i := 0; i < 400; i++ {
+		_, busy := p.app.Jobs.ActiveJob(id)
+		v, ok := p.app.Units.Get(id)
+		if !busy && ok && v.Status.Phase == core.PhaseRunning {
+			return
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	p.t.Fatalf("unit %s did not settle", id)
+}
+
 func (p *panel) wait(id string) *core.Job {
 	p.t.Helper()
 	for i := 0; i < 400; i++ {
@@ -400,7 +414,9 @@ func TestRemoteMCP(t *testing.T) {
 	if isErr || !strings.Contains(s, "is queued") {
 		t.Fatalf("restart execute: %s", s)
 	}
-	// A change that needs approval: the ticket and the link.
+	// A change that needs approval: the ticket and the link. Plan it once
+	// the restart is over (a plan taken mid-restart is stale by design).
+	p.settle(core.UnitID{Node: "local", Provider: "process", Name: "web"})
 	s, data, _ = c.call("stop_unit", map[string]any{"unit": "local/process/web", "reason": "investigate"})
 	if err := json.Unmarshal([]byte(data[strings.Index(data, "{"):strings.LastIndex(data, "}")+1]), &plan); err != nil || plan.Plan.ID == "" {
 		t.Fatalf("stop plan %s %s", s, data)
