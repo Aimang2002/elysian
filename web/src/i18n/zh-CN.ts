@@ -484,6 +484,7 @@ export default {
     saveHint: '在 AI 所在的机器上保存为 {file}（权限 0600），再按下面配置。',
     snippetRemote: '远程（例如 Mac 上）：命令行',
     snippetDesktop: '远程：Claude 桌面端的 MCP 配置',
+    desktopHint: 'Claude 桌面端不展开 ~：把 {file} 换成凭证文件的绝对路径，command 换成 ops 的实际位置。',
     snippetLocal: '服务器本机：以你的身份委托给这个代理（不需要上面的凭证）',
   },
   // The audit page (SPEC-0007 3.7).
@@ -841,7 +842,7 @@ export default {
     tokenName: '名称',
     tokenNamePlaceholder: '例如：CI 部署、告警机器人',
     tokenKind: '类型',
-    tokenKinds: { token: '普通令牌', agent: 'AI 代理' },
+    tokenKinds: { token: '普通令牌', agent: '旧式 AI 令牌' },
     template: '模板',
     templateHint: '模板只是起点：选好后可以逐项调整，改过就记为「自定义」。',
     templates: { read: '只读', operate: '运维', admin: '管理员', custom: '自定义' },

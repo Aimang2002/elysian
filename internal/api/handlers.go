@@ -1054,12 +1054,39 @@ func (s *Server) listAudit(w http.ResponseWriter, r *http.Request) error {
 	if items == nil {
 		items = []core.AuditEntry{}
 	}
-	resp := map[string]any{"items": items}
+	// The display names of the chain members (users, agents), so pages
+	// show "admin" rather than "user:u_6f14…".
+	names := map[string]string{}
+	views := make([]auditView, 0, len(items))
+	for _, it := range items {
+		v := auditView{AuditEntry: it, ChainNames: map[string]string{}}
+		for _, link := range it.Principal.ChainList() {
+			n, seen := names[link]
+			if !seen {
+				n = s.d.Auth.DisplayName(r.Context(), link)
+				if n == "" && link == it.Principal.String() {
+					n = it.Principal.Name
+				}
+				names[link] = n
+			}
+			if n != "" {
+				v.ChainNames[link] = n
+			}
+		}
+		views = append(views, v)
+	}
+	resp := map[string]any{"items": views}
 	if len(items) == limit {
 		resp["next_cursor"] = encodeCursor(strconv.FormatInt(items[len(items)-1].ID, 10))
 	}
 	writeJSON(w, http.StatusOK, resp)
 	return nil
+}
+
+// auditView is an audit record with the names of its chain members.
+type auditView struct {
+	core.AuditEntry
+	ChainNames map[string]string `json:"chain_names,omitempty"`
 }
 
 func (s *Server) listBoots(w http.ResponseWriter, r *http.Request) error {

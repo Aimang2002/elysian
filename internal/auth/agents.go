@@ -281,6 +281,26 @@ func (s *Service) CreateSession(ctx context.Context, caller core.Principal, req 
 	return SessionResult{Session: x, Agent: *agent, Principal: p, Secret: secret}, nil
 }
 
+// DisplayName is the name of a principal chain member ("user:u_1",
+// "agent:a_1") for display; "" when it is unknown (or a session).
+func (s *Service) DisplayName(ctx context.Context, link string) string {
+	kind, id, ok := strings.Cut(link, ":")
+	if !ok {
+		return ""
+	}
+	switch core.PrincipalKind(kind) {
+	case core.PrincipalUser:
+		if u, err := s.opts.Store.GetUser(ctx, id); err == nil {
+			return u.Username
+		}
+	case core.PrincipalAgent:
+		if a, err := s.opts.Store.GetAgent(ctx, id); err == nil {
+			return a.Name
+		}
+	}
+	return ""
+}
+
 func (s *Service) authenticateAgentCredential(ctx context.Context, secret, ip string) (core.Principal, error) {
 	if !validSecret(AgentPrefix, secret) {
 		return core.Principal{}, errBadToken

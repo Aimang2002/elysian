@@ -436,6 +436,7 @@ const auditEntries = [
       name: 'claude-local',
       chain: ['user:u1', 'agent:a_1', 'session:s_1'],
     },
+    chain_names: { 'user:u1': 'admin', 'agent:a_1': 'claude-local' },
     action: 'unit.restart',
     targets: ['local/process/web'],
     reason: 'unhealthy',
@@ -537,7 +538,7 @@ async function fakeFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
     })
   if (path === '/api/v1/notify/channels')
     return jsonResponse(200, {
-      public_url: '',
+      public_url: 'https://ops.example.test',
       sentinel_note: '',
       kinds: ['bark', 'qq', 'serverchan', 'webhook'],
       channels: [
@@ -1852,6 +1853,13 @@ describe('app shell', () => {
     expect(box.textContent).toContain('ops_agt_FAKE')
     expect(box.querySelector('[data-snippet-remote]')!.textContent).toContain('ops mcp --url')
     expect(box.querySelector('[data-snippet-desktop]')!.textContent).toContain('"mcpServers"')
+    expect(box.querySelector('[data-snippet-desktop]')!.textContent).not.toContain('~')
+    expect(box.querySelector('[data-snippet-desktop]')!.textContent).toContain(
+      '/Users/<you>/.config/ops/agent',
+    )
+    expect(box.querySelector('[data-snippet-remote]')!.textContent).toContain(
+      '--url https://ops.example.test ',
+    )
     expect(box.querySelector('[data-snippet-local]')!.textContent).toBe('ops mcp --agent claude-desktop')
     const post = requests.find((r) => r.method === 'POST' && r.url.endsWith('/agents'))!
     expect(JSON.parse(post.body!)).toMatchObject({
@@ -1872,8 +1880,9 @@ describe('app shell', () => {
     expect(root.querySelector('.pagehead .crumb')!.textContent).toBe('记录 / 审计')
     const entry = root.querySelector('[data-audit-entry="7"]')!
     expect(entry.querySelector('[data-audit-chain-label]')!.textContent).toContain(
-      'user:u1→agent:a_1→session:s_1',
+      'user:admin→agent:claude-local→session:s_1',
     )
+    expect(entry.querySelector('[data-audit-chain-label] [title="user:u1"]')).not.toBeNull()
     expect(entry.querySelector('[data-audit-fact="statements"]')!.textContent).toContain('#1')
     expect(entry.querySelector('[data-audit-fact="plan_hash"]')!.textContent).toContain('feedfacecafebeef')
     expect(entry.querySelector('[data-audit-fact="reason_code"]')!.textContent).toContain('预算已用完')

@@ -22,10 +22,14 @@ type diagDependency struct {
 	Health string     `json:"health,omitempty"`
 }
 
+// diagAction is what the caller may do with the unit, judged as a dry run
+// (architect, 2026-12-01): a require_plan statement then shows its effect,
+// and NeedsPlan says that the execution must carry a dry run's plan_id.
 type diagAction struct {
 	Action     core.Action     `json:"action"`
 	Permission core.Permission `json:"permission"`
 	Effect     core.Effect     `json:"effect"`
+	NeedsPlan  bool            `json:"needs_plan,omitempty"`
 	ReasonCode string          `json:"reason_code,omitempty"`
 	Reason     string          `json:"reason,omitempty"`
 }
@@ -132,12 +136,20 @@ func (s *Server) unitDiagnosis(w http.ResponseWriter, r *http.Request) error {
 	target := []core.PolicyTarget{{ID: v.ID, Protected: v.Unit.Spec.Protected || v.Unit.Spec.AccessPath, AccessPath: v.Unit.Spec.AccessPath}}
 	for _, a := range []core.Action{core.ActionStart, core.ActionRestart, core.ActionStop, core.ActionApply, core.ActionDelete} {
 		perm := core.ActionPermission(a)
-		d, err := s.d.Policy.Decide(ctx, core.PolicyRequest{Principal: info.principal, Action: a, Permission: perm, Risk: core.ActionRisk(a, 1),
-			Targets: target, Source: info.clientIP, ClosesAccessPath: core.ClosesAccessPath(a, nil)})
+		req := core.PolicyRequest{Principal: info.principal, Action: a, Permission: perm, Risk: core.ActionRisk(a, 1),
+			Targets: target, Source: info.clientIP, ClosesAccessPath: core.ClosesAccessPath(a, nil), DryRun: true}
+		d, err := s.d.Policy.Decide(ctx, req)
 		if err != nil {
 			continue
 		}
-		out.Actions = append(out.Actions, diagAction{Action: a, Permission: perm, Effect: d.Effect, ReasonCode: d.ReasonCode, Reason: d.Reason})
+		act := diagAction{Action: a, Permission: perm, Effect: d.Effect, ReasonCode: d.ReasonCode, Reason: d.Reason}
+		if d.Effect != core.EffectDeny {
+			req.DryRun = false
+			if real, err := s.d.Policy.Decide(ctx, req); err == nil && real.ReasonCode == core.ReasonPlanRequired {
+				act.NeedsPlan = true
+			}
+		}
+		out.Actions = append(out.Actions, act)
 	}
 	writeJSON(w, http.StatusOK, out)
 	return nil

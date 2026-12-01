@@ -112,6 +112,24 @@ func (e *env) token(scope core.Scope, kind core.TokenKind) string {
 	return secret
 }
 
+// legacyAgentToken stores a pre-M5 token of kind agent (they can no longer
+// be created through the API) with the admin template and returns its
+// secret.
+func (e *env) legacyAgentToken() string {
+	secret, err := auth.NewPAT()
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	now := time.Now()
+	tok := core.Token{ID: "t_legacy_agent", Name: "legacy-ai", Kind: core.TokenKindAgent, SecretHash: auth.HashSecret(secret),
+		Scopes: []core.Scope{}, Statements: core.TemplateStatements(core.TemplateAdmin), Template: core.TemplateAdmin,
+		Format: core.TokenFormatPAT, CreatedAt: now, ExpiresAt: now.Add(time.Hour)}
+	if err := e.app.State.CreateToken(context.Background(), tok); err != nil {
+		e.t.Fatal(err)
+	}
+	return secret
+}
+
 // client is an API client authenticated by token or cookie session.
 type client struct {
 	e     *env

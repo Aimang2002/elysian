@@ -56,9 +56,11 @@ function apply(value: string): void {
 }
 
 const chainOf = (e: AuditEntry): string[] => e.principal.chain ?? [`${e.principal.kind}:${e.principal.id}`]
-function chainLabel(link: string): string {
-  const a = agents.value.find((x) => `agent:${x.id}` === link)
-  return a ? `agent:${a.name}` : link
+/** "user:admin" for "user:u_6f14…": the display name from the record (or the agent list), the id on hover. */
+function chainLabel(link: string, e?: AuditEntry): string {
+  const kind = link.split(':')[0]
+  const name = e?.chain_names?.[link] ?? agents.value.find((x) => `agent:${x.id}` === link)?.name
+  return name ? `${kind}:${name}` : link
 }
 
 /** What an entry's details say about the decision, the plan and the approver. */
@@ -160,7 +162,7 @@ onMounted(async () => {
             <span class="who" data-audit-chain-label>
               <template v-for="(link, i) in chainOf(e)" :key="link"
                 ><span v-if="i > 0" class="arrow" aria-hidden="true">{{ t('audit.arrow') }}</span
-                ><span class="mono">{{ chainLabel(link) }}</span></template
+                ><span class="mono" :title="link">{{ chainLabel(link, e) }}</span></template
               >
             </span>
             <span class="result">

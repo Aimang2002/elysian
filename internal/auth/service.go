@@ -378,7 +378,14 @@ func (s *Service) CreateToken(ctx context.Context, req TokenRequest) (core.Token
 	if req.Kind == "" {
 		req.Kind = core.TokenKindToken
 	}
-	if req.Kind != core.TokenKindToken && req.Kind != core.TokenKindAgent {
+	if req.Kind == core.TokenKindAgent {
+		// SPEC-0007 (architect, 2026-12-01): AI access goes through agents,
+		// whose credential only opens short sessions. Existing agent-kind
+		// tokens keep working until they expire or are revoked.
+		return core.Token{}, "", core.NewError(core.CodeInvalidArgument, "tokens of kind agent can no longer be created").
+			WithHint("create an AI agent instead: POST /agents (设置 › AI 代理)")
+	}
+	if req.Kind != core.TokenKindToken {
 		return core.Token{}, "", core.Errorf(core.CodeInvalidArgument, "invalid token kind %q", req.Kind)
 	}
 	if !req.Creator.IsZero() && req.Creator.Kind != core.PrincipalUser {

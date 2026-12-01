@@ -1514,7 +1514,7 @@ export interface paths {
         };
         /**
          * Everything needed to troubleshoot a unit
-         * @description One answer with the current and desired state, the last phase change, the last 5 health changes, the last 20 events, the last 100 log lines (only with logs:read on the unit, otherwise `logs_omitted` says why), the state of its dependencies and dependents, its active alerts, the latest resource sample, and what the caller may do with it (the /policy/explain summary per action). Every text is redacted ([REDACTED:kind]).
+         * @description One answer with the current and desired state, the last phase change, the last 5 health changes, the last 20 events, the last 100 log lines (only with logs:read on the unit, otherwise `logs_omitted` says why), the state of its dependencies and dependents, its active alerts, the latest resource sample, and what the caller may do with it (the /policy/explain summary per action, judged as a dry run; `needs_plan` marks a require_plan statement). Every text is redacted ([REDACTED:kind]).
          */
         get: operations["getUnitDiagnosis"];
         put?: never;
@@ -2129,6 +2129,7 @@ export interface components {
         TokenCreateRequest: {
             name: string;
             /**
+             * @description `agent` is refused since M5 (invalid_argument): AI access uses agents (POST /agents). Existing agent-kind tokens keep working until they expire or are revoked.
              * @default token
              * @enum {string}
              */
@@ -2430,6 +2431,10 @@ export interface components {
             details?: {
                 [key: string]: unknown;
             };
+            /** @description Display names of the principal chain members, keyed by "kind:id" (GET /audit). */
+            chain_names?: {
+                [key: string]: string;
+            };
         };
         /** @description Conditions of an allow or require_approval statement (ADR-0014 section 2, SPEC-0007 3.1). A statement whose conditions do not hold does not match; when no statement matches, the refusal's details.reason_code names the condition (budget_exhausted, cooldown, blast_radius, outside_time_window, source_ip, plan_required, plan_stale). Budget, cooldown, blast radius and require_plan only apply to changes (R1 and above). */
         Conditions: {
@@ -2635,8 +2640,13 @@ export interface components {
             actions: {
                 action: string;
                 permission: components["schemas"]["Permission"];
-                /** @enum {string} */
+                /**
+                 * @description Judged as a dry run.
+                 * @enum {string}
+                 */
                 effect: "allow" | "deny" | "require_approval";
+                /** @description The execution must carry the plan_id of a dry run (require_plan). */
+                needs_plan?: boolean;
                 reason_code?: string;
                 reason?: string;
             }[];

@@ -1939,7 +1939,8 @@ paths:
         changes, the last 20 events, the last 100 log lines (only with logs:read on the unit,
         otherwise `logs_omitted` says why), the state of its dependencies and dependents, its
         active alerts, the latest resource sample, and what the caller may do with it (the
-        /policy/explain summary per action). Every text is redacted ([REDACTED:kind]).
+        /policy/explain summary per action, judged as a dry run; `needs_plan` marks a require_plan
+        statement). Every text is redacted ([REDACTED:kind]).
       x-ops-risk: R0
       x-ops-permission: units:read
       responses:
@@ -2675,7 +2676,11 @@ components:
       required: [name]
       properties:
         name: {type: string, maxLength: 100}
-        kind: {type: string, enum: [token, agent], default: token}
+        kind:
+          type: string
+          enum: [token, agent]
+          default: token
+          description: "`agent` is refused since M5 (invalid_argument): AI access uses agents (POST /agents). Existing agent-kind tokens keep working until they expire or are revoked."
         template:
           type: string
           enum: [read, operate, admin, custom]
@@ -3017,6 +3022,10 @@ components:
         job_id: {type: string}
         request_id: {type: string}
         details: {type: object, additionalProperties: true}
+        chain_names:
+          type: object
+          additionalProperties: {type: string}
+          description: 'Display names of the principal chain members, keyed by "kind:id" (GET /audit).'
     Conditions:
       type: object
       additionalProperties: false
@@ -3240,7 +3249,8 @@ components:
             properties:
               action: {type: string}
               permission: {$ref: "#/components/schemas/Permission"}
-              effect: {type: string, enum: [allow, deny, require_approval]}
+              effect: {type: string, enum: [allow, deny, require_approval], description: Judged as a dry run.}
+              needs_plan: {type: boolean, description: The execution must carry the plan_id of a dry run (require_plan).}
               reason_code: {type: string}
               reason: {type: string}
         generated_at: {type: string, format: date-time}

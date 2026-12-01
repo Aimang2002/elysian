@@ -272,4 +272,18 @@ func TestDiagnosisAndRedaction(t *testing.T) {
 	if len(acts) == 0 || acts[0].(map[string]any)["effect"] != "deny" {
 		t.Fatalf("actions %v", acts)
 	}
+	// AI 运维 sees stop as "approval, after a plan" (judged as a dry run).
+	secret, _ := e.createAgent(admin, map[string]any{"name": "ops-ai", "template": "ai_ops"})
+	ses, _ := session(t, e.client(secret), nil)
+	d = ses.do("GET", "/units/local/process/leaky/diagnosis", nil, nil)
+	found := false
+	for _, a := range d.body["actions"].([]any) {
+		m := a.(map[string]any)
+		if m["action"] == "unit.stop" {
+			found = m["effect"] == "require_approval" && m["needs_plan"] == true
+		}
+	}
+	if !found {
+		t.Fatalf("ai_ops stop action %s", d.raw)
+	}
 }

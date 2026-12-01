@@ -158,7 +158,18 @@ func TestTokens(t *testing.T) {
 	if _, err := s.AuthenticateToken(ctx, secret, "10.0.0.1"); !core.IsCode(err, core.CodeUnauthenticated) {
 		t.Fatal("expired token accepted")
 	}
-	agent, asecret, _ := s.CreateToken(ctx, TokenRequest{Name: "bot", Kind: core.TokenKindAgent, Scopes: []core.Scope{core.ScopeOperate}})
+	// New agent-kind tokens are refused (agents replace them); an existing
+	// one still authenticates as an agent.
+	if _, _, err := s.CreateToken(ctx, TokenRequest{Name: "bot", Kind: core.TokenKindAgent, Scopes: []core.Scope{core.ScopeOperate}}); !core.IsCode(err, core.CodeInvalidArgument) ||
+		!strings.Contains(core.AsError(err).Hint, "/agents") {
+		t.Fatalf("agent-kind token created: %v", err)
+	}
+	asecret, _ := NewPAT()
+	agent := core.Token{ID: "t_old_agent", Name: "bot", Kind: core.TokenKindAgent, SecretHash: HashSecret(asecret), Scopes: []core.Scope{core.ScopeOperate},
+		Statements: core.TemplateStatements(core.TemplateOperate), Template: core.TemplateOperate, Format: core.TokenFormatPAT, CreatedAt: clk.now, ExpiresAt: clk.now.Add(time.Hour)}
+	if err := s.opts.Store.CreateToken(ctx, agent); err != nil {
+		t.Fatal(err)
+	}
 	if p, _ := s.AuthenticateToken(ctx, asecret, ""); p.Kind != core.PrincipalAgent {
 		t.Fatalf("agent principal %+v", p)
 	}

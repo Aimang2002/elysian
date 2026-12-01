@@ -16,6 +16,7 @@ import {
 import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 
+import { api } from '@/api/client'
 import type { Agent, AgentCreated } from '@/api/types'
 import StateView from '@/components/StateView.vue'
 import { useAgentsStore } from '@/stores/agents'
@@ -74,18 +75,35 @@ async function create(): Promise<void> {
 
 // --- the credential, shown once ---------------------------------------------------
 const shown = ref<AgentCreated | null>(null)
-const panelURL = computed(() => window.location.origin)
+// The panel's public address (notify public_url) when set: the browser may
+// have come through a tunnel whose origin must not end up in the snippet.
+const publicURL = ref('')
+const panelURL = computed(() => (publicURL.value || window.location.origin).replace(/\/+$/, ''))
 const credFile = '~/.config/ops/agent'
+// Claude desktop does not expand "~" in args: an absolute path to fill in.
+const desktopCredFile = '/Users/<you>/.config/ops/agent'
 const snippets = computed(() => {
   const a = shown.value
   if (!a) return { remote: '', desktop: '', local: '' }
-  const args = ['mcp', '--url', panelURL.value, '--credential-file', credFile]
+  const args = ['mcp', '--url', panelURL.value, '--credential-file']
   return {
-    remote: `ops ${args.join(' ')}`,
-    desktop: JSON.stringify({ mcpServers: { operations: { command: 'ops', args } } }, null, 2),
+    remote: `ops ${[...args, credFile].join(' ')}`,
+    desktop: JSON.stringify(
+      { mcpServers: { operations: { command: '/usr/local/bin/ops', args: [...args, desktopCredFile] } } },
+      null,
+      2,
+    ),
     local: `ops mcp --agent ${a.name}`,
   }
 })
+
+async function loadPublicURL(): Promise<void> {
+  try {
+    publicURL.value = (await api.getChannels()).public_url ?? ''
+  } catch {
+    publicURL.value = ''
+  }
+}
 
 async function copy(text: string): Promise<void> {
   try {
@@ -122,7 +140,10 @@ async function remove(a: Agent): Promise<void> {
 }
 
 onMounted(() => {
-  if (isUser.value) void store.load()
+  if (isUser.value) {
+    void store.load()
+    void loadPublicURL()
+  }
 })
 </script>
 
@@ -248,6 +269,7 @@ onMounted(() => {
           <NButton size="small" @click="copy(snippets.remote)">{{ t('common.copy') }}</NButton>
         </div>
         <h3 class="sub">{{ t('agents.snippetDesktop') }}</h3>
+        <p class="hint">{{ t('agents.desktopHint', { file: desktopCredFile }) }}</p>
         <div class="code-row">
           <pre class="code" data-snippet-desktop>{{ snippets.desktop }}</pre>
           <NButton size="small" @click="copy(snippets.desktop)">{{ t('common.copy') }}</NButton>

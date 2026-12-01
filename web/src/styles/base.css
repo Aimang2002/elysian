@@ -83,3 +83,12 @@ a.n-button:hover {
     scroll-behavior: auto !important;
   }
 }
+
+/* Popovers, popconfirms and tooltips are opaque surfaces (design guide
+   2.2, --pop): Naive UI sets their colour as an inline variable, which
+   was translucent in practice, so the token wins here. Raw popovers
+   (the automation panel) draw their own surface. */
+.n-popover:not(.n-popover--raw) {
+  --n-color: var(--pop) !important;
+  background-color: var(--pop) !important;
+}
