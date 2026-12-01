@@ -4,6 +4,29 @@
 
 ## 未发布
 
+### 新增（SPEC-0006 修订，2026-12-01）
+
+- 哨兵新增**邮件渠道**（`type: email`，SMTP）：`security` 为 `tls`（默认 465）或 `starttls`（587），始终校验证书；`none` 只允许本机回环地址。密码（或授权码）用 `secret_ref` 引用。实现在 `internal/notify/email.go`，测试用 `internal/notify/smtptest` 假服务器；`cmd/fake-notify` 增加 `-smtp 127.0.0.1:7792`。
+- QQ 渠道的文档改为通用的 OneBot 11（NapCat、LLOneBot 都可以），默认凭证名 `napcat_token` 改为 `onebot_token`。
+
+### 新增（SPEC-0006 A2：告警中心、设置页与外部哨兵）
+
+- **告警中心**：导航新增 `07 告警`（与总览同组，角标是告警中且未确认的数量，随 `alert.*` 事件实时更新；手机上在"更多"面板里，"更多"标签的角标包含它）。列表按严重程度分组、组内告警中 → 已确认 → 待定，每行有严重程度、目标、规则、开始时间、持续时长、状态，被抑制或静默的注明原因；"历史"列出已恢复的告警；"静默"卡片列出生效中的静默并可解除；渠道连续失败时顶部提示并链接到设置。
+- **告警详情**（`/alerts/{id}`，也是通知里非服务告警的链接）：概况、确认、静默（1 小时 / 4 小时 / 1 天 / 自定义）、**建议操作**（复用总览"需要处理"的行，按 `primary-action.ts` 给出主操作，由人点击并照常确认、经过策略，不自动执行）和时间线（待定、触发、通知了哪些渠道及结果、跳过的渠道及原因、确认、恢复）。
+- 总览：状态卡在有告警中的告警时显示"N 条告警"并链接到告警中心；有活动告警的服务行带铃铛标记（多条时带数量）。
+- 设置页新增"告警规则"（启用、严重程度、持续时长、磁盘阈值与挂载点、接入通道要忽略的代理）和"通知渠道与路由"（凭证已配置 / 未配置、是否可用及原因、最近一次发送结果、发送测试、增删改渠道、面板地址、哨兵说明、路由表、夜间时段，`critical` 路由可用渠道少于两个时警告）。
+- **外部哨兵** `ops sentinel`：在 VPS 上作为 systemd 用户服务运行（模板 `deploy/sentinel/ops-sentinel.service`、配置样例 `deploy/sentinel/config.yaml.example`），每 60 秒检查健康地址（超时 10 秒），连续 3 次失败发"服务器失联"、失联期间每 30 分钟提醒、恢复后发"服务器已恢复"并附时长，启动时发"哨兵已启动"（可关闭）；只允许 Bark 与 Server酱，凭证在 `~/.config/ops-sentinel/secrets.yaml`（0600）；`--check` 校验配置、`--test` 发测试消息。部署见部署指南。
+
+### 新增（SPEC-0006 A1：告警引擎）
+
+- **告警**（`internal/alert`）：十条内置规则（`unit_down`、`unit_should_stop`、`unit_unhealthy`、`unit_flapping`、`unit_missing`、`provider_unavailable`、`boot_not_ready`、`manager_restarted`、新增的 `disk_usage` 与 `access_path_degraded`），订阅事件总线评估，另每分钟按当前状态全量评估一次作为兜底；生命周期 `pending` → `firing` → `acknowledged` → `resolved`，指纹 = 规则 + 目标，`pending` 只在内存、条件消失不留记录。SQLite 迁移 5 增加 `alerts`、`alert_timeline`、`silences`、`alert_meta`。管理器重启后活动告警按当前状态恢复，不重复通知。
+- 规则默认值在代码里，`$OPS_HOME/alerts.d/<规则>.yaml` 只存覆盖的字段；内置规则只能停用。受保护服务和接入通道的服务类告警升一级。`access_path_degraded` 复用看门狗的 `frp_all_running` 探测（移到 `internal/probe`），可用 `ignore_proxies` 忽略代理；`disk_usage` 由采样器用 `statfs` 每分钟采样。
+- 抑制与静默：手动暂停不告警、开机宽限期（只记录，开机报告汇总）、依赖抑制（注明是哪个依赖）、按服务 / 来源 / 规则 / 严重程度的静默（到期自动解除）、重复提醒（critical 30 分钟、warning 2 小时）、同一渠道 10 秒合并。
+- **通知**（`internal/notify`）：`qq`（OneBot 11 HTTP）、`bark`、`serverchan`、`webhook`（HMAC-SHA256 签名）四种渠道；配置在 `$OPS_HOME/notify.yaml`，密钥只在 `$OPS_HOME/secrets.yaml`（0600）并以 `secret_ref` 引用，任何接口都不返回原文（有测试遍历所有读接口）。渠道可声明 `depends_on_unit`（QQ 依赖 NapCat），该服务不在运行时自动只走其它渠道；发送失败指数退避重试 3 次，最终失败记时间线并发布 `notify.failed`。夜间免打扰默认 23:00–08:00 只发 `critical`，结束时发"夜间汇总"。消息格式 `🔴 critical · 迅雷 · 反复重启` + 原因 + 时间 + 面板链接（`public_url`）。
+- **开机报告**：开机会话结束时，全部就绪发 `info` 报告（默认推送 QQ），有服务没就绪由 `boot_not_ready` 以 `critical` 推送；新开机且上次管理器没有正常退出时注明可能断电（`run/manager.state`）；模拟开机标注"模拟"。
+- 接口（先改 `api/openapi.yaml`）：`GET /alerts`、`GET /alerts/{id}`、`POST /alerts/{id}/ack`、`GET /alert-rules`、`PUT /alert-rules/{name}`、`GET/POST/DELETE /silences`、`GET/PUT /notify/channels`、`GET/PUT /notify/routes`、`POST /notify/channels/{name}/test`，权限 `alerts:read` / `alerts:ack` / `alerts:rules`，只读接口按资源范围过滤。事件 `alert.pending`、`alert.fired`、`alert.acknowledged`、`alert.resolved`、`alert.suppressed`、`notify.failed`。
+- 开发：`cmd/fake-notify`（`make fake-notify`）是本地伪造的通知接收端，开发实例的渠道全部指向它，见开发指南。
+
 ### 新增（SPEC-0005 A4：接入通道）
 
 - 单元属性 `spec.access_path: true`（ADR-0013）：自动包含 `protected` 的全部行为，只有管理员会话或本机通道能设置（令牌得到 `403`）。实例配置 `policy.access_path`（`locked` / `confirm` / `off`，默认 `confirm`）与 `policy.access_path_recovery_timeout`（默认 30s），**只能改配置文件后重载或重启面板**；有测试遍历所有路由，证明没有任何接口能改这个档位，单元文档里写 `policy` 也是未知字段。

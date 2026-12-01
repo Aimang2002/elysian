@@ -27,6 +27,19 @@ import type {
   AdoptRequest,
   DiscoveredList,
   ObjectRef,
+  Alert,
+  AlertPage,
+  AlertQuery,
+  AlertRule,
+  AlertRuleUpdate,
+  AlertTimelineEntry,
+  ChannelTestResult,
+  NotifyChannels,
+  NotifyChannelsUpdate,
+  NotifyRoutes,
+  NotifyRoutesUpdate,
+  Silence,
+  SilenceRequest,
 } from './types'
 
 /** Path of a unit; ids are node/provider/name and map to three segments. */
@@ -160,6 +173,23 @@ export const api = {
     request<Job>('POST', '/discovered/adopt', { body: { items } }),
   ignoreBatch: (objects: ObjectRef[]) =>
     request<Job>('POST', '/discovered/ignore', { body: { items: objects.map((object) => ({ object })) } }),
+
+  listAlerts: (q: AlertQuery = {}) => request<AlertPage>('GET', '/alerts', { query: { ...q } }),
+  getAlert: (id: string) =>
+    request<{ alert: Alert; timeline: AlertTimelineEntry[] }>('GET', `/alerts/${encodeURIComponent(id)}`),
+  ackAlert: (id: string) => request<Alert>('POST', `/alerts/${encodeURIComponent(id)}/ack`),
+  listAlertRules: () => request<{ items: AlertRule[]; problems: string[] }>('GET', '/alert-rules'),
+  putAlertRule: (name: string, body: AlertRuleUpdate) =>
+    request<AlertRule>('PUT', `/alert-rules/${encodeURIComponent(name)}`, { body }),
+  listSilences: () => request<{ items: Silence[] }>('GET', '/silences'),
+  createSilence: (body: SilenceRequest) => request<Silence>('POST', '/silences', { body }),
+  deleteSilence: (id: string) => request<void>('DELETE', `/silences/${encodeURIComponent(id)}`),
+  getChannels: () => request<NotifyChannels>('GET', '/notify/channels'),
+  putChannels: (body: NotifyChannelsUpdate) => request<NotifyChannels>('PUT', '/notify/channels', { body }),
+  getRoutes: () => request<NotifyRoutes>('GET', '/notify/routes'),
+  putRoutes: (body: NotifyRoutesUpdate) => request<NotifyRoutes>('PUT', '/notify/routes', { body }),
+  testChannel: (name: string) =>
+    request<ChannelTestResult>('POST', `/notify/channels/${encodeURIComponent(name)}/test`),
 
   listTokens: () => request<{ items: Token[] }>('GET', '/tokens'),
   createToken: (req: TokenCreateRequest) => request<TokenCreated>('POST', '/tokens', { body: req }),

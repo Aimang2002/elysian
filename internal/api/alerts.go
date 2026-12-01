@@ -1,0 +1,381 @@
+package api
+
+import (
+	"net/http"
+	"slices"
+	"strconv"
+	"time"
+
+	"github.com/Aimang2002/operations/internal/alert"
+	"github.com/Aimang2002/operations/internal/core"
+)
+
+// Alerting endpoints (SPEC-0006 3.6). Read endpoints filter by the
+// principal's resource scope of alerts:read (ADR-0014): alerts about a unit
+// need the unit, alerts about a provider need the provider, the others
+// (disk, boot, manager) need an unrestricted alerts:read.
+
+func (s *Server) alerts() (*alert.Manager, error) {
+	if s.d.Alerts == nil {
+		return nil, core.NewError(core.CodeUnsupported, "alerting is not available")
+	}
+	return s.d.Alerts, nil
+}
+
+// alertVisible returns whether the request's principal may see an alert.
+func (s *Server) alertVisible(r *http.Request) func(core.Alert) bool {
+	p := infoFrom(r.Context()).principal
+	if p.Kind == core.PrincipalUser || p.Kind == core.PrincipalSystem {
+		return func(core.Alert) bool { return true }
+	}
+	stmts := p.EffectiveStatements()
+	allowAll := func(match func(core.Resources) bool) bool {
+		for _, st := range stmts {
+			if st.Effect == core.EffectDeny && slices.Contains(st.Permissions, core.PermAlertsRead) && match(st.Resources) {
+				return false
+			}
+		}
+		for _, st := range stmts {
+			if st.Effect == core.EffectAllow && slices.Contains(st.Permissions, core.PermAlertsRead) && match(st.Resources) {
+				return true
+			}
+		}
+		return false
+	}
+	return func(a core.Alert) bool {
+		switch {
+		case !a.Unit.IsZero():
+			return core.CheckStatements(stmts, core.PermAlertsRead, []core.UnitID{a.Unit}).Allowed
+		case a.RuleID == alert.RuleProviderUnavailable:
+			return allowAll(func(res core.Resources) bool { return res.CoversProvider(a.Target) })
+		default:
+			return allowAll(func(res core.Resources) bool { return res.All })
+		}
+	}
+}
+
+func alertQuery(r *http.Request) core.AlertQuery {
+	q := r.URL.Query()
+	var out core.AlertQuery
+	for _, v := range splitList(q.Get("state")) {
+		out.States = append(out.States, core.AlertState(v))
+	}
+	for _, v := range splitList(q.Get("severity")) {
+		out.Severities = append(out.Severities, core.Severity(v))
+	}
+	out.Units = splitList(q.Get("unit"))
+	out.Rules = splitList(q.Get("rule"))
+	return out
+}
+
+// AlertCounts are the visible active alerts by state; Unacknowledged is
+// the navigation badge (firing and not acknowledged).
+type AlertCounts struct {
+	Pending        int `json:"pending"`
+	Firing         int `json:"firing"`
+	Acknowledged   int `json:"acknowledged"`
+	Unacknowledged int `json:"unacknowledged"`
+}
+
+func (s *Server) listAlerts(w http.ResponseWriter, r *http.Request) error {
+	m, err := s.alerts()
+	if err != nil {
+		return err
+	}
+	limit, err := limitParam(r, 100, 500)
+	if err != nil {
+		return err
+	}
+	offset, err := int64Cursor(r)
+	if err != nil {
+		return err
+	}
+	q := alertQuery(r)
+	for _, st := range q.States {
+		switch st {
+		case core.AlertPending, core.AlertFiring, core.AlertAcknowledged, core.AlertResolved, "active":
+		default:
+			return core.Errorf(core.CodeInvalidArgument, "unknown state %q (pending, firing, acknowledged, resolved, active)", st)
+		}
+	}
+	for _, sev := range q.Severities {
+		if !sev.Valid() {
+			return core.Errorf(core.CodeInvalidArgument, "unknown severity %q", sev)
+		}
+	}
+	all, err := m.List(r.Context(), q)
+	if err != nil {
+		return err
+	}
+	visible := s.alertVisible(r)
+	items := make([]core.Alert, 0, len(all))
+	for _, a := range all {
+		if visible(a) {
+			items = append(items, a)
+		}
+	}
+	var counts AlertCounts
+	for _, a := range m.Active() {
+		if !visible(a) {
+			continue
+		}
+		switch a.State {
+		case core.AlertPending:
+			counts.Pending++
+		case core.AlertFiring:
+			counts.Firing++
+			counts.Unacknowledged++
+		case core.AlertAcknowledged:
+			counts.Acknowledged++
+		}
+	}
+	resp := map[string]any{"counts": counts}
+	if int(offset) < len(items) {
+		items = items[offset:]
+	} else {
+		items = []core.Alert{}
+	}
+	if len(items) > limit {
+		items = items[:limit]
+		resp["next_cursor"] = encodeCursor(strconv.FormatInt(offset+int64(limit), 10))
+	}
+	resp["items"] = items
+	writeJSON(w, http.StatusOK, resp)
+	return nil
+}
+
+func (s *Server) getAlert(w http.ResponseWriter, r *http.Request) error {
+	m, err := s.alerts()
+	if err != nil {
+		return err
+	}
+	a, tl, err := m.Get(r.Context(), r.PathValue("alert_id"))
+	if err != nil {
+		return err
+	}
+	if !s.alertVisible(r)(a) {
+		return core.Errorf(core.CodeNotFound, "alert %q not found", r.PathValue("alert_id"))
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"alert": a, "timeline": tl})
+	return nil
+}
+
+func (s *Server) ackAlert(w http.ResponseWriter, r *http.Request) error {
+	m, err := s.alerts()
+	if err != nil {
+		return err
+	}
+	id := r.PathValue("alert_id")
+	cur, _, err := m.Get(r.Context(), id)
+	if err != nil {
+		return err
+	}
+	if !s.alertVisible(r)(cur) {
+		return core.Errorf(core.CodeNotFound, "alert %q not found", id)
+	}
+	if !cur.Unit.IsZero() {
+		info := infoFrom(r.Context())
+		if g := core.CheckStatements(info.principal.EffectiveStatements(), core.PermAlertsAck, []core.UnitID{cur.Unit}); !g.Allowed &&
+			info.principal.Kind != core.PrincipalUser {
+			return core.Errorf(core.CodeForbidden, "%s", g.Reason).WithDetail("permission", string(core.PermAlertsAck))
+		}
+	}
+	a, err := m.Ack(r.Context(), id, principalString(r))
+	if err != nil {
+		return err
+	}
+	if info := infoFrom(r.Context()); info.audit != nil {
+		info.audit.details = map[string]any{"alert_id": id, "rule": a.RuleID, "target": a.Target}
+	}
+	writeJSON(w, http.StatusOK, a)
+	return nil
+}
+
+func (s *Server) listAlertRules(w http.ResponseWriter, r *http.Request) error {
+	m, err := s.alerts()
+	if err != nil {
+		return err
+	}
+	writeJSON(w, http.StatusOK, m.Rules())
+	return nil
+}
+
+func (s *Server) putAlertRule(w http.ResponseWriter, r *http.Request) error {
+	m, err := s.alerts()
+	if err != nil {
+		return err
+	}
+	var o alert.RuleOverride
+	if err := decodeJSON(r, &o, false); err != nil {
+		return err
+	}
+	rule, err := m.PutRule(r.Context(), r.PathValue("name"), o)
+	if err != nil {
+		return err
+	}
+	if info := infoFrom(r.Context()); info.audit != nil {
+		info.audit.details = map[string]any{"rule": rule.ID, "enabled": rule.Enabled, "severity": rule.Severity, "for": rule.For.String()}
+	}
+	writeJSON(w, http.StatusOK, rule)
+	return nil
+}
+
+func (s *Server) listSilences(w http.ResponseWriter, r *http.Request) error {
+	m, err := s.alerts()
+	if err != nil {
+		return err
+	}
+	list, err := m.Silences(r.Context(), boolParam(r, "all"))
+	if err != nil {
+		return err
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": list})
+	return nil
+}
+
+// silenceRequest is POST /silences: an end time or a duration.
+type silenceRequest struct {
+	Match    core.SilenceMatch `json:"match"`
+	EndsAt   time.Time         `json:"ends_at,omitzero"`
+	Duration core.Duration     `json:"duration,omitempty"`
+	Comment  string            `json:"comment,omitempty"`
+}
+
+func (s *Server) createSilence(w http.ResponseWriter, r *http.Request) error {
+	m, err := s.alerts()
+	if err != nil {
+		return err
+	}
+	var req silenceRequest
+	if err := decodeJSON(r, &req, false); err != nil {
+		return err
+	}
+	if req.EndsAt.IsZero() == (req.Duration == 0) {
+		return core.NewError(core.CodeInvalidArgument, "give exactly one of ends_at and duration")
+	}
+	// A token limited to some units may only silence those units.
+	info := infoFrom(r.Context())
+	if info.principal.Kind != core.PrincipalUser {
+		var ids []core.UnitID
+		for _, u := range req.Match.Units {
+			id, err := core.ParseUnitID(u)
+			if err != nil {
+				return core.Errorf(core.CodeInvalidArgument, "unit %q is not a unit id", u)
+			}
+			ids = append(ids, id)
+		}
+		if len(ids) == 0 {
+			ids = nil
+		}
+		if g := core.CheckStatements(info.principal.EffectiveStatements(), core.PermAlertsAck, ids); !g.Allowed {
+			return core.Errorf(core.CodeForbidden, "%s", g.Reason).WithDetail("permission", string(core.PermAlertsAck))
+		}
+	}
+	end := req.EndsAt
+	if req.Duration > 0 {
+		end = s.d.Clock.Now().Add(req.Duration.D())
+	}
+	sl, err := m.CreateSilence(r.Context(), core.Silence{Match: req.Match, EndsAt: end, Comment: req.Comment, CreatedBy: principalString(r)})
+	if err != nil {
+		return err
+	}
+	if info.audit != nil {
+		info.audit.details = map[string]any{"silence_id": sl.ID, "ends_at": sl.EndsAt, "match": sl.Match}
+	}
+	writeJSON(w, http.StatusCreated, sl)
+	return nil
+}
+
+func (s *Server) deleteSilence(w http.ResponseWriter, r *http.Request) error {
+	m, err := s.alerts()
+	if err != nil {
+		return err
+	}
+	id := r.PathValue("silence_id")
+	if err := m.DeleteSilence(r.Context(), id); err != nil {
+		return err
+	}
+	if info := infoFrom(r.Context()); info.audit != nil {
+		info.audit.details = map[string]any{"silence_id": id}
+	}
+	w.WriteHeader(http.StatusNoContent)
+	return nil
+}
+
+func (s *Server) getChannels(w http.ResponseWriter, r *http.Request) error {
+	m, err := s.alerts()
+	if err != nil {
+		return err
+	}
+	writeJSON(w, http.StatusOK, m.Channels())
+	return nil
+}
+
+func (s *Server) putChannels(w http.ResponseWriter, r *http.Request) error {
+	m, err := s.alerts()
+	if err != nil {
+		return err
+	}
+	var doc alert.ChannelsDoc
+	if err := decodeJSON(r, &doc, false); err != nil {
+		return err
+	}
+	v, err := m.PutChannels(r.Context(), doc)
+	if err != nil {
+		return err
+	}
+	if info := infoFrom(r.Context()); info.audit != nil {
+		names := make([]string, 0, len(doc.Channels))
+		for _, c := range doc.Channels {
+			names = append(names, c.Name)
+		}
+		info.audit.details = map[string]any{"channels": names}
+	}
+	writeJSON(w, http.StatusOK, v)
+	return nil
+}
+
+func (s *Server) getRoutes(w http.ResponseWriter, r *http.Request) error {
+	m, err := s.alerts()
+	if err != nil {
+		return err
+	}
+	writeJSON(w, http.StatusOK, m.Routes())
+	return nil
+}
+
+func (s *Server) putRoutes(w http.ResponseWriter, r *http.Request) error {
+	m, err := s.alerts()
+	if err != nil {
+		return err
+	}
+	var doc alert.RoutesDoc
+	if err := decodeJSON(r, &doc, false); err != nil {
+		return err
+	}
+	v, err := m.PutRoutes(r.Context(), doc)
+	if err != nil {
+		return err
+	}
+	if info := infoFrom(r.Context()); info.audit != nil {
+		info.audit.details = map[string]any{"routes": len(doc.Routes), "quiet_hours": doc.QuietHours}
+	}
+	writeJSON(w, http.StatusOK, v)
+	return nil
+}
+
+func (s *Server) testChannel(w http.ResponseWriter, r *http.Request) error {
+	m, err := s.alerts()
+	if err != nil {
+		return err
+	}
+	res, err := m.TestChannel(r.Context(), r.PathValue("name"), principalString(r))
+	if err != nil {
+		return err
+	}
+	if info := infoFrom(r.Context()); info.audit != nil {
+		info.audit.details = map[string]any{"channel": res.Channel, "ok": res.OK}
+	}
+	writeJSON(w, http.StatusOK, res)
+	return nil
+}

@@ -123,6 +123,16 @@
 - `providers[].reason_code` 除与服务状态相同的原因码（如 `docker_unavailable`）外，还有 `not_asked_yet`（刚启动，还没问过这个来源，客户端不当作不可用）和 `provider_unavailable`（来源返回了没有原因码的错误，`detail`）。
 - 收件箱的内容变化时发布 `discovered.changed`。
 
+### 告警与通知（M4）
+
+- `GET /alerts` 按 `state`（`pending`、`firing`、`acknowledged`、`resolved`，或 `active` 表示前三者）、`severity`、`unit`、`rule` 筛选（逗号分隔），最新的在前，带 `counts`（可见的活动告警按状态计数，`unacknowledged` 是导航角标）。`pending` 的告警只在内存里，同样列出。`GET /alerts/{id}` 返回 `{alert, timeline}`。
+- 告警的 `suppressed`（`code`：`boot_grace` 开机中、`dependency` 依赖已在告警，带 `unit`、`alert_id`）和 `silenced_by`（静默 id）说明它为什么没有单独通知；时间线条目的 `kind` 有 `pending`、`fired`、`notified`、`notify_failed`、`held`（夜间攒进汇总）、`no_channel`（`detail`：`no_route` / `no_available_channel`）、`channel_skipped`（`channel` 与原因）、`suppressed`、`silenced`、`escalated`、`acknowledged`、`resolved`；通知类条目用 `reminder`、`recovery` 标出重复提醒和恢复通知。
+- `POST /alerts/{id}/ack`：`firing` → `acknowledged`；对已确认的再确认原样返回；`pending` 或已恢复的是 `conflict`。`manager_restarted` 这类一次性告警确认即恢复。
+- `PUT /alert-rules/{name}` 只改给出的字段（`enabled`、`severity`、`for`、`params`），把与默认不同的部分写进 `$OPS_HOME/alerts.d/<name>.yaml`；未知规则 `not_found`，未知参数或越界值 `invalid_argument`。
+- `POST /silences` 要求至少一个匹配项（`units`、`providers`、`rules`、`severities`），`ends_at` 与 `duration` 二选一，最长 90 天；受资源范围限制的令牌只能静默范围内的服务。`DELETE /silences/{id}` 立即解除。
+- `GET /notify/channels` 返回渠道配置（只有 `secret_ref`，**从不返回密钥**）、`secret_configured`、`available` 与 `unavailable_reason`（`disabled`、`unknown_type`、`invalid`、`secrets_file`、`secret_missing`、`dependency_missing`、`dependency_down`）、最近一次发送结果 `status`；`secrets_problem` 说明 `secrets.yaml` 不能用的原因（例如权限不是 0600）。`PUT /notify/channels` 替换渠道、`public_url` 与 `sentinel_note`，路由引用了被删除的渠道时拒绝。`GET /notify/routes` 带 `warnings`（`critical_single_channel`：通用的 critical 路由可用渠道少于两个）和服务器时区；`PUT /notify/routes` 替换路由与夜间时段。
+- `POST /notify/channels/{name}/test` 立即发一条测试消息（一次尝试、不合并、不受夜间时段限制），返回 `{ok, error, reason, duration_ms}`；渠道不可用时 `ok: false` 并给出 `reason`，不是 HTTP 错误。结果记为渠道的最近一次发送。
+
 ### 分组、批量操作与开机（M1）
 
 - **分组**是 `groups.d/<name>.yaml` 里的声明式对象（`kind: Group`，`metadata.title`、`spec.order`、`spec.description`）。`PUT /groups/{name}` 写定义、`DELETE /groups/{name}` 删定义，都不改任何服务。`GET /groups` 的顺序：已定义的按 `order`、再按名称；随后是服务引用了但没有定义的（`defined: false`，按名称）；最后是未分组（名称为空）。手改 `groups.d/` 下的文件在下次读取时生效（不推送事件）；通过接口修改时推送 `groups.changed`。
@@ -189,6 +199,9 @@
 | `boot.settled` | `boot_id`、`total`、`ready`、`not_ready`、`failed`（同 `not_ready`，兼容 M0）、`duration_seconds` |
 | `groups.changed` | `name`、`change`：`put` / `delete` |
 | `discovered.changed` | 收件箱的对象、属性或来源可用性变化：`count`（未纳管且未忽略的总数）、`providers`（每个来源的数量） |
+| `alert.pending` / `alert.fired` / `alert.acknowledged` / `alert.resolved` | 事件的 `unit` 是告警的服务（有的话）；`data`：`alert_id`、`rule`、`severity`、`target`、`state`、`summary`，确认时另有 `by` |
+| `alert.suppressed` | 同上，另有 `code`（`boot_grace`、`dependency`、`silenced`）与 `by_unit` 或 `silence_id` |
+| `notify.failed` | `channel`、`error`（不含密钥）、`alert_ids`；渠道测试失败时是 `test: true` |
 | `auth.login` | `username`、`source` |
 | `auth.failed` | `username`、`source`、`locked`（是否因此被锁定） |
 | `stream.reset` | 只出现在 SSE 流里，不落库：`reason` |
@@ -207,6 +220,9 @@
 | `DELETE /units/{id}` | `units:delete` | R3 |
 | `PUT /groups/{name}`、`DELETE /groups/{name}` | `groups:write` | R2 |
 | `POST /discovered/...`（纳管、忽略、取消忽略，单个与批量） | `inbox:manage` | R3 |
+| `GET /alerts`、`GET /alerts/{id}`、`GET /alert-rules`、`GET /silences`、`GET /notify/channels`、`GET /notify/routes` | `alerts:read`（按资源范围过滤） | R0 |
+| `POST /alerts/{id}/ack`、`POST /silences`、`DELETE /silences/{id}` | `alerts:ack` | R1 |
+| `PUT /alert-rules/{name}`、`PUT /notify/channels`、`PUT /notify/routes`、`POST /notify/channels/{name}/test` | `alerts:rules` | R3 |
 | `GET/POST /tokens`、`DELETE /tokens/{token_id}` | `tokens:manage`（禁区：只有 `user`） | forbidden |
 | `POST /auth/login`、`/auth/logout`、`GET /auth/me`、`GET /healthz`、`POST /auth/password` | `none` | R0 |
 

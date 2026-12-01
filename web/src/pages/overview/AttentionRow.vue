@@ -10,6 +10,7 @@ import { useI18n } from 'vue-i18n'
 import { RouterLink } from 'vue-router'
 
 import type { UnitView } from '@/api/types'
+import AlertMarker from '@/components/AlertMarker.vue'
 import UnitActionDialog from '@/components/UnitActionDialog.vue'
 import { useNarrow } from '@/composables/useNarrow'
 import { useUnitActions } from '@/composables/useUnitActions'
@@ -57,6 +58,7 @@ const buttons = computed(() =>
         <RouterLink :to="unitRoute(unit.id)" class="title" data-unit-link>{{ title }}</RouterLink>
         <span class="where mono">{{ where }}</span>
         <span class="chip" data-reason-chip>{{ t(p.label) }}</span>
+        <AlertMarker :unit="unit.id" />
       </span>
       <span v-if="detail" class="detail" :title="detail">{{ detail }}</span>
     </div>

@@ -14,7 +14,7 @@
 | M2 | Docker 接入与纳管 | [SPEC-0003](specs/0003-m2-docker.md) | 已完成 |
 | UI | 界面重做 | [SPEC-0004](specs/0004-ui-redesign.md) | 已完成 |
 | M3 | systemd 接入、跨范围依赖、接入通道、权限地基、切换下线旧管理器 | [SPEC-0005](specs/0005-m3-systemd.md) | 已完成 |
-| M4 | 告警与通知 | 待写 | 未开始 |
+| M4 | 告警与通知、开机报告、VPS 外部哨兵 | [SPEC-0006](specs/0006-m4-alerting.md) | 已完成 |
 | M5 | AI 接入 | 待写 | 未开始 |
 | M6 | 多节点、插件、自动处置 | 待写 | 未开始 |
 

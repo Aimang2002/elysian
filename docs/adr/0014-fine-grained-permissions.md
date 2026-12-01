@@ -156,8 +156,8 @@
 | 阶段 | 内容 |
 |---|---|
 | M3 | 权限词表；所有操作标注 `x-ops-permission`，并有测试强制；授权语句（只支持 `allow` 和 `deny`）、资源范围（全部 / 来源 / 指定服务）；令牌强制过期与密钥前缀；三个预设模板及老令牌迁移；`/auth/me` 的 `effective_permissions`；`access_path:close`（ADR-0013 需要）；界面上逐行选择权限的令牌创建页 |
-| M4（告警） | `system` 主体；运行手册与告警的即时授权；`alerts:*` 权限 |
-| M5（AI） | `require_approval` 效果与审批流；全部条件（预算、冷却、影响范围、时段、来源 IP、`require_plan`）；`agent` 主体、长期凭证换会话凭证、委托；`/policy/explain`；MCP 工具按权限过滤；AI 档位模板 |
+| M4（告警） | `alerts:*` 权限；告警事件进事件流（2026-11-30 经 SPEC-0006 调整：`system` 主体、运行手册与告警的即时授权移到 M5） |
+| M5（AI） | `system` 主体、运行手册与告警的即时授权（自动处置）；`require_approval` 效果与审批流；全部条件（预算、冷却、影响范围、时段、来源 IP、`require_plan`）；`agent` 主体、长期凭证换会话凭证、委托；`/policy/explain`；MCP 工具按权限过滤；AI 档位模板 |
 
 M3 先把词表、标注和判定顺序定下来。之后只是往判定链上加步骤，不需要回头改业务接口，和 M0 先铺好策略调用点的思路一样（ADR-0008）。
 

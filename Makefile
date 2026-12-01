@@ -9,7 +9,7 @@ TESTFLAGS ?= -race -timeout 600s
 OPS_HOME  ?= $(CURDIR)/.dev
 GO_DIRS   := cmd internal
 
-.PHONY: all build build-go test lint fmt-check vet depcheck web web-gen web-fixtures web-check check dev install fake-docker fake-systemd clean
+.PHONY: all build build-go test lint fmt-check vet depcheck web web-gen web-fixtures web-check check dev install fake-docker fake-systemd fake-notify clean
 
 all: build
 
@@ -86,6 +86,13 @@ fake-systemd:
 	CGO_ENABLED=0 go build -o bin/fake-systemd ./cmd/fake-systemd
 	@mkdir -p $(OPS_HOME)
 	./bin/fake-systemd serve -dir $(OPS_HOME)/fake-systemd
+
+## fake-notify: build bin/fake-notify and run a fake notification receiver (OneBot, Bark, Server酱,
+##              webhook) on 127.0.0.1:7791 for the dev instance's channels; messages in .dev/fake-notify
+fake-notify:
+	CGO_ENABLED=0 go build -o bin/fake-notify ./cmd/fake-notify
+	@mkdir -p $(OPS_HOME)
+	./bin/fake-notify -listen 127.0.0.1:7791 -dir $(OPS_HOME)/fake-notify
 
 ## clean: remove build outputs
 clean:

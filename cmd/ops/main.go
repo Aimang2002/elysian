@@ -25,6 +25,7 @@ daemon and local administration (no running manager needed):
   admin init [--username U]   create the first admin account and the local CLI token
   admin passwd [--username U] change an account password
   import-legacy --from DIR    convert old services.d/*.json into units.d/*.yaml
+  sentinel [--config F]       external watchdog for another machine (VPS): notify when the panel is unreachable
   version                     print the version
 
 API clients (use $OPS_TOKEN or $OPS_HOME/cli-token, and $OPS_SERVER or the running manager):
@@ -57,6 +58,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return serve(args[1:], stderr)
 	case "admin":
 		err = adminCmd(args[1:], stdin, stdout, stderr)
+	case "sentinel":
+		err = sentinelCmd(args[1:], stdout, stderr)
 	case "import-legacy":
 		err = importLegacy(args[1:], stdout, stderr)
 	case "status":

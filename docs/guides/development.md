@@ -128,6 +128,55 @@ OPS_HOME=$PWD/.dev ./bin/ops logs -f some-unit
 - **演示单元**：用户级 `demo-sysd-web`（运行、已启用、`Restart=always`、有错误日志）、`demo-sysd-worker`（停止、未启用）、`demo-sysd-failed`（失败，退出码 2）、`demo-sysd-flappy`（反复重启）、`demo-sysd-gone`（单元文件不存在，Spec 指向 `demo-sysd-missing.service`）；系统级 `cron.service`、`demo-system-nginx.service`（只读，日志没有权限）。另有跨 Provider 依赖的示例 `demo-dep-api`（process 服务，依赖 `local/systemd/demo-sysd-worker`，自动修复打开）：后台任务停着时它显示"等待依赖"，启动后台任务后它被自动拉起；启动它时勾"带上依赖"会先启动后台任务。不纳管的 `inbox-notes.service`、`Inbox-Backup.service`、模板 `inbox-tunnel@.service` 的实例 `inbox-tunnel@home.service` 出现在收件箱；`dbus.service`、`gnome-keyring-daemon.service` 的单元文件在 `/usr/lib/systemd/user/`，不出现。每个单元的环境变量里有假密钥 `fake-secret-5d2e8b17-not-a-real-key`，伪造的 systemd 从不把它返回给 Provider。
 - 需要在真实 systemd 上核对时，只能用临时的 `opstest-*.service`（内容为 sleep 循环），每次先经所有者批准，用完删除（SPEC-0005 第 5 节）。
 
+### 伪造的通知接收端与开发实例的告警
+
+伪造接收端 `cmd/fake-notify` 还在 `127.0.0.1:7792` 监听明文 SMTP（`-smtp` 可改，空值关闭），收到的邮件同样记到 `messages.jsonl`，`service` 为 `email`。开发用的哨兵配置 `.dev/sentinel/config.yaml` 用 `security: none` 指向它（只有回环地址允许明文）。
+
+开发和测试**从不向真实的通知服务发请求**（NapCat、`api.day.app`、`sctapi.ftqq.com`、任何外部 webhook）。代码里的默认服务器地址是真实的，所以开发实例的每个渠道都必须显式指向本地的伪造接收端；默认的 `qq` 渠道没有地址和 QQ 号，在填好之前不可用。
+
+- **Go 测试**：`internal/alert` 和 `internal/notify` 的测试用 `httptest` 起本地接收端，断言请求的方法、路径、请求体、令牌和 webhook 签名；`internal/api/alerts_test.go` 遍历所有读接口，断言响应里不出现假凭证。告警逻辑用手动推进的时钟（`testClock`）表驱动测试，不 sleep 等待。
+- **伪造接收端** `cmd/fake-notify`：`make fake-notify` 前台运行；后台运行并记下 pid：
+
+  ```bash
+  go build -o bin/fake-notify ./cmd/fake-notify
+  setsid nohup ./bin/fake-notify -listen 127.0.0.1:7791 -dir .dev/fake-notify -webhook-key dev-fake-hmac-key > .dev/fake-notify.log 2>&1 < /dev/null &
+  echo $! > .dev/fake-notify.pid
+  ```
+
+  它像真实服务一样应答（OneBot 的 `retcode`、Bark 的 `code: 200`、Server酱的 `code: 0`），把每条消息追加到 `.dev/fake-notify/messages.jsonl`，路径里的密钥只记长度。查看收到的消息：`curl -s http://127.0.0.1:7791/`（纯文本，最新的在前）或 `curl -s http://127.0.0.1:7791/messages`（JSON）；`curl -X POST 'http://127.0.0.1:7791/control/fail?n=4'` 让接下来 4 个请求返回 500（看重试和 `notify.failed`），`POST /control/clear` 清空记录。`-webhook-key` 给出时校验 webhook 签名，结果记在每条消息的 `auth`。
+- **开发实例的配置**：`.dev/secrets.yaml`（权限 0600）只放假凭证，例如 `onebot_token: dev-fake-onebot-token`、`bark_key: dev-fake-bark-key`、`serverchan_key: dev-fake-sendkey`、`webhook_key: dev-fake-hmac-key`；`.dev/notify.yaml` 把渠道指向接收端：
+
+  ```yaml
+  public_url: http://127.0.0.1:7790
+  channels:
+    - {name: qq, type: qq, url: http://127.0.0.1:7791/qq, secret_ref: onebot_token, group_id: "20002"}
+    - {name: bark, type: bark, url: http://127.0.0.1:7791/bark, secret_ref: bark_key}
+    - {name: serverchan, type: serverchan, url: http://127.0.0.1:7791/serverchan, secret_ref: serverchan_key}
+    - {name: webhook, type: webhook, url: http://127.0.0.1:7791/webhook, secret_ref: webhook_key}
+  routes:
+    - {name: critical, match: {severities: [critical]}, channels: [qq, bark, serverchan, webhook]}
+    - {name: warning, match: {severities: [warning]}, channels: [qq]}
+    - {name: boot-report, match: {rules: [boot_report]}, channels: [qq]}
+  quiet_hours: {enabled: true, start: "23:00", end: "08:00"}
+  ```
+
+  在设置页改渠道时同样只能填 `127.0.0.1:7791` 的地址。夜间时段内 `warning` 不推送（时间线记 `held`），早上 8 点后在接收端能看到"夜间汇总"。
+- **演示告警**：开发实例的演示服务自然会产生告警：`demo-broken`（应开未开）、`demo-crashy` 与 `demo-sysd-flappy`（反复重启，`critical`）、依赖 `demo-broken` 的 `demo-needs-broken`（被依赖抑制）、`demo-docker-gone` 与 `demo-sysd-gone`（对象不存在）。让一条告警恢复：`./bin/fake-docker ctl -control .dev/fake-docker.ctl stop demo-docker-web` 等两分钟出现"应开未开"，再在面板上启动它；或者把 `disk_usage` 的 `warning_percent` 临时调到比当前使用率低，再调回去。模拟开机（总览上的按钮或 `POST /dev/simulate-boot`）会在结束时发出标注"模拟"的开机报告。
+
+### 外部哨兵（`ops sentinel`）
+
+哨兵只在开发环境里测试，**不登录 VPS、不在 VPS 上做任何事**。`internal/sentinel` 的测试用本地的假健康接口和假 Bark / Server酱 / SMTP 接收端加手动时钟，覆盖"连续 3 次失败才通知、失联期间每 30 分钟提醒、恢复时附时长、启动自检"。需要手动看效果时，在 `.dev/sentinel/` 下写一份配置，健康地址指向开发实例、渠道指向 `fake-notify`：
+
+```yaml
+# .dev/sentinel/config.yaml
+url: http://127.0.0.1:7790/api/v1/healthz
+interval: 5s
+channels:
+  - {name: bark, type: bark, url: "http://127.0.0.1:7791/bark", secret_ref: bark_key}
+```
+
+`.dev/sentinel/secrets.yaml`（0600）写 `bark_key: dev-fake-bark-key`，然后 `./bin/ops sentinel --config .dev/sentinel/config.yaml --secrets .dev/sentinel/secrets.yaml --check`；去掉 `--check` 就在前台运行，停掉开发实例几次检查后，`curl -s http://127.0.0.1:7791/` 里会出现"服务器失联"。
+
 ### 对真实 Docker 只做只读核对
 
 服务器上的真实容器在跑机器人等服务。实现者对真实守护进程**只能**做列出容器、查看容器、单次资源、事件、版本这些只读调用来核对数据格式；**不读真实容器的日志**（可能有聊天内容），**不打印、不保存、不提交查看容器的返回**（里面有带密钥的环境变量，要看结构就只打印字段名），**不创建、修改、启动、停止、删除任何容器、镜像、卷或网络**。测试数据一律手写的假数据。
@@ -160,16 +209,20 @@ OPS_HOME=$PWD/.dev ./bin/ops logs -f some-unit
 
 ## 目录结构与各包职责
 
-依赖方向：`cmd/ops` → `internal/app` → 应用层（`jobs`、`reconcile`、`boot`、`policy`、`registry`）→ `core` ← 扩展点实现。`make depcheck` 强制检查。
+依赖方向：`cmd/ops` → `internal/app` → 应用层（`jobs`、`reconcile`、`boot`、`alert`、`policy`、`registry`）→ `core` ← 扩展点实现。`make depcheck` 强制检查。
 
 | 包 | 职责 |
 |---|---|
-| `cmd/ops` | 唯一入口：`serve`、`admin`、`import-legacy`、`version`，以及 API 客户端命令 `status`、`start`、`stop`、`restart`、`logs`、`apply`、`delete`、`token` |
+| `cmd/ops` | 唯一入口：`serve`、`admin`、`import-legacy`、`sentinel`（外部哨兵）、`version`，以及 API 客户端命令 `status`、`start`、`stop`、`restart`、`logs`、`apply`、`delete`、`token` |
 | `internal/core` | 领域模型（UnitID、Unit/Spec、Phase/Health/Intent/Sync 与 `ComputeSync`、Capability、Event、Job、Principal、错误码、时钟）、依赖图算法、全部扩展点接口和泛型注册表 `Registry[T]`。不导入仓库内任何其它包 |
 | `internal/app` | 组装层：创建所有注册表和存储、检测开机会话、装配 Unit 表、Job 引擎、调和器、健康检查调度器、认证服务、资源采样和 HTTP 接口，`Run` 启动后台循环并在就绪后开始监听 |
 | `internal/api` | HTTP 层：`/api/v1` 路由与中间件、统一错误、SSE、静态前端托管；与 `api/openapi.yaml` 一一对应 |
 | `internal/auth` | 本地账号（argon2id）、会话与 CSRF、API 令牌（`ops_pat_`、过期、模板与语句、迁移）、按来源的登录锁定 |
-| `internal/stats` | 资源统计环形缓冲 |
+| `internal/stats` | 资源统计环形缓冲；磁盘使用率采样（`statfs`） |
+| `internal/alert` | 告警（SPEC-0006）：内置规则、生命周期与持久化、抑制与静默、路由、重试、10 秒合并、夜间免打扰与汇总、开机报告；单一循环处理事件、定时与 API 操作 |
+| `internal/notify` | 通知渠道（`qq`、`bark`、`serverchan`、`webhook`）与 `secrets.yaml` 读取；错误里不出现密钥 |
+| `internal/sentinel` | 外部哨兵（`ops sentinel`）：健康检查、失联与恢复通知，只用邮件 / Bark / Server酱 |
+| `cmd/fake-notify` | 开发用的伪造通知接收端（见上文） |
 | `internal/client` | CLI 使用的 API 客户端（含 SSE 读取） |
 | `internal/legacy` | 旧 `services.d/*.json` 到 Unit Spec 的转换 |
 | `internal/webui` | 内嵌的前端构建（`internal/webui/dist`）与占位页 |

@@ -6,6 +6,7 @@ import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 
+import { useAlertsStore } from '@/stores/alerts'
 import { useDiscoveryStore } from '@/stores/discovery'
 import { useSessionStore } from '@/stores/session'
 import { useUnitsStore } from '@/stores/units'
@@ -17,6 +18,9 @@ const { t } = useI18n()
 const route = useRoute()
 const router = useRouter()
 const discovery = useDiscoveryStore()
+const alerts = useAlertsStore()
+const badge = (name: string): number =>
+  name === 'inbox' ? discovery.count : name === 'alerts' ? alerts.counts.unacknowledged : 0
 const session = useSessionStore()
 const units = useUnitsStore()
 
@@ -48,7 +52,7 @@ async function logout(): Promise<void> {
       >
         <span class="code">{{ n.code }}</span>
         <span class="label">{{ t(`nav.${n.name}`) }}</span>
-        <span v-if="n.name === 'inbox' && discovery.count > 0" class="badge">{{ discovery.count }}</span>
+        <span v-if="badge(n.name) > 0" class="badge">{{ badge(n.name) }}</span>
       </RouterLink>
       <div class="account" data-more-account>
         <span class="who"

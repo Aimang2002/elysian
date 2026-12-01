@@ -997,6 +997,218 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/alerts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List alerts
+         * @description Alerts newest first, including pending ones (kept only in memory until they fire). Filtered to the units and providers the principal's `alerts:read` covers; alerts about the disk, a boot or the manager need an unrestricted `alerts:read`. `counts` are the visible active alerts (the navigation badge is `unacknowledged`).
+         */
+        get: operations["listAlerts"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/alerts/{alert_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get one alert with its timeline
+         * @description The timeline: pending, fired, each channel notified (or failed, skipped, held for the morning digest), suppressed or silenced, acknowledged, resolved.
+         */
+        get: operations["getAlert"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/alerts/{alert_id}/ack": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Acknowledge an alert
+         * @description A firing alert becomes `acknowledged` and is no longer repeated; it still resolves (with a recovery notification) when its condition ends. One-shot alerts (`manager_restarted`) are resolved by acknowledging them. Acknowledging an acknowledged alert returns it unchanged; a pending or resolved one is a conflict.
+         */
+        post: operations["ackAlert"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/alert-rules": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the alert rules
+         * @description The built-in rules with the owner's overrides from `$OPS_HOME/alerts.d/*.yaml` applied. `problems` names rule files that were skipped.
+         */
+        get: operations["listAlertRules"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/alert-rules/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Change a rule
+         * @description Changes the given fields of a built-in rule (others keep their value) and writes the difference from the default to `alerts.d/<name>.yaml`. Built-in rules cannot be deleted, only disabled; disabling resolves the rule's alerts.
+         */
+        put: operations["putAlertRule"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/silences": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List silences
+         * @description Silences that have not ended yet (`all=true` adds ended ones).
+         */
+        get: operations["listSilences"];
+        put?: never;
+        /**
+         * Silence matching alerts
+         * @description Matching alerts are still recorded but not notified until the silence ends (it lifts by itself). At least one matcher; give `ends_at` or `duration` (at most 90 days). A token limited to some units may only silence those units.
+         */
+        post: operations["createSilence"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/silences/{silence_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * End a silence now
+         * @description Matching firing alerts that were never notified are notified on the next tick.
+         */
+        delete: operations["deleteSilence"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/notify/channels": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Notification channels
+         * @description The channels from `$OPS_HOME/notify.yaml` (defaults when it is missing). Secrets are never returned; `secret_configured` says whether `secrets.yaml` holds the referenced one.
+         */
+        get: operations["getNotifyChannels"];
+        /**
+         * Replace the notification channels
+         * @description Replaces the channels, the public URL used in links and the sentinel note. Channels name their secret with `secret_ref`; the secret itself goes into `secrets.yaml` on the server, never through the API. Routes must keep referring to existing channels.
+         */
+        put: operations["putNotifyChannels"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/notify/routes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Notification routes and quiet hours
+         * @description `warnings` flags a general critical route with fewer than two available channels (critical_single_channel).
+         */
+        get: operations["getNotifyRoutes"];
+        /**
+         * Replace the routes and quiet hours
+         * @description A notification goes to the union of the channels of every matching route.
+         */
+        put: operations["putNotifyRoutes"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/notify/channels/{name}/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Send a test message
+         * @description Sends one test message through the channel at once (one attempt, no coalescing, quiet hours ignored) and records the result as the channel's latest delivery. A channel that cannot be used answers `ok false` with the reason; it is not an HTTP error.
+         */
+        post: operations["testNotifyChannel"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -1865,6 +2077,206 @@ export interface components {
             details?: {
                 [key: string]: unknown;
             };
+        };
+        /** @enum {string} */
+        Severity: "info" | "warning" | "critical";
+        /** @enum {string} */
+        AlertState: "pending" | "firing" | "acknowledged" | "resolved";
+        Alert: {
+            id: string;
+            /** @description Rule and target; one active alert per fingerprint. */
+            fingerprint: string;
+            /** @description Rule name (unit_down */
+            rule: string;
+            /** @description Unit id for alerts about a unit. */
+            unit?: string;
+            /** @description Unit id, provider kind, path, boot id or `manager`. */
+            target: string;
+            severity: components["schemas"]["Severity"];
+            state: components["schemas"]["AlertState"];
+            /** @description Human-readable reason (Chinese). */
+            summary: string;
+            reason_code?: string;
+            reason_params?: {
+                [key: string]: string;
+            };
+            labels?: {
+                [key: string]: string;
+            };
+            /**
+             * Format: date-time
+             * @description When the condition was first seen.
+             */
+            starts_at: string;
+            /** Format: date-time */
+            fired_at?: string;
+            /** Format: date-time */
+            acknowledged_at?: string;
+            acknowledged_by?: string;
+            /** Format: date-time */
+            resolved_at?: string;
+            /** Format: date-time */
+            last_notified_at?: string;
+            notifications: number;
+            /** @description Why the alert is not notified on its own: boot_grace (a boot is in progress; the boot report summarizes) or dependency (`unit` already has a firing alert, `alert_id`). */
+            suppressed?: {
+                /** @enum {string} */
+                code: "boot_grace" | "dependency";
+                unit?: string;
+                alert_id?: string;
+            };
+            /** @description Id of the silence that mutes it. */
+            silenced_by?: string;
+        };
+        AlertCounts: {
+            pending: number;
+            firing: number;
+            acknowledged: number;
+            unacknowledged: number;
+        };
+        AlertTimelineEntry: {
+            id: number;
+            alert_id: string;
+            /** Format: date-time */
+            time: string;
+            /** @enum {string} */
+            kind: "pending" | "fired" | "notified" | "notify_failed" | "held" | "no_channel" | "channel_skipped" | "suppressed" | "silenced" | "escalated" | "acknowledged" | "resolved";
+            channel?: string;
+            reminder?: boolean;
+            recovery?: boolean;
+            /** @description notify_failed: the error (never a secret); channel_skipped: disabled, invalid, secrets_file, secret_missing, dependency_missing, dependency_down, undefined; no_channel: no_route or no_available_channel. */
+            detail?: string;
+            actor?: string;
+        };
+        AlertRule: {
+            name: string;
+            kind: string;
+            enabled: boolean;
+            builtin: boolean;
+            severity: components["schemas"]["Severity"];
+            /** @description How long the condition must hold before the alert fires ("2m0s"; "0s" at once). */
+            for: string;
+            /** @description disk_usage: mounts, warning_percent, critical_percent; access_path_degraded: ignore_proxies. */
+            params?: {
+                [key: string]: unknown;
+            };
+        };
+        AlertRuleUpdate: {
+            enabled?: boolean;
+            severity?: components["schemas"]["Severity"];
+            /** @description Duration between 0s and 24h. */
+            for?: string;
+            params?: {
+                [key: string]: unknown;
+            };
+        };
+        SilenceMatch: {
+            units?: string[];
+            providers?: string[];
+            rules?: string[];
+            severities?: components["schemas"]["Severity"][];
+        };
+        Silence: {
+            id: string;
+            match: components["schemas"]["SilenceMatch"];
+            /** Format: date-time */
+            starts_at: string;
+            /** Format: date-time */
+            ends_at: string;
+            comment?: string;
+            created_by?: string;
+        };
+        SilenceRequest: {
+            match: components["schemas"]["SilenceMatch"];
+            /** Format: date-time */
+            ends_at?: string;
+            /** @description Instead of ends_at: "1h", "4h", "24h". */
+            duration?: string;
+            comment?: string;
+        };
+        ChannelConfig: {
+            name: string;
+            /** @description qq (OneBot 11 HTTP), bark, serverchan, webhook. */
+            type: string;
+            /** @description OneBot HTTP API (qq), server (bark, serverchan; default their public servers) or target (webhook). */
+            url?: string;
+            /** @description Name of the secret in secrets.yaml (OneBot access token */
+            secret_ref?: string;
+            user_id?: string;
+            group_id?: string;
+            /** @description Unit id the channel needs (QQ needs NapCat); while it does not run the channel is skipped. */
+            depends_on_unit?: string;
+            disabled?: boolean;
+        };
+        ChannelStatus: {
+            /** Format: date-time */
+            last_at?: string;
+            last_ok: boolean;
+            last_error?: string;
+            consecutive_failures: number;
+        };
+        ChannelView: components["schemas"]["ChannelConfig"] & {
+            /** @description Absent when the channel has no secret_ref. */
+            secret_configured?: boolean;
+            available: boolean;
+            /** @enum {string} */
+            unavailable_reason?: "disabled" | "unknown_type" | "invalid" | "secrets_file" | "secret_missing" | "dependency_missing" | "dependency_down";
+            status: components["schemas"]["ChannelStatus"];
+        };
+        NotifyChannels: {
+            public_url: string;
+            sentinel_note: string;
+            channels: components["schemas"]["ChannelView"][];
+            kinds: string[];
+            secrets_problem?: string;
+            config_problem?: string;
+        };
+        NotifyChannelsUpdate: {
+            public_url?: string;
+            sentinel_note?: string;
+            channels: components["schemas"]["ChannelConfig"][];
+        };
+        RouteMatch: {
+            severities?: components["schemas"]["Severity"][];
+            /** @description Rule names; boot_report matches the boot report of a boot where everything became ready. */
+            rules?: string[];
+            providers?: string[];
+            units?: string[];
+        };
+        Route: {
+            name: string;
+            match: components["schemas"]["RouteMatch"];
+            channels: string[];
+        };
+        QuietHours: {
+            enabled: boolean;
+            /** @description HH:MM */
+            start: string;
+            end: string;
+        };
+        RouteWarning: {
+            route: string;
+            /** @enum {string} */
+            code: "critical_single_channel";
+            available: number;
+        };
+        NotifyRoutes: {
+            routes: components["schemas"]["Route"][];
+            quiet_hours: components["schemas"]["QuietHours"];
+            warnings: components["schemas"]["RouteWarning"][];
+            time_zone: string;
+        };
+        NotifyRoutesUpdate: {
+            routes: components["schemas"]["Route"][];
+            quiet_hours: components["schemas"]["QuietHours"];
+        };
+        ChannelTestResult: {
+            channel: string;
+            ok: boolean;
+            error?: string;
+            /** @description Why the channel cannot be used (as unavailable_reason). */
+            reason?: string;
+            duration_ms: number;
         };
     };
     responses: {
@@ -3184,6 +3596,353 @@ export interface operations {
             400: components["responses"]["Error"];
             401: components["responses"]["Error"];
             403: components["responses"]["Error"];
+        };
+    };
+    listAlerts: {
+        parameters: {
+            query?: {
+                /** @description Comma-separated states; `active` means pending, firing and acknowledged. */
+                state?: string;
+                /** @description Comma-separated severities. */
+                severity?: string;
+                /** @description Comma-separated unit ids. */
+                unit?: string;
+                /** @description Comma-separated rule names. */
+                rule?: string;
+                limit?: components["parameters"]["Limit"];
+                /** @description Opaque cursor from a previous next_cursor. */
+                cursor?: components["parameters"]["Cursor"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of alerts. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["Alert"][];
+                        counts: components["schemas"]["AlertCounts"];
+                        next_cursor?: string;
+                    };
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+        };
+    };
+    getAlert: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                alert_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The alert. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        alert: components["schemas"]["Alert"];
+                        timeline: components["schemas"]["AlertTimelineEntry"][];
+                    };
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    ackAlert: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                alert_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The acknowledged alert. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Alert"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+        };
+    };
+    listAlertRules: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The rules. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["AlertRule"][];
+                        problems: string[];
+                    };
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+        };
+    };
+    putAlertRule: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AlertRuleUpdate"];
+            };
+        };
+        responses: {
+            /** @description The rule as it is now. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AlertRule"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    listSilences: {
+        parameters: {
+            query?: {
+                all?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The silences. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["Silence"][];
+                    };
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+        };
+    };
+    createSilence: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SilenceRequest"];
+            };
+        };
+        responses: {
+            /** @description The silence. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Silence"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+        };
+    };
+    deleteSilence: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                silence_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Ended. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    getNotifyChannels: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The channels. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotifyChannels"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+        };
+    };
+    putNotifyChannels: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NotifyChannelsUpdate"];
+            };
+        };
+        responses: {
+            /** @description The channels as they are now. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotifyChannels"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+        };
+    };
+    getNotifyRoutes: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The routes. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotifyRoutes"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+        };
+    };
+    putNotifyRoutes: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NotifyRoutesUpdate"];
+            };
+        };
+        responses: {
+            /** @description The routes as they are now. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotifyRoutes"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+        };
+    };
+    testNotifyChannel: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The result. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChannelTestResult"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
         };
     };
 }

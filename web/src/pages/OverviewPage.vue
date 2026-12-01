@@ -13,6 +13,7 @@ import BatchDialog from '@/components/BatchDialog.vue'
 import StateView from '@/components/StateView.vue'
 import { describeUnit } from '@/status/describe'
 import { present } from '@/status/present'
+import { useAlertsStore } from '@/stores/alerts'
 import { useMetaStore } from '@/stores/meta'
 import { useSparklinesStore } from '@/stores/sparklines'
 import { useUnitsStore } from '@/stores/units'
@@ -34,6 +35,7 @@ import { verdictOf } from './overview/verdict'
 const store = useUnitsStore()
 const meta = useMetaStore()
 const sparklines = useSparklinesStore()
+const alerts = useAlertsStore()
 const message = useMessage()
 const { t, te } = useI18n()
 
@@ -251,7 +253,13 @@ const colophon = computed(() => {
           </ul>
         </Card>
 
-        <StatusCard :verdict="verdict" :sentence="sentence" :explain="explain" :counts="store.counts">
+        <StatusCard
+          :verdict="verdict"
+          :sentence="sentence"
+          :explain="explain"
+          :counts="store.counts"
+          :alerts="alerts.counts.firing"
+        >
           <template v-if="verdict.kind === 'degraded'" #explain>
             <span class="causes"
               ><span

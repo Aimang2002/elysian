@@ -17,11 +17,13 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
 	"golang.org/x/sys/unix"
 
+	"github.com/Aimang2002/operations/internal/alert"
 	"github.com/Aimang2002/operations/internal/api"
 	"github.com/Aimang2002/operations/internal/auth"
 	"github.com/Aimang2002/operations/internal/boot"
@@ -31,6 +33,7 @@ import (
 	"github.com/Aimang2002/operations/internal/events"
 	"github.com/Aimang2002/operations/internal/jobs"
 	"github.com/Aimang2002/operations/internal/logs"
+	"github.com/Aimang2002/operations/internal/notify"
 	"github.com/Aimang2002/operations/internal/policy"
 	"github.com/Aimang2002/operations/internal/probe"
 	"github.com/Aimang2002/operations/internal/procfs"
@@ -69,6 +72,9 @@ type Options struct {
 	// DevMode enables development-only endpoints (POST /dev/simulate-boot).
 	// Only `ops serve --dev` sets it; there is no config key for it.
 	DevMode bool
+	// Alert overrides the alerting manager's timing and dependencies
+	// (tests); Home, stores, bus, clock, units and boot facts are filled in.
+	Alert alert.Options
 }
 
 // App is the assembled manager. Fields are ready after New; background
@@ -90,7 +96,7 @@ type App struct {
 	LogSources      *core.Registry[core.LogSource]
 	Policies        *core.Registry[core.Policy]
 	AuthProviders   *core.Registry[core.AuthProvider]
-	Notifiers       *core.Registry[core.Notifier]
+	Notifiers       *core.Registry[core.NotifierFactory]
 	AlertEvaluators *core.Registry[core.AlertEvaluator]
 	Responders      *core.Registry[core.Responder]
 	Runners         *runner.Registry
@@ -110,6 +116,7 @@ type App struct {
 	Boot       *boot.Tracker
 	Auth       *auth.Service
 	Stats      *stats.Sampler
+	Alerts     *alert.Manager
 	API        *api.Server
 	// BootSession is the current boot; NewBoot reports whether this
 	// manager start is the first one of the boot.
@@ -220,9 +227,9 @@ func New(ctx context.Context, cfg config.Config, opts Options) (_ *App, err erro
 	if err := a.migrateTokens(ctx); err != nil {
 		return nil, err
 	}
-	// Registered from M4 (webhook and OneBot notifiers, alert rules) and
-	// M6 (responders).
-	a.Notifiers = core.NewRegistry[core.Notifier]("notifier")
+	// Notification channels and alert rules (M4); responders arrive with
+	// automatic remediation (M5).
+	a.Notifiers = notify.NewRegistry(nil)
 	a.AlertEvaluators = core.NewRegistry[core.AlertEvaluator]("alert evaluator")
 	a.Responders = core.NewRegistry[core.Responder]("responder")
 
@@ -271,12 +278,16 @@ func New(ctx context.Context, cfg config.Config, opts Options) (_ *App, err erro
 	_ = a.Jobs.RegisterObjectExecutor(core.ActionUnignore, a.Discovery.ExecUnignore)
 	a.Stats = stats.New(stats.Options{Units: a.Units, Providers: a.Providers, Clock: opts.Clock, Logger: opts.Logger,
 		Interval: cfg.Stats.Interval.D(), Keep: cfg.Stats.Keep})
+	a.Alerts = a.newAlerts()
+	for _, e := range a.Alerts.Evaluators() {
+		_ = a.AlertEvaluators.Register(e.Kind(), e)
+	}
 	a.API, err = api.New(api.Deps{
 		Config: cfg, Clock: opts.Clock, Logger: opts.Logger, Version: version.Version,
 		Units: a.Units, Jobs: a.Jobs, Specs: a.Specs, Groups: a.Groups, State: a.State, Bus: a.Bus, Providers: a.Providers, Probes: a.Probes,
 		Policy: a.Policy, Auth: a.Auth, Stats: a.Stats, Discovery: a.Discovery, Ready: a.ready, Static: webui.Handler(),
 		AccessPathLevel: a.AccessPathLevel,
-		Boot:            a.Boot, DevMode: opts.DevMode,
+		Boot:            a.Boot, DevMode: opts.DevMode, Alerts: a.Alerts,
 	})
 	if err != nil {
 		return nil, err
@@ -287,6 +298,54 @@ func New(ctx context.Context, cfg config.Config, opts Options) (_ *App, err erro
 		RepairBackoff: opts.RepairBackoff,
 	})
 	return a, nil
+}
+
+// managerStateFile records whether the manager is running ("running") or
+// exited cleanly ("stopped"); "running" found at start-up means the
+// previous run ended without a clean shutdown (crash, kill -9, power loss).
+func (a *App) managerStateFile() string { return filepath.Join(a.Config.RunDir(), "manager.state") }
+
+// newAlerts assembles the alerting manager (SPEC-0006).
+func (a *App) newAlerts() *alert.Manager {
+	o := a.opts.Alert
+	prev, _ := os.ReadFile(a.managerStateFile())
+	if o.FlapHold == 0 {
+		o.FlapHold = a.Config.Flapping.Window.D()
+	}
+	o.Home, o.Store, o.Boots, o.Bus, o.Clock, o.Logger, o.Units = a.Config.Home, a.State, a.State, a.Bus, a.Clock, a.Log, a.Units
+	if o.Notifiers == nil {
+		o.Notifiers = a.Notifiers
+	}
+	if o.Secrets == nil {
+		o.Secrets = notify.FileSecrets{Path: a.Config.SecretsPath()}
+	}
+	if o.Disk == nil {
+		o.Disk = a.Stats
+	}
+	if o.Providers == nil {
+		o.Providers = func() map[string]string {
+			out := map[string]string{}
+			for _, p := range a.Discovery.Snapshot("", false).Providers {
+				if !p.Available && p.ReasonCode != "not_asked_yet" {
+					why := p.ReasonParams["detail"]
+					if why == "" {
+						why = p.ReasonCode
+					}
+					out[p.Provider] = why
+				}
+			}
+			return out
+		}
+	}
+	o.BootID, o.NewBoot, o.BootSettled = a.BootSession.ID, a.NewBoot, !a.BootSession.SettledAt.IsZero()
+	o.UncleanShutdown = strings.HasPrefix(string(prev), "running")
+	return alert.New(o)
+}
+
+func (a *App) writeManagerState(state string) {
+	if err := os.WriteFile(a.managerStateFile(), []byte(fmt.Sprintf("%s %d\n", state, os.Getpid())), 0o600); err != nil {
+		a.Log.Warn("write manager state", "err", err)
+	}
 }
 
 // migrateTokens converts pre-M3 tokens (scopes read, operate, admin) into
@@ -367,10 +426,15 @@ func (a *App) Run(ctx context.Context) error {
 			return fmt.Errorf("listen on %s: %w", a.Config.Listen, err)
 		}
 	}
-	wg.Add(5)
+	a.writeManagerState("running")
+	wg.Add(6)
 	go func() {
 		defer wg.Done()
 		a.Stats.Run(ctx)
+	}()
+	go func() {
+		defer wg.Done()
+		a.Alerts.Run(ctx)
 	}()
 	go func() {
 		defer wg.Done()
@@ -408,6 +472,7 @@ func (a *App) Run(ctx context.Context) error {
 	}
 	stopRecorder()
 	<-recDone
+	a.writeManagerState("stopped")
 	return nil
 }
 

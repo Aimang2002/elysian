@@ -5,6 +5,7 @@ import { watch } from 'vue'
 import { useRouter } from 'vue-router'
 
 import { setHttpHooks } from '@/api/http'
+import { useAlertsStore } from '@/stores/alerts'
 import { useConfirmStore } from '@/stores/confirm'
 import { useDiscoveryStore } from '@/stores/discovery'
 import { useJobsStore } from '@/stores/jobs'
@@ -19,6 +20,7 @@ const units = useUnitsStore()
 const confirm = useConfirmStore()
 const jobs = useJobsStore()
 const discovery = useDiscoveryStore()
+const alerts = useAlertsStore()
 const meta = useMetaStore()
 const sparklines = useSparklinesStore()
 
@@ -47,11 +49,14 @@ watch(
       units.connect()
       jobs.watchLive()
       discovery.watchLive()
+      alerts.watchLive()
+      void alerts.load()
       void discovery.load()
       void meta.load()
     } else {
       jobs.unwatch()
       discovery.unwatch()
+      alerts.unwatch()
       units.reset()
       meta.reset()
       sparklines.reset()

@@ -23,6 +23,12 @@ export const EVENT_TYPES = [
   'auth.login',
   'auth.failed',
   'discovered.changed',
+  'alert.pending',
+  'alert.fired',
+  'alert.acknowledged',
+  'alert.resolved',
+  'alert.suppressed',
+  'notify.failed',
 ] as const
 
 export const RESET_EVENT = 'stream.reset'

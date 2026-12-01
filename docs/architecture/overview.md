@@ -452,19 +452,23 @@ spec.problems_changed                      job.started   job.updated   job.finis
 groups.changed       discovered.changed
 boot.started         boot.updated          boot.settled
 auth.login           auth.failed
+alert.pending        alert.fired           alert.acknowledged
+alert.resolved       alert.suppressed      notify.failed
 ```
 
 `spec.invalid` 表示 `units.d/` 下某个文件校验失败（原有服务不受影响），载荷里带文件名和逐字段的错误。`spec.problems_changed` 在加载失败的文件集合发生任何变化时发布（文件变为无效、修好、或无效文件被删除），载荷是当前完整的问题列表，客户端用它替换已显示的错误，不会留下过期的提示。
 
 `discovered.changed` 在收件箱内容（对象集合、属性与状态、来源可用性）变化时发布，载荷是当前数量，前端据此刷新导航角标与收件箱。阶段、健康、状态事件只在值真的变化时发布（`from` 与 `to` 不同）。
 
-订阅者：SSE 推送、事件落库（历史时间线）、通知路由、指标。新增订阅者不影响发布方。
+`alert.*` 是告警生命周期的每一步（M4），`notify.failed` 是一条通知重试后仍然失败；AI 将来订阅它们来响应告警。
+
+订阅者：SSE 推送、事件落库（历史时间线）、告警子系统、指标。新增订阅者不影响发布方。
 
 ### 9.2 通知
 
-Notifier 接口 `Send(ctx, Message)`，只负责"把一条消息送到某个渠道"。内置 `webhook`；`onebot` 可直接复用机器上的 NapCat 推送到 QQ。预留邮件、Telegram 等。
+Notifier 接口 `Send(ctx, Message)`，只负责"把一条消息送到某个渠道"；`NotifierFactory` 按渠道配置创建它。内置 `qq`（OneBot 11 HTTP，复用机器上的 NapCat）、`bark`、`serverchan` 和带 HMAC 签名的 `webhook`（M4）。渠道配置在 `notify.yaml`，密钥只在 `secrets.yaml`（0600），接口从不返回原文。预留邮件、Telegram 等。
 
-什么情况下发、发给谁、如何去重和静默，由告警子系统决定，见 [告警](alerting.md)。
+什么情况下发、发给谁、如何去重、静默、合并、夜间免打扰，以及开机报告，由告警子系统决定，见 [告警](alerting.md)。服务器整台失联时由 VPS 上的 `ops sentinel` 发通知（告警设计第 8 节）。
 
 ### 9.3 审计
 
@@ -627,11 +631,12 @@ Vue 3 + TypeScript + Vite + Pinia + Vue Router + Naive UI。构建产物内嵌�
 | **未纳管** | 导航上有数量角标（随 `discovered.changed` 实时更新）；表格列为名称、来源和按 `attributes` 渲染的各列（镜像、状态、端口、重启策略……，不按来源写死），可多选批量纳管或忽略；纳管对话框有名称、标题、分组、开机自启（已按对象当前设置预选，注明"不会修改容器"）、受保护，名称不合法或重名时在字段下报错；底部折叠的"已忽略"区可取消忽略；空、加载中、出错、来源不可用（说明原因）四种状态；新建服务页对 docker 提供"纳管已有容器"入口 |
 | **任务** | 进行中和历史 Job（每个页面都实时更新）；任务详情显示每一步的状态、层次和错误 |
 | **开机记录** | 历次开机列表（结论、是否模拟）；单次开机页列出每个服务的拉起和就绪时间（相对开机时刻）与时间条，未就绪的排在最前并写明原因 |
-| **设置** | 分组管理（新建、改标题和说明、拖动或上下按钮排序、删除；列出被引用但未定义的分组名）、令牌、修改口令；通知渠道、Provider 开关在后续阶段 |
+| **告警**（M4） | 导航 `07 告警`，角标是 `firing` 且未确认的数量（随 `alert.*` 事件实时更新，手机上在"更多"面板里）；列表按严重程度和状态分组，每行有严重程度、服务、规则、开始时间、持续时长、状态，被抑制或静默的注明原因；渠道连续失败时顶部提示；详情是时间线（待定、触发、通知了哪些渠道及结果、确认、恢复）和操作：确认、静默（1 小时 / 4 小时 / 1 天 / 自定义）、**建议操作**（沿用 `primary-action.ts` 的主操作，由人点击后走普通的确认和策略流程，不自动执行）。总览的状态卡在有 `firing` 告警时显示数量并链接到告警中心，有活动告警的服务行带小标记 |
+| **设置** | 分组管理（新建、改标题和说明、拖动或上下按钮排序、删除；列出被引用但未定义的分组名）、令牌、修改口令；"告警规则"（启用、阈值、时长、严重程度）与"通知渠道与路由"（凭证已配置 / 未配置、最近一次发送结果、发送测试、路由表、夜间时段、`critical` 只有一个可用渠道时的警告、哨兵说明）（M4）；Provider 开关在后续阶段 |
 
 ### 14.3 外壳、主题与状态呈现
 
-- **外壳**：氛围层（网格、两团缓慢漂移的光晕、指针光斑；遵守"减少动效"）在最底层，上面是玻璃顶栏（标志与节点名取自 `/nodes`、时钟、"实时"胶囊、主题切换、账号）和带编号的玻璃侧栏（01 总览 … 06 设置）。768–1199px 侧栏收起为编号，小于 768px 换成悬浮的底部标签栏（总览 / 服务 / 任务 / 更多）。
+- **外壳**：氛围层（网格、两团缓慢漂移的光晕、指针光斑；遵守"减少动效"）在最底层，上面是玻璃顶栏（标志与节点名取自 `/nodes`、时钟、"实时"胶囊、主题切换、账号）和带编号的玻璃侧栏（01 总览 … 06 设置、07 告警）。768–1199px 侧栏收起为编号，小于 768px 换成悬浮的底部标签栏（总览 / 服务 / 任务 / 更多）。
 - **令牌与主题**：所有颜色、字号、间距、圆角是 `styles/tokens.css` 里的 CSS 变量，夜间和白天各一套，`styles/theme.ts` 由同一组值生成 Naive UI 的主题覆盖；测试保证两处一致，并保证其它 `.vue` / `.ts` 里没有颜色字面量。首次访问跟随系统，点击切换后记在浏览器里（`<html data-theme>`）；`index.html` 内联一小段脚本在应用加载前设置它，没有闪烁，服务器用该脚本的 SHA-256 哈希把它写进内容安全策略（脚本从不允许 `unsafe-inline`）。
 - **状态呈现**：界面上每一种状态的颜色、标签、是否"需要处理"都由 `status/present.ts` 一个函数从后端的 `sync`、`drift`、`flapping`、`phase`、`health`、`reason_code`、`provider_unavailable` 推出；主操作由 `status/primary-action.ts` 推出。两者都有覆盖设计规范每一行的单元测试，页面不自己判断状态。
 - **来源展示**：总览的板块、列表的来源列只读 Provider 的 `display`，前端不写死来源种类。
@@ -666,12 +671,12 @@ Vue 3 + TypeScript + Vite + Pinia + Vue Router + Naive UI。构建产物内嵌�
 | 运行环境预设 | `Runtime` | python-venv、shell-login | node-nvm、conda、uv |
 | 健康检查 | `Probe` | tcp、http、cmd | log、script、grpc |
 | 日志来源 | `LogSource` | file、docker、journald | 远程节点 |
-| 通知渠道 | `Notifier` | webhook、onebot | 邮件、Telegram |
+| 通知渠道 | `NotifierFactory` / `Notifier` | qq（OneBot）、bark、serverchan、webhook | 邮件、Telegram |
 | 认证方式 | `AuthProvider` | 本地账号 + 令牌 | TOTP、OIDC |
 | 存储 | `SpecStore` / `StateStore` | 文件 + SQLite | 中心化存储 |
 | 授权策略 | `Policy` | 基于风险等级的规则 | 外部策略引擎 |
-| 告警规则 | `AlertEvaluator` | 漂移、不健康、反复重启、开机未就绪 | 资源阈值、日志模式、外部告警接入 |
-| 自动处置 | `Responder` | 无（只通知） | 预设动作、AI 代理 |
+| 告警规则 | `AlertEvaluator` | 十条内置规则（应开未开、不健康、反复重启、对象不存在、来源不可用、开机未就绪、管理器异常重启、磁盘使用率、接入通道断开等） | 日志模式、外部告警接入 |
+| 自动处置 | `Responder` | 无（M4 只通知，建议操作由人点击） | 预设动作、AI 代理（M5） |
 | AI 接入协议 | — | REST | MCP 服务（`ops mcp`） |
 | 前端详情面板 | 组件注册表 | 通用面板 | 各 Provider 专属面板 |
 
@@ -730,7 +735,9 @@ operations/
 ~/Operations/
 ├── ops                      # 二进制
 ├── config.yaml
-├── secrets.yaml             # 600
+├── secrets.yaml             # 600，通知渠道等的密钥
+├── notify.yaml              # 通知渠道、路由、夜间时段（不含密钥）
+├── alerts.d/                # 告警规则对默认值的覆盖
 ├── units.d/
 ├── data/ops.db
 ├── logs/

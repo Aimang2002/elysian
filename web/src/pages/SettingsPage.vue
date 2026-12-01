@@ -17,7 +17,9 @@ import { useI18n } from 'vue-i18n'
 
 import { api } from '@/api/client'
 import type { Statement, Token } from '@/api/types'
+import AlertRuleSettings from '@/components/AlertRuleSettings.vue'
 import GroupSettings from '@/components/GroupSettings.vue'
+import NotifySettings from '@/components/NotifySettings.vue'
 import StateView from '@/components/StateView.vue'
 import TokenCreateForm from '@/components/TokenCreateForm.vue'
 import { navCrumb } from '@/shell/nav'
@@ -200,6 +202,17 @@ onMounted(() => void tokens.load())
     <Card aria-labelledby="groups-title" data-settings-groups>
       <CardHead code="GROUPS" :title="t('groups.title')" title-id="groups-title" />
       <div class="pad"><GroupSettings /></div>
+    </Card>
+
+    <Card aria-labelledby="rules-title" data-settings-rules>
+      <CardHead code="RULES" :title="t('notify.rulesTitle')" title-id="rules-title" />
+      <p class="hint pad">{{ t('notify.rulesHint') }}</p>
+      <AlertRuleSettings />
+    </Card>
+
+    <Card id="notify" aria-labelledby="notify-title" data-settings-notify>
+      <CardHead code="NOTIFY" :title="t('notify.channelsTitle')" title-id="notify-title" />
+      <NotifySettings />
     </Card>
 
     <Card aria-labelledby="tokens-title" data-settings-tokens>

@@ -2,12 +2,11 @@ package jobs
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
-	"net/http"
 	"time"
 
 	"github.com/Aimang2002/operations/internal/core"
+	"github.com/Aimang2002/operations/internal/probe"
 	"github.com/Aimang2002/operations/internal/registry"
 )
 
@@ -141,64 +140,10 @@ func (e *Engine) waitRecovered(ctx context.Context, p core.Provider, v registry.
 	}
 }
 
-// checkAccess runs one access_check probe: the local HTTP endpoint must
-// answer and its JSON must satisfy the named judgement.
+// checkAccess runs one access_check probe (shared with the alerting rule
+// access_path_degraded): the local HTTP endpoint must answer and its JSON
+// must satisfy the named judgement.
 func checkAccess(ctx context.Context, c core.AccessCheck) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.HTTP, nil)
-	if err != nil {
-		return err
-	}
-	client := &http.Client{Timeout: 3 * time.Second}
-	res, err := client.Do(req)
-	if err != nil {
-		return fmt.Errorf("access check %s: %w", c.HTTP, err)
-	}
-	defer res.Body.Close()
-	if res.StatusCode != http.StatusOK {
-		return fmt.Errorf("access check %s: HTTP %d", c.HTTP, res.StatusCode)
-	}
-	switch c.Expect {
-	case "frp_all_running":
-		return frpAllRunning(res.Body)
-	default:
-		return fmt.Errorf("unknown access check %q", c.Expect)
-	}
-}
-
-// frpAllRunning is the built-in judgement frp_all_running: the frpc admin
-// API lists its proxies by protocol (tcp, udp, http, https, stcp, xtcp,
-// sudp), each with a status; every proxy must be "running" and there must
-// be at least one.
-func frpAllRunning(r interface{ Read([]byte) (int, error) }) error {
-	var doc map[string]json.RawMessage
-	if err := json.NewDecoder(r).Decode(&doc); err != nil {
-		return fmt.Errorf("frpc admin API: %w", err)
-	}
-	type proxy struct {
-		Name   string `json:"name"`
-		Status string `json:"status"`
-	}
-	total, running := 0, 0
-	for _, raw := range doc {
-		var list []proxy
-		if err := json.Unmarshal(raw, &list); err != nil {
-			continue // not a proxy list (a field such as "version")
-		}
-		for _, p := range list {
-			if p.Name == "" && p.Status == "" {
-				continue
-			}
-			total++
-			if p.Status == "running" {
-				running++
-			}
-		}
-	}
-	if total == 0 {
-		return fmt.Errorf("frpc admin API reports no proxies")
-	}
-	if running != total {
-		return fmt.Errorf("frpc: %d of %d proxies are running", running, total)
-	}
-	return nil
+	_, err := probe.CheckAccess(ctx, c, nil)
+	return err
 }

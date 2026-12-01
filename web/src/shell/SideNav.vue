@@ -7,6 +7,7 @@ import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { RouterLink, useRoute } from 'vue-router'
 
+import { useAlertsStore } from '@/stores/alerts'
 import { useDiscoveryStore } from '@/stores/discovery'
 import { useMetaStore } from '@/stores/meta'
 import { useUnitsStore } from '@/stores/units'
@@ -16,6 +17,7 @@ import { navGroups, navOf, type NavName } from './nav'
 const { t } = useI18n()
 const route = useRoute()
 const discovery = useDiscoveryStore()
+const alerts = useAlertsStore()
 const units = useUnitsStore()
 const meta = useMetaStore()
 
@@ -26,6 +28,7 @@ const foot = computed(() => ['OPERATIONS', meta.versionLabel].filter(Boolean).jo
 const badges = computed<Partial<Record<NavName, number>>>(() => ({
   overview: units.counts.attention,
   inbox: discovery.count,
+  alerts: alerts.counts.unacknowledged,
 }))
 </script>
 

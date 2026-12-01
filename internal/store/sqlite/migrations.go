@@ -151,4 +151,46 @@ ALTER TABLE tokens ADD COLUMN template TEXT;
 ALTER TABLE tokens ADD COLUMN format TEXT;
 ALTER TABLE tokens ADD COLUMN last_used_ip TEXT;
 `,
+	// 5: M4 alerting (SPEC-0006): alerts from firing on (pending ones live
+	// in memory), their timelines, silences, and small alerting state
+	// (quiet-hours digest, channel results).
+	`
+CREATE TABLE alerts (
+	id          TEXT PRIMARY KEY,
+	fingerprint TEXT NOT NULL,
+	rule        TEXT NOT NULL,
+	unit        TEXT,
+	target      TEXT NOT NULL,
+	severity    TEXT NOT NULL,
+	state       TEXT NOT NULL,
+	starts_at   TEXT NOT NULL,
+	fired_at    TEXT,
+	resolved_at TEXT,
+	body        TEXT NOT NULL
+);
+CREATE INDEX alerts_state ON alerts(state);
+CREATE INDEX alerts_fired ON alerts(fired_at);
+CREATE INDEX alerts_resolved ON alerts(resolved_at);
+CREATE INDEX alerts_fingerprint ON alerts(fingerprint);
+
+CREATE TABLE alert_timeline (
+	id       INTEGER PRIMARY KEY AUTOINCREMENT,
+	alert_id TEXT NOT NULL,
+	time     TEXT NOT NULL,
+	kind     TEXT NOT NULL,
+	body     TEXT NOT NULL
+);
+CREATE INDEX alert_timeline_alert ON alert_timeline(alert_id, id);
+
+CREATE TABLE silences (
+	id      TEXT PRIMARY KEY,
+	ends_at TEXT NOT NULL,
+	body    TEXT NOT NULL
+);
+
+CREATE TABLE alert_meta (
+	key   TEXT PRIMARY KEY,
+	value TEXT NOT NULL
+);
+`,
 }

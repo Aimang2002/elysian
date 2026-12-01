@@ -1,0 +1,24 @@
+# ~/.config/ops-sentinel/config.yaml on the VPS (SPEC-0006 3.8).
+# Secrets are not written here: secret_ref names an entry of secrets.yaml
+# (same directory, mode 0600), for example:
+#   smtp_password: <the mailbox's SMTP password or authorization code>
+#   bark_key: <your Bark device key>
+#   serverchan_key: <your Server酱 SendKey>
+url: https://ops.example.com/api/v1/healthz
+name: 服务器
+interval: 60s       # one check per minute
+timeout: 10s        # per check
+failures: 3         # in a row before "服务器失联"
+repeat: 30m         # reminder while it stays unreachable
+startup_notice: true
+channels:           # email, bark, serverchan: they do not depend on the server
+  - name: mail
+    type: email
+    smtp_host: smtp.example.com   # e.g. smtp.qq.com, smtp.163.com
+    smtp_port: 465
+    security: tls                 # tls (465) or starttls (587); the certificate is always verified
+    username: ops@example.com     # login; also the sender unless from is set
+    to: [you@example.com]
+    secret_ref: smtp_password
+  # - {name: bark, type: bark, secret_ref: bark_key}
+  # - {name: serverchan, type: serverchan, secret_ref: serverchan_key}
