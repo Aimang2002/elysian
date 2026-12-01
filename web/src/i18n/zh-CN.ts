@@ -451,6 +451,7 @@ export default {
     title: '自动处置',
     hint: '告警触发后，由面板自己按手册处置（以 system:alert/<规则> 的身份，只能动这条告警涉及的服务和手册里写的动作，照样经过策略、总开关和冷却）。接入通道服务永远不会被自动处置。手册写在 notify.yaml 的 runbooks 里，默认全部关闭；手册之外的动作只在告警详情里给出建议，由人点击。',
     empty: '没有手册',
+    firingNote: '开启后也会处理当前正在触发的告警',
     rules: '告警：{list}',
     scope: '服务：{scope}',
     scopeAll: '全部',

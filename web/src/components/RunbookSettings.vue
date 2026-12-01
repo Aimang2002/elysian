@@ -97,6 +97,9 @@ watch(
             >{{ actions(b) }} · {{ t('runbooks.cooldown', { d: b.cooldown_effective }) }}</span
           >
           <span class="last" data-runbook-last>{{ lastRun(b) }}</span>
+          <span :id="`runbook-firing-${b.name}`" class="firing" data-runbook-firing>{{
+            t('runbooks.firingNote')
+          }}</span>
         </div>
         <label class="switch">
           <span class="state">{{ b.enabled ? t('runbooks.on') : t('runbooks.off') }}</span>
@@ -105,6 +108,7 @@ watch(
             :loading="store.busy === b.name"
             :disabled="session.me?.principal.kind !== 'user' && session.me?.principal.kind !== 'token'"
             :aria-label="t('runbooks.toggle', { name: b.name })"
+            :aria-describedby="`runbook-firing-${b.name}`"
             data-runbook-toggle
             @update:value="(v: boolean) => toggle(b, v)"
           />
@@ -118,6 +122,10 @@ watch(
 .runbooks {
   display: flex;
   flex-direction: column;
+}
+.firing {
+  font-size: var(--fs-sm);
+  color: var(--warn);
 }
 .hint {
   margin: 0;

@@ -1927,6 +1927,10 @@ describe('app shell', () => {
     expect(row.textContent).toContain('已关闭')
     expect(row.textContent).toContain('local/process/web')
     expect(row.querySelector('[data-runbook-last]')!.textContent).toContain('用完次数仍未恢复')
+    // Deviation 2: turning a runbook on also acts on alerts already firing.
+    const note = row.querySelector('[data-runbook-firing]')!
+    expect(note.textContent).toContain('开启后也会处理当前正在触发的告警')
+    expect(row.querySelector('[aria-describedby]')!.getAttribute('aria-describedby')).toBe(note.id)
     row.querySelector<HTMLElement>('[data-runbook-toggle]')!.click()
     await settle()
     const put = requests.find((r) => r.method === 'PUT' && r.url.endsWith('/runbooks/restart-once'))!

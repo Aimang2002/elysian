@@ -181,6 +181,7 @@ func TestRunbookExhausted(t *testing.T) {
 	if !strings.Contains(kinds, core.TimelineRemediationExhausted) {
 		t.Fatalf("timeline %s", kinds)
 	}
+	requireActor(t, h, id, core.TimelineRemediationExhausted, "unit_down")
 	// Deliveries run on their own goroutines: wait for both channels.
 	deadline := time.Now().Add(3 * time.Second)
 	for (!strings.Contains(qqTexts(t, h.recv), "自动处置未能恢复") || len(byPrefix(h.recv.all(), "/bark/")) == 0) && time.Now().Before(deadline) {
@@ -201,6 +202,25 @@ func TestRunbookExhausted(t *testing.T) {
 // TestRunbookFailedAndRefused: a failed action is "未能恢复"; a refusal
 // (automation paused) stops the runbook with the reason on the timeline;
 // an access path unit and an acknowledged alert are never acted on.
+// requireActor checks that every entry of kind on the alert names the
+// rule: system:alert/<rule>, never a bare system:alert/.
+func requireActor(t *testing.T, h *harness, alertID, kind, rule string) {
+	t.Helper()
+	tl, _ := h.store.AlertTimeline(context.Background(), alertID)
+	n := 0
+	for _, e := range tl {
+		if e.Kind == kind {
+			n++
+			if e.Actor != "system:alert/"+rule {
+				t.Fatalf("%s actor %q, want system:alert/%s", kind, e.Actor, rule)
+			}
+		}
+	}
+	if n == 0 {
+		t.Fatalf("no %s entry: %+v", kind, tl)
+	}
+}
+
 func TestRunbookFailedAndRefused(t *testing.T) {
 	t.Run("failed", func(t *testing.T) {
 		h, jobs := remHarness(t, true, 3, nil)
@@ -211,6 +231,8 @@ func TestRunbookFailedAndRefused(t *testing.T) {
 		if jobs.count() != 1 || !strings.Contains(strings.Join(h.timelineKinds(id), ","), core.TimelineRemediationFailed) {
 			t.Fatalf("after failure: %d, %v", jobs.count(), h.timelineKinds(id))
 		}
+		requireActor(t, h, id, core.TimelineRemediation, "unit_down")
+		requireActor(t, h, id, core.TimelineRemediationFailed, "unit_down")
 	})
 	t.Run("refused", func(t *testing.T) {
 		h, jobs := remHarness(t, true, 3, nil)
@@ -228,6 +250,7 @@ func TestRunbookFailedAndRefused(t *testing.T) {
 		if !found || jobs.count() != 1 {
 			t.Fatalf("refusal: %d %+v", jobs.count(), tl)
 		}
+		requireActor(t, h, id, core.TimelineRemediationRefused, "unit_down")
 	})
 	t.Run("access path", func(t *testing.T) {
 		h, jobs := remHarness(t, true, 1, func(v *registry.View) { v.Unit.Spec.AccessPath = true })

@@ -27,6 +27,7 @@ import (
 // manager restart neither repeats nor forgets attempts).
 type remediation struct {
 	Runbook string    `json:"runbook"`
+	Rule    string    `json:"rule,omitempty"` // the alert rule: the actor is system:alert/<rule>
 	Unit    string    `json:"unit"`
 	Attempt int       `json:"attempt"` // attempts made
 	NextAt  time.Time `json:"next_at"`
@@ -175,7 +176,7 @@ func (m *Manager) remediate(ctx context.Context, now time.Time) {
 		st, ok := m.remState(ctx, a)
 		steps := book.steps()
 		if !ok {
-			st = &remediation{Runbook: book.Name, Unit: a.Unit.String(), NextAt: now.Add(steps[0].WaitBefore.D())}
+			st = &remediation{Runbook: book.Name, Rule: a.RuleID, Unit: a.Unit.String(), NextAt: now.Add(steps[0].WaitBefore.D())}
 			// Attempts already made on this unit within the episode window
 			// (an earlier alert the action resolved for a moment) count.
 			st.Attempt = min(len(m.episode(ctx, book.Name, st.Unit, now)), len(steps))
@@ -288,11 +289,15 @@ func (m *Manager) onJobFinished(ctx context.Context, ev core.Event, now time.Tim
 			action = steps[st.Attempt-1].Action
 		}
 		run := RunbookRun{Time: now, AlertID: id, Unit: st.Unit, Action: action, Attempt: st.Attempt, Attempts: len(steps), JobID: ev.JobID}
+		rule := st.Rule
+		if rule == "" && a != nil { // state saved before the rule was recorded
+			rule = a.RuleID
+		}
 		if state != string(core.JobSucceeded) {
 			st.Done = true
 			m.saveRem(ctx, id, st)
 			m.timeline(ctx, core.AlertTimelineEntry{AlertID: id, Time: now, Kind: core.TimelineRemediationFailed,
-				Detail: remDetail(action, st.Attempt, len(steps), ev.JobID), Actor: "system:" + core.AlertSystemPrefix})
+				Detail: remDetail(action, st.Attempt, len(steps), ev.JobID), Actor: "system:" + core.AlertSystemPrefix + rule})
 			run.Result = "failed"
 			m.saveRun(ctx, st.Runbook, run)
 			if a != nil {
