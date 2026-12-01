@@ -2,7 +2,7 @@
 
 | 项 | 内容 |
 |---|---|
-| 状态 | 已评审 v0.2（2026-11-27，按 [ADR-0014](../adr/0014-fine-grained-permissions.md) 改写第 3–5 节） |
+| 状态 | 已评审 v0.3（2026-12-01，按 [SPEC-0007](../specs/0007-m5-ai.md) 第一批改写第 5、6、7、11 节；v0.2 按 [ADR-0014](../adr/0014-fine-grained-permissions.md) 改写第 3–5 节） |
 | 上级文档 | [总体设计](overview.md) 第 12、13 节 |
 | 落地阶段 | 调用路径在 M0 就位，权限地基在 M3（SPEC-0005 A3），完整能力在 M5 |
 
@@ -83,9 +83,10 @@
 | `jobs:read`、`boots:read` | 任务与开机记录 | R0 |
 | `alerts:read`、`alerts:ack`、`alerts:rules` | 告警的查看、确认、规则修改（M4） | R0 / R1 / R3 |
 | `audit:read` | 审计记录 | R0 |
-| `tokens:manage`、`policy:manage`、`automation:resume` | 管理令牌、策略，恢复被暂停的自动化 | **禁区**：只有 `user` 主体能做，任何令牌或 AI 都不能获得 |
+| `automation:pause` | 暂停全部自动化（拉手刹） | R1，任何主体都可以获得 |
+| `tokens:manage`、`policy:manage`、`automation:resume`、`approvals:decide` | 管理令牌、策略，恢复被暂停的自动化，批准或拒绝审批单 | **禁区**：只有 `user` 主体能做，任何令牌或 AI 都不能获得；写死在代码里，不能配置 |
 
-新增权限只能追加；改名要在两个版本内同时接受新旧名字。
+新增权限只能追加；改名要在两个版本内同时接受新旧名字。词表当前是版本 2（M5 追加 `approvals:decide`、`automation:pause`）。
 
 ### 5.2 授权语句
 
@@ -104,21 +105,35 @@
 ```
 
 - 资源范围三选一：`{all: true}`、`{providers: [...]}`、`{units: [...]}`。
-- 效果：M3 只有 `allow` 和 `deny`。`require_approval` 和 `conditions`（预算、冷却、影响范围、时段、来源 IP、`require_plan`）在 M3 **一律拒绝创建**，提示"M5 提供"。
+- 效果：`allow`（直接执行）、`require_approval`（生成审批单，人批准后执行，第 6 节）、`deny`（显式拒绝）。
+- 条件（M5，只能写在 `allow` 和 `require_approval` 语句上）：
+
+  | 条件 | 含义 |
+  |---|---|
+  | `max_per_hour` | 预算：同一主体、同一语句在滑动 60 分钟内最多执行几次变更；演练和被拒绝的不计；需审批的在提交时计 |
+  | `cooldown_per_unit` | 冷却：同一主体对同一服务变更后，要等这么久才能再用这条语句变更它 |
+  | `max_units_per_job` | 影响范围：一次请求展开依赖后涉及的服务数 |
+  | `time_window` | `{days, from, to}`，面板时区，可以跨午夜（属于开始的那一天） |
+  | `source_ips` | CIDR 列表；本机套接字记为 `local`，只有列表里写了 `local` 才命中 |
+  | `require_plan` | 执行请求必须带 10 分钟内自己 `dry_run` 得到的 `plan_id`，内容（目标、动作、展开的依赖、各服务的状态版本）不变 |
+
+  预算、冷却、影响范围、`require_plan` 只约束变更（R1 及以上）；时段和来源对读也生效。条件不满足的语句视为不命中；没有语句命中时拒绝，`reason_code` 写明是哪个条件：`budget_exhausted`、`cooldown`、`blast_radius`、`outside_time_window`、`source_ip`、`plan_required`、`plan_stale`。
 - 预设模板：只读、运维、管理员；管理员不含禁区。模板只是一组语句的起点，创建时可以逐项调整，改过就是"自定义"。
 - 旧的范围（`read` / `operate` / `admin`）在升级时按模板迁移，写审计；旧的 `opst_` 令牌继续有效直到过期或吊销，列表标为"旧格式"。
 
 ### 5.3 判定顺序
 
-1. 禁区；
+1. 禁区（原因码 `forbidden_zone`）；
 2. 显式拒绝（`deny` 优先于任何允许）；
-3. 语句是否覆盖这个权限，以及目标是否在资源范围内（默认拒绝；拒绝理由写明是哪个目标未被覆盖）；
-4. 条件 —— **待 M5**；
+3. 语句（`allow` 或 `require_approval`）是否覆盖这个权限，以及目标是否在资源范围内（默认拒绝；拒绝理由写明是哪个目标未被覆盖）；
+4. 条件：每个目标至少要有一条覆盖它、条件成立、且它不在冷却中的语句；
 5. 接入通道档位（ADR-0013，SPEC-0005 A4）；
-6. 效果：直接执行或等待审批 —— 审批**待 M5**；
-7. 全局总开关 —— **待 M5**。
+6. 效果：只要有一个目标命中 `require_approval` 语句，整个请求就等待审批；否则直接执行。命中的语句编号记在 `decision.statements`；
+7. 全局总开关（第 7 节，原因码 `automation_paused`）。
 
 每一步都能单独测试。批量和整组请求要求每个目标都被覆盖：任何一个不覆盖就整体拒绝，并写明是哪一个。只读接口（列表、总览、事件流）按资源范围**过滤结果**，不报错。
+
+会生成 Job 的接口在路由层只做第 1–3 步（"关卡"），第 4–7 步由 Job 引擎用展开依赖后的目标判定；不生成 Job 的变更接口在路由层完整判定，命中 `require_approval` 时拒绝（`approval_not_supported`）。`POST /policy/explain` 用同一段代码给出每一步的结论、命中的语句和预算余量，不执行、不写审计。
 
 ### 5.4 令牌
 
@@ -137,19 +152,21 @@
 
 ### 5.6 自查
 
-`GET /auth/me` 返回 `effective_permissions`：展开后的语句、词表版本、当前渠道，以及当前主体看到的接入通道档位。AI 在行动前就知道自己能做什么。
+`GET /auth/me` 返回 `effective_permissions`：展开后的语句、词表版本、当前渠道、当前主体看到的接入通道档位、每条带预算或冷却的语句的余量（`usage`），以及总开关是否正在拒绝自己（`automation_paused`）。AI 在行动前就知道自己能做什么。
 
 ---
 
-## 6. 审批流（待 M5）
+## 6. 审批流（M5，SPEC-0007 3.2）
 
-决策为"需审批"（语句的 `require_approval` 效果，或某个条件要求先计划）时：
+决策为 `require_approval` 时：
 
-1. Job 进入 `pending_approval` 状态，不执行。
-2. 系统生成审批单：主体、动作、目标、`reason`、`dry_run` 得到的执行计划。
-3. 通过通知渠道推送给人，同时出现在界面的"待审批"里。
-4. 只有 `user` 主体能批准或拒绝；超时未处理视为拒绝。
-5. AI 通过查询 Job 得知结果。
+1. Job 进入 `pending_approval` 状态，不执行；响应带 `approval_id`。
+2. 系统生成审批单：主体链、动作、目标、`reason`、执行计划及其哈希、命中的语句、过期时间（默认 30 分钟，可配 5 分钟到 24 小时；免打扰时段内创建的默认 8 小时，且至少到时段结束后再加普通过期时间）。
+3. 经 `approval` 路由提醒（默认 QQ），消息里有审批页链接；免打扰时段内不发，早上汇总。界面"08 待审批"带角标。
+4. 只有 `user` 主体能批准或拒绝（`approvals:decide` 是禁区，且判定写死在代码里）；拒绝要写理由；超时未处理视为拒绝（审批单 `expired`）。
+5. 批准时重新计算计划，哈希不同就作废（`invalidated`，`plan_stale`）；重新检查总开关和接入通道档位；不再扣预算。暂停期间不能批准，可以拒绝。
+6. AI 通过 `GET /jobs/{id}` 或事件流得知结果：没有执行的 Job 是 `rejected`，`error.details.reason_code` 为 `approval_rejected`、`approval_expired`、`plan_stale` 等。
+7. 审计记录发起、批准或拒绝的人、时间、理由，以及命中的语句和计划哈希。
 
 约束（ADR-0014）：AI 不能批准审批单；禁区不可配置。
 
@@ -159,10 +176,11 @@
 
 | 护栏 | 说明 | 阶段 |
 |---|---|---|
-| **预算** | 每个主体每小时的变更操作数有上限 | M5 |
-| **影响范围** | 单次批量操作涉及的 Unit 数量有上限 | M5 |
-| **冷却** | 同一个 Unit 在时间窗口内被重启的次数有上限，防止"越修越重启" | M5 |
-| **总开关** | `POST /automation/pause` 立即拒绝所有 `agent` 和 `token` 主体的变更请求；只有人能恢复 | M5 |
+| **预算** | 语句条件 `max_per_hour`：每个主体每条语句每小时的变更次数有上限 | M5（已实现） |
+| **影响范围** | 语句条件 `max_units_per_job`：单次请求展开依赖后涉及的 Unit 数量有上限 | M5（已实现） |
+| **冷却** | 语句条件 `cooldown_per_unit`：同一个 Unit 被变更后要等一段时间，防止"越修越重启" | M5（已实现） |
+| **总开关** | `POST /automation/pause`（`automation:pause`，AI 也能拉）立即拒绝所有 `agent`、`token` 和告警处置主体的变更请求；只有人能 `resume`；状态持久化；顶栏有状态灯，暂停时整站横幅 | M5（已实现） |
+| **先计划后执行** | 语句条件 `require_plan`：执行必须带自己 10 分钟内的 `plan_id`，计划内容不变 | M5（已实现） |
 | **演练** | 所有变更接口支持 `dry_run`，先看计划再决定 | M0 |
 | **幂等** | `Idempotency-Key` 保证重试不会重复执行 | M0 |
 | **受保护服务** | 对 AI 一律按 R3 处理；停止、重启、删除要带名称确认 | M1 |
@@ -210,5 +228,5 @@
 | **M0** | 主体模型（含 `agent` 类型）、策略层调用点、`dry_run`、`Idempotency-Key`、`reason` 字段、审计记录、OpenAPI 的 `x-ops-risk` 标注 |
 | **M3** | 权限词表与 `x-ops-permission` 标注（有测试强制）、授权语句（`allow` / `deny`）、资源范围（全部 / 来源 / 指定服务）、令牌强制过期与密钥前缀、三个模板与老令牌迁移、`/auth/me` 的 `effective_permissions`、本机 unix 套接字通道、逐行选权限的令牌创建页、接入通道档位 |
 | **M4** | `system` 主体的告警处置、运行手册与即时授权、`alerts:*` 权限 |
-| **M5** | `require_approval` 与审批流、全部条件、`agent` 主体的长期凭证换会话凭证与委托、`/policy/explain`、MCP 工具按权限过滤、预算/冷却/影响范围/总开关、日志脱敏、诊断接口 |
+| **M5** | 第一批（已完成）：`require_approval` 与审批流、全部条件（预算、冷却、影响范围、时段、来源 IP、先计划后执行）、总开关、`/policy/explain`。后续批次：`agent` 主体的长期凭证换会话凭证与委托、MCP 工具按权限过滤、日志脱敏、诊断接口、告警自动处置 |
 | **M6** | 作为告警自动处置方的内置助手 |

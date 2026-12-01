@@ -390,6 +390,41 @@ const alerts: Array<Record<string, unknown> & { state: string }> = [
   },
 ]
 
+// M5: the automation switch and approval tickets (empty until a test turns them on).
+let automation: Record<string, unknown> = { paused: false, applies_to_me: false }
+let approvalsOn = false
+const ticket = {
+  id: 'apr_1',
+  job_id: 'j_apr',
+  state: 'pending',
+  principal: { kind: 'agent', id: 't_ai', name: 'claude-local' },
+  chain: ['agent:t_ai'],
+  reason: 'web keeps failing its health check',
+  action: 'unit.stop',
+  targets: ['local/process/web'],
+  plan: {
+    layers: [[{ unit: 'local/process/web', action: 'unit.stop' }]],
+    risk: 'R3',
+    requires_approval: true,
+  },
+  plan_hash: 'abcdef0123456789abcdef',
+  statements: [
+    {
+      index: 2,
+      statement: {
+        permissions: ['units:stop'],
+        resources: { all: true },
+        effect: 'require_approval',
+        conditions: { require_plan: true },
+      },
+    },
+  ],
+  risk: 'R3',
+  created_at: new Date(Date.now() - 60_000).toISOString(),
+  expires_at: new Date(Date.now() + 29 * 60_000).toISOString(),
+}
+let ticketState: Record<string, unknown> = { ...ticket }
+
 async function fakeFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
   const url = String(input)
   const method = init?.method ?? 'GET'
@@ -691,6 +726,39 @@ async function fakeFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
       )
     return jsonResponse(202, { ...batchJob(), state: 'queued', summary: undefined })
   }
+  if (path === '/api/v1/automation') return jsonResponse(200, automation)
+  if (path === '/api/v1/automation/pause' && method === 'POST') {
+    const reason = init?.body ? (JSON.parse(String(init.body)) as { reason?: string }).reason : undefined
+    automation = {
+      paused: true,
+      applies_to_me: false,
+      by: 'user:u1',
+      by_name: 'admin',
+      since: new Date().toISOString(),
+      reason,
+    }
+    return jsonResponse(200, automation)
+  }
+  if (path === '/api/v1/automation/resume' && method === 'POST') {
+    automation = { paused: false, applies_to_me: false, by: 'user:u1', by_name: 'admin' }
+    return jsonResponse(200, automation)
+  }
+  if (path === '/api/v1/approvals') {
+    const pending = approvalsOn && ticketState.state === 'pending' ? 1 : 0
+    const all = approvalsOn ? [ticketState] : []
+    const items = url.includes('state=pending') ? all.filter((a) => a.state === 'pending') : all
+    return jsonResponse(200, { items, counts: { pending } })
+  }
+  if (path === '/api/v1/approvals/apr_1') return jsonResponse(200, { approval: ticketState })
+  if (path === '/api/v1/approvals/apr_1/approve' && method === 'POST') {
+    ticketState = { ...ticketState, state: 'approved', decided_by: { kind: 'user', id: 'u1', name: 'admin' } }
+    return jsonResponse(200, { approval: ticketState })
+  }
+  if (path === '/api/v1/approvals/apr_1/reject' && method === 'POST') {
+    const comment = (JSON.parse(String(init?.body ?? '{}')) as { comment?: string }).comment
+    ticketState = { ...ticketState, state: 'rejected', comment, result_code: 'approval_rejected' }
+    return jsonResponse(200, { approval: ticketState })
+  }
   if (path === '/api/v1/jobs')
     return jsonResponse(200, {
       items: [
@@ -852,6 +920,7 @@ describe('app shell', () => {
       ['units', '02'],
       ['inbox', '03'],
       ['alerts', '07'],
+      ['approvals', '08'],
       ['jobs', '04'],
       ['boots', '05'],
       ['settings', '06'],
@@ -861,6 +930,7 @@ describe('app shell', () => {
       '服务',
       '未纳管',
       '告警',
+      '待审批',
       '任务',
       '开机记录',
       '设置',
@@ -882,6 +952,7 @@ describe('app shell', () => {
     expect([...sheet.querySelectorAll('[data-more]')].map((r) => r.getAttribute('data-more'))).toEqual([
       'inbox',
       'alerts',
+      'approvals',
       'boots',
       'settings',
     ])
@@ -1629,6 +1700,74 @@ describe('app shell', () => {
     await settle()
     expect(requests.some((r) => r.method === 'POST' && r.url.includes('/alerts/al_web/ack'))).toBe(true)
     alerts[0] = { ...alerts[0]!, state: 'firing', acknowledged_by: undefined }
+  })
+
+  it('shows 08 待审批 with its badge, a ticket with plan and statements, and approves it', async () => {
+    const { router } = await import('@/router')
+    const { useApprovalsStore } = await import('@/stores/approvals')
+    approvalsOn = true
+    ticketState = { ...ticket }
+    await useApprovalsStore().loadCount()
+    await settle()
+    expect(root.querySelector('[data-nav="approvals"] [data-nav-badge]')!.textContent).toBe('1')
+    await router.push('/approvals')
+    await settle()
+    expect(root.querySelector('.pagehead .crumb')!.textContent).toBe('概览 / 待审批')
+    const row = root.querySelector('[data-approval-row="apr_1"]')!
+    expect(row.textContent).toContain('停止 web')
+    expect(row.textContent).toContain('claude-local（agent:t_ai）')
+    expect(row.textContent).toContain('待审批')
+    expect(row.textContent).toContain('还剩')
+    await router.push('/approvals/apr_1')
+    await settle()
+    expect(root.querySelector('[data-approval-plan] [data-plan-step]')!.textContent).toContain(
+      'local/process/web',
+    )
+    const st = root.querySelector('[data-approval-statements] [data-statement="2"]')!
+    expect(st.textContent).toContain('units:stop')
+    expect(st.textContent).toContain('需要审批')
+    expect(st.textContent).toContain('先预览计划，再按计划执行')
+    // Rejecting needs a reason: the confirm button stays disabled without one.
+    root.querySelector<HTMLButtonElement>('[data-reject]')!.click()
+    await settle()
+    const confirm = document.querySelector<HTMLButtonElement>('[data-decide-confirm]')!
+    expect(confirm.disabled).toBe(true)
+    document.querySelector<HTMLButtonElement>('[data-decide-dialog] .n-button')!.click()
+    await settle()
+    root.querySelector<HTMLButtonElement>('[data-approve]')!.click()
+    await settle()
+    document.querySelector<HTMLButtonElement>('[data-decide-confirm]')!.click()
+    await settle()
+    expect(requests.some((r) => r.method === 'POST' && r.url.includes('/approvals/apr_1/approve'))).toBe(true)
+    expect(root.querySelector('[data-approval-outcome]')!.textContent).toContain('已批准')
+    approvalsOn = false
+    await useApprovalsStore().loadCount()
+    await router.push('/')
+    await settle()
+  })
+
+  it('pauses automation from the top bar light, shows the site-wide banner and resumes', async () => {
+    const { useAutomationStore } = await import('@/stores/automation')
+    await useAutomationStore().load()
+    await settle()
+    const light = root.querySelector<HTMLButtonElement>('[data-automation-light]')!
+    expect(light.getAttribute('data-paused')).toBe('false')
+    expect(light.textContent).toContain('运行中')
+    expect(root.querySelector('[data-paused-banner]')).toBeNull()
+    light.click()
+    await settle()
+    document.querySelector<HTMLButtonElement>('[data-automation-pause]')!.click()
+    await settle()
+    expect(requests.some((r) => r.method === 'POST' && r.url.endsWith('/automation/pause'))).toBe(true)
+    expect(light.getAttribute('data-paused')).toBe('true')
+    const banner = root.querySelector('[data-paused-banner]')!
+    expect(banner.textContent).toContain('自动化已暂停')
+    expect(banner.textContent).toContain('admin')
+    banner.querySelector<HTMLButtonElement>('[data-banner-resume]')!.click()
+    await settle()
+    expect(requests.some((r) => r.method === 'POST' && r.url.endsWith('/automation/resume'))).toBe(true)
+    expect(root.querySelector('[data-paused-banner]')).toBeNull()
+    expect(light.getAttribute('data-paused')).toBe('false')
   })
 
   it('shows the alert rules and the channels without secrets, with test and the critical warning', async () => {

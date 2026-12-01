@@ -23,6 +23,10 @@ const (
 	CodeIdempotencyMismatch Code = "idempotency_key_reused"
 	CodeUnauthenticated     Code = "unauthenticated"
 	CodeForbidden           Code = "forbidden"
+	// CodeForbiddenZone: only a user principal may do this, whatever a
+	// token or agent holds (approvals, resuming automation, tokens,
+	// policy; ADR-0014).
+	CodeForbiddenZone       Code = "forbidden_zone"
 	CodePolicyDenied        Code = "policy_denied"
 	CodeApprovalRequired    Code = "approval_required"
 	CodeConfirmRequired     Code = "confirmation_required"

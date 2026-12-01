@@ -193,4 +193,33 @@ CREATE TABLE alert_meta (
 	value TEXT NOT NULL
 );
 `,
+	// 6: M5 (SPEC-0007 A1, A2): approval tickets, budget and cooldown
+	// usage of statements, and small panel settings (the automation
+	// switch).
+	`
+CREATE TABLE approvals (
+	id         TEXT PRIMARY KEY,
+	job_id     TEXT NOT NULL,
+	state      TEXT NOT NULL,
+	created_at TEXT NOT NULL,
+	expires_at TEXT NOT NULL,
+	body       TEXT NOT NULL
+);
+CREATE INDEX approvals_state ON approvals(state, created_at);
+CREATE INDEX approvals_created ON approvals(created_at);
+
+CREATE TABLE policy_usage (
+	id        INTEGER PRIMARY KEY AUTOINCREMENT,
+	principal TEXT NOT NULL,
+	statement TEXT NOT NULL,
+	unit      TEXT NOT NULL DEFAULT '',
+	time      TEXT NOT NULL
+);
+CREATE INDEX policy_usage_time ON policy_usage(time);
+
+CREATE TABLE settings (
+	key   TEXT PRIMARY KEY,
+	value TEXT NOT NULL
+);
+`,
 }

@@ -104,6 +104,10 @@ type App struct {
 
 	// Policy is the active policy, consulted before every job.
 	Policy core.Policy
+	// Usage counts budgets and cooldowns; Automation is the global
+	// automation switch (SPEC-0007 3.1).
+	Usage      *policy.Ledger
+	Automation *policy.Switch
 	// AccessPathLevel is policy.access_path (ADR-0013), fixed until the
 	// panel is reloaded or restarted.
 	AccessPathLevel core.AccessPathLevel
@@ -216,7 +220,14 @@ func New(ctx context.Context, cfg config.Config, opts Options) (_ *App, err erro
 		return nil, err
 	}
 	a.AccessPathLevel = level
-	a.Policies = policy.NewRegistry(level)
+	if a.Usage, err = policy.NewLedger(ctx, a.State, opts.Clock); err != nil {
+		return nil, err
+	}
+	if a.Automation, err = policy.NewSwitch(ctx, a.State, opts.Clock); err != nil {
+		return nil, err
+	}
+	a.Policies = policy.NewRegistry(policy.Builtin{AccessPath: policy.AccessPath(level), Clock: opts.Clock,
+		Usage: a.Usage, Automation: a.Automation})
 	a.Policy, _ = a.Policies.Get(policy.BuiltinName)
 	a.Auth, err = auth.New(auth.Options{Store: a.State, Clock: opts.Clock, Logger: opts.Logger,
 		SessionTTL: cfg.Auth.SessionTTL.D(), Params: opts.PasswordParams})
@@ -266,6 +277,14 @@ func New(ctx context.Context, cfg config.Config, opts Options) (_ *App, err erro
 		Units: a.Units, Providers: a.Providers, Policy: a.Policy, Store: a.State, Specs: a.Specs, Bus: a.Bus, Clock: opts.Clock,
 		Logger: opts.Logger, StepTimeout: cfg.Jobs.StepTimeout.D(), IdempotencyTTL: cfg.Jobs.IdempotencyTTL.D(),
 		HealthyWaitTimeout: cfg.Jobs.HealthyWaitTimeout.D(), AccessRecovery: cfg.Policy.AccessPathRecoveryTimeout.D(),
+		Approvals: a.State, ApprovalExpiry: cfg.Approvals.Expiry.D(), NightApprovalExpiry: cfg.Approvals.NightExpiry.D(),
+		Quiet: func(t time.Time) (time.Time, bool) {
+			if a.Alerts == nil {
+				return time.Time{}, false
+			}
+			return a.Alerts.QuietUntil(t)
+		},
+		Paused: a.Automation.Paused,
 	})
 	intervals := map[string]time.Duration{}
 	for kind, pc := range cfg.Providers {
@@ -287,7 +306,7 @@ func New(ctx context.Context, cfg config.Config, opts Options) (_ *App, err erro
 		Units: a.Units, Jobs: a.Jobs, Specs: a.Specs, Groups: a.Groups, State: a.State, Bus: a.Bus, Providers: a.Providers, Probes: a.Probes,
 		Policy: a.Policy, Auth: a.Auth, Stats: a.Stats, Discovery: a.Discovery, Ready: a.ready, Static: webui.Handler(),
 		AccessPathLevel: a.AccessPathLevel,
-		Boot:            a.Boot, DevMode: opts.DevMode, Alerts: a.Alerts,
+		Boot:            a.Boot, DevMode: opts.DevMode, Alerts: a.Alerts, Automation: a.Automation,
 	})
 	if err != nil {
 		return nil, err
@@ -313,6 +332,9 @@ func (a *App) newAlerts() *alert.Manager {
 		o.FlapHold = a.Config.Flapping.Window.D()
 	}
 	o.Home, o.Store, o.Boots, o.Bus, o.Clock, o.Logger, o.Units = a.Config.Home, a.State, a.State, a.Bus, a.Clock, a.Log, a.Units
+	if o.Approvals == nil {
+		o.Approvals = a.State
+	}
 	if o.Notifiers == nil {
 		o.Notifiers = a.Notifiers
 	}
@@ -427,10 +449,14 @@ func (a *App) Run(ctx context.Context) error {
 		}
 	}
 	a.writeManagerState("running")
-	wg.Add(6)
+	wg.Add(7)
 	go func() {
 		defer wg.Done()
 		a.Stats.Run(ctx)
+	}()
+	go func() {
+		defer wg.Done()
+		a.Jobs.RunApprovals(ctx)
 	}()
 	go func() {
 		defer wg.Done()

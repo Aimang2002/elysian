@@ -40,6 +40,9 @@ import type {
   NotifyRoutesUpdate,
   Silence,
   SilenceRequest,
+  ApprovalDetail,
+  ApprovalPage,
+  Automation,
 } from './types'
 
 /** Path of a unit; ids are node/provider/name and map to three segments. */
@@ -190,6 +193,21 @@ export const api = {
   putRoutes: (body: NotifyRoutesUpdate) => request<NotifyRoutes>('PUT', '/notify/routes', { body }),
   testChannel: (name: string) =>
     request<ChannelTestResult>('POST', `/notify/channels/${encodeURIComponent(name)}/test`),
+
+  listApprovals: (q: { state?: string; cursor?: string; limit?: number } = {}) =>
+    request<ApprovalPage>('GET', '/approvals', { query: { ...q } }),
+  getApproval: (id: string) => request<ApprovalDetail>('GET', `/approvals/${encodeURIComponent(id)}`),
+  approve: (id: string, comment?: string) =>
+    request<ApprovalDetail>('POST', `/approvals/${encodeURIComponent(id)}/approve`, {
+      body: comment ? { comment } : {},
+    }),
+  reject: (id: string, comment: string) =>
+    request<ApprovalDetail>('POST', `/approvals/${encodeURIComponent(id)}/reject`, { body: { comment } }),
+  getAutomation: () => request<Automation>('GET', '/automation'),
+  pauseAutomation: (reason?: string) =>
+    request<Automation>('POST', '/automation/pause', { body: reason ? { reason } : {} }),
+  resumeAutomation: (reason?: string) =>
+    request<Automation>('POST', '/automation/resume', { body: reason ? { reason } : {} }),
 
   listTokens: () => request<{ items: Token[] }>('GET', '/tokens'),
   createToken: (req: TokenCreateRequest) => request<TokenCreated>('POST', '/tokens', { body: req }),

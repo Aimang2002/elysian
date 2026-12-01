@@ -461,7 +461,7 @@ func grantOf(req TokenRequest) ([]core.Statement, string, error) {
 func withinCreator(creator core.Principal, stmts []core.Statement) error {
 	own := creator.EffectiveStatements()
 	for _, st := range stmts {
-		if st.Effect != core.EffectAllow {
+		if st.Effect == core.EffectDeny {
 			continue
 		}
 		for _, p := range st.Permissions {
@@ -531,6 +531,35 @@ func (s *Service) LocalAdmin(ctx context.Context) (core.Principal, error) {
 	p := UserPrincipal(u)
 	p.Channel = core.ChannelLocal
 	return p, nil
+}
+
+// PrincipalByID resolves a principal for POST /policy/explain: a user by
+// id, or a token or agent credential by id (revoked or expired ones are
+// refused). Nothing is authenticated or touched.
+func (s *Service) PrincipalByID(ctx context.Context, kind core.PrincipalKind, id string) (core.Principal, error) {
+	switch kind {
+	case core.PrincipalUser:
+		u, err := s.opts.Store.GetUser(ctx, id)
+		if err != nil {
+			return core.Principal{}, err
+		}
+		return UserPrincipal(u), nil
+	case core.PrincipalToken, core.PrincipalAgent:
+		t, err := s.opts.Store.GetToken(ctx, id)
+		if err != nil {
+			return core.Principal{}, err
+		}
+		now := s.opts.Clock.Now()
+		if !t.RevokedAt.IsZero() || (!t.ExpiresAt.IsZero() && !now.Before(t.ExpiresAt)) {
+			return core.Principal{}, core.Errorf(core.CodeInvalidArgument, "credential %s is revoked or expired", id)
+		}
+		p := TokenPrincipal(t)
+		if p.Kind != kind {
+			return core.Principal{}, core.Errorf(core.CodeNotFound, "no %s %q", kind, id)
+		}
+		return p, nil
+	}
+	return core.Principal{}, core.Errorf(core.CodeInvalidArgument, "principal kind must be user, token or agent, not %q", kind)
 }
 
 // HasUsers reports whether any account exists.

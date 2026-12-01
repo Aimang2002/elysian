@@ -599,17 +599,19 @@ Notifier 接口 `Send(ctx, Message)`，只负责"把一条消息送到某个渠�
 
 主体持有若干**授权语句**，每条是"权限 × 资源范围 × 效果"（[ADR-0014](../adr/0014-fine-grained-permissions.md)）：
 
-- 权限是固定词表（`internal/core/permissions.go`，带版本），格式 `资源:动作`，例如 `units:read`、`units:control`、`units:stop`、`access_path:close`；`tokens:manage`、`policy:manage`、`automation:resume` 是**禁区**，只有 `user` 主体能做，任何令牌或 AI 都拿不到。
+- 权限是固定词表（`internal/core/permissions.go`，带版本），格式 `资源:动作`，例如 `units:read`、`units:control`、`units:stop`、`access_path:close`、`automation:pause`；`tokens:manage`、`policy:manage`、`automation:resume`、`approvals:decide` 是**禁区**，只有 `user` 主体能做，任何令牌或 AI 都拿不到，写死在代码里。
 - 资源范围三选一：全部、按来源（`providers`）、按服务（`units`）。
-- 效果 M3 只有 `allow` 和 `deny`；`require_approval` 和条件在 M5。
+- 效果有 `allow`、`require_approval`、`deny`（`deny` 优先于 `require_approval`，后者优先于 `allow`）；`allow` 和 `require_approval` 语句可以带条件：预算、冷却、影响范围、时段、来源 IP、先计划后执行（M5，SPEC-0007 3.1）。
 
 每个 API 操作在 `api/openapi.yaml` 里用 `x-ops-permission` 标注它需要的权限，测试保证没有遗漏、取值在词表内、路由与文档一一对应。用户按角色取语句（管理员、操作员、只读），令牌按创建时的模板或逐项选择取语句。
 
-所有变更在生成 Job 之前都经过**策略层**：输入是（主体、权限、动作、目标、上下文），输出是 `allow` 或 `deny`（M5 增加 `require_approval`）。判定顺序：禁区 → 显式拒绝 → 语句覆盖与资源范围 → 接入通道档位（13.3）→ 允许；默认拒绝，批量和整组要求每个目标都被覆盖。只读接口按资源范围过滤结果而不是报错。风险等级仍然计算并写进审计，但 M3 起不再决定放行。策略层是独立扩展点。
+所有变更在生成 Job 之前都经过**策略层**：输入是（主体、权限、动作、目标、来源地址、计划状态），输出是 `allow`、`require_approval` 或 `deny`。判定顺序：禁区 → 显式拒绝 → 语句覆盖与资源范围 → 条件 → 接入通道档位（13.3）→ 效果 → 全局总开关；默认拒绝，批量和整组要求每个目标都被覆盖。只读接口按资源范围过滤结果而不是报错。风险等级仍然计算并写进审计，但 M3 起不再决定放行。策略层是独立扩展点；`POST /policy/explain` 用同一段代码给出每一步的结论。
+
+**审批与总开关**（M5，SPEC-0007 3.1–3.2）：命中 `require_approval` 的变更生成 `pending_approval` 的 Job 和一张审批单（计划及其哈希、主体链、理由、命中的语句、过期时间），经 `approval` 路由提醒；只有 `user` 能批准或拒绝，批准时重新计算计划、哈希不同就作废。`POST /automation/pause` 拉手刹后，`agent`、`token` 和告警处置主体的变更一律拒绝，只有人能 `resume`，状态持久化。
 
 **本机通道**：面板同时监听 `$OPS_HOME/run/ops.sock`（0600），用 `SO_PEERCRED` 取对端 uid，等于面板自身 uid 时按本机管理员会话处理（渠道 `local`），其它 uid 拒绝；本地 CLI 默认走它，不再需要 `cli-token`。经 TCP 来的请求永不算本机，不论来源地址和 `X-Forwarded-For` 是什么。套接字上的请求同样过策略层和审计。
 
-完整设计见 [AI 接入与安全](ai-access.md)；M5 的内容（审批、条件、委托、临时凭证、MCP）在那里标注为"待 M5"。
+完整设计见 [AI 接入与安全](ai-access.md)；M5 中还没落地的内容（委托、临时凭证、MCP、诊断、自动处置）在那里标注为"待 M5"。
 
 ---
 
@@ -773,7 +775,7 @@ operations/
 | **M2 Docker** | docker Provider、发现与纳管收件箱 | napcat、xunlei 等出现在同一页面 |
 | **M3 systemd** | systemd Provider（用户级 + 系统级只读降级）、依赖编排 | bticket-monitor 纳管；完成 frp 切换，下线旧管理器 |
 | **M4 告警** | 告警规则与生命周期、通知渠道（webhook、QQ）、告警中心、审计界面、资源小图 | 服务异常时 QQ 收到提醒，恢复后收到恢复通知 |
-| **M5 AI 接入** | 风险分级策略、审批流、`agent` 主体与预算、MCP 服务、诊断接口、一键暂停自动化 | AI 能独立完成"发现异常 → 诊断 → 重启"，高风险操作等待人工批准 |
+| **M5 AI 接入** | 条件与审批流、一键暂停自动化（[SPEC-0007](../specs/0007-m5-ai.md) 第一批已完成）；`agent` 主体与会话凭证、MCP 服务、诊断接口、告警自动处置（后续批次） | AI 能独立完成"发现异常 → 诊断 → 重启"，高风险操作等待人工批准 |
 | **M6 扩展** | 节点代理、exec-plugin、TOTP / OIDC、告警自动处置 | VPS 作为第二个节点接入 |
 
 M0 就把第 16 节的接口全部定好并留出注册位置，即使当时只有一个实现；后续阶段只是往里填实现。各阶段的进度在 [路线图](../roadmap.md) 里跟踪。

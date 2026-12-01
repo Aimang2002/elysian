@@ -51,6 +51,18 @@ type Config struct {
 	Auth     AuthConfig     `yaml:"auth"`
 	Stats    StatsConfig    `yaml:"stats"`
 	Policy   PolicyConfig   `yaml:"policy"`
+	// Approvals tunes approval tickets (SPEC-0007 3.2).
+	Approvals ApprovalsConfig `yaml:"approvals"`
+}
+
+// ApprovalsConfig tunes approval tickets.
+type ApprovalsConfig struct {
+	// Expiry is a ticket's lifetime (default 30m, 5m to 24h).
+	Expiry core.Duration `yaml:"expiry"`
+	// NightExpiry is the lifetime of a ticket created during the
+	// notification quiet hours (default 8h, 5m to 24h); it lives at least
+	// until the quiet hours end plus Expiry.
+	NightExpiry core.Duration `yaml:"night_expiry"`
 }
 
 // HTTPConfig tunes the HTTP server.
@@ -213,6 +225,8 @@ func Default(home string) Config {
 		Auth:   AuthConfig{SessionTTL: core.Duration(24 * time.Hour)},
 		Policy: PolicyConfig{AccessPath: string(core.AccessPathConfirm), AccessPathRecoveryTimeout: core.Duration(30 * time.Second)},
 		Stats:  StatsConfig{Interval: core.Duration(10 * time.Second), Keep: 360},
+		Approvals: ApprovalsConfig{Expiry: core.Duration(core.DefaultApprovalExpiry),
+			NightExpiry: core.Duration(core.DefaultNightApprovalExpiry)},
 	}
 }
 
@@ -350,6 +364,11 @@ func (c Config) Validate() error {
 	}
 	if c.Stats.Interval.D() < time.Second || c.Stats.Keep <= 0 {
 		v.Add("stats", "interval must be at least 1s and keep positive")
+	}
+	for name, d := range map[string]time.Duration{"approvals.expiry": c.Approvals.Expiry.D(), "approvals.night_expiry": c.Approvals.NightExpiry.D()} {
+		if d < core.MinApprovalExpiry || d > core.MaxApprovalExpiry {
+			v.Add(name, "must be between 5m and 24h")
+		}
 	}
 	return v.Err()
 }

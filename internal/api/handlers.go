@@ -33,13 +33,18 @@ type meResponse struct {
 	EffectivePermissions core.EffectivePermissions `json:"effective_permissions"`
 }
 
-func effective(p core.Principal, level core.AccessPathLevel) core.EffectivePermissions {
+func (s *Server) effective(p core.Principal) core.EffectivePermissions {
 	st := p.EffectiveStatements()
 	if st == nil {
 		st = []core.Statement{}
 	}
-	return core.EffectivePermissions{Version: core.PermissionsVersion, Statements: st, Channel: p.Channel,
-		AccessPathLevel: string(level)}
+	ep := core.EffectivePermissions{Version: core.PermissionsVersion, Statements: st, Channel: p.Channel,
+		AccessPathLevel: string(s.d.AccessPathLevel)}
+	if u, ok := s.d.Policy.(core.UsageReporter); ok {
+		ep.Usage = u.StatementUsage(p)
+	}
+	ep.AutomationPaused = s.d.Automation.Paused() && core.PausedBy(p)
+	return ep
 }
 
 // accessInfo tells the interface what the caller may do with an access path
@@ -96,7 +101,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) error {
 	s.d.Bus.Publish(core.Event{Type: core.EventAuthLogin, Actor: res.Principal.String(), Data: map[string]any{"username": req.Username, "source": info.clientIP}})
 	s.setCookies(w, res.Secret, res.CSRFToken, res.ExpiresAt)
 	writeJSON(w, http.StatusOK, meResponse{Principal: res.Principal, CSRFToken: res.CSRFToken, SessionExpiresAt: res.ExpiresAt,
-		EffectivePermissions: effective(res.Principal, s.d.AccessPathLevel)})
+		EffectivePermissions: s.effective(res.Principal)})
 	return nil
 }
 
@@ -114,7 +119,7 @@ func (s *Server) logout(w http.ResponseWriter, r *http.Request) error {
 
 func (s *Server) me(w http.ResponseWriter, r *http.Request) error {
 	info := infoFrom(r.Context())
-	resp := meResponse{Principal: info.principal, EffectivePermissions: effective(info.principal, s.d.AccessPathLevel)}
+	resp := meResponse{Principal: info.principal, EffectivePermissions: s.effective(info.principal)}
 	if info.viaCookie {
 		resp.CSRFToken = auth.DeriveCSRF(info.sessionID)
 		resp.SessionExpiresAt = info.session.ExpiresAt
@@ -655,6 +660,8 @@ type actionRequest struct {
 	// RestoreIn (stop of an access path unit, confirm level) schedules an
 	// automatic restore that many minutes from now, e.g. "10m".
 	RestoreIn string `json:"restore_in"`
+	// PlanID names the dry run this execution follows (require_plan).
+	PlanID string `json:"plan_id"`
 }
 
 func (s *Server) unitAction(action core.Action) handlerFunc {
@@ -677,7 +684,7 @@ func (s *Server) unitAction(action core.Action) handlerFunc {
 		}
 		req := core.JobRequest{Action: action, Targets: []core.UnitID{v.ID}, Reason: reason,
 			DryRun: body.DryRun || boolParam(r, "dry_run"), Confirm: body.Confirm,
-			WithDependencies: body.WithDependencies, WithDependents: body.WithDependents}
+			WithDependencies: body.WithDependencies, WithDependents: body.WithDependents, PlanID: body.PlanID}
 		if body.RestoreIn != "" {
 			d, err := time.ParseDuration(body.RestoreIn)
 			if err != nil || d <= 0 {
@@ -719,6 +726,7 @@ func (s *Server) batch(w http.ResponseWriter, r *http.Request) error {
 		DryRun           bool   `json:"dry_run"`
 		WithDependencies bool   `json:"with_dependencies"`
 		WithDependents   bool   `json:"with_dependents"`
+		PlanID           string `json:"plan_id"`
 	}
 	if err := decodeJSON(r, &body, false); err != nil {
 		return err
@@ -776,7 +784,7 @@ func (s *Server) batch(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	req := core.JobRequest{Action: action, Targets: ids, Reason: reason, DryRun: body.DryRun || boolParam(r, "dry_run"), Confirm: body.Confirm, SkipSatisfied: true,
-		WithDependencies: body.WithDependencies, WithDependents: body.WithDependents}
+		WithDependencies: body.WithDependencies, WithDependents: body.WithDependents, PlanID: body.PlanID}
 	var confirm []string
 	if action != core.ActionStart {
 		// Batch and group operations skip access path units (ADR-0013), so
@@ -863,6 +871,10 @@ func (s *Server) submit(w http.ResponseWriter, r *http.Request, req core.JobRequ
 		return core.NewError(core.CodeInvalidArgument, "Idempotency-Key must have at most 200 characters")
 	}
 	req.IdempotencyKey = key
+	if req.PlanID == "" {
+		// Operations without a JSON body take it as a query parameter.
+		req.PlanID = r.URL.Query().Get("plan_id")
+	}
 	if info.audit != nil {
 		info.audit.targets, info.audit.reason = req.Targets, req.Reason
 		if req.Spec != nil {

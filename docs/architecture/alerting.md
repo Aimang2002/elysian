@@ -90,7 +90,8 @@ pending ──(持续满 for 时长)──▶ firing ──(人确认)──▶ 
 ### 5.1 路由
 
 - 路由按严重程度、规则、来源、服务匹配，指向一个或多个渠道；一条通知发到所有匹配路由的渠道的并集。
-- 默认路由：`critical` → QQ + Bark + Server酱；`warning` → QQ；`info` 只在界面显示；开机报告（规则名 `boot_report`）→ QQ。
+- 默认路由：`critical` → QQ + Bark + Server酱；`warning` → QQ；`info` 只在界面显示；开机报告（规则名 `boot_report`）→ QQ；审批提醒（规则名 `approval`，SPEC-0007 3.2）→ QQ。
+- **审批提醒**：新审批单发一条"🛂 待审批"，写明动作、目标、发起方、理由、风险、过期时间和 `public_url` 拼出的审批页链接。只有 `match.rules` 含 `approval` 的路由才匹配它；没有这样的路由时发到名为 `qq` 的渠道。夜间免打扰期间不发，时段结束后发一条"夜间待审批汇总"，只列仍在等待的审批单（记在 `alert_meta`，不漏发、不重发）。
 - 配置在 `$OPS_HOME/notify.yaml`（`channels`、`routes`、`quiet_hours`、`public_url`、`sentinel_note`），文件不存在时用默认值；设置页和 `PUT /notify/channels`、`PUT /notify/routes` 写这个文件。
 
 ### 5.2 渠道
@@ -182,6 +183,6 @@ https://ops.example.com/units/local/docker/xunlei
 |---|---|
 | **M0** | 事件总线与事件落库；`AlertEvaluator`、`Notifier`、`Responder` 接口定义与注册位置 |
 | **M4** | 规则、生命周期、抑制与静默、路由、QQ / Bark / Server酱 / webhook 渠道、夜间免打扰、开机报告、告警中心与设置页、**建议操作由人点击执行**、外部哨兵 |
-| **M5** | 自动处置：运行手册、`system:alert` 即时授权、AI 处置，与 AI 接入一起设计（ADR-0014 第 6 节） |
+| **M5** | 审批提醒（`approval` 路由类别与夜间汇总，SPEC-0007 第一批已完成）；自动处置：运行手册、`system:alert` 即时授权（SPEC-0007 A6，后续批次） |
 
 M4 的"建议操作"沿用界面的主操作逻辑，由人点击后走普通的确认对话框和策略层，不自动执行。自动处置的结果将来回写到告警的时间线上。

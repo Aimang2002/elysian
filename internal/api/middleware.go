@@ -251,7 +251,10 @@ func (s *Server) requirePrincipal(rt *route, next http.Handler) http.Handler {
 			s.writeError(w, r, core.NewError(core.CodeCSRFInvalid, "missing or invalid CSRF token"))
 			return
 		}
-		next.ServeHTTP(w, r.WithContext(core.WithPrincipal(r.Context(), info.principal)))
+		// The source (client address, "local" for the socket) goes with
+		// the principal: the source_ips condition of job decisions.
+		ctx := core.WithSource(core.WithPrincipal(r.Context(), info.principal), info.clientIP)
+		next.ServeHTTP(w, r.WithContext(ctx))
 	})
 }
 
@@ -279,17 +282,31 @@ func (s *Server) policy(rt *route, next http.Handler) http.Handler {
 		info := infoFrom(r.Context())
 		targets := s.pathTargets(r)
 		closes := core.ClosesAccessPath(core.Action(rt.action), nil)
+		// A job route is only a gate here (the engine decides the change
+		// with the expanded targets); any other route is decided in full.
 		d, err := s.d.Policy.Decide(r.Context(), core.PolicyRequest{Principal: info.principal, Action: core.Action(rt.action),
-			Permission: rt.perm, Risk: rt.risk, Targets: targets, ClosesAccessPath: closes})
+			Permission: rt.perm, Risk: rt.risk, Targets: targets, ClosesAccessPath: closes, Source: info.clientIP, Gate: rt.job})
 		if err != nil {
 			d = core.Decision{Effect: core.EffectDeny, Reason: "policy error", Policy: s.d.Policy.Name(), Risk: rt.risk}
+		}
+		if d.Effect == core.EffectRequireApproval {
+			// Only jobs can wait for approval; anything else has nothing a
+			// user could approve later (SPEC-0007 3.2).
+			d.Effect, d.ReasonCode = core.EffectDeny, core.ReasonApprovalNotSupported
+			d.Reason = "a statement requires a user's approval for " + string(rt.perm) + ", but " + rt.action +
+				" is not a job and cannot wait for approval; a user (or a principal allowed to do it directly) has to do it"
 		}
 		info.decision = d.Effect
 		if d.Effect != core.EffectAllow {
 			rec := &recorder{ResponseWriter: w}
 			// The principal lacks the permission (or the unit is outside
 			// its resource scope): forbidden, naming what was missing.
-			err := core.Errorf(core.CodeForbidden, "denied by policy %s: %s", d.Policy, d.Reason).
+			// Refusals of the forbidden zone have their own code.
+			code := core.CodeForbidden
+			if d.ReasonCode == core.ReasonForbiddenZone {
+				code = core.CodeForbiddenZone
+			}
+			err := core.Errorf(code, "denied by policy %s: %s", d.Policy, d.Reason).
 				WithDetail("risk", d.Risk.String()).WithDetail("permission", string(rt.perm))
 			if d.ReasonCode != "" {
 				err = err.WithDetail("reason_code", d.ReasonCode)
@@ -297,7 +314,25 @@ func (s *Server) policy(rt *route, next http.Handler) http.Handler {
 			s.writeError(rec, r, err)
 			if rt.mutating {
 				// Denials never reach the audit stage; record them here.
-				s.recordAudit(r, rt, rec.status, &auditRecord{decision: d.Effect, details: map[string]any{"policy_reason": d.Reason}})
+				details := map[string]any{"policy_reason": d.Reason}
+				if d.ReasonCode != "" {
+					details["reason_code"] = d.ReasonCode
+				}
+				s.recordAudit(r, rt, rec.status, &auditRecord{decision: d.Effect, details: details})
+			}
+			return
+		}
+		if rt.mutating && !rt.job && len(d.Usage) > 0 {
+			// A change that is not a job charges its budget once it
+			// succeeded.
+			rec := &recorder{ResponseWriter: w}
+			next.ServeHTTP(rec, r)
+			if rec.status > 0 && rec.status < 400 {
+				if u, ok := s.d.Policy.(core.UsageRecorder); ok {
+					if err := u.RecordUsage(context.WithoutCancel(r.Context()), info.principal, d); err != nil {
+						s.log.Error("record policy usage", "request_id", info.requestID, "err", err)
+					}
+				}
 			}
 			return
 		}
@@ -336,7 +371,7 @@ func (s *Server) visible(r *http.Request) func(core.UnitID) bool {
 	}
 	return func(id core.UnitID) bool {
 		d, err := s.d.Policy.Decide(r.Context(), core.PolicyRequest{Principal: p, Action: "units.read", Permission: core.PermUnitsRead,
-			Targets: []core.PolicyTarget{{ID: id}}})
+			Targets: []core.PolicyTarget{{ID: id}}, Source: infoFrom(r.Context()).clientIP})
 		return err == nil && d.Effect == core.EffectAllow
 	}
 }

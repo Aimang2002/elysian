@@ -8,6 +8,7 @@ import { RouterView } from 'vue-router'
 
 import { useUnitsStore } from '@/stores/units'
 
+import PausedBanner from './PausedBanner.vue'
 import SideNav from './SideNav.vue'
 import TabBar from './TabBar.vue'
 import TopBar from './TopBar.vue'
@@ -23,6 +24,7 @@ const units = useUnitsStore()
       <SideNav />
       <main class="main">
         <div v-if="units.outage" class="outage" role="status" data-outage>{{ t('conn.staleBanner') }}</div>
+        <PausedBanner />
         <RouterView />
       </main>
     </div>

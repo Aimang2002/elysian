@@ -4,6 +4,19 @@
 
 ## 未发布
 
+### 新增（SPEC-0007 第一批：条件、审批流、自动化总开关）
+
+- **授权语句的 `require_approval` 效果与六种条件**：`max_per_hour`（预算，按主体 × 语句的滑动一小时）、`cooldown_per_unit`、`max_units_per_job`、`time_window`（可跨午夜）、`source_ips`（`local` 指本机套接字）、`require_plan`（先 `dry_run` 拿 `plan.id`，10 分钟内带 `plan_id` 执行，计划内容变了是 `plan_stale`）。多条语句同时命中时 `deny` > `require_approval` > `allow`；条件不满足的拒绝写明原因码。预算和冷却持久化在 SQLite（迁移 6）。词表升到版本 2，追加 `approvals:decide`（禁区）和 `automation:pause`。
+- **审批流**：需要审批的变更生成 `pending_approval` 的 Job 和审批单（计划及哈希、主体链、理由、命中的语句，默认 30 分钟过期，`config.yaml` 的 `approvals.expiry` 可配 5 分钟到 24 小时）；`approval` 路由类别默认发 QQ，带 `public_url` 拼出的审批页链接；夜间免打扰时段内创建的审批单默认 8 小时过期（至少到早上汇总之后），早上推送一条"夜间待审批汇总"。只有人能批准或拒绝（令牌和 AI 得到 `403 forbidden_zone`）；批准时重新计算计划，变了就作废（`invalidated`，`plan_stale`）；拒绝要写理由；结果写进审计和 Job。接口 `GET /approvals`、`GET /approvals/{id}`、`POST /approvals/{id}/approve`、`POST /approvals/{id}/reject`，事件 `approval.created`、`approval.updated`。
+- **自动化总开关**：`GET /automation`、`POST /automation/pause`（任何持有 `automation:pause` 的主体）、`POST /automation/resume`（禁区）。暂停期间 `agent`、`token` 和告警处置主体的变更一律被拒绝（`automation_paused`），审批单不能批准、可以拒绝；状态持久化，面板重启后仍然暂停。事件 `automation.changed`。
+- **`POST /policy/explain`**：对一个假设的请求给出判定顺序每一步的结论、命中的语句和预算余量，与实际判定用同一段代码，不执行、不写审计。`GET /auth/me` 的 `effective_permissions` 增加 `usage`（预算余量、冷却中的服务）和 `automation_paused`。
+- **界面**：导航新增 `08 待审批`（角标是待审批数量，手机上在"更多"里），列表按状态筛选，详情页显示计划、主体链、理由、命中的语句，可以批准或带理由拒绝；顶栏新增"自动化"状态灯，点开可以暂停或恢复；暂停时整站显示横幅。
+
+### 安全影响（SPEC-0007 第一批）
+
+- 新增的禁区 `approvals:decide` 与已有的禁区一样写死在代码里：任何语句、模板、配置都不能把它给令牌或 AI；批准和拒绝接口在策略层之外还在 Job 引擎里再次检查主体是 `user`。
+- 路由层对会生成 Job 的接口只做"关卡"判定（禁区、显式拒绝、覆盖），条件、审批效果和总开关由 Job 引擎判定；不生成 Job 的变更接口命中 `require_approval` 时拒绝，不会被当作允许执行。
+
 ### 新增（SPEC-0006 修订，2026-12-01）
 
 - 哨兵新增**邮件渠道**（`type: email`，SMTP）：`security` 为 `tls`（默认 465）或 `starttls`（587），始终校验证书；`none` 只允许本机回环地址。密码（或授权码）用 `secret_ref` 引用。实现在 `internal/notify/email.go`，测试用 `internal/notify/smtptest` 假服务器；`cmd/fake-notify` 增加 `-smtp 127.0.0.1:7792`。

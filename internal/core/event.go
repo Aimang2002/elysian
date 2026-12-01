@@ -38,6 +38,13 @@ const (
 	// EventNotifyFailed: a notification failed after its retries; data
 	// channel, error (never a secret), alert ids.
 	EventNotifyFailed EventType = "notify.failed"
+	// M5 (SPEC-0007): an approval ticket was created (data: id, job_id,
+	// action, targets, reason, expires_at, night) or changed state (data:
+	// id, job_id, state, result_code); the automation switch changed
+	// (data: paused, by, reason).
+	EventApprovalCreated   EventType = "approval.created"
+	EventApprovalUpdated   EventType = "approval.updated"
+	EventAutomationChanged EventType = "automation.changed"
 )
 
 // EventTypes lists every event type; SSE clients must subscribe to each
@@ -48,6 +55,7 @@ var EventTypes = []EventType{
 	EventGroupsChanged, EventBootUpdated, EventBootStarted, EventBootSettled, EventAuthLogin, EventAuthFailed,
 	EventDiscoveredChanged,
 	EventAlertPending, EventAlertFired, EventAlertAcknowledged, EventAlertResolved, EventAlertSuppressed, EventNotifyFailed,
+	EventApprovalCreated, EventApprovalUpdated, EventAutomationChanged,
 }
 
 // EventVersion is the payload version of all event types defined here.

@@ -61,6 +61,9 @@ type Options struct {
 	AccessProbe AccessProbe
 	// Location is the server time zone of quiet hours and messages.
 	Location *time.Location
+	// Approvals reads approval tickets for their reminders (SPEC-0007
+	// 3.2); nil sends none.
+	Approvals core.ApprovalStore
 
 	// The current boot: its id, whether this manager start is its first
 	// (NewBoot), whether it is still being tracked (BootSettled false
@@ -252,7 +255,7 @@ func (m *Manager) do(ctx context.Context, fn func(now time.Time)) error {
 }
 
 var loopEvents = func() events.Filter {
-	types := []core.EventType{core.EventBootStarted, core.EventBootSettled, core.EventDiscoveredChanged}
+	types := []core.EventType{core.EventBootStarted, core.EventBootSettled, core.EventDiscoveredChanged, core.EventApprovalCreated}
 	for t := range unitEventTypes {
 		types = append(types, t)
 	}
@@ -399,6 +402,10 @@ func (m *Manager) handleEvent(ctx context.Context, ev core.Event) {
 	case core.EventBootSettled:
 		m.bootActive = false
 		m.onBootSettled(ctx, ev, now)
+	case core.EventApprovalCreated:
+		m.onApprovalCreated(ctx, ev, now)
+		m.snapshot()
+		return
 	}
 	for _, r := range m.rules {
 		e, ok := m.evals[r.Kind]
@@ -616,6 +623,7 @@ func (m *Manager) tick(ctx context.Context, now time.Time) {
 		}
 	}
 	m.digest(ctx, now)
+	m.approvalDigest(ctx, now)
 	m.snapshot()
 }
 

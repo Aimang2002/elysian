@@ -72,6 +72,20 @@ export type NotifyRoutesUpdate = S['NotifyRoutesUpdate']
 export type Route = S['Route']
 export type QuietHours = S['QuietHours']
 export type ChannelTestResult = S['ChannelTestResult']
+export type Conditions = S['Conditions']
+export type StatementUsage = S['StatementUsage']
+export type Automation = S['Automation']
+export type Approval = S['Approval']
+export type ApprovalState = S['ApprovalState']
+export type ApprovalDetail = S['ApprovalDetail']
+export type Plan = S['Plan']
+
+/** GET /approvals. */
+export interface ApprovalPage {
+  items: Approval[]
+  counts: { pending: number }
+  next_cursor?: string
+}
 
 /** GET /alerts. */
 export interface AlertPage {

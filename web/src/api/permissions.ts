@@ -25,10 +25,17 @@ export const PERMISSIONS: readonly PermissionName[] = [
   'tokens:manage',
   'policy:manage',
   'automation:resume',
+  'approvals:decide',
+  'automation:pause',
 ]
 
 /** The forbidden zone: no token or agent may hold these (ADR-0014 section 1). */
-export const FORBIDDEN: readonly PermissionName[] = ['tokens:manage', 'policy:manage', 'automation:resume']
+export const FORBIDDEN: readonly PermissionName[] = [
+  'tokens:manage',
+  'policy:manage',
+  'automation:resume',
+  'approvals:decide',
+]
 
 /**
  * The preset templates: the starting points of a token (ADR-0014 section 4).
@@ -64,6 +71,7 @@ export const TEMPLATES = {
     'alerts:ack',
     'alerts:rules',
     'audit:read',
+    'automation:pause',
   ],
 } as const satisfies Record<string, readonly PermissionName[]>
 

@@ -302,6 +302,7 @@ func DefaultNotifyConfig() NotifyConfig {
 			{Name: "critical", Match: core.RouteMatch{Severities: []core.Severity{core.SeverityCritical}}, Channels: []string{"qq", "bark", "serverchan"}},
 			{Name: "warning", Match: core.RouteMatch{Severities: []core.Severity{core.SeverityWarning}}, Channels: []string{"qq"}},
 			{Name: "boot-report", Match: core.RouteMatch{Rules: []string{RuleBootReport}}, Channels: []string{"qq"}},
+			{Name: "approval", Match: core.RouteMatch{Rules: []string{RuleApproval}}, Channels: []string{"qq"}},
 		},
 		QuietHours: QuietHours{Enabled: true, Start: "23:00", End: "08:00"},
 	}

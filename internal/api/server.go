@@ -15,6 +15,7 @@ import (
 	"mime"
 	"net/http"
 	"net/netip"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -26,6 +27,7 @@ import (
 	"github.com/Aimang2002/operations/internal/discovery"
 	"github.com/Aimang2002/operations/internal/events"
 	"github.com/Aimang2002/operations/internal/jobs"
+	"github.com/Aimang2002/operations/internal/policy"
 	"github.com/Aimang2002/operations/internal/registry"
 	"github.com/Aimang2002/operations/internal/stats"
 )
@@ -71,6 +73,8 @@ type Deps struct {
 	AccessPathLevel core.AccessPathLevel
 	// Alerts is the alerting subsystem (SPEC-0006); nil disables its routes.
 	Alerts *alert.Manager
+	// Automation is the global automation switch (SPEC-0007 3.1).
+	Automation *policy.Switch
 }
 
 // BootSimulator starts a simulated boot (dev instances only).
@@ -100,7 +104,10 @@ type route struct {
 	risk     core.Risk
 	public   bool
 	mutating bool
-	h        handlerFunc
+	// job: the route submits a job, which the engine decides again with
+	// the expanded targets; the route check is then only a gate.
+	job bool
+	h   handlerFunc
 }
 
 // RouteInfo describes a route (for the OpenAPI consistency test).
@@ -123,6 +130,10 @@ func New(d Deps) (*Server, error) {
 	s := &Server{d: d, log: d.Logger.With("component", "api"), trustedProxies: tp,
 		limiter: newRateLimiter(d.Config.HTTP.RateLimit, d.Config.HTTP.RateBurst, d.Clock), heartbeat: d.Config.HTTP.Heartbeat.D()}
 	s.routes = s.routeTable()
+	actions := core.AllActions()
+	for _, rt := range s.routes {
+		rt.job = rt.action == "unit.batch" || slices.Contains(actions, core.Action(rt.action))
+	}
 	s.handler = s.build()
 	return s, nil
 }
@@ -236,6 +247,15 @@ func (s *Server) routeTable() []*route {
 		{method: "GET", path: "/notify/routes", action: "notify.routes.get", perm: core.PermAlertsRead, risk: r0, h: s.getRoutes},
 		{method: "PUT", path: "/notify/routes", action: "notify.routes.put", perm: core.PermAlertsRules, risk: r3, mutating: true, h: s.putRoutes},
 		{method: "POST", path: "/notify/channels/{name}/test", action: "notify.channels.test", perm: core.PermAlertsRules, risk: r3, mutating: true, h: s.testChannel},
+		// M5 (SPEC-0007 A1, A2).
+		{method: "GET", path: "/automation", action: "automation.get", perm: core.PermUnitsRead, risk: r0, h: s.getAutomation},
+		{method: "POST", path: "/automation/pause", action: "automation.pause", perm: core.PermAutomationPause, risk: r1, mutating: true, h: s.setAutomation(true)},
+		{method: "POST", path: "/automation/resume", action: "automation.resume", perm: core.PermAutomationResume, risk: rf, mutating: true, h: s.setAutomation(false)},
+		{method: "POST", path: "/policy/explain", action: "policy.explain", perm: core.PermUnitsRead, risk: r0, h: s.explainPolicy},
+		{method: "GET", path: "/approvals", action: "approvals.list", perm: core.PermJobsRead, risk: r0, h: s.listApprovals},
+		{method: "GET", path: "/approvals/{approval_id}", action: "approvals.get", perm: core.PermJobsRead, risk: r0, h: s.getApproval},
+		{method: "POST", path: "/approvals/{approval_id}/approve", action: "approvals.approve", perm: core.PermApprovalsDecide, risk: rf, mutating: true, h: s.decideApproval(true)},
+		{method: "POST", path: "/approvals/{approval_id}/reject", action: "approvals.reject", perm: core.PermApprovalsDecide, risk: rf, mutating: true, h: s.decideApproval(false)},
 	}
 }
 

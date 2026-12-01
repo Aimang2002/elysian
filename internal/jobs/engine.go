@@ -61,6 +61,24 @@ type Options struct {
 	// RecoveryPoll is how often recovery is checked (default 250ms;
 	// tests shorten it).
 	RecoveryPoll time.Duration
+	// Approvals stores approval tickets (SPEC-0007 3.2). Without it a
+	// require_approval decision only records the job as pending_approval.
+	Approvals core.ApprovalStore
+	// ApprovalExpiry is a ticket's lifetime (default 30m, 5m to 24h);
+	// NightApprovalExpiry the lifetime of one created in the quiet hours
+	// (default 8h, and at least until the quiet hours end plus
+	// ApprovalExpiry, so the morning summary can still be acted on).
+	ApprovalExpiry      time.Duration
+	NightApprovalExpiry time.Duration
+	// Quiet reports whether t is in the notification quiet hours and when
+	// they end (nil: never quiet).
+	Quiet func(t time.Time) (end time.Time, in bool)
+	// Paused reports whether the automation switch is paused: no ticket
+	// can be approved then (nil: never).
+	Paused func() bool
+	// ApprovalSweep is how often expired tickets are looked for (default
+	// 15s).
+	ApprovalSweep time.Duration
 }
 
 // Engine is the job engine. It implements core.JobSubmitter.
@@ -77,6 +95,11 @@ type Engine struct {
 	executors map[core.Action]StepFunc
 	objects   map[core.Action]ObjectStepFunc
 	closed    bool
+	// plans are the dry runs' plan ids (require_plan), in memory: they
+	// live PlanTTL.
+	plans map[string]planRecord
+	// deciding serializes approval decisions.
+	deciding sync.Mutex
 }
 
 var _ core.JobSubmitter = (*Engine)(nil)
@@ -102,9 +125,19 @@ func New(opts Options) *Engine {
 	if opts.HealthyWaitTimeout <= 0 {
 		opts.HealthyWaitTimeout = 2 * time.Minute
 	}
+	if opts.ApprovalExpiry <= 0 {
+		opts.ApprovalExpiry = core.DefaultApprovalExpiry
+	}
+	if opts.NightApprovalExpiry <= 0 {
+		opts.NightApprovalExpiry = core.DefaultNightApprovalExpiry
+	}
+	if opts.ApprovalSweep <= 0 {
+		opts.ApprovalSweep = 15 * time.Second
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	e := &Engine{opts: opts, log: opts.Logger.With("component", "jobs"), ctx: ctx, cancel: cancel,
-		active: map[core.UnitID]string{}, executors: map[core.Action]StepFunc{}, objects: map[core.Action]ObjectStepFunc{}}
+		active: map[core.UnitID]string{}, executors: map[core.Action]StepFunc{}, objects: map[core.Action]ObjectStepFunc{},
+		plans: map[string]planRecord{}}
 	e.executors[core.ActionStart] = e.execStart
 	e.executors[core.ActionStop] = e.execStop
 	e.executors[core.ActionRestart] = e.execRestart
@@ -233,20 +266,46 @@ func (e *Engine) Submit(ctx context.Context, req core.JobRequest) (*core.Job, er
 		return nil, core.NewError(core.CodeUnauthenticated, "no principal in request context")
 	}
 	e.mu.Lock()
-	_, known := e.executors[req.Action]
-	if !known {
-		_, known = e.objects[req.Action]
-	}
 	closed := e.closed
 	e.mu.Unlock()
 	if closed {
 		return nil, core.NewError(core.CodeUnavailable, "job engine is shutting down")
 	}
+	pr, err := e.prepare(ctx, principal, req)
+	if err != nil {
+		return nil, err
+	}
+	return e.decide(ctx, principal, pr.req, pr)
+}
+
+// prepared is a request planned but not yet decided: the job with its
+// plan and steps, and what the policy needs to see.
+type prepared struct {
+	req      core.JobRequest
+	job      *core.Job
+	ptargets []core.PolicyTarget
+	risk     core.Risk
+	closes   bool
+	// views and added are set for unit actions (not discovered.*).
+	views map[string]registry.View
+	added map[string]string
+}
+
+// prepare validates and plans a request for principal; it does not ask
+// the policy. Approving a ticket prepares its request again to compare
+// the plans.
+func (e *Engine) prepare(ctx context.Context, principal core.Principal, req core.JobRequest) (*prepared, error) {
+	e.mu.Lock()
+	_, known := e.executors[req.Action]
+	if !known {
+		_, known = e.objects[req.Action]
+	}
+	e.mu.Unlock()
 	if !known {
 		return nil, core.Errorf(core.CodeInvalidArgument, "unknown action %q", req.Action)
 	}
 	if core.ObjectAction(req.Action) {
-		return e.submitObjects(ctx, principal, req)
+		return e.prepareObjects(principal, req)
 	}
 	if len(req.Items) > 0 {
 		return nil, core.NewError(core.CodeInvalidArgument, "items are only valid for discovered.* actions")
@@ -382,22 +441,12 @@ func (e *Engine) Submit(ctx context.Context, req core.JobRequest) (*core.Job, er
 	// ADR-0013: stop, disable and delete close an access path; an apply
 	// that drops the attribute does too (a restart never does).
 	closes := core.ClosesAccessPath(req.Action, applyAccessPath(req, views, targets))
-	decision, err := e.opts.Policy.Decide(ctx, core.PolicyRequest{Principal: principal, Action: req.Action, Permission: core.ActionPermission(req.Action), Risk: risk, Targets: ptargets, Reason: req.Reason, DryRun: req.DryRun, ClosesAccessPath: closes})
-	if err != nil {
-		// Fail closed.
-		decision = core.Decision{Effect: core.EffectDeny, Reason: "policy error: " + err.Error(), Policy: e.opts.Policy.Name(), Risk: risk}
-	}
-	if decision.Effect == core.EffectDeny && len(added) > 0 {
-		decision = e.blameAdded(ctx, principal, req, risk, views, added, decision)
-	}
-	plan.Risk = decision.Risk
-	plan.RequiresApproval = decision.Effect == core.EffectRequireApproval
 
 	job := &core.Job{
 		ID: newID(), Action: req.Action, Targets: targets, Principal: principal, Reason: req.Reason,
 		ReasonCode: req.ReasonCode, ReasonParams: req.ReasonParams,
 		DryRun: req.DryRun, IdempotencyKey: req.IdempotencyKey, RequestID: req.RequestID,
-		Decision: &decision, Plan: plan, CreatedAt: e.opts.Clock.Now(), Spec: req.Spec,
+		Plan: plan, CreatedAt: e.opts.Clock.Now(), Spec: req.Spec,
 		RestartAfter: req.RestartAfter, SetEnabled: req.SetEnabled, InitialIntent: req.InitialIntent,
 		WithDependencies: req.WithDependencies, WithDependents: req.WithDependents, RestoreIn: req.RestoreIn,
 	}
@@ -405,11 +454,6 @@ func (e *Engine) Submit(ctx context.Context, req core.JobRequest) (*core.Job, er
 		if before, err := e.opts.Specs.Get(ctx, targets[0].Name); err == nil {
 			job.SpecBefore = &before
 		}
-	}
-	// The preflight looks at the file system; only principals allowed to
-	// make the change may see its answers.
-	if decision.Effect == core.EffectAllow {
-		job.Preflight = e.preflight(ctx, req, job, views)
 	}
 	for li, layer := range plan.Layers {
 		for _, s := range layer {
@@ -425,6 +469,40 @@ func (e *Engine) Submit(ctx context.Context, req core.JobRequest) (*core.Job, er
 			}
 			job.Steps = append(job.Steps, step)
 		}
+	}
+	pr := &prepared{req: req, job: job, ptargets: ptargets, risk: risk, closes: closes, views: views, added: added}
+	job.Plan.Hash = e.planHash(pr)
+	return pr, nil
+}
+
+// decide asks the policy about a prepared request and finishes the
+// submission: require_plan's plan_id is checked against the plan's hash,
+// a dry run gets a plan id, and the job is enqueued (or recorded as
+// rejected or waiting for approval).
+func (e *Engine) decide(ctx context.Context, principal core.Principal, req core.JobRequest, pr *prepared) (*core.Job, error) {
+	job := pr.job
+	job.PlanID = req.PlanID
+	planStatus := e.checkPlan(principal, req.PlanID, job.Plan.Hash)
+	decision, err := e.opts.Policy.Decide(ctx, core.PolicyRequest{Principal: principal, Action: req.Action,
+		Permission: core.ActionPermission(req.Action), Risk: pr.risk, Targets: pr.ptargets, Reason: req.Reason, DryRun: req.DryRun,
+		ClosesAccessPath: pr.closes, Source: core.SourceFrom(ctx), Plan: planStatus})
+	if err != nil {
+		// Fail closed.
+		decision = core.Decision{Effect: core.EffectDeny, Reason: "policy error: " + err.Error(), Policy: e.opts.Policy.Name(), Risk: pr.risk}
+	}
+	if decision.Effect == core.EffectDeny && len(pr.added) > 0 {
+		decision = e.blameAdded(ctx, principal, req, pr.risk, pr.views, pr.added, decision)
+	}
+	job.Decision = &decision
+	job.Plan.Risk = decision.Risk
+	job.Plan.RequiresApproval = decision.Effect == core.EffectRequireApproval
+	// The preflight looks at the file system; only principals allowed to
+	// make the change may see its answers.
+	if decision.Effect == core.EffectAllow && pr.views != nil {
+		job.Preflight = e.preflight(ctx, req, job, pr.views)
+	}
+	if req.DryRun && decision.Effect != core.EffectDeny {
+		job.Plan.ID = e.rememberPlan(principal, job.Plan.Hash)
 	}
 	return e.enqueue(ctx, req, job, principal)
 }
@@ -461,10 +539,13 @@ func (e *Engine) enqueue(ctx context.Context, req core.JobRequest, job *core.Job
 		job.State = core.JobRejected
 		job.FinishedAt = job.CreatedAt
 		code := core.CodePolicyDenied
-		if decision.ReasonCode == core.ReasonAccessPathLocked || decision.ReasonCode == core.ReasonAccessPathNeedsPermission {
+		switch decision.ReasonCode {
+		case core.ReasonAccessPathLocked, core.ReasonAccessPathNeedsPermission:
 			// Closing an access path unit is refused by the deployment's
 			// level: forbidden with the reason code, as ADR-0013 says.
 			code = core.CodeForbidden
+		case core.ReasonForbiddenZone:
+			code = core.CodeForbiddenZone
 		}
 		job.Error = core.Errorf(code, "denied by policy %s: %s", decision.Policy, decision.Reason).
 			WithDetail("reason_code", decision.ReasonCode)
@@ -472,11 +553,7 @@ func (e *Engine) enqueue(ctx context.Context, req core.JobRequest, job *core.Job
 		e.audit(job, "rejected")
 		return job, job.Error
 	case core.EffectRequireApproval:
-		// Approvals arrive in M5; the job is recorded and not executed.
-		job.State = core.JobPendingApproval
-		e.persist(job)
-		e.audit(job, "pending_approval")
-		return job, nil
+		return e.requestApproval(ctx, req, job, principal)
 	}
 
 	if busy := e.acquire(job.ID, lockIDs(job)); busy != nil {
@@ -493,11 +570,24 @@ func (e *Engine) enqueue(ctx context.Context, req core.JobRequest, job *core.Job
 		}
 		return nil, err
 	}
+	e.recordUsage(ctx, principal, decision)
 	e.audit(job, "queued")
 	snapshot := cloneJob(job)
 	e.wg.Add(1)
 	go e.run(job)
 	return snapshot, nil
+}
+
+// recordUsage charges an executed (or submitted for approval) change to
+// the budgets and cooldowns of the statements that allowed it.
+func (e *Engine) recordUsage(ctx context.Context, principal core.Principal, d core.Decision) {
+	rec, ok := e.opts.Policy.(core.UsageRecorder)
+	if !ok || len(d.Usage) == 0 {
+		return
+	}
+	if err := rec.RecordUsage(context.WithoutCancel(ctx), principal, d); err != nil {
+		e.log.Error("record policy usage", "principal", principal.String(), "err", err)
+	}
 }
 
 // normalize applies the defaults Submit applies before hashing a request
@@ -542,9 +632,9 @@ func (e *Engine) Replay(ctx context.Context, req core.JobRequest) (job *core.Job
 	return j, true, err
 }
 
-// submitObjects plans a discovered.* job: one step per object, one layer
+// prepareObjects plans a discovered.* job: one step per object, one layer
 // (steps are independent; a failure does not stop the others).
-func (e *Engine) submitObjects(ctx context.Context, principal core.Principal, req core.JobRequest) (*core.Job, error) {
+func (e *Engine) prepareObjects(principal core.Principal, req core.JobRequest) (*prepared, error) {
 	if len(req.Targets) > 0 || req.Spec != nil || req.SetEnabled != nil || req.RestartAfter {
 		return nil, core.Errorf(core.CodeInvalidArgument, "%s takes items only", req.Action)
 	}
@@ -592,14 +682,10 @@ func (e *Engine) submitObjects(ctx context.Context, principal core.Principal, re
 		job.Steps = append(job.Steps, core.JobStep{Object: &obj, Spec: it.Spec, Action: req.Action, State: core.StepPending})
 	}
 	job.Targets = targets
-	risk := core.ActionRisk(req.Action, len(req.Items))
-	decision, err := e.opts.Policy.Decide(ctx, core.PolicyRequest{Principal: principal, Action: req.Action, Permission: core.ActionPermission(req.Action), Risk: risk, Targets: ptargets, Reason: req.Reason, DryRun: req.DryRun})
-	if err != nil {
-		decision = core.Decision{Effect: core.EffectDeny, Reason: "policy error: " + err.Error(), Policy: e.opts.Policy.Name(), Risk: risk}
-	}
-	job.Decision = &decision
-	job.Plan = &core.Plan{Layers: [][]core.PlanStep{layer}, Risk: decision.Risk, RequiresApproval: decision.Effect == core.EffectRequireApproval}
-	return e.enqueue(ctx, req, job, principal)
+	job.Plan = &core.Plan{Layers: [][]core.PlanStep{layer}}
+	pr := &prepared{req: req, job: job, ptargets: ptargets, risk: core.ActionRisk(req.Action, len(req.Items))}
+	job.Plan.Hash = e.planHash(pr)
+	return pr, nil
 }
 
 // lockIDs are the keys a job holds while it runs: its units, and for
@@ -728,7 +814,17 @@ func (e *Engine) persist(j *core.Job) {
 	}
 }
 
-func (e *Engine) audit(j *core.Job, result string) {
+func (e *Engine) audit(j *core.Job, result string, extra ...map[string]any) {
+	ex := map[string]any{}
+	for _, m := range extra {
+		for k, v := range m {
+			ex[k] = v
+		}
+	}
+	e.auditWith(j, result, ex)
+}
+
+func (e *Engine) auditWith(j *core.Job, result string, extra map[string]any) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	entry := core.AuditEntry{
@@ -738,6 +834,33 @@ func (e *Engine) audit(j *core.Job, result string) {
 	if j.Decision != nil {
 		entry.Decision = j.Decision.Effect
 		entry.Details = map[string]any{"policy": j.Decision.Policy, "risk": j.Decision.Risk.String(), "policy_reason": j.Decision.Reason}
+		if len(j.Decision.Statements) > 0 {
+			entry.Details["statements"] = j.Decision.Statements
+		}
+		if j.Decision.ReasonCode != "" {
+			entry.Details["reason_code"] = j.Decision.ReasonCode
+		}
+	}
+	if j.Plan != nil && j.Plan.Hash != "" {
+		if entry.Details == nil {
+			entry.Details = map[string]any{}
+		}
+		entry.Details["plan_hash"] = j.Plan.Hash
+		if j.PlanID != "" {
+			entry.Details["plan_id"] = j.PlanID
+		}
+	}
+	if j.ApprovalID != "" {
+		if entry.Details == nil {
+			entry.Details = map[string]any{}
+		}
+		entry.Details["approval_id"] = j.ApprovalID
+	}
+	for k, v := range extra {
+		if entry.Details == nil {
+			entry.Details = map[string]any{}
+		}
+		entry.Details[k] = v
 	}
 	if j.Error != nil {
 		if entry.Details == nil {
@@ -1011,7 +1134,9 @@ func (e *Engine) blameAdded(ctx context.Context, principal core.Principal, req c
 			asked = append(asked, ptarget(v))
 		}
 	}
-	d, err := e.opts.Policy.Decide(ctx, core.PolicyRequest{Principal: principal, Action: req.Action, Permission: core.ActionPermission(req.Action), Risk: core.ActionRisk(req.Action, len(asked)), Targets: asked, Reason: req.Reason, DryRun: req.DryRun})
+	// Gate decisions: only coverage matters for naming the unit (the
+	// conditions were judged on the whole request).
+	d, err := e.opts.Policy.Decide(ctx, core.PolicyRequest{Principal: principal, Action: req.Action, Permission: core.ActionPermission(req.Action), Risk: core.ActionRisk(req.Action, len(asked)), Targets: asked, Reason: req.Reason, DryRun: req.DryRun, Gate: true})
 	if err != nil || d.Effect == core.EffectDeny {
 		return whole
 	}
@@ -1021,7 +1146,7 @@ func (e *Engine) blameAdded(ctx context.Context, principal core.Principal, req c
 	}
 	sort.Strings(names)
 	for _, n := range names {
-		d, err := e.opts.Policy.Decide(ctx, core.PolicyRequest{Principal: principal, Action: req.Action, Permission: core.ActionPermission(req.Action), Risk: risk, Targets: []core.PolicyTarget{ptarget(views[n])}, Reason: req.Reason, DryRun: req.DryRun})
+		d, err := e.opts.Policy.Decide(ctx, core.PolicyRequest{Principal: principal, Action: req.Action, Permission: core.ActionPermission(req.Action), Risk: risk, Targets: []core.PolicyTarget{ptarget(views[n])}, Reason: req.Reason, DryRun: req.DryRun, Gate: true})
 		if err == nil && d.Effect == core.EffectDeny {
 			whole.Reason = fmt.Sprintf("%s %s (added as a %s) is not allowed: %s", req.Action, n, added[n], d.Reason)
 			return whole

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 // The glass top bar (design guide section 4): logo with the node line from
-// /nodes, then the clock, the live pill, the theme switch and the account.
+// /nodes, then the clock, the automation light (SPEC-0007), the live pill,
+// the theme switch and the account.
 // On a phone it is 52px and keeps the logo, the pill and the switch; the
 // clock and the account move into the tab bar's "more" sheet.
 import { computed } from 'vue'
@@ -12,6 +13,7 @@ import { useMetaStore } from '@/stores/meta'
 import { pad2 } from '@/utils/format'
 
 import AccountMenu from './AccountMenu.vue'
+import AutomationLight from './AutomationLight.vue'
 import LivePill from './LivePill.vue'
 import OrbitLogo from './OrbitLogo.vue'
 import ThemeToggle from './ThemeToggle.vue'
@@ -37,6 +39,7 @@ const nodeLine = computed(() => {
     </RouterLink>
     <div class="tools">
       <span class="clock" data-clock>{{ clock }}</span>
+      <AutomationLight />
       <LivePill />
       <ThemeToggle />
       <span class="account"><AccountMenu /></span>

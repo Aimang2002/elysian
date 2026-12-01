@@ -39,6 +39,13 @@ export const router = createRouter({
           component: () => import('@/pages/AlertDetailPage.vue'),
           props: true,
         },
+        { path: 'approvals', name: 'approvals', component: () => import('@/pages/ApprovalsPage.vue') },
+        {
+          path: 'approvals/:id',
+          name: 'approval',
+          component: () => import('@/pages/ApprovalDetailPage.vue'),
+          props: true,
+        },
         { path: 'jobs', name: 'jobs', component: () => import('@/pages/JobsPage.vue') },
         { path: 'jobs/:id', name: 'job', component: () => import('@/pages/JobDetailPage.vue'), props: true },
         { path: 'boots', name: 'boots', component: () => import('@/pages/BootsPage.vue') },
