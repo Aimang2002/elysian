@@ -153,6 +153,7 @@
 | `dependency_cycle` | 422 | 依赖成环，`details.cycle` 给出环 |
 | `idempotency_key_reused` | 422 | 同一个幂等键用于不同的请求 |
 | `unauthenticated` | 401 | 未登录、会话过期、令牌无效或已吊销 |
+| `agent_credential_needs_session` | 401 | 用代理的长期凭证（`ops_agt_`）调用了 `POST /agents/session` 以外的接口（M5） |
 | `forbidden` | 403 | 当前主体不能做这件事（接口级） |
 | `forbidden_zone` | 403 | 禁区（`tokens:manage`、`policy:manage`、`automation:resume`、`approvals:decide`）：只有人能做，令牌和 AI 无论持有什么都得到它（M5） |
 | `policy_denied` | 403 | 策略层拒绝，Job 以 `rejected` 记录；`details.reason_code` 写明原因 |
@@ -233,10 +234,14 @@
 | `POST /automation/resume` | `automation:resume`（禁区） | forbidden |
 | `GET /approvals`、`GET /approvals/{id}` | `jobs:read`（按资源范围过滤） | R0 |
 | `POST /approvals/{id}/approve`、`.../reject` | `approvals:decide`（禁区，且写死只有 `user`） | forbidden |
+| `GET/POST /agents`、`GET/PUT/DELETE /agents/{name}`、`POST/DELETE /agents/{name}/credential` | `agents:manage`（禁区） | forbidden |
+| `POST /agents/session` | `none`：长期凭证换自己的会话；`user` 委托给 `agent`；其它主体 403 | R0 |
+| `GET /units/{id}/diagnosis` | `units:read`（日志部分另需 `logs:read`） | R0 |
 | `POST /auth/login`、`/auth/logout`、`GET /auth/me`、`GET /healthz`、`POST /auth/password` | `none` | R0 |
 
 - 角色：`admin` 持有词表里除禁区的全部权限，`operator` 是运维模板，`viewer` 是只读模板。
 - 路由层拒绝返回 `403 forbidden`（`details.permission` 是缺的权限；禁区是 `forbidden_zone`）；任务引擎层的拒绝（例如批量里有未覆盖的目标、条件不满足、自动化已暂停）返回 `policy_denied`，写明是哪个服务，`details.reason_code` 写明原因。
+- **AI 代理**（M5）：会话凭证的主体类型是 `agent`，`principal.chain` 是主体链，`principal.bounds` 是与之取交集的语句（委托人的、会话收窄的）；`GET /audit?chain=agent:<id>` 列出经过它的所有记录。日志、单元事件、事件流和诊断的文字都经过脱敏（`[REDACTED:<类型>]`）。
 - **审批与先计划后执行**（M5）：命中 `require_approval` 的变更返回 202 和 `pending_approval` 的 Job（带 `approval_id`），由人在 `/approvals/{id}` 批准或拒绝；语句带 `require_plan` 时先 `dry_run`，再把返回的 `plan.id` 作为 `plan_id`（请求体字段，或没有请求体的接口用查询参数）在 10 分钟内执行。
 - 只读接口按资源范围**过滤**结果，不报错：令牌只能看 `providers: [docker]` 时，列表、总览、分组、迷你曲线、事件流、任务、收件箱都只含范围内的服务。
 

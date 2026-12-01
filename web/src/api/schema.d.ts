@@ -1390,6 +1390,141 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/agents": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List AI agents
+         * @description Agents with their template, current credential (never its secret), last session and the budget used in the last hour, plus the agent templates (ai_ops, ai_observer) with their statements. agents:manage is in the forbidden zone: only users.
+         */
+        get: operations["listAgents"];
+        put?: never;
+        /**
+         * Create an AI agent
+         * @description Creates an agent principal with its statements (a template or custom, never more than the creating user holds, never the forbidden zone) and its first long-lived credential (`ops_agt_`, default 90 days, at most a year). The secret is in this response only; it can only open sessions (POST /agents/session).
+         */
+        post: operations["createAgent"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agents/session": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Open an agent session
+         * @description Returns an `ops_ses_` session secret (default 1h, at most 8h, never past the credential's
+         *     expiry), the only credential that calls the API for an agent.
+         *
+         *     - With the agent's long-lived credential (`Authorization: Bearer ops_agt_...`): a session
+         *       of that agent; principal chain `agent → session`.
+         *     - As a user (typically the local socket, from `ops mcp --agent NAME`): a delegated session
+         *       of the named `agent`; chain `user → agent → session`, and its permissions are the
+         *       intersection of the user's and the agent's. The principal is still the agent: it never
+         *       gets the forbidden zone.
+         *
+         *     `statements` narrow the session further (intersection). Every use is checked: revoking
+         *     the credential or deleting the agent ends its sessions at once.
+         */
+        post: operations["createAgentSession"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agents/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * Get one AI agent
+         * @description The agent with its statements, credential and budget use.
+         */
+        get: operations["getAgent"];
+        /**
+         * Change an AI agent
+         * @description Replaces the description and the grant (template or statements); open sessions follow at once. The name cannot change.
+         */
+        put: operations["updateAgent"];
+        post?: never;
+        /**
+         * Delete an AI agent
+         * @description Deletes the agent; its credentials and all its sessions (delegated ones included) stop working at once.
+         */
+        delete: operations["deleteAgent"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agents/{name}/credential": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Issue a new long-lived credential
+         * @description Revokes the agent's credentials and the sessions they opened, and issues a new `ops_agt_` credential (shown only here).
+         */
+        post: operations["rotateAgentCredential"];
+        /**
+         * Revoke the long-lived credential
+         * @description Revokes the agent's credentials and every session they opened; delegated sessions of the local socket are not affected.
+         */
+        delete: operations["revokeAgentCredential"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/units/{node}/{provider}/{name}/diagnosis": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                node: components["parameters"]["Node"];
+                provider: components["parameters"]["Provider"];
+                name: components["parameters"]["Name"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Everything needed to troubleshoot a unit
+         * @description One answer with the current and desired state, the last phase change, the last 5 health changes, the last 20 events, the last 100 log lines (only with logs:read on the unit, otherwise `logs_omitted` says why), the state of its dependencies and dependents, its active alerts, the latest resource sample, and what the caller may do with it (the /policy/explain summary per action). Every text is redacted ([REDACTED:kind]).
+         */
+        get: operations["getUnitDiagnosis"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -1407,7 +1542,7 @@ export interface components {
             };
         };
         /** @enum {string} */
-        ErrorCode: "invalid_argument" | "validation_failed" | "not_found" | "already_exists" | "conflict" | "unit_busy" | "dependency_cycle" | "idempotency_key_reused" | "unauthenticated" | "forbidden" | "forbidden_zone" | "policy_denied" | "approval_required" | "confirmation_required" | "csrf_token_invalid" | "login_locked" | "rate_limited" | "payload_too_large" | "unsupported" | "provider_unavailable" | "logs_unavailable" | "timeout" | "unavailable" | "internal";
+        ErrorCode: "invalid_argument" | "validation_failed" | "not_found" | "already_exists" | "conflict" | "unit_busy" | "dependency_cycle" | "idempotency_key_reused" | "unauthenticated" | "agent_credential_needs_session" | "forbidden" | "forbidden_zone" | "policy_denied" | "approval_required" | "confirmation_required" | "csrf_token_invalid" | "login_locked" | "rate_limited" | "payload_too_large" | "unsupported" | "provider_unavailable" | "logs_unavailable" | "timeout" | "unavailable" | "internal";
         /** @enum {string} */
         Risk: "R0" | "R1" | "R2" | "R3" | "forbidden";
         /** @enum {string} */
@@ -1730,6 +1865,15 @@ export interface components {
              * @enum {string}
              */
             channel?: "local";
+            /**
+             * @description How an agent authenticated: its long-lived credential (only opens sessions) or a session.
+             * @enum {string}
+             */
+            credential?: "agent_credential" | "agent_session";
+            /** @description The principal chain as "kind:id": user → agent → session for a delegated session. */
+            chain?: string[];
+            /** @description Statements the own ones are intersected with (delegating user */
+            bounds?: components["schemas"]["Bound"][];
         };
         Decision: {
             /** @enum {string} */
@@ -2006,10 +2150,10 @@ export interface components {
             confirm_never_expires?: boolean;
         };
         /**
-         * @description A permission of the vocabulary (ADR-0014 section 1), "resource:action". The vocabulary is versioned (`EffectivePermissions.version`, 2 since M5); unknown names are refused when a token is created, and the forbidden zone (tokens:manage, policy:manage, automation:resume, approvals:decide) can be held by no token or agent.
+         * @description A permission of the vocabulary (ADR-0014 section 1), "resource:action". The vocabulary is versioned (`EffectivePermissions.version`, 3 since M5); unknown names are refused when a token is created, and the forbidden zone (tokens:manage, policy:manage, automation:resume, approvals:decide, agents:manage) can be held by no token or agent.
          * @enum {string}
          */
-        Permission: "units:read" | "logs:read" | "units:control" | "units:stop" | "units:edit" | "units:delete" | "inbox:manage" | "groups:write" | "access_path:close" | "jobs:read" | "boots:read" | "alerts:read" | "alerts:ack" | "alerts:rules" | "audit:read" | "tokens:manage" | "policy:manage" | "automation:resume" | "approvals:decide" | "automation:pause";
+        Permission: "units:read" | "logs:read" | "units:control" | "units:stop" | "units:edit" | "units:delete" | "inbox:manage" | "groups:write" | "access_path:close" | "jobs:read" | "boots:read" | "alerts:read" | "alerts:ack" | "alerts:rules" | "audit:read" | "tokens:manage" | "policy:manage" | "automation:resume" | "approvals:decide" | "automation:pause" | "agents:manage";
         /** @description The resource scope of a statement; exactly one of all, providers or units. */
         PermissionResources: {
             /** @description Every unit. */
@@ -2066,6 +2210,9 @@ export interface components {
             usage?: components["schemas"]["StatementUsage"][];
             /** @description Automation is paused and refuses this principal's changes. */
             automation_paused?: boolean;
+            chain?: string[];
+            /** @description The effective permissions are the statements intersected with every bound. */
+            bounds?: components["schemas"]["Bound"][];
         };
         TokenCreated: components["schemas"]["Token"] & {
             /** @description Shown only once. */
@@ -2417,6 +2564,91 @@ export interface components {
         ApprovalDetail: {
             approval: components["schemas"]["Approval"];
             job?: components["schemas"]["Job"];
+        };
+        /** @description One side of an intersection (a delegating user's statements, a session's narrowing). */
+        Bound: {
+            label: string;
+            statements: components["schemas"]["Statement"][];
+        };
+        AgentRequest: {
+            /** @description Lowercase letters, digits and -, at most 63; fixed after creation. */
+            name?: string;
+            description?: string;
+            /** @enum {string} */
+            template?: "ai_ops" | "ai_observer" | "custom";
+            /** @description The grant; overrides the template. */
+            statements?: components["schemas"]["Statement"][];
+            /** @description Credential lifetime (create only): default 2160h, at most 8760h. */
+            expires_in?: string;
+        };
+        AgentCredential: {
+            id: string;
+            agent_id: string;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            expires_at: string;
+            /** Format: date-time */
+            last_used_at?: string;
+            last_used_ip?: string;
+        };
+        Agent: {
+            id: string;
+            name: string;
+            description?: string;
+            /** @description ai_ops, ai_observer or custom. */
+            template: string;
+            statements: components["schemas"]["Statement"][];
+            created_by?: string;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at?: string;
+            credential?: components["schemas"]["AgentCredential"];
+            /** Format: date-time */
+            last_session_at?: string;
+            /** @description Changes charged to its statements in the last hour. */
+            used_this_hour: number;
+            usage?: components["schemas"]["StatementUsage"][];
+        };
+        AgentCreated: components["schemas"]["Agent"] & {
+            /** @description The ops_agt_ credential; shown only once. */
+            secret: string;
+        };
+        Diagnosis: {
+            unit: string;
+            title?: string;
+            provider: string;
+            status: components["schemas"]["Status"];
+            intent: components["schemas"]["Intent"];
+            enabled: boolean;
+            last_change?: components["schemas"]["Event"];
+            /** @description The last 5 health changes (unit.health_changed). */
+            health_history: components["schemas"]["Event"][];
+            events: components["schemas"]["Event"][];
+            logs?: components["schemas"]["LogLine"][];
+            logs_omitted?: string;
+            dependencies: components["schemas"]["DiagnosisDependency"][];
+            dependents: components["schemas"]["DiagnosisDependency"][];
+            alerts: components["schemas"]["Alert"][];
+            resources?: components["schemas"]["StatsSample"];
+            actions: {
+                action: string;
+                permission: components["schemas"]["Permission"];
+                /** @enum {string} */
+                effect: "allow" | "deny" | "require_approval";
+                reason_code?: string;
+                reason?: string;
+            }[];
+            /** Format: date-time */
+            generated_at: string;
+        };
+        DiagnosisDependency: {
+            unit: string;
+            exists: boolean;
+            phase?: components["schemas"]["Phase"];
+            sync?: components["schemas"]["Sync"];
+            health?: string;
         };
         /** @enum {string} */
         Severity: "info" | "warning" | "critical";
@@ -3747,6 +3979,8 @@ export interface operations {
                 unit?: string;
                 /** @description Only the records of one job. */
                 job_id?: string;
+                /** @description A member of the principal chain ("agent:a_1", "user:u_1"): everything done by it or through it. */
+                chain?: string;
                 limit?: components["parameters"]["Limit"];
                 /** @description Opaque cursor from a previous next_cursor. */
                 cursor?: components["parameters"]["Cursor"];
@@ -4548,6 +4782,265 @@ export interface operations {
             403: components["responses"]["Error"];
             404: components["responses"]["Error"];
             409: components["responses"]["Error"];
+        };
+    };
+    listAgents: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Agents. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["Agent"][];
+                        templates: {
+                            /** @enum {string} */
+                            name: "ai_ops" | "ai_observer";
+                            statements: components["schemas"]["Statement"][];
+                        }[];
+                    };
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+        };
+    };
+    createAgent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AgentRequest"];
+            };
+        };
+        responses: {
+            /** @description Created; `secret` is shown only here. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentCreated"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+        };
+    };
+    createAgentSession: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": {
+                    /** @description The agent to delegate to (users only). */
+                    agent?: string;
+                    /** @description Lifetime such as 30m; default 1h, at most 8h. */
+                    ttl?: string;
+                    statements?: components["schemas"]["Statement"][];
+                };
+            };
+        };
+        responses: {
+            /** @description The session; `secret` is shown only here. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        secret: string;
+                        id: string;
+                        agent: string;
+                        /** Format: date-time */
+                        expires_at: string;
+                        principal: components["schemas"]["Principal"];
+                    };
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    getAgent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The agent. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Agent"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    updateAgent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AgentRequest"];
+            };
+        };
+        responses: {
+            /** @description The agent. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Agent"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    deleteAgent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    rotateAgentCredential: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": {
+                    /** @description Default 2160h (90 days), at most 8760h. */
+                    expires_in?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The agent with its new credential; `secret` is shown only here. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentCreated"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    revokeAgentCredential: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Revoked. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    getUnitDiagnosis: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                node: components["parameters"]["Node"];
+                provider: components["parameters"]["Provider"];
+                name: components["parameters"]["Name"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The diagnosis. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Diagnosis"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
         };
     };
 }

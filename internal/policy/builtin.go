@@ -231,6 +231,11 @@ func (b Builtin) Explain(_ context.Context, req core.PolicyRequest) (core.Explan
 			return tr.deny(3, stepCoverage, fmt.Sprintf("%s does not cover %s", perm, id), "")
 		}
 	}
+	// Delegation and narrowed sessions: the effective permissions are the
+	// intersection with every bound (SPEC-0007 3.3).
+	if ok, why := p.BoundsAllow(perm, ids); !ok {
+		return tr.deny(3, stepCoverage, "intersection: "+why, "")
+	}
 	tr.step(3, stepCoverage, core.StepPass, "", "")
 	if req.Gate {
 		for i := range tr.x.Statements {

@@ -424,6 +424,27 @@ const ticket = {
   expires_at: new Date(Date.now() + 29 * 60_000).toISOString(),
 }
 let ticketState: Record<string, unknown> = { ...ticket }
+// M5 batch 2: agents and the audit log.
+const agentList: Record<string, unknown>[] = []
+const auditEntries = [
+  {
+    id: 7,
+    time: '2026-12-01T10:00:00Z',
+    principal: {
+      kind: 'agent',
+      id: 'a_1',
+      name: 'claude-local',
+      chain: ['user:u1', 'agent:a_1', 'session:s_1'],
+    },
+    action: 'unit.restart',
+    targets: ['local/process/web'],
+    reason: 'unhealthy',
+    decision: 'allow',
+    result: 'queued',
+    job_id: 'j_7',
+    details: { statements: [1], plan_hash: 'feedfacecafebeef0011', reason_code: 'budget_exhausted' },
+  },
+]
 
 async function fakeFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
   const url = String(input)
@@ -759,6 +780,30 @@ async function fakeFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
     ticketState = { ...ticketState, state: 'rejected', comment, result_code: 'approval_rejected' }
     return jsonResponse(200, { approval: ticketState })
   }
+  if (path === '/api/v1/agents' && method === 'POST') {
+    const body = JSON.parse(String(init?.body ?? '{}')) as { name: string; template: string }
+    const a = {
+      id: 'a_new',
+      name: body.name,
+      template: body.template,
+      statements: [],
+      created_at: new Date().toISOString(),
+      used_this_hour: 0,
+      credential: {
+        id: 'ac_1',
+        agent_id: 'a_new',
+        created_at: new Date().toISOString(),
+        expires_at: '2027-03-01T00:00:00Z',
+      },
+    }
+    agentList.push(a)
+    return jsonResponse(201, { ...a, secret: 'ops_agt_FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE00' })
+  }
+  if (path === '/api/v1/agents') return jsonResponse(200, { items: agentList, templates: [] })
+  if (path === '/api/v1/audit')
+    return jsonResponse(200, {
+      items: url.includes('chain=') && !url.includes('agent%3Aa_1') ? [] : auditEntries,
+    })
   if (path === '/api/v1/jobs')
     return jsonResponse(200, {
       items: [
@@ -923,6 +968,7 @@ describe('app shell', () => {
       ['approvals', '08'],
       ['jobs', '04'],
       ['boots', '05'],
+      ['audit', '09'],
       ['settings', '06'],
     ])
     expect(nav.map((n) => n.querySelector('.label')!.textContent)).toEqual([
@@ -933,6 +979,7 @@ describe('app shell', () => {
       '待审批',
       '任务',
       '开机记录',
+      '审计',
       '设置',
     ])
     // The overview badge counts what needs attention; the sign-off carries the version.
@@ -954,6 +1001,7 @@ describe('app shell', () => {
       'alerts',
       'approvals',
       'boots',
+      'audit',
       'settings',
     ])
     expect(sheet.textContent).toContain('未纳管')
@@ -1779,6 +1827,66 @@ describe('app shell', () => {
     expect(requests.some((r) => r.method === 'POST' && r.url.endsWith('/automation/resume'))).toBe(true)
     expect(root.querySelector('[data-paused-banner]')).toBeNull()
     expect(light.getAttribute('data-paused')).toBe('false')
+  })
+
+  it('creates an AI agent in the settings and shows its credential once with the ops mcp configuration', async () => {
+    const { router } = await import('@/router')
+    await router.push('/settings')
+    await settle()
+    expect(root.querySelector('[data-settings-agents]')!.textContent).toContain('还没有 AI 代理')
+    root.querySelector<HTMLButtonElement>('[data-agent-create]')!.click()
+    await settle()
+    const name = document.querySelector<HTMLInputElement>('[data-agent-name] input')!
+    name.value = 'Bad Name'
+    name.dispatchEvent(new Event('input', { bubbles: true }))
+    await settle()
+    document.querySelector<HTMLButtonElement>('[data-agent-submit]')!.click()
+    await settle()
+    expect(document.querySelector('[data-agent-form]')!.textContent).toContain('小写字母')
+    name.value = 'claude-desktop'
+    name.dispatchEvent(new Event('input', { bubbles: true }))
+    await settle()
+    document.querySelector<HTMLButtonElement>('[data-agent-submit]')!.click()
+    await settle()
+    const box = document.querySelector('[data-agent-secret]')!
+    expect(box.textContent).toContain('ops_agt_FAKE')
+    expect(box.querySelector('[data-snippet-remote]')!.textContent).toContain('ops mcp --url')
+    expect(box.querySelector('[data-snippet-desktop]')!.textContent).toContain('"mcpServers"')
+    expect(box.querySelector('[data-snippet-local]')!.textContent).toBe('ops mcp --agent claude-desktop')
+    const post = requests.find((r) => r.method === 'POST' && r.url.endsWith('/agents'))!
+    expect(JSON.parse(post.body!)).toMatchObject({
+      name: 'claude-desktop',
+      template: 'ai_ops',
+      expires_in: '2160h',
+    })
+    expect(root.querySelector('[data-agent="claude-desktop"]')!.textContent).toContain('AI 运维')
+    agentList.length = 0
+    await router.push('/')
+    await settle()
+  })
+
+  it('shows 09 审计 with the principal chain, the statements, the plan hash, and filters by chain', async () => {
+    const { router } = await import('@/router')
+    await router.push('/audit')
+    await settle()
+    expect(root.querySelector('.pagehead .crumb')!.textContent).toBe('记录 / 审计')
+    const entry = root.querySelector('[data-audit-entry="7"]')!
+    expect(entry.querySelector('[data-audit-chain-label]')!.textContent).toContain(
+      'user:u1→agent:a_1→session:s_1',
+    )
+    expect(entry.querySelector('[data-audit-fact="statements"]')!.textContent).toContain('#1')
+    expect(entry.querySelector('[data-audit-fact="plan_hash"]')!.textContent).toContain('feedfacecafebeef')
+    expect(entry.querySelector('[data-audit-fact="reason_code"]')!.textContent).toContain('预算已用完')
+    const input = root.querySelector<HTMLInputElement>('[data-audit-chain] input')!
+    input.value = 'agent:a_2'
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+    await settle()
+    root.querySelector<HTMLButtonElement>('[data-audit-apply]')!.click()
+    await settle()
+    expect(requests.some((r) => r.url.includes('/audit') && r.url.includes('chain=agent%3Aa_2'))).toBe(true)
+    expect(root.textContent).toContain('没有符合条件的审计记录')
+    await router.push('/')
+    await settle()
   })
 
   it('shows the alert rules and the channels without secrets, with test and the critical warning', async () => {

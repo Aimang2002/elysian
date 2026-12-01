@@ -26,16 +26,19 @@ const (
 	// CodeForbiddenZone: only a user principal may do this, whatever a
 	// token or agent holds (approvals, resuming automation, tokens,
 	// policy; ADR-0014).
-	CodeForbiddenZone       Code = "forbidden_zone"
-	CodePolicyDenied        Code = "policy_denied"
-	CodeApprovalRequired    Code = "approval_required"
-	CodeConfirmRequired     Code = "confirmation_required"
-	CodeCSRFInvalid         Code = "csrf_token_invalid"
-	CodeLoginLocked         Code = "login_locked"
-	CodeRateLimited         Code = "rate_limited"
-	CodePayloadTooLarge     Code = "payload_too_large"
-	CodeUnsupported         Code = "unsupported"
-	CodeProviderUnavailable Code = "provider_unavailable"
+	CodeForbiddenZone Code = "forbidden_zone"
+	// CodeAgentCredentialNeedsSession: an agent long-lived credential (ops_agt_)
+	// can only open a session (POST /agents/session).
+	CodeAgentCredentialNeedsSession Code = "agent_credential_needs_session"
+	CodePolicyDenied                Code = "policy_denied"
+	CodeApprovalRequired            Code = "approval_required"
+	CodeConfirmRequired             Code = "confirmation_required"
+	CodeCSRFInvalid                 Code = "csrf_token_invalid"
+	CodeLoginLocked                 Code = "login_locked"
+	CodeRateLimited                 Code = "rate_limited"
+	CodePayloadTooLarge             Code = "payload_too_large"
+	CodeUnsupported                 Code = "unsupported"
+	CodeProviderUnavailable         Code = "provider_unavailable"
 	// CodeLogsUnavailable: the unit's logs cannot be read right now (the
 	// log reader is missing or not allowed to read them); details.cause
 	// and details.detail say why. Nothing else about the unit is affected.

@@ -70,6 +70,21 @@ func (f FileSecrets) Secret(name string) (string, bool, error) {
 	return v, ok && v != "", nil
 }
 
+// Values returns every secret value of the file (for the redactor: the
+// values are matched verbatim and never stored elsewhere). A missing file
+// has none.
+func (f FileSecrets) Values() ([]string, error) {
+	m, err := f.load()
+	if err != nil {
+		return nil, err
+	}
+	out := make([]string, 0, len(m))
+	for _, v := range m {
+		out = append(out, v)
+	}
+	return out, nil
+}
+
 // Configured reports which of names have a non-empty value; err explains a
 // file that cannot be used (permissions, syntax).
 func (f FileSecrets) Configured(names ...string) (map[string]bool, error) {

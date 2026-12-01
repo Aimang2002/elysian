@@ -79,6 +79,16 @@ export type Approval = S['Approval']
 export type ApprovalState = S['ApprovalState']
 export type ApprovalDetail = S['ApprovalDetail']
 export type Plan = S['Plan']
+export type Agent = S['Agent']
+export type AgentCreated = S['AgentCreated']
+export type AgentRequest = S['AgentRequest']
+export type AuditEntry = S['AuditEntry']
+
+/** GET /agents. */
+export interface AgentList {
+  items: Agent[]
+  templates: { name: 'ai_ops' | 'ai_observer'; statements: Statement[] }[]
+}
 
 /** GET /approvals. */
 export interface ApprovalPage {

@@ -13,7 +13,7 @@ type Permission string
 
 // PermissionsVersion is the version of the vocabulary. Entries are only
 // ever appended; a rename keeps the old name for two versions.
-const PermissionsVersion = 2
+const PermissionsVersion = 3
 
 // The permission vocabulary.
 const (
@@ -41,6 +41,9 @@ const (
 	// handbrake is always safe, releasing it is not).
 	PermApprovalsDecide Permission = "approvals:decide"
 	PermAutomationPause Permission = "automation:pause"
+	// M5 batch 2: creating, changing and deleting AI agents (forbidden
+	// zone: an agent can never manage agents, itself included).
+	PermAgentsManage Permission = "agents:manage"
 )
 
 // PermNone marks the operations every authenticated principal may use on
@@ -55,13 +58,13 @@ var AllPermissions = []Permission{
 	PermInboxManage, PermGroupsWrite, PermAccessPathClose, PermJobsRead, PermBootsRead,
 	PermAlertsRead, PermAlertsAck, PermAlertsRules, PermAuditRead,
 	PermTokensManage, PermPolicyManage, PermAutomationResume,
-	PermApprovalsDecide, PermAutomationPause,
+	PermApprovalsDecide, PermAutomationPause, PermAgentsManage,
 }
 
 // ForbiddenZone lists the permissions no token, agent or system principal
 // can hold; they cannot be granted (ADR-0014). The list is fixed in code:
 // no configuration changes it.
-var ForbiddenZone = []Permission{PermTokensManage, PermPolicyManage, PermAutomationResume, PermApprovalsDecide}
+var ForbiddenZone = []Permission{PermTokensManage, PermPolicyManage, PermAutomationResume, PermApprovalsDecide, PermAgentsManage}
 
 // PermissionRisk is each permission's risk level.
 var PermissionRisk = map[Permission]Risk{
@@ -70,7 +73,7 @@ var PermissionRisk = map[Permission]Risk{
 	PermAccessPathClose: RiskR3, PermJobsRead: RiskR0, PermBootsRead: RiskR0, PermAlertsRead: RiskR0,
 	PermAlertsAck: RiskR1, PermAlertsRules: RiskR3, PermAuditRead: RiskR0,
 	PermTokensManage: RiskForbidden, PermPolicyManage: RiskForbidden, PermAutomationResume: RiskForbidden,
-	PermApprovalsDecide: RiskForbidden, PermAutomationPause: RiskR1,
+	PermApprovalsDecide: RiskForbidden, PermAutomationPause: RiskR1, PermAgentsManage: RiskForbidden,
 }
 
 // Change reports whether p changes something (risk R1 and above, the
@@ -327,4 +330,8 @@ type EffectivePermissions struct {
 	// AutomationPaused: the automation switch is paused and applies to
 	// this principal (its changes are refused).
 	AutomationPaused bool `json:"automation_paused,omitempty"`
+	// Chain and Bounds: a delegated or narrowed session's principal
+	// chain and the statements its own are intersected with.
+	Chain  []string `json:"chain,omitempty"`
+	Bounds []Bound  `json:"bounds,omitempty"`
 }

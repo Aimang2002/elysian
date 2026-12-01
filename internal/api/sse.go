@@ -143,7 +143,7 @@ func (s *Server) streamEvents(w http.ResponseWriter, r *http.Request) error {
 			if ev.ID <= sent {
 				continue
 			}
-			if err := out.event(strconv.FormatUint(ev.ID, 10), string(ev.Type), ev); err != nil {
+			if err := out.event(strconv.FormatUint(ev.ID, 10), string(ev.Type), s.redactEvent(ev)); err != nil {
 				return nil
 			}
 			sent = ev.ID
@@ -182,7 +182,7 @@ func (s *Server) replay(ctx context.Context, out *sseWriter, unit core.UnitID, t
 			if e.ID > head {
 				return nil
 			}
-			if err := out.event(strconv.FormatUint(e.ID, 10), string(e.Type), e); err != nil {
+			if err := out.event(strconv.FormatUint(e.ID, 10), string(e.Type), s.redactEvent(e)); err != nil {
 				return err
 			}
 			*sent = e.ID
@@ -191,6 +191,16 @@ func (s *Server) replay(ctx context.Context, out *sseWriter, unit core.UnitID, t
 			return nil
 		}
 	}
+}
+
+// redactEvent cleans the strings of an event's details (SPEC-0007 3.4).
+func (s *Server) redactEvent(e core.Event) core.Event {
+	if e.Data != nil && s.d.Redactor != nil {
+		if m, ok := s.d.Redactor.Value(map[string]any(e.Data)).(map[string]any); ok {
+			e.Data = m
+		}
+	}
+	return e
 }
 
 // unitLogs is GET /units/{id}/logs: JSON lines, or SSE with follow=1.
@@ -226,6 +236,7 @@ func (s *Server) unitLogs(w http.ResponseWriter, r *http.Request) error {
 				if err != nil {
 					break
 				}
+				l.Text = s.d.Redactor.String(l.Text)
 				lines = append(lines, l)
 			}
 		}
@@ -268,6 +279,7 @@ func (s *Server) unitLogs(w http.ResponseWriter, r *http.Request) error {
 			if !ok {
 				return nil
 			}
+			l.Text = s.d.Redactor.String(l.Text)
 			name := "line"
 			if l.Gap {
 				name = "gap" // lines may have been skipped here (unrecoverable rotation)

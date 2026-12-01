@@ -222,4 +222,46 @@ CREATE TABLE settings (
 	value TEXT NOT NULL
 );
 `,
+	// 7: M5 batch 2 (SPEC-0007 A3): AI agents, their long-lived
+	// credentials and sessions, and the principal chain of audit records
+	// ("|kind:id|kind:id|", for filtering by any member).
+	`
+CREATE TABLE agents (
+	id         TEXT PRIMARY KEY,
+	name       TEXT NOT NULL,
+	deleted_at TEXT,
+	body       TEXT NOT NULL
+);
+CREATE UNIQUE INDEX agents_name ON agents(name) WHERE deleted_at IS NULL;
+
+CREATE TABLE agent_credentials (
+	id           TEXT PRIMARY KEY,
+	agent_id     TEXT NOT NULL,
+	secret_hash  TEXT NOT NULL UNIQUE,
+	created_at   TEXT NOT NULL,
+	expires_at   TEXT NOT NULL,
+	revoked_at   TEXT,
+	last_used_at TEXT,
+	last_used_ip TEXT
+);
+CREATE INDEX agent_credentials_agent ON agent_credentials(agent_id);
+
+CREATE TABLE agent_sessions (
+	id            TEXT PRIMARY KEY,
+	agent_id      TEXT NOT NULL,
+	credential_id TEXT,
+	delegator_id  TEXT,
+	secret_hash   TEXT NOT NULL UNIQUE,
+	statements    TEXT,
+	created_at    TEXT NOT NULL,
+	expires_at    TEXT NOT NULL,
+	revoked_at    TEXT,
+	last_used_at  TEXT
+);
+CREATE INDEX agent_sessions_agent ON agent_sessions(agent_id, created_at);
+CREATE INDEX agent_sessions_credential ON agent_sessions(credential_id);
+
+ALTER TABLE audit ADD COLUMN chain TEXT;
+CREATE INDEX audit_chain ON audit(chain);
+`,
 }

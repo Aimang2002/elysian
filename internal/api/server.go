@@ -28,6 +28,7 @@ import (
 	"github.com/Aimang2002/operations/internal/events"
 	"github.com/Aimang2002/operations/internal/jobs"
 	"github.com/Aimang2002/operations/internal/policy"
+	"github.com/Aimang2002/operations/internal/redact"
 	"github.com/Aimang2002/operations/internal/registry"
 	"github.com/Aimang2002/operations/internal/stats"
 )
@@ -75,6 +76,9 @@ type Deps struct {
 	Alerts *alert.Manager
 	// Automation is the global automation switch (SPEC-0007 3.1).
 	Automation *policy.Switch
+	// Redactor cleans logs, event details and diagnoses (SPEC-0007 3.4);
+	// nil leaves them as they are.
+	Redactor *redact.Redactor
 }
 
 // BootSimulator starts a simulated boot (dev instances only).
@@ -256,6 +260,16 @@ func (s *Server) routeTable() []*route {
 		{method: "GET", path: "/approvals/{approval_id}", action: "approvals.get", perm: core.PermJobsRead, risk: r0, h: s.getApproval},
 		{method: "POST", path: "/approvals/{approval_id}/approve", action: "approvals.approve", perm: core.PermApprovalsDecide, risk: rf, mutating: true, h: s.decideApproval(true)},
 		{method: "POST", path: "/approvals/{approval_id}/reject", action: "approvals.reject", perm: core.PermApprovalsDecide, risk: rf, mutating: true, h: s.decideApproval(false)},
+		// M5 batch 2 (SPEC-0007 A3, A4).
+		{method: "GET", path: "/agents", action: "agents.list", perm: core.PermAgentsManage, risk: rf, h: s.listAgents},
+		{method: "POST", path: "/agents", action: "agents.create", perm: core.PermAgentsManage, risk: rf, mutating: true, h: s.createAgent},
+		{method: "POST", path: "/agents/session", action: "agents.session", perm: pNone, risk: r0, mutating: true, h: s.createAgentSession},
+		{method: "GET", path: "/agents/{name}", action: "agents.get", perm: core.PermAgentsManage, risk: rf, h: s.getAgent},
+		{method: "PUT", path: "/agents/{name}", action: "agents.update", perm: core.PermAgentsManage, risk: rf, mutating: true, h: s.updateAgent},
+		{method: "DELETE", path: "/agents/{name}", action: "agents.delete", perm: core.PermAgentsManage, risk: rf, mutating: true, h: s.deleteAgent},
+		{method: "POST", path: "/agents/{name}/credential", action: "agents.credential.rotate", perm: core.PermAgentsManage, risk: rf, mutating: true, h: s.rotateAgentCredential},
+		{method: "DELETE", path: "/agents/{name}/credential", action: "agents.credential.revoke", perm: core.PermAgentsManage, risk: rf, mutating: true, h: s.revokeAgentCredential},
+		{method: "GET", path: unitPath + "/diagnosis", action: "units.diagnosis", perm: core.PermUnitsRead, risk: r0, h: s.unitDiagnosis},
 	}
 }
 

@@ -17,6 +17,7 @@ type Store interface {
 	core.UserStore
 	core.SessionStore
 	core.TokenStore
+	core.AgentStore
 }
 
 // Options configures the service.
@@ -307,6 +308,10 @@ func (s *Service) AuthenticateToken(ctx context.Context, secret, ip string) (cor
 		return core.Principal{}, errBadToken
 	}
 	switch {
+	case strings.HasPrefix(secret, AgentPrefix):
+		return s.authenticateAgentCredential(ctx, secret, ip)
+	case strings.HasPrefix(secret, SessionPrefix):
+		return s.authenticateAgentSession(ctx, secret)
 	case strings.HasPrefix(secret, PATPrefix):
 		if !ValidPAT(secret) {
 			return core.Principal{}, errBadToken

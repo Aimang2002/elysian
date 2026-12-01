@@ -27,6 +27,7 @@ export const PERMISSIONS: readonly PermissionName[] = [
   'automation:resume',
   'approvals:decide',
   'automation:pause',
+  'agents:manage',
 ]
 
 /** The forbidden zone: no token or agent may hold these (ADR-0014 section 1). */
@@ -35,6 +36,7 @@ export const FORBIDDEN: readonly PermissionName[] = [
   'policy:manage',
   'automation:resume',
   'approvals:decide',
+  'agents:manage',
 ]
 
 /**

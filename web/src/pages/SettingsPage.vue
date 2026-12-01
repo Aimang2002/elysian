@@ -17,6 +17,7 @@ import { useI18n } from 'vue-i18n'
 
 import { api } from '@/api/client'
 import type { Statement, Token } from '@/api/types'
+import AgentSettings from '@/components/AgentSettings.vue'
 import AlertRuleSettings from '@/components/AlertRuleSettings.vue'
 import GroupSettings from '@/components/GroupSettings.vue'
 import NotifySettings from '@/components/NotifySettings.vue'
@@ -213,6 +214,11 @@ onMounted(() => void tokens.load())
     <Card id="notify" aria-labelledby="notify-title" data-settings-notify>
       <CardHead code="NOTIFY" :title="t('notify.channelsTitle')" title-id="notify-title" />
       <NotifySettings />
+    </Card>
+
+    <Card id="agents" aria-labelledby="agents-title" data-settings-agents>
+      <CardHead code="AGENTS" :title="t('agents.title')" title-id="agents-title" />
+      <AgentSettings />
     </Card>
 
     <Card aria-labelledby="tokens-title" data-settings-tokens>

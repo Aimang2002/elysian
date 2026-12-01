@@ -1,6 +1,7 @@
 // The navigation of the shell (design guide section 4). Codes are fixed:
 // a new page is appended with the next code, nothing is renumbered.
-export type NavName = 'overview' | 'units' | 'inbox' | 'jobs' | 'boots' | 'settings' | 'alerts' | 'approvals'
+export type NavName =
+  'overview' | 'units' | 'inbox' | 'jobs' | 'boots' | 'settings' | 'alerts' | 'approvals' | 'audit'
 
 export interface NavItem {
   name: NavName
@@ -34,6 +35,8 @@ export const navGroups: readonly NavGroup[] = [
     items: [
       { name: 'jobs', code: '04', routes: ['jobs', 'job'] },
       { name: 'boots', code: '05', routes: ['boots', 'boot'] },
+      // M5 batch 2: the audit log, filtered by principal chain.
+      { name: 'audit', code: '09', routes: ['audit'] },
     ],
   },
   { group: 'system', items: [{ name: 'settings', code: '06', routes: ['settings'] }] },
@@ -50,7 +53,7 @@ export function navOf(routeName: unknown): NavName | null {
 /** The phone tab bar: the entries that fit, then "more" for the rest. */
 export const tabNames: readonly NavName[] = ['overview', 'units', 'jobs']
 /** Entries inside the "more" sheet (the account is added by the sheet itself). */
-export const moreNames: readonly NavName[] = ['inbox', 'alerts', 'approvals', 'boots', 'settings']
+export const moreNames: readonly NavName[] = ['inbox', 'alerts', 'approvals', 'boots', 'audit', 'settings']
 
 /** The nav group of a page: where its crumb starts. */
 export function groupOf(name: NavName): NavGroup['group'] {

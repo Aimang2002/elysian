@@ -255,20 +255,6 @@ func TestEffectPrecedence(t *testing.T) {
 	}
 }
 
-// aiOps is the "AI 运维" grant of SPEC-0007 3.3 (the template itself
-// arrives with batch 2).
-func aiOps() []core.Statement {
-	return []core.Statement{
-		{Permissions: []core.Permission{core.PermUnitsRead, core.PermLogsRead, core.PermJobsRead, core.PermBootsRead, core.PermAlertsRead, core.PermAuditRead},
-			Resources: all, Effect: core.EffectAllow},
-		{Permissions: []core.Permission{core.PermUnitsControl, core.PermAlertsAck, core.PermAutomationPause}, Resources: all, Effect: core.EffectAllow,
-			Conditions: &core.Conditions{MaxPerHour: 10, CooldownPerUnit: core.Duration(10 * time.Minute)}},
-		{Permissions: []core.Permission{core.PermUnitsStop, core.PermGroupsWrite, core.PermUnitsEdit, core.PermUnitsDelete, core.PermInboxManage, core.PermAlertsRules},
-			Resources: all, Effect: core.EffectRequireApproval, Conditions: &core.Conditions{RequirePlan: true}},
-		{Permissions: []core.Permission{core.PermAccessPathClose}, Resources: all, Effect: core.EffectDeny},
-	}
-}
-
 func equalInts(a, b []int) bool {
 	if len(a) != len(b) {
 		return false
@@ -366,7 +352,7 @@ func TestForbiddenZoneFixed(t *testing.T) {
 // for a spread of requests; budgets show what is left.
 func TestExplainMatchesDecide(t *testing.T) {
 	b, _ := newPolicy(t, time.Date(2026, 11, 30, 23, 30, 0, 0, cst))
-	p := tokenWith(aiOps()...)
+	p := tokenWith(core.AgentTemplateStatements(core.TemplateAIOps)...)
 	for _, perm := range core.AllPermissions {
 		for _, tg := range [][]core.UnitID{nil, {proc}, {proc, docker, sysd}} {
 			for _, dry := range []bool{false, true} {

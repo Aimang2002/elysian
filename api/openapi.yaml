@@ -25,7 +25,7 @@ info:
       `details.reason_code` when there is one (budget_exhausted, cooldown, blast_radius,
       outside_time_window, source_ip, plan_required, plan_stale, automation_paused,
       approval_not_supported, access_path_locked, ...). The forbidden zone (tokens:manage,
-      policy:manage, automation:resume, approvals:decide) is refused to every token and agent
+      policy:manage, automation:resume, approvals:decide, agents:manage) is refused to every token and agent
       with `forbidden_zone`.
     - Changes a `require_approval` statement covers return 202 with a job in state
       `pending_approval` and its `approval_id`; a user approves or rejects the ticket on the
@@ -52,6 +52,7 @@ tags:
   - name: discovery
   - name: alerts
   - name: approvals
+  - name: agents
   - name: policy
 paths:
   /healthz:
@@ -1026,6 +1027,7 @@ paths:
         - {name: principal, in: query, description: Principal id (user id, token id or system component)., schema: {type: string}}
         - {name: unit, in: query, schema: {type: string}}
         - {name: job_id, in: query, description: Only the records of one job., schema: {type: string}}
+        - {name: chain, in: query, description: 'A member of the principal chain ("agent:a_1", "user:u_1"): everything done by it or through it.', schema: {type: string}}
         - {$ref: "#/components/parameters/Limit"}
         - {$ref: "#/components/parameters/Cursor"}
       responses:
@@ -1726,6 +1728,229 @@ paths:
         "403": {$ref: "#/components/responses/Error"}
         "404": {$ref: "#/components/responses/Error"}
         "409": {$ref: "#/components/responses/Error"}
+  /agents:
+    get:
+      operationId: listAgents
+      tags: [agents]
+      summary: List AI agents
+      description: >-
+        Agents with their template, current credential (never its secret), last session and the
+        budget used in the last hour, plus the agent templates (ai_ops, ai_observer) with their
+        statements. agents:manage is in the forbidden zone: only users.
+      x-ops-risk: forbidden
+      x-ops-permission: agents:manage
+      responses:
+        "200":
+          description: Agents.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, templates]
+                properties:
+                  items: {type: array, items: {$ref: "#/components/schemas/Agent"}}
+                  templates:
+                    type: array
+                    items:
+                      type: object
+                      required: [name, statements]
+                      properties:
+                        name: {type: string, enum: [ai_ops, ai_observer]}
+                        statements: {type: array, items: {$ref: "#/components/schemas/Statement"}}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+    post:
+      operationId: createAgent
+      tags: [agents]
+      summary: Create an AI agent
+      description: >-
+        Creates an agent principal with its statements (a template or custom, never more than the
+        creating user holds, never the forbidden zone) and its first long-lived credential
+        (`ops_agt_`, default 90 days, at most a year). The secret is in this response only; it can
+        only open sessions (POST /agents/session).
+      x-ops-risk: forbidden
+      x-ops-permission: agents:manage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/AgentRequest"}
+      responses:
+        "201":
+          description: Created; `secret` is shown only here.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/AgentCreated"}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}
+  /agents/session:
+    post:
+      operationId: createAgentSession
+      tags: [agents]
+      summary: Open an agent session
+      description: |
+        Returns an `ops_ses_` session secret (default 1h, at most 8h, never past the credential's
+        expiry), the only credential that calls the API for an agent.
+
+        - With the agent's long-lived credential (`Authorization: Bearer ops_agt_...`): a session
+          of that agent; principal chain `agent → session`.
+        - As a user (typically the local socket, from `ops mcp --agent NAME`): a delegated session
+          of the named `agent`; chain `user → agent → session`, and its permissions are the
+          intersection of the user's and the agent's. The principal is still the agent: it never
+          gets the forbidden zone.
+
+        `statements` narrow the session further (intersection). Every use is checked: revoking
+        the credential or deleting the agent ends its sessions at once.
+      x-ops-risk: R0
+      x-ops-permission: none
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                agent: {type: string, description: "The agent to delegate to (users only)."}
+                ttl: {type: string, description: "Lifetime such as 30m; default 1h, at most 8h."}
+                statements: {type: array, items: {$ref: "#/components/schemas/Statement"}}
+      responses:
+        "201":
+          description: The session; `secret` is shown only here.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [secret, id, agent, expires_at, principal]
+                properties:
+                  secret: {type: string}
+                  id: {type: string}
+                  agent: {type: string}
+                  expires_at: {type: string, format: date-time}
+                  principal: {$ref: "#/components/schemas/Principal"}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+  /agents/{name}:
+    parameters:
+      - {name: name, in: path, required: true, schema: {type: string}}
+    get:
+      operationId: getAgent
+      tags: [agents]
+      summary: Get one AI agent
+      description: The agent with its statements, credential and budget use.
+      x-ops-risk: forbidden
+      x-ops-permission: agents:manage
+      responses:
+        "200":
+          description: The agent.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Agent"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+    put:
+      operationId: updateAgent
+      tags: [agents]
+      summary: Change an AI agent
+      description: Replaces the description and the grant (template or statements); open sessions follow at once. The name cannot change.
+      x-ops-risk: forbidden
+      x-ops-permission: agents:manage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/AgentRequest"}
+      responses:
+        "200":
+          description: The agent.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Agent"}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+    delete:
+      operationId: deleteAgent
+      tags: [agents]
+      summary: Delete an AI agent
+      description: Deletes the agent; its credentials and all its sessions (delegated ones included) stop working at once.
+      x-ops-risk: forbidden
+      x-ops-permission: agents:manage
+      responses:
+        "204": {description: Deleted.}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+  /agents/{name}/credential:
+    parameters:
+      - {name: name, in: path, required: true, schema: {type: string}}
+    post:
+      operationId: rotateAgentCredential
+      tags: [agents]
+      summary: Issue a new long-lived credential
+      description: Revokes the agent's credentials and the sessions they opened, and issues a new `ops_agt_` credential (shown only here).
+      x-ops-risk: forbidden
+      x-ops-permission: agents:manage
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                expires_in: {type: string, description: "Default 2160h (90 days), at most 8760h."}
+      responses:
+        "201":
+          description: The agent with its new credential; `secret` is shown only here.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/AgentCreated"}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+    delete:
+      operationId: revokeAgentCredential
+      tags: [agents]
+      summary: Revoke the long-lived credential
+      description: Revokes the agent's credentials and every session they opened; delegated sessions of the local socket are not affected.
+      x-ops-risk: forbidden
+      x-ops-permission: agents:manage
+      responses:
+        "204": {description: Revoked.}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+  /units/{node}/{provider}/{name}/diagnosis:
+    parameters:
+      - {$ref: "#/components/parameters/Node"}
+      - {$ref: "#/components/parameters/Provider"}
+      - {$ref: "#/components/parameters/Name"}
+    get:
+      operationId: getUnitDiagnosis
+      tags: [observe]
+      summary: Everything needed to troubleshoot a unit
+      description: >-
+        One answer with the current and desired state, the last phase change, the last 5 health
+        changes, the last 20 events, the last 100 log lines (only with logs:read on the unit,
+        otherwise `logs_omitted` says why), the state of its dependencies and dependents, its
+        active alerts, the latest resource sample, and what the caller may do with it (the
+        /policy/explain summary per action). Every text is redacted ([REDACTED:kind]).
+      x-ops-risk: R0
+      x-ops-permission: units:read
+      responses:
+        "200":
+          description: The diagnosis.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Diagnosis"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
 components:
   securitySchemes:
     session:
@@ -1798,7 +2023,7 @@ components:
     ErrorCode:
       type: string
       enum: [invalid_argument, validation_failed, not_found, already_exists, conflict, unit_busy,
-        dependency_cycle, idempotency_key_reused, unauthenticated, forbidden, forbidden_zone, policy_denied,
+        dependency_cycle, idempotency_key_reused, unauthenticated, agent_credential_needs_session, forbidden, forbidden_zone, policy_denied,
         approval_required, confirmation_required, csrf_token_invalid, login_locked, rate_limited,
         payload_too_large, unsupported, provider_unavailable, logs_unavailable, timeout, unavailable,
         internal]
@@ -2189,6 +2414,9 @@ components:
         template: {type: string, description: The token's template (read, operate, admin or custom).}
         statements: {type: array, items: {$ref: "#/components/schemas/Statement"}}
         channel: {type: string, enum: [local], description: Set only for the local unix socket channel.}
+        credential: {type: string, enum: [agent_credential, agent_session], description: "How an agent authenticated: its long-lived credential (only opens sessions) or a session."}
+        chain: {type: array, items: {type: string}, description: 'The principal chain as "kind:id": user → agent → session for a delegated session.'}
+        bounds: {type: array, items: {$ref: "#/components/schemas/Bound"}, description: Statements the own ones are intersected with (delegating user, session narrowing).}
     Decision:
       type: object
       required: [effect, policy, risk]
@@ -2475,13 +2703,13 @@ components:
       type: string
       description: >-
         A permission of the vocabulary (ADR-0014 section 1), "resource:action". The
-        vocabulary is versioned (`EffectivePermissions.version`, 2 since M5); unknown names are
+        vocabulary is versioned (`EffectivePermissions.version`, 3 since M5); unknown names are
         refused when a token is created, and the forbidden zone (tokens:manage, policy:manage,
-        automation:resume, approvals:decide) can be held by no token or agent.
+        automation:resume, approvals:decide, agents:manage) can be held by no token or agent.
       enum: ["units:read", "logs:read", "units:control", "units:stop", "units:edit",
         "units:delete", "inbox:manage", "groups:write", "access_path:close", "jobs:read",
         "boots:read", "alerts:read", "alerts:ack", "alerts:rules", "audit:read",
-        "tokens:manage", "policy:manage", "automation:resume", "approvals:decide", "automation:pause"]
+        "tokens:manage", "policy:manage", "automation:resume", "approvals:decide", "automation:pause", "agents:manage"]
     PermissionResources:
       type: object
       description: The resource scope of a statement; exactly one of all, providers or units.
@@ -2545,6 +2773,8 @@ components:
           items: {$ref: "#/components/schemas/StatementUsage"}
           description: Budget and cooldowns of the statements that have max_per_hour or cooldown_per_unit.
         automation_paused: {type: boolean, description: Automation is paused and refuses this principal's changes.}
+        chain: {type: array, items: {type: string}}
+        bounds: {type: array, items: {$ref: "#/components/schemas/Bound"}, description: The effective permissions are the statements intersected with every bound.}
     TokenCreated:
       allOf:
         - {$ref: "#/components/schemas/Token"}
@@ -2930,6 +3160,99 @@ components:
       properties:
         approval: {$ref: "#/components/schemas/Approval"}
         job: {$ref: "#/components/schemas/Job"}
+    Bound:
+      type: object
+      required: [label, statements]
+      description: One side of an intersection (a delegating user's statements, a session's narrowing).
+      properties:
+        label: {type: string}
+        statements: {type: array, items: {$ref: "#/components/schemas/Statement"}}
+    AgentRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        name: {type: string, description: "Lowercase letters, digits and -, at most 63; fixed after creation."}
+        description: {type: string, maxLength: 500}
+        template: {type: string, enum: [ai_ops, ai_observer, custom]}
+        statements: {type: array, items: {$ref: "#/components/schemas/Statement"}, description: The grant; overrides the template.}
+        expires_in: {type: string, description: "Credential lifetime (create only): default 2160h, at most 8760h."}
+    AgentCredential:
+      type: object
+      required: [id, agent_id, created_at, expires_at]
+      properties:
+        id: {type: string}
+        agent_id: {type: string}
+        created_at: {type: string, format: date-time}
+        expires_at: {type: string, format: date-time}
+        last_used_at: {type: string, format: date-time}
+        last_used_ip: {type: string}
+    Agent:
+      type: object
+      required: [id, name, template, statements, created_at, used_this_hour]
+      properties:
+        id: {type: string}
+        name: {type: string}
+        description: {type: string}
+        template: {type: string, description: "ai_ops, ai_observer or custom."}
+        statements: {type: array, items: {$ref: "#/components/schemas/Statement"}}
+        created_by: {type: string}
+        created_at: {type: string, format: date-time}
+        updated_at: {type: string, format: date-time}
+        credential: {$ref: "#/components/schemas/AgentCredential"}
+        last_session_at: {type: string, format: date-time}
+        used_this_hour: {type: integer, description: Changes charged to its statements in the last hour.}
+        usage: {type: array, items: {$ref: "#/components/schemas/StatementUsage"}}
+    AgentCreated:
+      allOf:
+        - {$ref: "#/components/schemas/Agent"}
+        - type: object
+          required: [secret]
+          properties:
+            secret: {type: string, description: The ops_agt_ credential; shown only once.}
+    Diagnosis:
+      type: object
+      required: [unit, provider, status, intent, enabled, health_history, events, dependencies, dependents, alerts, actions, generated_at]
+      properties:
+        unit: {type: string}
+        title: {type: string}
+        provider: {type: string}
+        status: {$ref: "#/components/schemas/Status"}
+        intent: {$ref: "#/components/schemas/Intent"}
+        enabled: {type: boolean}
+        last_change: {$ref: "#/components/schemas/Event"}
+        health_history: {type: array, items: {$ref: "#/components/schemas/Event"}, description: The last 5 health changes (unit.health_changed).}
+        events: {type: array, items: {$ref: "#/components/schemas/Event"}}
+        logs: {type: array, items: {$ref: "#/components/schemas/LogLine"}}
+        logs_omitted: {type: string}
+        dependencies:
+          type: array
+          items: {$ref: "#/components/schemas/DiagnosisDependency"}
+        dependents:
+          type: array
+          items: {$ref: "#/components/schemas/DiagnosisDependency"}
+        alerts: {type: array, items: {$ref: "#/components/schemas/Alert"}}
+        resources: {$ref: "#/components/schemas/StatsSample"}
+        actions:
+          type: array
+          items:
+            type: object
+            required: [action, permission, effect]
+            properties:
+              action: {type: string}
+              permission: {$ref: "#/components/schemas/Permission"}
+              effect: {type: string, enum: [allow, deny, require_approval]}
+              reason_code: {type: string}
+              reason: {type: string}
+        generated_at: {type: string, format: date-time}
+    DiagnosisDependency:
+      type: object
+      required: [unit, exists]
+      properties:
+        unit: {type: string}
+        exists: {type: boolean}
+        phase: {$ref: "#/components/schemas/Phase"}
+        sync: {$ref: "#/components/schemas/Sync"}
+        health: {type: string}
     Severity: {type: string, enum: [info, warning, critical]}
     AlertState: {type: string, enum: [pending, firing, acknowledged, resolved]}
     Alert:

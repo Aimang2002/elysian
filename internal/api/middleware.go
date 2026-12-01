@@ -191,9 +191,11 @@ const (
 func (s *Server) authenticate(rt *route, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		info := infoFrom(r.Context())
-		if isLocal(r) {
+		if isLocal(r) && r.Header.Get("Authorization") == "" {
 			// The local channel: the peer's uid was checked by
-			// LocalHandler. No cookies, so no CSRF.
+			// LocalHandler. No cookies, so no CSRF. A request that brings
+			// a credential (an agent session of `ops mcp`) is that
+			// credential's principal instead (its source stays local).
 			p, err := s.d.Auth.LocalAdmin(r.Context())
 			if err != nil {
 				if !rt.public {
@@ -245,6 +247,11 @@ func (s *Server) requirePrincipal(rt *route, next http.Handler) http.Handler {
 		}
 		if info.principal.IsZero() {
 			s.writeError(w, r, core.NewError(core.CodeUnauthenticated, "authentication required"))
+			return
+		}
+		if info.principal.Credential == core.CredentialAgent && rt.path != "/agents/session" {
+			// ADR-0016: the long-lived credential only opens sessions.
+			s.writeError(w, r, core.NewError(core.CodeAgentCredentialNeedsSession, "an agent credential can only open a session"))
 			return
 		}
 		if info.viaCookie && rt.mutating && !auth.CheckCSRF(info.session, r.Header.Get(csrfHeader)) {

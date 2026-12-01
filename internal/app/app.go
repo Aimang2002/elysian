@@ -44,6 +44,7 @@ import (
 	"github.com/Aimang2002/operations/internal/provider/process/runtime"
 	"github.com/Aimang2002/operations/internal/provider/systemd"
 	"github.com/Aimang2002/operations/internal/reconcile"
+	"github.com/Aimang2002/operations/internal/redact"
 	"github.com/Aimang2002/operations/internal/registry"
 	"github.com/Aimang2002/operations/internal/stats"
 	"github.com/Aimang2002/operations/internal/store/groupfs"
@@ -301,12 +302,16 @@ func New(ctx context.Context, cfg config.Config, opts Options) (_ *App, err erro
 	for _, e := range a.Alerts.Evaluators() {
 		_ = a.AlertEvaluators.Register(e.Kind(), e)
 	}
+	redactor, err := redact.New(cfg.Redact.Patterns, notify.FileSecrets{Path: cfg.SecretsPath()}.Values)
+	if err != nil {
+		return nil, err
+	}
 	a.API, err = api.New(api.Deps{
 		Config: cfg, Clock: opts.Clock, Logger: opts.Logger, Version: version.Version,
 		Units: a.Units, Jobs: a.Jobs, Specs: a.Specs, Groups: a.Groups, State: a.State, Bus: a.Bus, Providers: a.Providers, Probes: a.Probes,
 		Policy: a.Policy, Auth: a.Auth, Stats: a.Stats, Discovery: a.Discovery, Ready: a.ready, Static: webui.Handler(),
 		AccessPathLevel: a.AccessPathLevel,
-		Boot:            a.Boot, DevMode: opts.DevMode, Alerts: a.Alerts, Automation: a.Automation,
+		Boot:            a.Boot, DevMode: opts.DevMode, Alerts: a.Alerts, Automation: a.Automation, Redactor: redactor,
 	})
 	if err != nil {
 		return nil, err

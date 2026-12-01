@@ -43,6 +43,10 @@ import type {
   ApprovalDetail,
   ApprovalPage,
   Automation,
+  AgentCreated,
+  AgentList,
+  AgentRequest,
+  AuditEntry,
 } from './types'
 
 /** Path of a unit; ids are node/provider/name and map to three segments. */
@@ -208,6 +212,18 @@ export const api = {
     request<Automation>('POST', '/automation/pause', { body: reason ? { reason } : {} }),
   resumeAutomation: (reason?: string) =>
     request<Automation>('POST', '/automation/resume', { body: reason ? { reason } : {} }),
+
+  listAgents: () => request<AgentList>('GET', '/agents'),
+  createAgent: (body: AgentRequest) => request<AgentCreated>('POST', '/agents', { body }),
+  deleteAgent: (name: string) => request<void>('DELETE', `/agents/${encodeURIComponent(name)}`),
+  rotateAgentCredential: (name: string, expiresIn?: string) =>
+    request<AgentCreated>('POST', `/agents/${encodeURIComponent(name)}/credential`, {
+      body: expiresIn ? { expires_in: expiresIn } : {},
+    }),
+  revokeAgentCredential: (name: string) =>
+    request<void>('DELETE', `/agents/${encodeURIComponent(name)}/credential`),
+  listAudit: (q: { chain?: string; cursor?: string; limit?: number } = {}) =>
+    request<Page<AuditEntry>>('GET', '/audit', { query: { ...q } }),
 
   listTokens: () => request<{ items: Token[] }>('GET', '/tokens'),
   createToken: (req: TokenCreateRequest) => request<TokenCreated>('POST', '/tokens', { body: req }),

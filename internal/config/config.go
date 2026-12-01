@@ -12,6 +12,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
@@ -53,6 +54,16 @@ type Config struct {
 	Policy   PolicyConfig   `yaml:"policy"`
 	// Approvals tunes approval tickets (SPEC-0007 3.2).
 	Approvals ApprovalsConfig `yaml:"approvals"`
+	// Redact adds patterns to the redactor of logs, events and diagnoses
+	// (SPEC-0007 3.4).
+	Redact RedactConfig `yaml:"redact"`
+}
+
+// RedactConfig extends the built-in redaction rules.
+type RedactConfig struct {
+	// Patterns are Go regular expressions; matches are replaced with
+	// [REDACTED:custom].
+	Patterns []string `yaml:"patterns"`
 }
 
 // ApprovalsConfig tunes approval tickets.
@@ -364,6 +375,11 @@ func (c Config) Validate() error {
 	}
 	if c.Stats.Interval.D() < time.Second || c.Stats.Keep <= 0 {
 		v.Add("stats", "interval must be at least 1s and keep positive")
+	}
+	for i, p := range c.Redact.Patterns {
+		if _, err := regexp.Compile(p); err != nil {
+			v.Add(fmt.Sprintf("redact.patterns[%d]", i), "%v", err)
+		}
 	}
 	for name, d := range map[string]time.Duration{"approvals.expiry": c.Approvals.Expiry.D(), "approvals.night_expiry": c.Approvals.NightExpiry.D()} {
 		if d < core.MinApprovalExpiry || d > core.MaxApprovalExpiry {

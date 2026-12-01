@@ -44,6 +44,7 @@ func (s *Server) effective(p core.Principal) core.EffectivePermissions {
 		ep.Usage = u.StatementUsage(p)
 	}
 	ep.AutomationPaused = s.d.Automation.Paused() && core.PausedBy(p)
+	ep.Chain, ep.Bounds = p.Chain, p.Bounds
 	return ep
 }
 
@@ -1021,6 +1022,9 @@ func (s *Server) unitEvents(w http.ResponseWriter, r *http.Request) error {
 	if items == nil {
 		items = []core.Event{}
 	}
+	for i := range items {
+		items[i] = s.redactEvent(items[i])
+	}
 	resp := map[string]any{"items": items}
 	if len(items) == limit {
 		resp["next_cursor"] = encodeCursor(strconv.FormatUint(items[len(items)-1].ID, 10))
@@ -1042,7 +1046,8 @@ func (s *Server) listAudit(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	items, err := s.d.State.ListAudit(r.Context(), core.AuditQuery{PrincipalID: r.URL.Query().Get("principal"), Unit: unit, JobID: r.URL.Query().Get("job_id"), BeforeID: before, Limit: limit})
+	items, err := s.d.State.ListAudit(r.Context(), core.AuditQuery{PrincipalID: r.URL.Query().Get("principal"), Unit: unit, JobID: r.URL.Query().Get("job_id"),
+		Chain: r.URL.Query().Get("chain"), BeforeID: before, Limit: limit})
 	if err != nil {
 		return err
 	}
