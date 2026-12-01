@@ -244,6 +244,9 @@ func New(ctx context.Context, cfg config.Config, opts Options) (_ *App, err erro
 	a.Notifiers = notify.NewRegistry(nil)
 	a.AlertEvaluators = core.NewRegistry[core.AlertEvaluator]("alert evaluator")
 	a.Responders = core.NewRegistry[core.Responder]("responder")
+	for _, r := range alert.BuiltinResponders() {
+		_ = a.Responders.Register(r.Kind(), r)
+	}
 
 	a.Groups, err = groupfs.Open(cfg.GroupsDir())
 	if err != nil {
@@ -339,6 +342,12 @@ func (a *App) newAlerts() *alert.Manager {
 	o.Home, o.Store, o.Boots, o.Bus, o.Clock, o.Logger, o.Units = a.Config.Home, a.State, a.State, a.Bus, a.Clock, a.Log, a.Units
 	if o.Approvals == nil {
 		o.Approvals = a.State
+	}
+	if o.Jobs == nil {
+		o.Jobs = a.Jobs
+	}
+	if o.Responders == nil {
+		o.Responders = a.Responders
 	}
 	if o.Notifiers == nil {
 		o.Notifiers = a.Notifiers

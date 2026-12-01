@@ -6,7 +6,6 @@ import {
   NFormItem,
   NInput,
   NModal,
-  NPopconfirm,
   NSpace,
   NTag,
   useMessage,
@@ -21,6 +20,7 @@ import AgentSettings from '@/components/AgentSettings.vue'
 import AlertRuleSettings from '@/components/AlertRuleSettings.vue'
 import GroupSettings from '@/components/GroupSettings.vue'
 import NotifySettings from '@/components/NotifySettings.vue'
+import RunbookSettings from '@/components/RunbookSettings.vue'
 import StateView from '@/components/StateView.vue'
 import TokenCreateForm from '@/components/TokenCreateForm.vue'
 import { navCrumb } from '@/shell/nav'
@@ -28,6 +28,7 @@ import { useSessionStore } from '@/stores/session'
 import { useTokensStore } from '@/stores/tokens'
 import Card from '@/ui/Card.vue'
 import CardHead from '@/ui/CardHead.vue'
+import ConfirmPop from '@/ui/ConfirmPop.vue'
 import PageHead from '@/ui/PageHead.vue'
 import { errorMessage } from '@/utils/errors'
 import { formatTime } from '@/utils/format'
@@ -161,12 +162,11 @@ const columns = computed<DataTableColumns<Token>>(() => [
       tok.revoked_at
         ? null
         : h(
-            NPopconfirm,
-            { onPositiveClick: () => void revoke(tok) },
+            ConfirmPop,
+            { text: t('settings.revokeConfirm', { name: tok.name }), onConfirm: () => void revoke(tok) },
             {
               trigger: () =>
                 h(NButton, { size: 'small', type: 'error', secondary: true }, () => t('settings.revoke')),
-              default: () => t('settings.revokeConfirm', { name: tok.name }),
             },
           ),
   },
@@ -209,6 +209,11 @@ onMounted(() => void tokens.load())
       <CardHead code="RULES" :title="t('notify.rulesTitle')" title-id="rules-title" />
       <p class="hint pad">{{ t('notify.rulesHint') }}</p>
       <AlertRuleSettings />
+    </Card>
+
+    <Card id="runbooks" aria-labelledby="runbooks-title" data-settings-runbooks>
+      <CardHead code="RUNBOOKS" :title="t('runbooks.title')" title-id="runbooks-title" />
+      <RunbookSettings />
     </Card>
 
     <Card id="notify" aria-labelledby="notify-title" data-settings-notify>

@@ -12,7 +12,6 @@ import {
   NFormItem,
   NInput,
   NModal,
-  NPopconfirm,
   NSelect,
   NSpace,
   NSwitch,
@@ -21,6 +20,7 @@ import {
 } from 'naive-ui'
 import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
+import ConfirmPop from '@/ui/ConfirmPop.vue'
 
 import { api } from '@/api/client'
 import type { ChannelConfig, ChannelView, NotifyChannels, NotifyRoutes, Route } from '@/api/types'
@@ -228,12 +228,11 @@ async function saveRoutes(): Promise<void> {
               t('notify.test')
             }}</NButton>
             <NButton size="small" quaternary @click="edit(i)">{{ t('notify.edit') }}</NButton>
-            <NPopconfirm @positive-click="remove(i)">
+            <ConfirmPop :text="t('notify.removeConfirm', { name: c.name })" @confirm="remove(i)">
               <template #trigger>
                 <NButton size="small" quaternary type="error">{{ t('notify.remove') }}</NButton>
               </template>
-              {{ t('notify.removeConfirm', { name: c.name }) }}
-            </NPopconfirm>
+            </ConfirmPop>
           </div>
         </div>
       </div>

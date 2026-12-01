@@ -1525,6 +1525,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/runbooks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the alert runbooks
+         * @description The runbooks of notify.yaml (SPEC-0007 3.6): which alert rules and units each acts on, its actions and attempts, its cooldown, whether it is enabled (all are off by default), and its last action. While an alert it matches fires, the panel itself acts under system:alert/<rule> with a grant limited to the alert's unit and these actions, through the policy layer; access path units are never acted on.
+         */
+        get: operations["listRunbooks"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/runbooks/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Turn a runbook on or off
+         * @description Enables or disables one runbook (saved in notify.yaml). The definition itself is edited in notify.yaml.
+         */
+        put: operations["putRunbook"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -1970,7 +2010,7 @@ export interface components {
             principal: components["schemas"]["Principal"];
             /** @description Free text from the requester */
             reason?: string;
-            /** @description Set when the system created the job; clients localise it with `reason_params`. auto_repair (intent is running but the unit is stopped), unhealthy (message: the health check output; on_unhealthy restart), boot (session). */
+            /** @description Set when the system created the job; clients localise it with `reason_params`. auto_repair (intent is running but the unit is stopped), unhealthy (message: the health check output; on_unhealthy restart), boot (session), remediation (runbook, rule, alert_id, attempt, attempts: an alert runbook acted, SPEC-0007 3.6). */
             reason_code?: string;
             reason_params?: {
                 [key: string]: string;
@@ -2660,6 +2700,36 @@ export interface components {
             sync?: components["schemas"]["Sync"];
             health?: string;
         };
+        Runbook: {
+            name: string;
+            rules: string[];
+            units?: string[];
+            providers?: string[];
+            all?: boolean;
+            actions: {
+                /** @enum {string} */
+                action: "restart" | "start";
+                max_attempts?: number;
+                wait_before?: string;
+            }[];
+            cooldown?: string;
+            /** @description The cooldown with the default (10m) applied. */
+            cooldown_effective: string;
+            enabled: boolean;
+            last_run?: {
+                /** Format: date-time */
+                time: string;
+                alert_id: string;
+                unit: string;
+                action: string;
+                attempt: number;
+                attempts: number;
+                /** @enum {string} */
+                result: "submitted" | "succeeded" | "failed" | "refused" | "exhausted";
+                reason_code?: string;
+                job_id?: string;
+            };
+        };
         /** @enum {string} */
         Severity: "info" | "warning" | "critical";
         /** @enum {string} */
@@ -2722,11 +2792,11 @@ export interface components {
             /** Format: date-time */
             time: string;
             /** @enum {string} */
-            kind: "pending" | "fired" | "notified" | "notify_failed" | "held" | "no_channel" | "channel_skipped" | "suppressed" | "silenced" | "escalated" | "acknowledged" | "resolved";
+            kind: "pending" | "fired" | "notified" | "notify_failed" | "held" | "no_channel" | "channel_skipped" | "suppressed" | "silenced" | "escalated" | "acknowledged" | "resolved" | "remediation" | "remediation_failed" | "remediation_refused" | "remediation_exhausted";
             channel?: string;
             reminder?: boolean;
             recovery?: boolean;
-            /** @description notify_failed: the error (never a secret); channel_skipped: disabled, invalid, secrets_file, secret_missing, dependency_missing, dependency_down, undefined; no_channel: no_route or no_available_channel. */
+            /** @description notify_failed: the error (never a secret); channel_skipped: disabled, invalid, secrets_file, secret_missing, dependency_missing, dependency_down, undefined; no_channel: no_route or no_available_channel; remediation*: "action|attempt|attempts|job id or reason code" (SPEC-0007 3.6). */
             detail?: string;
             actor?: string;
         };
@@ -5048,6 +5118,62 @@ export interface operations {
                     "application/json": components["schemas"]["Diagnosis"];
                 };
             };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    listRunbooks: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The runbooks. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["Runbook"][];
+                    };
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+        };
+    };
+    putRunbook: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    enabled: boolean;
+                };
+            };
+        };
+        responses: {
+            /** @description The runbook. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Runbook"];
+                };
+            };
+            400: components["responses"]["Error"];
             401: components["responses"]["Error"];
             403: components["responses"]["Error"];
             404: components["responses"]["Error"];

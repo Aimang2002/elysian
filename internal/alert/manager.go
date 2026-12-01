@@ -64,6 +64,10 @@ type Options struct {
 	// Approvals reads approval tickets for their reminders (SPEC-0007
 	// 3.2); nil sends none.
 	Approvals core.ApprovalStore
+	// Jobs and Responders run the runbooks (SPEC-0007 3.6); nil: no
+	// automatic remediation.
+	Jobs       core.JobSubmitter
+	Responders *core.Registry[core.Responder]
 
 	// The current boot: its id, whether this manager start is its first
 	// (NewBoot), whether it is still being tracked (BootSettled false
@@ -137,6 +141,8 @@ type Manager struct {
 	bootActive   bool
 	queues       map[string]*queue
 	nextResync   time.Time
+	// remed is the remediation state of alerts (SPEC-0007 3.6).
+	remed map[string]*remediation
 
 	// Published copies for readers.
 	mu        sync.Mutex
@@ -192,7 +198,7 @@ func New(opts Options) *Manager {
 	def(&opts.RestartHold, 2*time.Minute)
 	def(&opts.FlapHold, 10*time.Minute)
 	m := &Manager{opts: opts, log: opts.Logger.With("component", "alert"), ops: make(chan op),
-		alerts: map[string]*core.Alert{}, hold: map[string]time.Time{}, queues: map[string]*queue{}, chStatus: map[string]ChannelStatus{}}
+		alerts: map[string]*core.Alert{}, hold: map[string]time.Time{}, queues: map[string]*queue{}, remed: map[string]*remediation{}, chStatus: map[string]ChannelStatus{}}
 	m.access = newAccessRule(opts.Units)
 	m.evals = map[string]core.AlertEvaluator{}
 	for _, e := range m.builtinEvaluators() {
@@ -255,7 +261,7 @@ func (m *Manager) do(ctx context.Context, fn func(now time.Time)) error {
 }
 
 var loopEvents = func() events.Filter {
-	types := []core.EventType{core.EventBootStarted, core.EventBootSettled, core.EventDiscoveredChanged, core.EventApprovalCreated}
+	types := []core.EventType{core.EventBootStarted, core.EventBootSettled, core.EventDiscoveredChanged, core.EventApprovalCreated, core.EventJobFinished}
 	for t := range unitEventTypes {
 		types = append(types, t)
 	}
@@ -405,6 +411,9 @@ func (m *Manager) handleEvent(ctx context.Context, ev core.Event) {
 	case core.EventApprovalCreated:
 		m.onApprovalCreated(ctx, ev, now)
 		m.snapshot()
+		return
+	case core.EventJobFinished:
+		m.onJobFinished(ctx, ev, now)
 		return
 	}
 	for _, r := range m.rules {
@@ -624,6 +633,7 @@ func (m *Manager) tick(ctx context.Context, now time.Time) {
 	}
 	m.digest(ctx, now)
 	m.approvalDigest(ctx, now)
+	m.remediate(ctx, now)
 	m.snapshot()
 }
 

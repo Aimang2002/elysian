@@ -227,3 +227,32 @@ func TestExplainMatchesExecution(t *testing.T) {
 		t.Fatalf("explain wrote audit: %d -> %d", before, after)
 	}
 }
+
+// TestRunbooksOverHTTP (A6): the runbooks are listed off by default; a
+// person (or a token with alerts:rules) turns one on; an AI 运维 agent
+// cannot.
+func TestRunbooksOverHTTP(t *testing.T) {
+	e := newEnv(t, nil)
+	admin := e.admin()
+	r := admin.do("GET", "/runbooks", nil, nil)
+	items, _ := r.body["items"].([]any)
+	if r.status != 200 || len(items) == 0 {
+		t.Fatalf("list %d %s", r.status, r.raw)
+	}
+	for _, it := range items {
+		if it.(map[string]any)["enabled"] != false {
+			t.Fatalf("a runbook is on by default: %s", r.raw)
+		}
+	}
+	secret, _ := e.createAgent(admin, map[string]any{"name": "ops-ai", "template": "ai_ops"})
+	ses, _ := session(t, e.client(secret), nil)
+	if r := ses.do("PUT", "/runbooks/restart-once", map[string]any{"enabled": true}, nil); r.status != 403 {
+		t.Fatalf("agent toggling a runbook: %d %s", r.status, r.raw)
+	}
+	if r := admin.do("PUT", "/runbooks/restart-once", map[string]any{"enabled": true}, nil); r.status != 200 || r.body["enabled"] != true {
+		t.Fatalf("enable %d %s", r.status, r.raw)
+	}
+	if r := admin.do("PUT", "/runbooks/nope", map[string]any{"enabled": true}, nil); r.status != 404 {
+		t.Fatalf("unknown %d", r.status)
+	}
+}

@@ -129,6 +129,9 @@ const (
 	ReasonAutoRepair JobReason = "auto_repair" // intent is running but the unit is stopped
 	ReasonUnhealthy  JobReason = "unhealthy"   // message: the health check output
 	ReasonBoot       JobReason = "boot"        // session: boot session id
+	// ReasonRemediation: an alert runbook acted (SPEC-0007 3.6); params
+	// runbook, rule, alert_id, attempt, attempts.
+	ReasonRemediation JobReason = "remediation"
 )
 
 // Stable skip codes of job steps.

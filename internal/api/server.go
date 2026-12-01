@@ -270,6 +270,9 @@ func (s *Server) routeTable() []*route {
 		{method: "POST", path: "/agents/{name}/credential", action: "agents.credential.rotate", perm: core.PermAgentsManage, risk: rf, mutating: true, h: s.rotateAgentCredential},
 		{method: "DELETE", path: "/agents/{name}/credential", action: "agents.credential.revoke", perm: core.PermAgentsManage, risk: rf, mutating: true, h: s.revokeAgentCredential},
 		{method: "GET", path: unitPath + "/diagnosis", action: "units.diagnosis", perm: core.PermUnitsRead, risk: r0, h: s.unitDiagnosis},
+		// M5 batch 4 (SPEC-0007 A6).
+		{method: "GET", path: "/runbooks", action: "runbooks.list", perm: core.PermAlertsRead, risk: r0, h: s.listRunbooks},
+		{method: "PUT", path: "/runbooks/{name}", action: "runbooks.put", perm: core.PermAlertsRules, risk: r3, mutating: true, h: s.putRunbook},
 	}
 }
 

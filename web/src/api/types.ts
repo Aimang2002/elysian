@@ -83,6 +83,7 @@ export type Agent = S['Agent']
 export type AgentCreated = S['AgentCreated']
 export type AgentRequest = S['AgentRequest']
 export type AuditEntry = S['AuditEntry']
+export type Runbook = S['Runbook']
 
 /** GET /agents. */
 export interface AgentList {

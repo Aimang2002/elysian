@@ -154,7 +154,9 @@ func (b Builtin) Explain(_ context.Context, req core.PolicyRequest) (core.Explan
 		return tr.deny(1, stepForbidden, string(perm)+" is in the forbidden zone: only a user may do it", core.ReasonForbiddenZone)
 	}
 	tr.step(1, stepForbidden, core.StepPass, "", "")
-	if p.Kind == core.PrincipalSystem {
+	if p.Kind == core.PrincipalSystem && len(p.Statements) == 0 {
+		// A system principal with statements (an alert runbook's
+		// just-in-time grant) is judged by them like a token below.
 		// The manager's own components hold every permission outside the
 		// forbidden zone, but the access path level still applies (the
 		// reconciler must not become a way around `locked`, ADR-0013),

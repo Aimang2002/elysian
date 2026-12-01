@@ -237,10 +237,13 @@
 | `GET/POST /agents`、`GET/PUT/DELETE /agents/{name}`、`POST/DELETE /agents/{name}/credential` | `agents:manage`（禁区） | forbidden |
 | `POST /agents/session` | `none`：长期凭证换自己的会话；`user` 委托给 `agent`；其它主体 403 | R0 |
 | `GET /units/{id}/diagnosis` | `units:read`（日志部分另需 `logs:read`） | R0 |
+| `GET /runbooks` | `alerts:read` | R0 |
+| `PUT /runbooks/{name}` | `alerts:rules`（只开关；内容在 `notify.yaml`） | R3 |
 | `POST /auth/login`、`/auth/logout`、`GET /auth/me`、`GET /healthz`、`POST /auth/password` | `none` | R0 |
 
 - 角色：`admin` 持有词表里除禁区的全部权限，`operator` 是运维模板，`viewer` 是只读模板。
 - 路由层拒绝返回 `403 forbidden`（`details.permission` 是缺的权限；禁区是 `forbidden_zone`）；任务引擎层的拒绝（例如批量里有未覆盖的目标、条件不满足、自动化已暂停）返回 `policy_denied`，写明是哪个服务，`details.reason_code` 写明原因。
+- **自动处置**（M5）：手册动作的 Job 由 `system:alert/<规则名>` 提交，`reason_code: remediation`（参数 `runbook`、`rule`、`alert_id`、`attempt`、`attempts`）；告警时间线多了 `remediation`、`remediation_failed`、`remediation_refused`、`remediation_exhausted`，`detail` 为 `动作|第几次|共几次|Job ID 或原因码`。
 - **AI 代理**（M5）：会话凭证的主体类型是 `agent`，`principal.chain` 是主体链，`principal.bounds` 是与之取交集的语句（委托人的、会话收窄的）；`GET /audit?chain=agent:<id>` 列出经过它的所有记录。日志、单元事件、事件流和诊断的文字都经过脱敏（`[REDACTED:<类型>]`）。
 - **审批与先计划后执行**（M5）：命中 `require_approval` 的变更返回 202 和 `pending_approval` 的 Job（带 `approval_id`），由人在 `/approvals/{id}` 批准或拒绝；语句带 `require_plan` 时先 `dry_run`，再把返回的 `plan.id` 作为 `plan_id`（请求体字段，或没有请求体的接口用查询参数）在 10 分钟内执行。
 - 只读接口按资源范围**过滤**结果，不报错：令牌只能看 `providers: [docker]` 时，列表、总览、分组、迷你曲线、事件流、任务、收件箱都只含范围内的服务。

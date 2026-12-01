@@ -47,6 +47,7 @@ import type {
   AgentList,
   AgentRequest,
   AuditEntry,
+  Runbook,
 } from './types'
 
 /** Path of a unit; ids are node/provider/name and map to three segments. */
@@ -224,6 +225,10 @@ export const api = {
     request<void>('DELETE', `/agents/${encodeURIComponent(name)}/credential`),
   listAudit: (q: { chain?: string; cursor?: string; limit?: number } = {}) =>
     request<Page<AuditEntry>>('GET', '/audit', { query: { ...q } }),
+
+  listRunbooks: () => request<{ items: Runbook[] }>('GET', '/runbooks'),
+  putRunbook: (name: string, enabled: boolean) =>
+    request<Runbook>('PUT', `/runbooks/${encodeURIComponent(name)}`, { body: { enabled } }),
 
   listTokens: () => request<{ items: Token[] }>('GET', '/tokens'),
   createToken: (req: TokenCreateRequest) => request<TokenCreated>('POST', '/tokens', { body: req }),

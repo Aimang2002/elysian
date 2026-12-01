@@ -161,7 +161,7 @@
 
 M3 先把词表、标注和判定顺序定下来。之后只是往判定链上加步骤，不需要回头改业务接口，和 M0 先铺好策略调用点的思路一样（ADR-0008）。
 
-M5 的落地进度（SPEC-0007 分四批）：第一批（2026-12-01）完成了 `require_approval` 效果与审批流、全部六种条件、全局总开关、`/policy/explain`、`/auth/me` 的预算信息；词表升到版本 2，追加 `approvals:decide`（禁区）和 `automation:pause`。第二批（2026-12-01）完成了 `agent` 主体与长期凭证换会话凭证、委托（取交集，主体类型仍是 `agent`）、吊销级联、AI 档位模板；词表升到版本 3，追加禁区 `agents:manage`。第三批完成了 MCP 工具按权限过滤（`ops mcp`，ADR-0016）。`system:alert` 即时授权在后续批次。
+M5 的落地进度（SPEC-0007 分四批）：第一批（2026-12-01）完成了 `require_approval` 效果与审批流、全部六种条件、全局总开关、`/policy/explain`、`/auth/me` 的预算信息；词表升到版本 2，追加 `approvals:decide`（禁区）和 `automation:pause`。第二批（2026-12-01）完成了 `agent` 主体与长期凭证换会话凭证、委托（取交集，主体类型仍是 `agent`）、吊销级联、AI 档位模板；词表升到版本 3，追加禁区 `agents:manage`。第三批完成了 MCP 工具按权限过滤（`ops mcp`，ADR-0016）。第四批完成了 `system:alert/<规则名>` 的即时授权与运行手册：带语句的系统主体按语句判定。
 
 ## 备选方案
 

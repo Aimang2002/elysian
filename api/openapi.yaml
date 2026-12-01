@@ -1952,6 +1952,61 @@ paths:
         "401": {$ref: "#/components/responses/Error"}
         "403": {$ref: "#/components/responses/Error"}
         "404": {$ref: "#/components/responses/Error"}
+  /runbooks:
+    get:
+      operationId: listRunbooks
+      tags: [alerts]
+      summary: List the alert runbooks
+      description: >-
+        The runbooks of notify.yaml (SPEC-0007 3.6): which alert rules and units each acts on,
+        its actions and attempts, its cooldown, whether it is enabled (all are off by default),
+        and its last action. While an alert it matches fires, the panel itself acts under
+        system:alert/<rule> with a grant limited to the alert's unit and these actions, through
+        the policy layer; access path units are never acted on.
+      x-ops-risk: R0
+      x-ops-permission: alerts:read
+      responses:
+        "200":
+          description: The runbooks.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: {type: array, items: {$ref: "#/components/schemas/Runbook"}}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+  /runbooks/{name}:
+    put:
+      operationId: putRunbook
+      tags: [alerts]
+      summary: Turn a runbook on or off
+      description: Enables or disables one runbook (saved in notify.yaml). The definition itself is edited in notify.yaml.
+      x-ops-risk: R3
+      x-ops-permission: alerts:rules
+      parameters:
+        - {name: name, in: path, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [enabled]
+              additionalProperties: false
+              properties:
+                enabled: {type: boolean}
+      responses:
+        "200":
+          description: The runbook.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Runbook"}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
 components:
   securitySchemes:
     session:
@@ -2529,7 +2584,8 @@ components:
           description: >-
             Set when the system created the job; clients localise it with `reason_params`.
             auto_repair (intent is running but the unit is stopped), unhealthy (message: the
-            health check output; on_unhealthy restart), boot (session).
+            health check output; on_unhealthy restart), boot (session), remediation (runbook, rule,
+            alert_id, attempt, attempts: an alert runbook acted, SPEC-0007 3.6).
         reason_params: {type: object, additionalProperties: {type: string}}
         state: {$ref: "#/components/schemas/JobState"}
         dry_run: {type: boolean}
@@ -3263,6 +3319,40 @@ components:
         phase: {$ref: "#/components/schemas/Phase"}
         sync: {$ref: "#/components/schemas/Sync"}
         health: {type: string}
+    Runbook:
+      type: object
+      required: [name, rules, actions, enabled, cooldown_effective]
+      properties:
+        name: {type: string}
+        rules: {type: array, items: {type: string}}
+        units: {type: array, items: {type: string}}
+        providers: {type: array, items: {type: string}}
+        all: {type: boolean}
+        actions:
+          type: array
+          items:
+            type: object
+            required: [action]
+            properties:
+              action: {type: string, enum: [restart, start]}
+              max_attempts: {type: integer, minimum: 1, maximum: 5}
+              wait_before: {type: string}
+        cooldown: {type: string}
+        cooldown_effective: {type: string, description: The cooldown with the default (10m) applied.}
+        enabled: {type: boolean}
+        last_run:
+          type: object
+          required: [time, alert_id, unit, action, attempt, attempts, result]
+          properties:
+            time: {type: string, format: date-time}
+            alert_id: {type: string}
+            unit: {type: string}
+            action: {type: string}
+            attempt: {type: integer}
+            attempts: {type: integer}
+            result: {type: string, enum: [submitted, succeeded, failed, refused, exhausted]}
+            reason_code: {type: string}
+            job_id: {type: string}
     Severity: {type: string, enum: [info, warning, critical]}
     AlertState: {type: string, enum: [pending, firing, acknowledged, resolved]}
     Alert:
@@ -3311,11 +3401,11 @@ components:
         id: {type: integer}
         alert_id: {type: string}
         time: {type: string, format: date-time}
-        kind: {type: string, enum: [pending, fired, notified, notify_failed, held, no_channel, channel_skipped, suppressed, silenced, escalated, acknowledged, resolved]}
+        kind: {type: string, enum: [pending, fired, notified, notify_failed, held, no_channel, channel_skipped, suppressed, silenced, escalated, acknowledged, resolved, remediation, remediation_failed, remediation_refused, remediation_exhausted]}
         channel: {type: string}
         reminder: {type: boolean}
         recovery: {type: boolean}
-        detail: {type: string, description: "notify_failed: the error (never a secret); channel_skipped: disabled, invalid, secrets_file, secret_missing, dependency_missing, dependency_down, undefined; no_channel: no_route or no_available_channel."}
+        detail: {type: string, description: "notify_failed: the error (never a secret); channel_skipped: disabled, invalid, secrets_file, secret_missing, dependency_missing, dependency_down, undefined; no_channel: no_route or no_available_channel; remediation*: \"action|attempt|attempts|job id or reason code\" (SPEC-0007 3.6)."}
         actor: {type: string}
     AlertRule:
       type: object

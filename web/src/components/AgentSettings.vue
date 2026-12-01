@@ -3,16 +3,7 @@
 // credential expiry, last session and this hour's budget; creating one
 // shows its long-lived credential once, with the `ops mcp` configuration
 // to copy; rotating or revoking the credential, deleting the agent.
-import {
-  NButton,
-  NInput,
-  NModal,
-  NPopconfirm,
-  NRadioButton,
-  NRadioGroup,
-  NSelect,
-  useMessage,
-} from 'naive-ui'
+import { NButton, NInput, NModal, NRadioButton, NRadioGroup, NSelect, useMessage } from 'naive-ui'
 import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 
@@ -21,6 +12,7 @@ import type { Agent, AgentCreated } from '@/api/types'
 import StateView from '@/components/StateView.vue'
 import { useAgentsStore } from '@/stores/agents'
 import { useSessionStore } from '@/stores/session'
+import ConfirmPop from '@/ui/ConfirmPop.vue'
 import { errorMessage } from '@/utils/errors'
 import { formatTime } from '@/utils/format'
 
@@ -192,18 +184,20 @@ onMounted(() => {
         </dl>
         <div class="actions">
           <NButton size="small" data-agent-rotate @click="rotate(a)">{{ t('agents.rotate') }}</NButton>
-          <NPopconfirm v-if="a.credential" @positive-click="revoke(a)">
+          <ConfirmPop
+            v-if="a.credential"
+            :text="t('agents.revokeConfirm', { name: a.name })"
+            @confirm="revoke(a)"
+          >
             <template #trigger>
               <NButton size="small" type="error" ghost data-agent-revoke>{{ t('agents.revoke') }}</NButton>
             </template>
-            {{ t('agents.revokeConfirm', { name: a.name }) }}
-          </NPopconfirm>
-          <NPopconfirm @positive-click="remove(a)">
+          </ConfirmPop>
+          <ConfirmPop :text="t('agents.deleteConfirm', { name: a.name })" @confirm="remove(a)">
             <template #trigger>
               <NButton size="small" type="error" ghost data-agent-delete>{{ t('agents.delete') }}</NButton>
             </template>
-            {{ t('agents.deleteConfirm', { name: a.name }) }}
-          </NPopconfirm>
+          </ConfirmPop>
         </div>
       </div>
     </StateView>

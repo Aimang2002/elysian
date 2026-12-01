@@ -424,6 +424,26 @@ const ticket = {
   expires_at: new Date(Date.now() + 29 * 60_000).toISOString(),
 }
 let ticketState: Record<string, unknown> = { ...ticket }
+// M5 batch 4: runbooks.
+const runbooks: Record<string, unknown>[] = [
+  {
+    name: 'restart-once',
+    rules: ['unit_down', 'unit_unhealthy'],
+    units: ['local/process/web'],
+    actions: [{ action: 'restart', max_attempts: 1, wait_before: '2m0s' }],
+    cooldown_effective: '10m0s',
+    enabled: false,
+    last_run: {
+      time: '2026-11-30T10:04:00Z',
+      alert_id: 'al_web',
+      unit: 'local/process/web',
+      action: 'restart',
+      attempt: 1,
+      attempts: 1,
+      result: 'exhausted',
+    },
+  },
+]
 // M5 batch 2: agents and the audit log.
 const agentList: Record<string, unknown>[] = []
 const auditEntries = [
@@ -497,6 +517,22 @@ async function fakeFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
         { id: 1, alert_id: 'al_web', time: '2026-11-30T10:00:00Z', kind: 'pending' },
         { id: 2, alert_id: 'al_web', time: '2026-11-30T10:02:00Z', kind: 'fired', detail: 'warning' },
         { id: 3, alert_id: 'al_web', time: '2026-11-30T10:02:10Z', kind: 'notified', channel: 'qq' },
+        {
+          id: 4,
+          alert_id: 'al_web',
+          time: '2026-11-30T10:04:00Z',
+          kind: 'remediation',
+          detail: 'restart|1|1|j_9',
+          actor: 'system:alert/unit_down',
+        },
+        {
+          id: 5,
+          alert_id: 'al_web',
+          time: '2026-11-30T10:08:00Z',
+          kind: 'remediation_exhausted',
+          detail: 'restart|1|1|',
+          actor: 'system:alert/unit_down',
+        },
       ],
     })
   if (path === '/api/v1/alerts/al_web/ack' && method === 'POST') {
@@ -780,6 +816,12 @@ async function fakeFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
     const comment = (JSON.parse(String(init?.body ?? '{}')) as { comment?: string }).comment
     ticketState = { ...ticketState, state: 'rejected', comment, result_code: 'approval_rejected' }
     return jsonResponse(200, { approval: ticketState })
+  }
+  if (path === '/api/v1/runbooks') return jsonResponse(200, { items: runbooks })
+  if (path === '/api/v1/runbooks/restart-once' && method === 'PUT') {
+    const enabled = (JSON.parse(String(init?.body ?? '{}')) as { enabled: boolean }).enabled
+    runbooks[0] = { ...runbooks[0]!, enabled }
+    return jsonResponse(200, runbooks[0])
   }
   if (path === '/api/v1/agents' && method === 'POST') {
     const body = JSON.parse(String(init?.body ?? '{}')) as { name: string; template: string }
@@ -1741,7 +1783,11 @@ describe('app shell', () => {
     const tl = [...root.querySelectorAll('[data-alert-timeline] [data-entry]')].map((e) =>
       e.getAttribute('data-entry'),
     )
-    expect(tl).toEqual(['pending', 'fired', 'notified'])
+    expect(tl).toEqual(['pending', 'fired', 'notified', 'remediation', 'remediation_exhausted'])
+    const tlText = root.querySelector('[data-alert-timeline]')!.textContent!
+    expect(tlText).toContain('自动重启（第 1 次，共 1 次）')
+    expect(tlText).toContain('自动处置未能恢复')
+    expect(tlText).toContain('system:alert/unit_down')
     expect(root.querySelector('[data-alert-timeline]')!.textContent).toContain('已通知 qq')
     // The suggested action is the unit's primary action, clicked by a person.
     expect(root.querySelector('[data-alert-suggest] [data-attention-row="local/process/web"]')).not.toBeNull()
@@ -1868,6 +1914,56 @@ describe('app shell', () => {
       expires_in: '2160h',
     })
     expect(root.querySelector('[data-agent="claude-desktop"]')!.textContent).toContain('AI 运维')
+    agentList.length = 0
+    await router.push('/')
+    await settle()
+  })
+
+  it('lists the runbooks off by default with their last run, and turns one on', async () => {
+    const { router } = await import('@/router')
+    await router.push('/settings')
+    await settle()
+    const row = root.querySelector('[data-runbook="restart-once"]')!
+    expect(row.textContent).toContain('已关闭')
+    expect(row.textContent).toContain('local/process/web')
+    expect(row.querySelector('[data-runbook-last]')!.textContent).toContain('用完次数仍未恢复')
+    row.querySelector<HTMLElement>('[data-runbook-toggle]')!.click()
+    await settle()
+    const put = requests.find((r) => r.method === 'PUT' && r.url.endsWith('/runbooks/restart-once'))!
+    expect(JSON.parse(put.body!)).toEqual({ enabled: true })
+    expect(root.querySelector('[data-runbook="restart-once"]')!.textContent).toContain('已开启')
+    await router.push('/')
+    await settle()
+  })
+
+  it('confirms inline with real buttons: focus inside, Escape cancels and gives the focus back', async () => {
+    const { router } = await import('@/router')
+    agentList.push({
+      id: 'a_x',
+      name: 'tmp-ai',
+      template: 'ai_observer',
+      statements: [],
+      created_at: '2026-12-01T00:00:00Z',
+      used_this_hour: 0,
+    })
+    await router.push('/settings')
+    await settle()
+    const trigger = root.querySelector<HTMLButtonElement>('[data-agent="tmp-ai"] [data-agent-delete]')!
+    trigger.focus()
+    trigger.click()
+    await settle()
+    const pop = document.querySelector<HTMLElement>('[data-confirm-pop]')!
+    expect(pop.getAttribute('role')).toBe('dialog')
+    const cancel = pop.querySelector<HTMLButtonElement>('[data-confirm-cancel]')!
+    expect(cancel.tagName).toBe('BUTTON')
+    expect(cancel.textContent!.trim()).toBe('取消')
+    expect(pop.querySelector('[data-confirm-ok]')!.tagName).toBe('BUTTON')
+    expect(document.activeElement).toBe(cancel)
+    pop.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    await settle()
+    expect(document.querySelector('[data-confirm-pop]')).toBeNull()
+    expect(document.activeElement).toBe(trigger)
+    expect(requests.some((r) => r.method === 'DELETE' && r.url.includes('/agents/'))).toBe(false)
     agentList.length = 0
     await router.push('/')
     await settle()

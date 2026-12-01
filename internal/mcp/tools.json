@@ -1637,6 +1637,18 @@
       }
     },
     {
+      "name": "list_runbooks",
+      "description": "List the alert runbooks\n\nThe runbooks of notify.yaml (SPEC-0007 3.6): which alert rules and units each acts on, its actions and attempts, its cooldown, whether it is enabled (all are off by default), and its last action. While an alert it matches fires, the panel itself acts under system:alert/<rule> with a grant limited to the alert's unit and these actions, through the policy layer; access path units are never acted on.\n\nRisk R0, permission alerts:read.",
+      "method": "GET",
+      "path": "/runbooks",
+      "permission": "alerts:read",
+      "risk": "R0",
+      "input_schema": {
+        "properties": {},
+        "type": "object"
+      }
+    },
+    {
       "name": "list_silences",
       "description": "List silences\n\nSilences that have not ended yet (`all=true` adds ended ones).\n\nRisk R0, permission alerts:read.",
       "method": "GET",
@@ -2071,6 +2083,49 @@
           }
         },
         "required": [
+          "body",
+          "reason"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "name": "put_runbook",
+      "description": "Turn a runbook on or off\n\nEnables or disables one runbook (saved in notify.yaml). The definition itself is edited in notify.yaml.\n\nRisk R3, permission alerts:rules. A reason is required.",
+      "method": "PUT",
+      "path": "/runbooks/{name}",
+      "permission": "alerts:rules",
+      "risk": "R3",
+      "mutating": true,
+      "path_params": [
+        "name"
+      ],
+      "has_body": true,
+      "input_schema": {
+        "properties": {
+          "body": {
+            "additionalProperties": false,
+            "properties": {
+              "enabled": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "enabled"
+            ],
+            "type": "object"
+          },
+          "name": {
+            "type": "string"
+          },
+          "reason": {
+            "description": "Why you make this change, in one sentence; recorded in the audit.",
+            "maxLength": 500,
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
           "body",
           "reason"
         ],

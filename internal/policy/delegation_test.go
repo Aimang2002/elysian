@@ -79,3 +79,37 @@ func TestAgentTemplates(t *testing.T) {
 		}
 	}
 }
+
+// TestAlertGrant: a runbook's just-in-time principal (system:alert/<rule>
+// with one statement) restarts only its unit, nothing else, obeys the
+// cooldown and the automation switch; the forbidden zone stays closed.
+func TestAlertGrant(t *testing.T) {
+	b, clk := newPolicy(t, time.Date(2026, 11, 30, 12, 0, 0, 0, cst))
+	jit := core.SystemPrincipal("alert/unit_down")
+	jit.Statements = []core.Statement{{Permissions: []core.Permission{core.PermUnitsControl}, Resources: core.Resources{Units: []string{proc.String()}},
+		Effect: core.EffectAllow, Conditions: &core.Conditions{CooldownPerUnit: core.Duration(10 * time.Minute)}}}
+	if d := charge(t, b, ask(jit, core.PermUnitsControl, proc)); d.Effect != core.EffectAllow {
+		t.Fatalf("restart its unit: %+v", d)
+	}
+	for _, c := range []struct {
+		perm core.Permission
+		tg   []core.UnitID
+		code string
+	}{
+		{core.PermUnitsControl, []core.UnitID{docker}, ""},
+		{core.PermUnitsStop, []core.UnitID{proc}, ""},
+		{core.PermUnitsControl, []core.UnitID{proc}, core.ReasonCooldown},
+		{core.PermTokensManage, nil, core.ReasonForbiddenZone},
+	} {
+		if d, _ := b.Decide(context.Background(), ask(jit, c.perm, c.tg...)); d.Effect != core.EffectDeny || d.ReasonCode != c.code {
+			t.Errorf("%s %v: %+v", c.perm, c.tg, d)
+		}
+	}
+	clk.add(10 * time.Minute)
+	if _, _, err := b.Automation.Set(context.Background(), true, core.Principal{Kind: core.PrincipalUser, ID: "u"}, ""); err != nil {
+		t.Fatal(err)
+	}
+	if d, _ := b.Decide(context.Background(), ask(jit, core.PermUnitsControl, proc)); d.ReasonCode != core.ReasonAutomationPaused {
+		t.Fatalf("paused: %+v", d)
+	}
+}
