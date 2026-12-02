@@ -64,6 +64,13 @@ defineProps<{ crumb?: string; title: string; summary?: string }>()
   gap: 8px;
 }
 @media (max-width: 767px) {
+  /* On a phone the actions may not be wider than the page: let them shrink
+     and wrap instead of keeping their content width (SPEC-0009 review). */
+  .actions {
+    flex: 0 1 auto;
+    min-width: 0;
+    max-width: 100%;
+  }
   .text {
     gap: 2px;
   }

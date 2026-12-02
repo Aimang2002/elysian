@@ -215,4 +215,6 @@ type Snapshot struct {
 	GPUDetected bool          `json:"gpu_detected"`
 	GPUs        []GPU         `json:"gpus"`
 	Sampler     SamplerHealth `json:"sampler"`
+	// Live is the live sampler (SPEC-0009).
+	Live LiveStatus `json:"live"`
 }

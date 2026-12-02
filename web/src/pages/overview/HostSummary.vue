@@ -3,7 +3,8 @@
 // (only when one is detected), disk and, with a battery, power; each with
 // its current value and the last hour's mini curve, each a link to its
 // section of 10 资源. Nothing is shown without host:read, on systems other
-// than Linux, or while the snapshot cannot be read.
+// than Linux, or while the snapshot cannot be read. The values follow the
+// refresh rate chosen on 10 资源 (SPEC-0009); the curves stay the hour.
 import { computed, onBeforeUnmount, onMounted, reactive } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { RouterLink } from 'vue-router'
@@ -36,7 +37,7 @@ onMounted(() => {
 })
 onBeforeUnmount(() => stop?.())
 
-const snap = computed(() => (host.scope === 'overview' ? host.snapshot : null))
+const snap = computed(() => (host.scope === 'overview' ? host.current : null))
 const r = computed(() => (host.scope === 'overview' ? host.series : null))
 const curve = (key: string) => buckets(valuesOf(r.value, key), 24)
 

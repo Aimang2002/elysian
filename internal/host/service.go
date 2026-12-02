@@ -62,6 +62,8 @@ type Options struct {
 	// GPUCollectors replaces the default probe order NVIDIA, AMD, other
 	// (tests).
 	GPUCollectors []GPUCollector
+	// LiveLinger replaces LiveLinger (tests).
+	LiveLinger time.Duration
 }
 
 // Sample is one point of every series.
@@ -71,24 +73,33 @@ type Sample struct {
 }
 
 // Service samples the host every Interval, keeps the samples and minute
-// aggregates and answers the /host queries. Run starts it.
+// aggregates and answers the /host queries. Run starts it. While someone
+// asks for faster values (SubscribeLive), a separate live sampler runs too
+// (SPEC-0009).
 type Service struct {
 	o      Options
 	col    *Collector
 	nvidia *NvidiaCollector
 	gpus   []GPUCollector
 
-	mu          sync.Mutex
-	probed      bool
-	have        bool
-	latest      Reading
-	latestGPUs  []GPU
-	gpuDetected bool
-	health      SamplerHealth
-	ring        []Sample // oldest first, at most keepN
-	keepN       int
-	acc         minuteAcc
-	lastPrune   time.Time
+	mu         sync.Mutex
+	probed     bool
+	have       bool
+	latest     Reading
+	latestGPUs []GPU
+	// latestValues are the series values of the latest sample (never
+	// changed once set: the live sampler uses them after releasing mu).
+	latestValues map[string]float64
+	gpuDetected  bool
+	health       SamplerHealth
+	ring         []Sample // oldest first, at most keepN
+	keepN        int
+	acc          minuteAcc
+	lastPrune    time.Time
+
+	// lmu guards live; it is never held together with mu.
+	lmu  sync.Mutex
+	live liveState
 }
 
 // New creates the service.
@@ -124,6 +135,7 @@ func New(o Options) *Service {
 	s := &Service{o: o, keepN: int(o.Keep / o.Interval),
 		col: NewCollector(CollectorOptions{ProcRoot: o.ProcRoot, SysRoot: o.SysRoot, NetExclude: o.NetExclude, Statfs: statfs})}
 	s.health = SamplerHealth{State: "starting", Errors: []SourceError{}}
+	s.live.subs = map[*LiveSub]struct{}{}
 	if o.GPUCollectors != nil {
 		s.gpus = o.GPUCollectors
 	} else {
@@ -180,10 +192,12 @@ func (s *Service) Run(ctx context.Context) {
 	t := s.o.Clock.NewTicker(s.o.Interval)
 	defer t.Stop()
 	s.SampleOnce(ctx)
+	s.startLive(ctx)
 	for {
 		select {
 		case <-ctx.Done():
 			s.flushMinute()
+			s.endLive()
 			wg.Wait()
 			return
 		case <-t.C():
@@ -221,7 +235,7 @@ func (s *Service) SampleOnce(ctx context.Context) {
 	}
 	s.mu.Lock()
 	s.have = true
-	s.latest, s.latestGPUs = r, gpus
+	s.latest, s.latestGPUs, s.latestValues = r, gpus, values
 	s.health.LastSampleAt, s.health.LastDurationMS, s.health.Errors = start, float64(took.Microseconds())/1000, errs
 	s.health.Samples++
 	s.health.State = "ok"
@@ -283,14 +297,16 @@ func (s *Service) flushMinute() {
 
 // Snapshot is GET /host.
 func (s *Service) Snapshot() Snapshot {
+	live := s.LiveStatus()
 	if !supported {
 		return Snapshot{Supported: false, Interval: s.o.Interval.String(), Disks: []Disk{}, DiskIO: []DiskIO{}, Network: []NetIf{},
-			Temperatures: []Temperature{}, Power: Power{Batteries: []Battery{}}, GPUs: []GPU{}, Sampler: SamplerHealth{State: "unsupported", Errors: []SourceError{}}}
+			Temperatures: []Temperature{}, Power: Power{Batteries: []Battery{}}, GPUs: []GPU{}, Sampler: SamplerHealth{State: "unsupported", Errors: []SourceError{}},
+			Live: live}
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	out := Snapshot{Supported: true, Interval: s.o.Interval.String(), Disks: []Disk{}, DiskIO: []DiskIO{}, Network: []NetIf{},
-		Temperatures: []Temperature{}, Power: Power{Batteries: []Battery{}}, GPUs: []GPU{}, Sampler: s.health}
+		Temperatures: []Temperature{}, Power: Power{Batteries: []Battery{}}, GPUs: []GPU{}, Sampler: s.health, Live: live}
 	out.Sampler.Errors = append([]SourceError{}, s.health.Errors...)
 	if s.nvidia != nil {
 		out.Sampler.NvidiaSMI = s.nvidia.Health()

@@ -1,18 +1,55 @@
 // Pure helpers of the resources page and the overview's resource row
-// (SPEC-0008 3.5): ranges, number formats by unit, series lookup, live
-// appends and the memory stack.
-import type { HostSeriesResult } from '@/api/types'
+// (SPEC-0008 3.5, SPEC-0009): ranges, refresh rates, number formats by
+// unit, series lookup, live appends, the current values of a sample and
+// the memory stack.
+import type { HostSeriesResult, HostSnapshot } from '@/api/types'
 
-/** The ranges of GET /host/series. */
-export type HostRange = '1h' | '6h' | '24h' | '7d'
-export const HOST_RANGES: readonly HostRange[] = ['1h', '6h', '24h', '7d']
+/**
+ * The ranges of the resources page: `live` is the last 2 minutes at the
+ * chosen refresh rate, kept in the browser only (SPEC-0009); the others
+ * come from GET /host/series.
+ */
+export type HostRange = 'live' | '1h' | '6h' | '24h' | '7d'
+export const HOST_RANGES: readonly HostRange[] = ['live', '1h', '6h', '24h', '7d']
 
 /** Seconds between two time labels and the window shown, by range. */
 export const HOST_TICKS: Record<HostRange, { step: number; window: number }> = {
+  live: { step: 30, window: 120 },
   '1h': { step: 900, window: 3600 },
   '6h': { step: 3600, window: 21600 },
   '24h': { step: 21600, window: 86400 },
   '7d': { step: 86400, window: 604800 },
+}
+
+/** The refresh rates (ms) of the resources page and the overview (SPEC-0009 3.1). */
+export const REFRESH_RATES = [100, 250, 500, 1000, 2000, 5000, 10000, 30000, 60000] as const
+export type RefreshRate = (typeof REFRESH_RATES)[number]
+/** The default: the recording interval. */
+export const DEFAULT_RATE: RefreshRate = 5000
+
+export function isRefreshRate(v: number): v is RefreshRate {
+  return (REFRESH_RATES as readonly number[]).includes(v)
+}
+
+/** A rate as the event stream's host_interval: 100ms, 2s, 1m. */
+export function rateParam(ms: number): string {
+  if (ms < 1000) return `${ms}ms`
+  if (ms < 60000) return `${ms / 1000}s`
+  return `${ms / 60000}m`
+}
+
+/** A rate as people read it: 100 毫秒, 5 秒, 1 分钟. */
+export function rateText(t: (key: string, named: Record<string, unknown>) => string, ms: number): string {
+  if (ms < 1000) return t('resources.rate.ms', { n: ms })
+  if (ms < 60000) return t('resources.rate.s', { n: ms / 1000 })
+  return t('resources.rate.min', { n: ms / 60000 })
+}
+
+/** A sampling interval of the API ("5s", "1m0s", "250ms") in ms; null when unreadable. */
+export function intervalMs(s: string | undefined): number | null {
+  const m = /^(?:(\d+)m)?(?:(\d+(?:\.\d+)?)s)?(?:(\d+)ms)?$/.exec(s ?? '')
+  if (!m || !s) return null
+  return Number(m[1] ?? 0) * 60000 + Number(m[2] ?? 0) * 1000 + Number(m[3] ?? 0)
 }
 
 /** The unit of a series as the API names it. */
@@ -133,6 +170,106 @@ export function appendSample(
     return out
   })
   return { ...r, times: times.slice(drop), series, to: new Date(time * 1000).toISOString() }
+}
+
+/** The points of a result within the last windowSec (the live view's start). */
+export function tail(r: HostSeriesResult, windowSec: number): HostSeriesResult {
+  const last = r.times.length ? r.times[r.times.length - 1]! : 0
+  const from = r.times.findIndex((t) => t >= last - windowSec)
+  const drop = from < 0 ? r.times.length : from
+  if (drop === 0) return r
+  return {
+    ...r,
+    times: r.times.slice(drop),
+    series: r.series.map((s) => ({
+      ...s,
+      values: s.values.slice(drop),
+      ...(s.max ? { max: s.max.slice(drop) } : {}),
+    })),
+  }
+}
+
+/**
+ * The snapshot with the values of a host.sample laid over it (SPEC-0009):
+ * CPU (total, parts, cores, load), memory and swap, disk and network
+ * throughput, temperatures and the GPUs' readings. Values the sample does
+ * not have (rates on the first sample) keep the snapshot's.
+ */
+export function overlaySnapshot(
+  snap: HostSnapshot,
+  time: number,
+  values: Record<string, number>,
+): HostSnapshot {
+  const v = (k: string): number | undefined => (typeof values[k] === 'number' ? values[k] : undefined)
+  const out: HostSnapshot = { ...snap, time: new Date(time * 1000).toISOString() }
+  if (snap.cpu) {
+    const c = { ...snap.cpu }
+    const set = (
+      field: 'total_percent' | 'user_percent' | 'system_percent' | 'iowait_percent' | 'steal_percent',
+      k: string,
+    ) => {
+      const x = v(k)
+      if (x !== undefined) c[field] = x
+    }
+    set('total_percent', 'cpu.total')
+    set('user_percent', 'cpu.user')
+    set('system_percent', 'cpu.system')
+    set('iowait_percent', 'cpu.iowait')
+    set('steal_percent', 'cpu.steal')
+    const cores = Array.from({ length: c.cores }, (_, i) => v(`cpu.core{${i}}`))
+    if (c.cores > 0 && cores.every((x) => x !== undefined)) c.per_core_percent = cores as number[]
+    const l1 = v('load.1')
+    const l5 = v('load.5')
+    const l15 = v('load.15')
+    if (l1 !== undefined && l5 !== undefined && l15 !== undefined)
+      c.load = { one: l1, five: l5, fifteen: l15 }
+    out.cpu = c
+  }
+  if (snap.memory && v('mem.total') !== undefined) {
+    const m = { ...snap.memory }
+    m.total_bytes = v('mem.total')!
+    m.used_bytes = v('mem.used') ?? m.used_bytes
+    m.cached_bytes = v('mem.cached') ?? m.cached_bytes
+    m.available_bytes = v('mem.available') ?? m.available_bytes
+    m.swap_total_bytes = v('swap.total') ?? m.swap_total_bytes
+    m.swap_used_bytes = v('swap.used') ?? m.swap_used_bytes
+    const p = v('mem.pressure')
+    if (p !== undefined) m.pressure_some_avg60 = p
+    out.memory = m
+  }
+  out.network = snap.network.map((n) => ({
+    ...n,
+    ...(v(`net.rx{${n.interface}}`) !== undefined
+      ? { rx_bytes_per_second: v(`net.rx{${n.interface}}`) }
+      : {}),
+    ...(v(`net.tx{${n.interface}}`) !== undefined
+      ? { tx_bytes_per_second: v(`net.tx{${n.interface}}`) }
+      : {}),
+  }))
+  out.disk_io = snap.disk_io.map((d) => ({
+    ...d,
+    ...(v(`diskio.read{${d.device}}`) !== undefined
+      ? { read_bytes_per_second: v(`diskio.read{${d.device}}`) }
+      : {}),
+    ...(v(`diskio.write{${d.device}}`) !== undefined
+      ? { write_bytes_per_second: v(`diskio.write{${d.device}}`) }
+      : {}),
+    ...(v(`diskio.busy{${d.device}}`) !== undefined ? { busy_percent: v(`diskio.busy{${d.device}}`) } : {}),
+  }))
+  out.temperatures = snap.temperatures.map((x) => ({ ...x, celsius: v(`temp{${x.sensor}}`) ?? x.celsius }))
+  out.gpus = snap.gpus.map((g) => {
+    if (g.state !== 'ok') return g
+    const k = (m: string) => v(`${m}{${g.id}}`)
+    return {
+      ...g,
+      ...(k('gpu.util') !== undefined ? { utilization_percent: k('gpu.util') } : {}),
+      ...(k('gpu.mem_used') !== undefined ? { memory_used_bytes: k('gpu.mem_used') } : {}),
+      ...(k('gpu.mem_total') !== undefined ? { memory_total_bytes: k('gpu.mem_total') } : {}),
+      ...(k('gpu.temp') !== undefined ? { temperature_celsius: k('gpu.temp') } : {}),
+      ...(k('gpu.power') !== undefined ? { power_watts: k('gpu.power') } : {}),
+    }
+  })
+  return out
 }
 
 /**
