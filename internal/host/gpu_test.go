@@ -249,3 +249,29 @@ func TestHostSampleIsTransient(t *testing.T) {
 		t.Fatal("a transient event used an event id")
 	}
 }
+
+// A driver install without a card ("No devices were found", exit 6) is no
+// GPU, not a driver error; a card listed in sysfs that nvidia-smi does not
+// see is one.
+func TestNvidiaNoDevices(t *testing.T) {
+	smi, _ := fakeSMI(t, "none")
+	s := runService(t, "cloud", smi, nil)
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		snap := s.Snapshot()
+		if snap.Sampler.NvidiaSMI != nil && snap.Sampler.NvidiaSMI.Restarts > 0 && !snap.Time.IsZero() {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	snap := s.Snapshot()
+	if snap.GPUDetected || len(snap.GPUs) != 0 || snap.Capabilities.GPU {
+		t.Fatalf("no device: %+v", snap.GPUs)
+	}
+	smi2, _ := fakeSMI(t, "none")
+	s2 := runService(t, "nvidia2", smi2, nil)
+	gpus := waitGPUs(t, s2, "card without a device", func(g []GPU) bool { return len(g) == 2 && g[0].State == GPUDriverError })
+	if gpus[0].Message != noDevices {
+		t.Fatalf("%+v", gpus)
+	}
+}

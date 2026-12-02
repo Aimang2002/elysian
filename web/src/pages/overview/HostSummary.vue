@@ -4,10 +4,11 @@
 // its current value and the last hour's mini curve, each a link to its
 // section of 10 资源. Nothing is shown without host:read, on systems other
 // than Linux, or while the snapshot cannot be read.
-import { computed, onBeforeUnmount, onMounted } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { RouterLink } from 'vue-router'
 
+import { api } from '@/api/client'
 import { useHostStore } from '@/stores/host'
 import type { Tone } from '@/status/present'
 import Sparkline from '@/ui/Sparkline.vue'
@@ -16,7 +17,23 @@ import { buckets, formatBytes, formatValue, valuesOf } from '@/utils/host'
 const { t } = useI18n()
 const host = useHostStore()
 let stop: (() => void) | null = null
-onMounted(() => (stop = host.watch('overview')))
+/** The thresholds the cards turn yellow at: the alert rules' settings, or their defaults. */
+const limits = reactive({ cpu: 95, memAvailable: 10, disk: 90 })
+onMounted(() => {
+  stop = host.watch('overview')
+  void api
+    .listAlertRules()
+    .then((r) => {
+      const p = (name: string, key: string): number | null => {
+        const v = r.items.find((x) => x.name === name)?.params?.[key]
+        return typeof v === 'number' ? v : null
+      }
+      limits.cpu = p('host_cpu_saturated', 'percent') ?? limits.cpu
+      limits.memAvailable = p('host_memory_low', 'warning_available_percent') ?? limits.memAvailable
+      limits.disk = p('disk_usage', 'warning_percent') ?? limits.disk
+    })
+    .catch(() => {})
+})
 onBeforeUnmount(() => stop?.())
 
 const snap = computed(() => (host.scope === 'overview' ? host.snapshot : null))
@@ -45,7 +62,7 @@ const tiles = computed<Tile[]>(() => {
     value: cpu === undefined ? t('resources.collecting') : formatValue(cpu, 'percent'),
     sub: s.cpu.load ? t('resources.overview.load', { v: formatValue(s.cpu.load.one, 'load') }) : '',
     values: curve('cpu.total'),
-    tone: cpu !== undefined && cpu >= 95 ? 'warn' : 'accent',
+    tone: cpu !== undefined && cpu > limits.cpu ? 'warn' : 'accent',
   })
   const m = s.memory
   const availPct = m.total_bytes ? (m.available_bytes / m.total_bytes) * 100 : 100
@@ -56,7 +73,7 @@ const tiles = computed<Tile[]>(() => {
     value: formatValue(m.total_bytes ? (m.used_bytes / m.total_bytes) * 100 : 0, 'percent'),
     sub: t('resources.overview.available', { v: formatBytes(m.available_bytes) }),
     values: curve('mem.used'),
-    tone: availPct < 10 ? 'warn' : 'accent',
+    tone: availPct < limits.memAvailable ? 'warn' : 'accent',
   })
   if (s.gpu_detected) {
     const g = s.gpus.find((x) => x.state === 'ok') ?? s.gpus[0]
@@ -91,7 +108,7 @@ const tiles = computed<Tile[]>(() => {
         free: formatBytes(worst.total_bytes - worst.used_bytes),
       }),
       values: curve(`disk.used{${worst.mount}}`),
-      tone: worst.percent >= 90 ? 'warn' : 'accent',
+      tone: worst.percent >= limits.disk ? 'warn' : 'accent',
     })
   const bat = s.power.batteries[0]
   if (bat) {

@@ -260,7 +260,8 @@ MCP 的工具由 OpenAPI 生成，所以 AI 会自动多出 `get_host`、`get_ho
 3. 内存堆叠的三层是"已用、可用里的缓存、其余可用"，三层相加等于总量（`MemAvailable` 已包含可回收的缓存，直接叠"已用 + 缓存 + 可用"会超过总量）；提示框显示各自的值。
 4. 页面和总览各开一条只含 `host.sample` 的事件流（`type=host.sample`），离开时关闭；和主事件流分开，不改主事件流的订阅列表。
 5. 近 24 小时最高温度和最近一次断电取自 `range=7d&metrics=temp,power`（10 分钟聚合的最大值和 `power.ac` 的均值），所以断电时间精确到 10 分钟，"最近一次"只看近 7 天。
-6. 总览的资源小卡片在值越过默认告警阈值时（CPU 95%、可用内存 10%、磁盘 90%）数值变黄，只作提示，不读用户改过的阈值；资源页的磁盘容量条读 `disk_usage` 的实际阈值。
+6. 总览的资源小卡片在值越过告警规则里设置的阈值时数值变黄（`host_cpu_saturated` 的 `percent`、`host_memory_low` 的警告线、`disk_usage` 的警告线；读不到规则时用默认值 95%、10%、90%）；资源页的磁盘容量条同样读 `disk_usage`。
+7. **没有卡的驱动**（架构师验收时发现）：`nvidia-smi` 打印 `No devices were found` 并以 6 退出时，NVIDIA 采集器不显示 GPU（不是 `driver_error`）；sysfs 里有 NVIDIA 卡而 `nvidia-smi` 看不到时，那块卡是 `driver_error`，消息就是这句。伪造的 `nvidia-smi` 增加 `none` 模式，`fake-host ctl set` 按夹具自动切换模式。
 
 ## 7. 未决问题
 

@@ -2716,6 +2716,10 @@ describe('app shell', () => {
     expect(root.querySelector('[data-cpu-now]')!.textContent).toBe('23.4%')
     expect(root.querySelectorAll('[data-core]')).toHaveLength(4)
     expect(root.querySelector('[data-load]')!.textContent).toContain('0.99')
+    // Swap: a meter as full as the swap is (1 of 2 GiB).
+    expect(root.querySelector<HTMLElement>('[data-swap-bar] .fill')!.style.width).toBe('50%')
+    // Every section uses the left-aligned card header, none puts values in it.
+    expect(root.querySelectorAll('[data-section] header .right *')).toHaveLength(0)
     // The CPU chart stacks three named series; the memory chart adds the dashed total.
     const cpuLegend = root.querySelector('[data-section="cpu"] [data-chart-legend]')!
     expect(cpuLegend.textContent).toContain('用户')

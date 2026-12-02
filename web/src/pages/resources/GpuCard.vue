@@ -166,8 +166,8 @@ const stateText = computed(() =>
         <h4 class="sub">{{ t('resources.gpu.byService') }}</h4>
         <ul>
           <li v-for="r in byService.rows" :key="r.id">
-            <RouterLink :to="unitRoute(r.id)">{{ r.title }}</RouterLink>
-            <span class="mono">{{ formatBytes(r.bytes) }}</span>
+            <RouterLink :to="unitRoute(r.id)" class="name" :title="r.title">{{ r.title }}</RouterLink>
+            <span class="mono val">{{ formatBytes(r.bytes) }}</span>
           </li>
           <li v-if="byService.other > 0" class="other">
             <span>{{ t('resources.top.other') }}</span>
@@ -264,6 +264,16 @@ const stateText = computed(() =>
   padding: 4px 0;
   border-bottom: 1px solid var(--line);
   font-size: var(--fs-sm);
+}
+.services .name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.services .val {
+  flex: none;
+  white-space: nowrap;
 }
 .other {
   color: var(--text-3);

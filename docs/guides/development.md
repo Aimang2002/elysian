@@ -170,7 +170,7 @@ OPS_HOME=$PWD/.dev ./bin/ops logs -f some-unit
 开发实例和测试**从不读这台机器的 `/proc`、`/sys`，也从不运行真实的 `nvidia-smi`**：
 
 - `testdata/host/<套>/`：`proc/`、`sys/` 和 `statfs`（各挂载点的大小，代替 `statfs(2)`）。`owner` 是所有者服务器的结构（4 核、15 GiB、Intel 集成显卡 + GTX 1050、`AC` 与 `BAT0`、coretemp/nvme/acpitz），MAC、序列号、UUID、主机名、ZeroTier 与网桥的编号、带用户名的挂载路径都换成了占位值；`cloud` 是没有 GPU、没有电池、没有压力指标的云主机；`nvidia2` 两块 NVIDIA 卡；`amd` 一块带 `gpu_busy_percent` 的 AMD 卡；`intel` 只有 Intel 集成显卡。
-- `testdata/host/fake-nvidia-smi`：伪造的 `nvidia-smi`，模式 `ok`（GTX 1050）、`two`（再加一块 RTX 3090）、`driver_error`（和真的一样打印驱动错误并以 9 退出）、`stuck`（不输出、挂住）。模式取 `$FAKE_NVIDIA_SMI_MODE`，否则读与它同路径的 `.mode` 文件，每输出一行前重读，运行中可以切换；`.temp` 改第一块卡的温度，`.apps` 是 `--query-compute-apps` 的输出。
+- `testdata/host/fake-nvidia-smi`：伪造的 `nvidia-smi`，模式 `ok`（GTX 1050）、`two`（再加一块 RTX 3090）、`driver_error`（和真的一样打印驱动错误并以 9 退出）、`stuck`（不输出、挂住）、`none`（装了驱动但没有卡：打印 `No devices were found`、以 6 退出，和真的一样；面板把它当作没有 GPU，不是驱动出错）。模式取 `$FAKE_NVIDIA_SMI_MODE`，否则读与它同路径的 `.mode` 文件，每输出一行前重读，运行中可以切换；`.temp` 改第一块卡的温度，`.apps` 是 `--query-compute-apps` 的输出。
 - **Go 测试**：`internal/host` 直接用夹具和复制出来的伪造脚本；起整个面板的测试（`internal/api`、`internal/app`、`internal/mcp`、`cmd/ops` 端到端）都把 `host` 指向 `cloud` 夹具和一个不存在的 `nvidia-smi`。测试二进制里（`testing.Testing()`）或设了 `OPS_TEST_FORBID_DEFAULT_NVIDIA_SMI=1` 时，要用 PATH 上的 `nvidia-smi` 会直接 panic。
 - **开发实例**：`cmd/fake-host` 把一套夹具复制到 `.dev/fake-host/root` 并每 5 秒推动计数器（CPU、磁盘、网络有变化的速率，否则 CPU 永远是"采集中"），同时放一份伪造的 `nvidia-smi`。`make fake-host SET=owner` 前台运行；后台运行并记下 pid：
 
@@ -195,7 +195,7 @@ OPS_HOME=$PWD/.dev ./bin/ops logs -f some-unit
   | 要看的状态 | 命令 |
   |---|---|
   | 所有者的机器（GTX 1050 正常 + Intel 没有指标，有电池） | `ctl set owner`，重启开发实例 |
-  | 云主机：没有 GPU、没有电池、没有压力指标 | `ctl set cloud`，重启 |
+  | 云主机：没有 GPU、没有电池、没有压力指标 | `ctl set cloud`，重启（伪造的 `nvidia-smi` 随之切到 `none`：装了驱动但没有卡） |
   | 两块 NVIDIA | `ctl set nvidia2`，重启（模式自动为 `two`） |
   | AMD | `ctl set amd`，重启 |
   | 只有 Intel 集成显卡 | `ctl set intel`，重启 |
@@ -204,7 +204,7 @@ OPS_HOME=$PWD/.dev ./bin/ops logs -f some-unit
   | 断电、电量低 | `ctl power battery`、`ctl power low`，`ctl power ac` 恢复 |
   | 内存不足、CPU 满载、GPU 过热 | `ctl mem 4`、`ctl cpu 99`、`ctl gpu-temp 90`，`auto` / `gpu-temp 52` 恢复 |
 
-  切换状态（`./bin/fake-host ctl -dir .dev/fake-host <命令>`）：`set owner|cloud|nvidia2|amd|intel` 换一套夹具（GPU 在面板启动时探测，换套后重启开发实例）；`gpu ok|two|driver_error|stuck`、`gpu-temp 90`（`gpu_overheat`）；`power battery|low|ac`（`power_on_battery`、电量低）；`mem 4`（可用内存 4%，`host_memory_low`）、`cpu 99`（`host_cpu_saturated`），`auto` 恢复随机。也可以不用 `fake-host`，把 `host` 直接指向 `testdata/host/<套>` 的静态夹具（数值不动，速率为 0、CPU 一直"采集中"）。
+  切换状态（`./bin/fake-host ctl -dir .dev/fake-host <命令>`）：`set owner|cloud|nvidia2|amd|intel` 换一套夹具（GPU 在面板启动时探测，换套后重启开发实例）；`gpu ok|two|driver_error|stuck|none`（`set` 会按夹具自动选：`owner` 为 `ok`、`nvidia2` 为 `two`、其余为 `none`）、`gpu-temp 90`（`gpu_overheat`）；`power battery|low|ac`（`power_on_battery`、电量低）；`mem 4`（可用内存 4%，`host_memory_low`）、`cpu 99`（`host_cpu_saturated`），`auto` 恢复随机。也可以不用 `fake-host`，把 `host` 直接指向 `testdata/host/<套>` 的静态夹具（数值不动，速率为 0、CPU 一直"采集中"）。
 
 ### 外部哨兵（`ops sentinel`）
 

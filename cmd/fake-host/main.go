@@ -23,7 +23,9 @@
 //	cpu <percent>|auto                 hold the CPU busy at percent
 //	mem <available percent>|auto       hold MemAvailable at percent
 //	power ac|battery|low               mains on; on battery at 76%; at 15%
-//	gpu ok|two|driver_error|stuck      the fake nvidia-smi's mode
+//	gpu ok|two|driver_error|stuck|none the fake nvidia-smi's mode (set picks
+//	                                   ok for owner, two for nvidia2, none
+//	                                   for the others)
 //	gpu-temp <celsius>                 the first NVIDIA card's temperature
 package main
 
@@ -121,9 +123,11 @@ func install(dir, fixtures, set string) error {
 	if err := os.WriteFile(filepath.Join(dir, "nvidia-smi"), smi, 0o755); err != nil {
 		return err
 	}
-	mode := "ok"
-	if set == "nvidia2" {
-		mode = "two"
+	// The fake nvidia-smi matches the set: one card, two, or none (a
+	// driver without a card, like a machine with nvidia-utils but no GPU).
+	mode := map[string]string{"owner": "ok", "nvidia2": "two"}[set]
+	if mode == "" {
+		mode = "none"
 	}
 	return os.WriteFile(filepath.Join(dir, "nvidia-smi.mode"), []byte(mode+"\n"), 0o644)
 }
@@ -349,10 +353,10 @@ func ctl(dir, fixtures string, args []string) error {
 		return nil
 	case "gpu":
 		switch arg {
-		case "ok", "two", "driver_error", "stuck":
+		case "ok", "two", "driver_error", "stuck", "none":
 			return writeFile(filepath.Join(dir, "nvidia-smi.mode"), arg)
 		}
-		return errors.New("gpu takes ok, two, driver_error or stuck")
+		return errors.New("gpu takes ok, two, driver_error, stuck or none")
 	case "gpu-temp":
 		if _, err := strconv.Atoi(arg); err != nil {
 			return errors.New("gpu-temp takes whole degrees")

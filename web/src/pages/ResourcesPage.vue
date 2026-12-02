@@ -123,7 +123,12 @@ const memLines = computed(() => {
     },
   ]
 })
-const swap = computed(() => buckets(valuesOf(r.value, 'swap.used'), 60))
+/** Swap used as a percentage of the swap space (0-100). */
+const swapPct = computed(() => {
+  const m = snap.value?.memory
+  if (!m || !m.swap_total_bytes) return 0
+  return Math.min(100, Math.max(0, (m.swap_used_bytes / m.swap_total_bytes) * 100))
+})
 
 // --- disks ---------------------------------------------------------------------------
 const diskTone = (pct: number) => (pct >= disk.critical ? 'danger' : pct >= disk.warning ? 'warn' : 'ok')
@@ -208,12 +213,11 @@ const sampler = computed(() => snap.value?.sampler)
 
         <!-- CPU -->
         <Card id="cpu" aria-labelledby="cpu-title" data-section="cpu">
-          <CardHead code="CPU" :title="t('resources.section.cpu')" title-id="cpu-title" stack>
-            <span class="head-now"
-              ><b class="mono" data-cpu-now>{{ nowPct(snap.cpu?.total_percent) }}</b>
-              <span class="muted">{{ t('resources.cpu.cores', { n: snap.cpu?.cores ?? 0 }) }}</span></span
-            >
-          </CardHead>
+          <CardHead code="CPU" :title="t('resources.section.cpu')" title-id="cpu-title" />
+          <p class="nowrow">
+            <b class="mono" data-cpu-now>{{ nowPct(snap.cpu?.total_percent) }}</b>
+            <span class="muted">{{ t('resources.cpu.cores', { n: snap.cpu?.cores ?? 0 }) }}</span>
+          </p>
           <div class="split">
             <HostChart
               class="main"
@@ -260,16 +264,15 @@ const sampler = computed(() => snap.value?.sampler)
 
         <!-- memory -->
         <Card id="memory" aria-labelledby="mem-title" data-section="memory">
-          <CardHead code="MEM" :title="t('resources.section.memory')" title-id="mem-title" stack>
-            <span v-if="snap.memory" class="head-now"
-              ><b class="mono" data-mem-now
-                >{{ formatBytes(snap.memory.used_bytes) }} / {{ formatBytes(snap.memory.total_bytes) }}</b
-              >
-              <span class="muted">{{
-                t('resources.memory.availableNow', { v: formatBytes(snap.memory.available_bytes) })
-              }}</span></span
+          <CardHead code="MEM" :title="t('resources.section.memory')" title-id="mem-title" />
+          <p v-if="snap.memory" class="nowrow">
+            <b class="mono" data-mem-now
+              >{{ formatBytes(snap.memory.used_bytes) }} / {{ formatBytes(snap.memory.total_bytes) }}</b
             >
-          </CardHead>
+            <span class="muted">{{
+              t('resources.memory.availableNow', { v: formatBytes(snap.memory.available_bytes) })
+            }}</span>
+          </p>
           <div class="split">
             <HostChart
               class="main"
@@ -296,7 +299,19 @@ const sampler = computed(() => snap.value?.sampler)
                     : t('resources.memory.noSwap')
                 }}</b>
               </div>
-              <Sparkline v-if="snap.capabilities.swap" :values="swap" :width="140" :height="28" />
+              <div
+                v-if="snap.capabilities.swap"
+                class="bar"
+                role="meter"
+                :aria-valuenow="Math.round(swapPct)"
+                aria-valuemin="0"
+                aria-valuemax="100"
+                :aria-label="t('resources.memory.swap')"
+                data-swap-bar
+                :data-tone="swapPct >= 90 ? 'warn' : 'ok'"
+              >
+                <span class="fill" :class="{ 't-warn': swapPct >= 90 }" :style="{ width: `${swapPct}%` }" />
+              </div>
               <p class="note">{{ t('resources.memory.availableNote') }}</p>
             </div>
           </div>
@@ -477,12 +492,14 @@ const sampler = computed(() => snap.value?.sampler)
               </p>
               <ol v-else>
                 <li v-for="it in c.top.items" :key="it.unit">
-                  <RouterLink :to="unitRoute(it.unit)">{{ it.title }}</RouterLink>
-                  <span class="mono">{{ topValue(c.by, it.value) }}</span>
+                  <RouterLink :to="unitRoute(it.unit)" class="name" :title="it.title">{{
+                    it.title
+                  }}</RouterLink>
+                  <span class="mono val">{{ topValue(c.by, it.value) }}</span>
                 </li>
                 <li v-if="c.top.total !== undefined" class="other" data-top-other>
-                  <span>{{ t('resources.top.other') }}</span>
-                  <span class="mono">{{ topValue(c.by, c.top.other) }}</span>
+                  <span class="name">{{ t('resources.top.other') }}</span>
+                  <span class="mono val">{{ topValue(c.by, c.top.other) }}</span>
                 </li>
               </ol>
             </section>
@@ -541,6 +558,16 @@ const sampler = computed(() => snap.value?.sampler)
   padding: 28px 20px;
   text-align: center;
   color: var(--text-2);
+}
+.nowrow {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 0;
+  padding: 14px 18px 0;
+}
+.nowrow b {
+  font-size: 20px;
 }
 .head-now {
   display: flex;
@@ -714,6 +741,16 @@ const sampler = computed(() => snap.value?.sampler)
   padding: 5px 0;
   border-bottom: 1px solid var(--line);
   font-size: var(--fs-sm);
+}
+.top .name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.top .val {
+  flex: none;
+  white-space: nowrap;
 }
 .top .other {
   color: var(--text-3);

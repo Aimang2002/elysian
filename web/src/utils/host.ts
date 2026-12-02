@@ -48,7 +48,7 @@ export function formatValue(v: number, unit: HostUnit | string): string {
     case 'bytes_per_second':
       return `${formatBytes(v)}/s`
     case 'celsius':
-      return `${num(v)} °C`
+      return `${Math.round(v)} °C`
     case 'watts':
       return `${num(v)} W`
     case 'load':

@@ -9,6 +9,8 @@
 #   two           the GTX 1050 and an RTX 3090
 #   driver_error  prints the driver error and exits 9, like the real tool
 #   stuck         prints nothing and hangs
+#   none          a driver install without a card: "No devices were found",
+#                 exit code 6, like the real tool
 # "<this path>.temp" overrides the first card's temperature (default 52);
 # "<this path>.apps" holds the --query-compute-apps output (gpu_uuid, pid,
 # used_memory in MiB per line). UUIDs are placeholders.
@@ -54,6 +56,10 @@ broken() {
 		exit 9
 		;;
 	stuck) exec sleep 3600 ;;
+	none)
+		echo "No devices were found"
+		exit 6
+		;;
 	esac
 }
 

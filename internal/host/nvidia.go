@@ -64,7 +64,7 @@ type NvidiaCollector struct {
 
 	mu        sync.Mutex
 	gpus      map[int]*GPU // by index, from the last output
-	state     string       // "" (never ran), ok, driver_error, stale
+	state     string       // "" (never ran), ok, driver_error, stale, none (no device)
 	message   string
 	running   bool
 	restarts  int
@@ -136,11 +136,30 @@ func (n *NvidiaCollector) Health() *ReaderHealth {
 	return &ReaderHealth{Path: n.path, Running: n.running, Restarts: n.restarts, LastOutputAt: n.lastOut, NextStartAt: n.nextStart}
 }
 
+// noDevices is what nvidia-smi says when the driver is installed but no
+// card is present (exit code 6): no GPU, not a driver error.
+const noDevices = "No devices were found"
+
+// stateNone: nvidia-smi reported no device.
+const stateNone = "none"
+
 // GPUs implements GPUCollector.
 func (n *NvidiaCollector) GPUs() []GPU {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	state, msg := n.state, n.message
+	if len(n.cards) == 0 && n.path != "" && (state == stateNone || (state == "" && len(n.gpus) == 0)) {
+		// nvidia-smi without an NVIDIA card in sysfs: there is a GPU only
+		// once it reports one.
+		return nil
+	}
+	if state == stateNone {
+		// sysfs lists an NVIDIA card but nvidia-smi does not see it.
+		state, msg = GPUDriverError, noDevices
+		if len(n.gpus) > 0 {
+			n.gpus = map[int]*GPU{}
+		}
+	}
 	if n.path == "" {
 		state, msg = GPUDriverError, n.lookErr
 	}
@@ -330,7 +349,12 @@ func (n *NvidiaCollector) readOnce(ctx context.Context) bool {
 	if wasStale || ctx.Err() != nil {
 		return valid
 	}
-	// The process ended by itself: a driver error, or an unexpected exit.
+	// The process ended by itself: no device, a driver error, or an
+	// unexpected exit.
+	if strings.HasPrefix(errLine, noDevices) && !valid {
+		n.set(func() { n.state, n.message, n.gpus = stateNone, "", map[int]*GPU{} })
+		return false
+	}
 	msg := errLine
 	if msg == "" {
 		msg = firstLine(stderr.String())
