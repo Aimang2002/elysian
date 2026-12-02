@@ -95,7 +95,36 @@ type Decision struct {
 	// Policy names the policy that decided.
 	Policy string `json:"policy"`
 	Risk   Risk   `json:"risk"`
+	// Statements are the indexes (into the principal's effective
+	// statements) of the statements that decided: the matched allow or
+	// require_approval statements, or the deny statement.
+	Statements []int `json:"statements,omitempty"`
+	// Usage is what an executed change charges to budgets and cooldowns
+	// (the job engine or the API records it once the change runs).
+	Usage []StatementUse `json:"-"`
 }
+
+// StatementUse is one statement's share of a change: the statement and the
+// units it covered.
+type StatementUse struct {
+	// Index is the statement's index; Key identifies it across restarts
+	// (index and content), so a changed statement starts a fresh budget.
+	Index int
+	Key   string
+	Units []UnitID
+}
+
+// PlanStatus is what the job engine found about a request's plan_id
+// (require_plan, SPEC-0007 3.1).
+type PlanStatus string
+
+// Plan statuses.
+const (
+	PlanNone    PlanStatus = ""        // no plan_id
+	PlanValid   PlanStatus = "valid"   // a live plan of this principal with the same content
+	PlanExpired PlanStatus = "expired" // unknown, expired or of another principal
+	PlanStale   PlanStatus = "stale"   // the content changed since the dry run
+)
 
 // PolicyTarget is what a policy may know about a target unit.
 type PolicyTarget struct {
@@ -123,15 +152,43 @@ type PolicyRequest struct {
 	// access path unit (stop, disable, delete, or an apply dropping
 	// access_path). Restarting is never a close.
 	ClosesAccessPath bool `json:"closes_access_path,omitempty"`
+	// Source is the client address, "local" for the local socket (the
+	// source_ips condition).
+	Source string `json:"source,omitempty"`
+	// Plan is what the job engine found about the request's plan_id.
+	Plan PlanStatus `json:"plan,omitempty"`
+	// Gate marks the route-level check of an operation that submits a
+	// job: the job engine decides that change again with the expanded
+	// targets, so the gate only checks the forbidden zone, deny, coverage
+	// and the access path level; conditions, the switch and approval are
+	// the job's.
+	Gate bool `json:"gate,omitempty"`
 }
 
 // Policy decides whether a change may run. It is consulted before every job
 // is created (including dry runs, so the plan can report approval needs).
 //
-// Contract for implementers: Decide must be side-effect free and fast; it
-// must deny when it cannot decide (fail closed); it must never let an agent
-// principal perform RiskForbidden actions or raise its own permissions.
+// Contract for implementers: Decide must be side-effect free and fast (it
+// may read budgets and the automation switch, never change them); it must
+// deny when it cannot decide (fail closed); it must never let a non-user
+// principal perform forbidden-zone actions or raise its own permissions.
 type Policy interface {
 	Name() string
 	Decide(ctx context.Context, req PolicyRequest) (Decision, error)
+}
+
+// UsageRecorder is implemented by policies with budgets and cooldowns:
+// the job engine and the API call it once a change allowed (or sent for
+// approval) by d really runs. Implementations must be safe for concurrent
+// use.
+type UsageRecorder interface {
+	RecordUsage(ctx context.Context, p Principal, d Decision) error
+}
+
+// Rechecker is implemented by policies that can re-check, when a user
+// approves a ticket, the steps that may have changed since it was created
+// (the automation switch and the access path level), without charging or
+// re-checking budgets (SPEC-0007 3.2 step 5).
+type Rechecker interface {
+	Recheck(ctx context.Context, req PolicyRequest) *Refusal
 }

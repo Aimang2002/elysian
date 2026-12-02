@@ -189,6 +189,17 @@ function onSilence(key: string): void {
 // --- timeline ------------------------------------------------------------------------
 function entryText(e: AlertTimelineEntry): string {
   const key = `alerts.timeline.${e.kind}`
+  if (e.kind.startsWith('remediation') && e.detail && te(key)) {
+    // "action|attempt|attempts|job id or reason code" (SPEC-0007 3.6).
+    const [action = '', attempt = '', attempts = '', extra = ''] = e.detail.split('|')
+    const why = te(`policyReason.${extra}`) ? t(`policyReason.${extra}`) : extra
+    return t(key, {
+      action: te(`runbooks.actionNames.${action}`) ? t(`runbooks.actionNames.${action}`) : action,
+      attempt,
+      attempts,
+      why,
+    })
+  }
   let s = te(key) ? t(key, { channel: e.channel ?? '' }) : e.kind
   if (e.reminder) s += ` · ${t('alerts.timeline.reminder')}`
   if (e.recovery) s += ` · ${t('alerts.timeline.recovery')}`
@@ -202,7 +213,10 @@ function entryDetail(e: AlertTimelineEntry): string {
   return e.detail ?? ''
 }
 function entryTone(e: AlertTimelineEntry) {
-  if (e.kind === 'notify_failed') return 'danger' as const
+  if (e.kind === 'notify_failed' || e.kind === 'remediation_failed' || e.kind === 'remediation_exhausted')
+    return 'danger' as const
+  if (e.kind === 'remediation') return 'busy' as const
+  if (e.kind === 'remediation_refused') return 'warn' as const
   if (e.kind === 'fired' || e.kind === 'escalated') return severityTone(alert.value?.severity ?? 'warning')
   if (e.kind === 'resolved' || e.kind === 'notified') return 'ok' as const
   return 'muted' as const

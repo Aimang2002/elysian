@@ -376,7 +376,7 @@ func (b *bus) unavailable(err error) error {
 		cause = causeTimeout
 	case name == "org.freedesktop.DBus.Error.ServiceUnknown", name == "org.freedesktop.DBus.Error.NameHasNoOwner":
 		cause = causeManagerMissing
-	case errors.Is(err, dbus.ErrClosed):
+	case errors.Is(err, dbus.ErrClosed), errors.Is(err, syscall.EPIPE), errors.Is(err, syscall.ECONNRESET):
 		cause = causeDisconnected
 	}
 	return &unavailableError{scope: b.o.scope, cause: cause, detail: err.Error()}
@@ -431,7 +431,10 @@ func (b *bus) callError(err error) error {
 		return errNoSuchUnit
 	case name == "org.freedesktop.DBus.Error.ServiceUnknown", name == "org.freedesktop.DBus.Error.NameHasNoOwner",
 		name == "org.freedesktop.DBus.Error.NoReply", name == "org.freedesktop.DBus.Error.Disconnected",
-		errors.Is(err, dbus.ErrClosed), errors.Is(err, context.DeadlineExceeded):
+		errors.Is(err, dbus.ErrClosed), errors.Is(err, context.DeadlineExceeded),
+		// The bus went away between two calls: writing to the dead
+		// socket fails before the connection notices it is closed.
+		errors.Is(err, syscall.EPIPE), errors.Is(err, syscall.ECONNRESET):
 		return b.unavailable(err)
 	case name != "":
 		return &systemdError{name: name, msg: err.Error()}

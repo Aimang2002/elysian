@@ -35,3 +35,4 @@
 | [0013](0013-access-path-and-nginx.md) | 接入通道单元由策略分级保护；面板经 VPS 上的 nginx 按域名对外 | 已采纳 |
 | [0014](0014-fine-grained-permissions.md) | 细粒度权限：权限 × 资源范围 × 效果，面向 AI 运维与告警处置设计 | 已采纳 |
 | [0015](0015-systemd-dbus.md) | systemd 经 D-Bus 对接（引入 godbus/dbus），日志用 journalctl，资源读 cgroup | 已采纳 |
+| [0016](0016-mcp-and-agent-credentials.md) | MCP 由客户端机器上的 `ops mcp` 提供（stdio）；AI 长期凭证只能换会话凭证 | 已采纳 |

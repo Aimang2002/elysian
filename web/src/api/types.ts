@@ -72,6 +72,31 @@ export type NotifyRoutesUpdate = S['NotifyRoutesUpdate']
 export type Route = S['Route']
 export type QuietHours = S['QuietHours']
 export type ChannelTestResult = S['ChannelTestResult']
+export type Conditions = S['Conditions']
+export type StatementUsage = S['StatementUsage']
+export type Automation = S['Automation']
+export type Approval = S['Approval']
+export type ApprovalState = S['ApprovalState']
+export type ApprovalDetail = S['ApprovalDetail']
+export type Plan = S['Plan']
+export type Agent = S['Agent']
+export type AgentCreated = S['AgentCreated']
+export type AgentRequest = S['AgentRequest']
+export type AuditEntry = S['AuditEntry']
+export type Runbook = S['Runbook']
+
+/** GET /agents. */
+export interface AgentList {
+  items: Agent[]
+  templates: { name: 'ai_ops' | 'ai_observer'; statements: Statement[] }[]
+}
+
+/** GET /approvals. */
+export interface ApprovalPage {
+  items: Approval[]
+  counts: { pending: number }
+  next_cursor?: string
+}
 
 /** GET /alerts. */
 export interface AlertPage {

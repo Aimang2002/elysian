@@ -411,9 +411,10 @@ func (s *Store) AppendAudit(ctx context.Context, e core.AuditEntry) error {
 	if err != nil {
 		return err
 	}
-	_, err = s.db.ExecContext(ctx, `INSERT INTO audit(time, principal_kind, principal_id, principal_name, action, targets, reason, decision, result, job_id, request_id, details)
-		VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
-		ts(e.Time), string(e.Principal.Kind), e.Principal.ID, nullStr(e.Principal.Name), e.Action, targets, nullStr(e.Reason), nullStr(string(e.Decision)), e.Result, nullStr(e.JobID), nullStr(e.RequestID), details)
+	chain := "|" + strings.Join(e.Principal.ChainList(), "|") + "|"
+	_, err = s.db.ExecContext(ctx, `INSERT INTO audit(time, principal_kind, principal_id, principal_name, action, targets, reason, decision, result, job_id, request_id, details, chain)
+		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		ts(e.Time), string(e.Principal.Kind), e.Principal.ID, nullStr(e.Principal.Name), e.Action, targets, nullStr(e.Reason), nullStr(string(e.Decision)), e.Result, nullStr(e.JobID), nullStr(e.RequestID), details, chain)
 	if err != nil {
 		return fmt.Errorf("append audit: %w", err)
 	}
@@ -440,7 +441,14 @@ func (s *Store) ListAudit(ctx context.Context, q core.AuditQuery) ([]core.AuditE
 		where = append(where, "job_id = ?")
 		args = append(args, q.JobID)
 	}
-	sqlq := `SELECT id, time, principal_kind, principal_id, principal_name, action, targets, reason, decision, result, job_id, request_id, details FROM audit`
+	if q.Chain != "" {
+		// Any member of the chain: "agent:a_1" finds everything the agent
+		// did, whoever delegated to it.
+		where = append(where, "(chain LIKE ? ESCAPE '\\' OR (chain IS NULL AND principal_kind || ':' || principal_id = ?))")
+		esc := strings.NewReplacer(`\`, `\\`, "%", `\%`, "_", `\_`).Replace(q.Chain)
+		args = append(args, "%|"+esc+"|%", q.Chain)
+	}
+	sqlq := `SELECT id, time, principal_kind, principal_id, principal_name, action, targets, reason, decision, result, job_id, request_id, details, chain FROM audit`
 	if len(where) > 0 {
 		sqlq += " WHERE " + strings.Join(where, " AND ")
 	}
@@ -458,11 +466,11 @@ func (s *Store) ListAudit(ctx context.Context, q core.AuditQuery) ([]core.AuditE
 	var out []core.AuditEntry
 	for rows.Next() {
 		var (
-			e                                                 core.AuditEntry
-			tm, name, targets, reason, dec, job, req, details sql.NullString
-			kind                                              string
+			e                                                        core.AuditEntry
+			tm, name, targets, reason, dec, job, req, details, chain sql.NullString
+			kind                                                     string
 		)
-		if err := rows.Scan(&e.ID, &tm, &kind, &e.Principal.ID, &name, &e.Action, &targets, &reason, &dec, &e.Result, &job, &req, &details); err != nil {
+		if err := rows.Scan(&e.ID, &tm, &kind, &e.Principal.ID, &name, &e.Action, &targets, &reason, &dec, &e.Result, &job, &req, &details, &chain); err != nil {
 			return nil, fmt.Errorf("list audit: %w", err)
 		}
 		e.Time, e.Principal.Kind, e.Principal.Name = parseTS(tm), core.PrincipalKind(kind), name.String
@@ -472,6 +480,9 @@ func (s *Store) ListAudit(ctx context.Context, q core.AuditQuery) ([]core.AuditE
 		}
 		if details.Valid {
 			_ = json.Unmarshal([]byte(details.String), &e.Details)
+		}
+		if c := strings.Trim(chain.String, "|"); c != "" && strings.Contains(c, "|") {
+			e.Principal.Chain = strings.Split(c, "|")
 		}
 		out = append(out, e)
 	}

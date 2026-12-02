@@ -390,6 +390,83 @@ const alerts: Array<Record<string, unknown> & { state: string }> = [
   },
 ]
 
+// M5: the automation switch and approval tickets (empty until a test turns them on).
+let automation: Record<string, unknown> = { paused: false, applies_to_me: false }
+let approvalsOn = false
+const ticket = {
+  id: 'apr_1',
+  job_id: 'j_apr',
+  state: 'pending',
+  principal: { kind: 'agent', id: 't_ai', name: 'claude-local' },
+  chain: ['agent:t_ai'],
+  reason: 'web keeps failing its health check',
+  action: 'unit.stop',
+  targets: ['local/process/web'],
+  plan: {
+    layers: [[{ unit: 'local/process/web', action: 'unit.stop' }]],
+    risk: 'R3',
+    requires_approval: true,
+  },
+  plan_hash: 'abcdef0123456789abcdef',
+  statements: [
+    {
+      index: 2,
+      statement: {
+        permissions: ['units:stop'],
+        resources: { all: true },
+        effect: 'require_approval',
+        conditions: { require_plan: true },
+      },
+    },
+  ],
+  risk: 'R3',
+  created_at: new Date(Date.now() - 60_000).toISOString(),
+  expires_at: new Date(Date.now() + 29 * 60_000).toISOString(),
+}
+let ticketState: Record<string, unknown> = { ...ticket }
+// M5 batch 4: runbooks.
+const runbooks: Record<string, unknown>[] = [
+  {
+    name: 'restart-once',
+    rules: ['unit_down', 'unit_unhealthy'],
+    units: ['local/process/web'],
+    actions: [{ action: 'restart', max_attempts: 1, wait_before: '2m0s' }],
+    cooldown_effective: '10m0s',
+    enabled: false,
+    last_run: {
+      time: '2026-11-30T10:04:00Z',
+      alert_id: 'al_web',
+      unit: 'local/process/web',
+      action: 'restart',
+      attempt: 1,
+      attempts: 1,
+      result: 'exhausted',
+    },
+  },
+]
+// M5 batch 2: agents and the audit log.
+const agentList: Record<string, unknown>[] = []
+const auditEntries = [
+  {
+    id: 7,
+    time: '2026-12-01T10:00:00Z',
+    principal: {
+      kind: 'agent',
+      id: 'a_1',
+      name: 'claude-local',
+      chain: ['user:u1', 'agent:a_1', 'session:s_1'],
+    },
+    chain_names: { 'user:u1': 'admin', 'agent:a_1': 'claude-local' },
+    action: 'unit.restart',
+    targets: ['local/process/web'],
+    reason: 'unhealthy',
+    decision: 'allow',
+    result: 'queued',
+    job_id: 'j_7',
+    details: { statements: [1], plan_hash: 'feedfacecafebeef0011', reason_code: 'budget_exhausted' },
+  },
+]
+
 async function fakeFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
   const url = String(input)
   const method = init?.method ?? 'GET'
@@ -440,6 +517,22 @@ async function fakeFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
         { id: 1, alert_id: 'al_web', time: '2026-11-30T10:00:00Z', kind: 'pending' },
         { id: 2, alert_id: 'al_web', time: '2026-11-30T10:02:00Z', kind: 'fired', detail: 'warning' },
         { id: 3, alert_id: 'al_web', time: '2026-11-30T10:02:10Z', kind: 'notified', channel: 'qq' },
+        {
+          id: 4,
+          alert_id: 'al_web',
+          time: '2026-11-30T10:04:00Z',
+          kind: 'remediation',
+          detail: 'restart|1|1|j_9',
+          actor: 'system:alert/unit_down',
+        },
+        {
+          id: 5,
+          alert_id: 'al_web',
+          time: '2026-11-30T10:08:00Z',
+          kind: 'remediation_exhausted',
+          detail: 'restart|1|1|',
+          actor: 'system:alert/unit_down',
+        },
       ],
     })
   if (path === '/api/v1/alerts/al_web/ack' && method === 'POST') {
@@ -481,7 +574,7 @@ async function fakeFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
     })
   if (path === '/api/v1/notify/channels')
     return jsonResponse(200, {
-      public_url: '',
+      public_url: 'https://ops.example.test',
       sentinel_note: '',
       kinds: ['bark', 'qq', 'serverchan', 'webhook'],
       channels: [
@@ -691,6 +784,69 @@ async function fakeFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
       )
     return jsonResponse(202, { ...batchJob(), state: 'queued', summary: undefined })
   }
+  if (path === '/api/v1/automation') return jsonResponse(200, automation)
+  if (path === '/api/v1/automation/pause' && method === 'POST') {
+    const reason = init?.body ? (JSON.parse(String(init.body)) as { reason?: string }).reason : undefined
+    automation = {
+      paused: true,
+      applies_to_me: false,
+      by: 'user:u1',
+      by_name: 'admin',
+      since: new Date().toISOString(),
+      reason,
+    }
+    return jsonResponse(200, automation)
+  }
+  if (path === '/api/v1/automation/resume' && method === 'POST') {
+    automation = { paused: false, applies_to_me: false, by: 'user:u1', by_name: 'admin' }
+    return jsonResponse(200, automation)
+  }
+  if (path === '/api/v1/approvals') {
+    const pending = approvalsOn && ticketState.state === 'pending' ? 1 : 0
+    const all = approvalsOn ? [ticketState] : []
+    const items = url.includes('state=pending') ? all.filter((a) => a.state === 'pending') : all
+    return jsonResponse(200, { items, counts: { pending } })
+  }
+  if (path === '/api/v1/approvals/apr_1') return jsonResponse(200, { approval: ticketState })
+  if (path === '/api/v1/approvals/apr_1/approve' && method === 'POST') {
+    ticketState = { ...ticketState, state: 'approved', decided_by: { kind: 'user', id: 'u1', name: 'admin' } }
+    return jsonResponse(200, { approval: ticketState })
+  }
+  if (path === '/api/v1/approvals/apr_1/reject' && method === 'POST') {
+    const comment = (JSON.parse(String(init?.body ?? '{}')) as { comment?: string }).comment
+    ticketState = { ...ticketState, state: 'rejected', comment, result_code: 'approval_rejected' }
+    return jsonResponse(200, { approval: ticketState })
+  }
+  if (path === '/api/v1/runbooks') return jsonResponse(200, { items: runbooks })
+  if (path === '/api/v1/runbooks/restart-once' && method === 'PUT') {
+    const enabled = (JSON.parse(String(init?.body ?? '{}')) as { enabled: boolean }).enabled
+    runbooks[0] = { ...runbooks[0]!, enabled }
+    return jsonResponse(200, runbooks[0])
+  }
+  if (path === '/api/v1/agents' && method === 'POST') {
+    const body = JSON.parse(String(init?.body ?? '{}')) as { name: string; template: string }
+    const a = {
+      id: 'a_new',
+      name: body.name,
+      template: body.template,
+      statements: [],
+      created_at: new Date().toISOString(),
+      used_this_hour: 0,
+      credential: {
+        id: 'ac_1',
+        agent_id: 'a_new',
+        created_at: new Date().toISOString(),
+        expires_at: '2027-03-01T00:00:00Z',
+      },
+    }
+    agentList.push(a)
+    return jsonResponse(201, { ...a, secret: 'ops_agt_FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE00' })
+  }
+  if (path === '/api/v1/agents') return jsonResponse(200, { items: agentList, templates: [] })
+  if (path === '/api/v1/audit')
+    return jsonResponse(200, {
+      items: url.includes('chain=') && !url.includes('agent%3Aa_1') ? [] : auditEntries,
+    })
   if (path === '/api/v1/jobs')
     return jsonResponse(200, {
       items: [
@@ -852,8 +1008,10 @@ describe('app shell', () => {
       ['units', '02'],
       ['inbox', '03'],
       ['alerts', '07'],
+      ['approvals', '08'],
       ['jobs', '04'],
       ['boots', '05'],
+      ['audit', '09'],
       ['settings', '06'],
     ])
     expect(nav.map((n) => n.querySelector('.label')!.textContent)).toEqual([
@@ -861,8 +1019,10 @@ describe('app shell', () => {
       '服务',
       '未纳管',
       '告警',
+      '待审批',
       '任务',
       '开机记录',
+      '审计',
       '设置',
     ])
     // The overview badge counts what needs attention; the sign-off carries the version.
@@ -882,7 +1042,9 @@ describe('app shell', () => {
     expect([...sheet.querySelectorAll('[data-more]')].map((r) => r.getAttribute('data-more'))).toEqual([
       'inbox',
       'alerts',
+      'approvals',
       'boots',
+      'audit',
       'settings',
     ])
     expect(sheet.textContent).toContain('未纳管')
@@ -1621,7 +1783,11 @@ describe('app shell', () => {
     const tl = [...root.querySelectorAll('[data-alert-timeline] [data-entry]')].map((e) =>
       e.getAttribute('data-entry'),
     )
-    expect(tl).toEqual(['pending', 'fired', 'notified'])
+    expect(tl).toEqual(['pending', 'fired', 'notified', 'remediation', 'remediation_exhausted'])
+    const tlText = root.querySelector('[data-alert-timeline]')!.textContent!
+    expect(tlText).toContain('自动重启（第 1 次，共 1 次）')
+    expect(tlText).toContain('自动处置未能恢复')
+    expect(tlText).toContain('system:alert/unit_down')
     expect(root.querySelector('[data-alert-timeline]')!.textContent).toContain('已通知 qq')
     // The suggested action is the unit's primary action, clicked by a person.
     expect(root.querySelector('[data-alert-suggest] [data-attention-row="local/process/web"]')).not.toBeNull()
@@ -1629,6 +1795,207 @@ describe('app shell', () => {
     await settle()
     expect(requests.some((r) => r.method === 'POST' && r.url.includes('/alerts/al_web/ack'))).toBe(true)
     alerts[0] = { ...alerts[0]!, state: 'firing', acknowledged_by: undefined }
+  })
+
+  it('shows 08 待审批 with its badge, a ticket with plan and statements, and approves it', async () => {
+    const { router } = await import('@/router')
+    const { useApprovalsStore } = await import('@/stores/approvals')
+    approvalsOn = true
+    ticketState = { ...ticket }
+    await useApprovalsStore().loadCount()
+    await settle()
+    expect(root.querySelector('[data-nav="approvals"] [data-nav-badge]')!.textContent).toBe('1')
+    await router.push('/approvals')
+    await settle()
+    expect(root.querySelector('.pagehead .crumb')!.textContent).toBe('概览 / 待审批')
+    const row = root.querySelector('[data-approval-row="apr_1"]')!
+    expect(row.textContent).toContain('停止 web')
+    expect(row.textContent).toContain('claude-local（agent:t_ai）')
+    expect(row.textContent).toContain('待审批')
+    expect(row.textContent).toContain('还剩')
+    // The state filter is a row of real, focusable toggle buttons.
+    const chips = [...root.querySelectorAll<HTMLButtonElement>('[data-approval-filter] [data-filter]')]
+    expect(chips.map((c) => [c.tagName, c.getAttribute('aria-pressed')])[0]).toEqual(['BUTTON', 'true'])
+    const allChip = root.querySelector<HTMLButtonElement>('[data-filter="all"]')!
+    expect(allChip.getAttribute('aria-pressed')).toBe('false')
+    allChip.click()
+    await settle()
+    expect(allChip.getAttribute('aria-pressed')).toBe('true')
+    expect(requests.some((r) => r.url.includes('/approvals') && !r.url.includes('state='))).toBe(true)
+    root.querySelector<HTMLButtonElement>('[data-filter="pending"]')!.click()
+    await settle()
+    await router.push('/approvals/apr_1')
+    await settle()
+    expect(root.querySelector('[data-approval-plan] [data-plan-step]')!.textContent).toContain(
+      'local/process/web',
+    )
+    const st = root.querySelector('[data-approval-statements] [data-statement="2"]')!
+    expect(st.textContent).toContain('units:stop')
+    expect(st.textContent).toContain('需要审批')
+    expect(st.textContent).toContain('先预览计划，再按计划执行')
+    // Rejecting needs a reason: the confirm button stays disabled without one.
+    root.querySelector<HTMLButtonElement>('[data-reject]')!.click()
+    await settle()
+    const confirm = document.querySelector<HTMLButtonElement>('[data-decide-confirm]')!
+    expect(confirm.disabled).toBe(true)
+    document.querySelector<HTMLButtonElement>('[data-decide-dialog] .n-button')!.click()
+    await settle()
+    root.querySelector<HTMLButtonElement>('[data-approve]')!.click()
+    await settle()
+    document.querySelector<HTMLButtonElement>('[data-decide-confirm]')!.click()
+    await settle()
+    expect(requests.some((r) => r.method === 'POST' && r.url.includes('/approvals/apr_1/approve'))).toBe(true)
+    expect(root.querySelector('[data-approval-outcome]')!.textContent).toContain('已批准')
+    approvalsOn = false
+    await useApprovalsStore().loadCount()
+    await router.push('/')
+    await settle()
+  })
+
+  it('pauses automation from the top bar light, shows the site-wide banner and resumes', async () => {
+    const { useAutomationStore } = await import('@/stores/automation')
+    await useAutomationStore().load()
+    await settle()
+    const light = root.querySelector<HTMLButtonElement>('[data-automation-light]')!
+    expect(light.getAttribute('data-paused')).toBe('false')
+    expect(light.textContent).toContain('运行中')
+    expect(root.querySelector('[data-paused-banner]')).toBeNull()
+    light.click()
+    await settle()
+    document.querySelector<HTMLButtonElement>('[data-automation-pause]')!.click()
+    await settle()
+    expect(requests.some((r) => r.method === 'POST' && r.url.endsWith('/automation/pause'))).toBe(true)
+    expect(light.getAttribute('data-paused')).toBe('true')
+    const banner = root.querySelector('[data-paused-banner]')!
+    expect(banner.textContent).toContain('自动化已暂停')
+    expect(banner.textContent).toContain('admin')
+    banner.querySelector<HTMLButtonElement>('[data-banner-resume]')!.click()
+    await settle()
+    expect(requests.some((r) => r.method === 'POST' && r.url.endsWith('/automation/resume'))).toBe(true)
+    expect(root.querySelector('[data-paused-banner]')).toBeNull()
+    expect(light.getAttribute('data-paused')).toBe('false')
+  })
+
+  it('creates an AI agent in the settings and shows its credential once with the ops mcp configuration', async () => {
+    const { router } = await import('@/router')
+    await router.push('/settings')
+    await settle()
+    expect(root.querySelector('[data-settings-agents]')!.textContent).toContain('还没有 AI 代理')
+    root.querySelector<HTMLButtonElement>('[data-agent-create]')!.click()
+    await settle()
+    const name = document.querySelector<HTMLInputElement>('[data-agent-name] input')!
+    name.value = 'Bad Name'
+    name.dispatchEvent(new Event('input', { bubbles: true }))
+    await settle()
+    document.querySelector<HTMLButtonElement>('[data-agent-submit]')!.click()
+    await settle()
+    expect(document.querySelector('[data-agent-form]')!.textContent).toContain('小写字母')
+    name.value = 'claude-desktop'
+    name.dispatchEvent(new Event('input', { bubbles: true }))
+    await settle()
+    document.querySelector<HTMLButtonElement>('[data-agent-submit]')!.click()
+    await settle()
+    const box = document.querySelector('[data-agent-secret]')!
+    expect(box.textContent).toContain('ops_agt_FAKE')
+    expect(box.querySelector('[data-snippet-remote]')!.textContent).toContain('ops mcp --url')
+    expect(box.querySelector('[data-snippet-desktop]')!.textContent).toContain('"mcpServers"')
+    expect(box.querySelector('[data-snippet-desktop]')!.textContent).not.toContain('~')
+    expect(box.querySelector('[data-snippet-desktop]')!.textContent).toContain(
+      '/Users/<you>/.config/ops/agent',
+    )
+    expect(box.querySelector('[data-snippet-remote]')!.textContent).toContain(
+      '--url https://ops.example.test ',
+    )
+    expect(box.querySelector('[data-snippet-local]')!.textContent).toBe('ops mcp --agent claude-desktop')
+    const post = requests.find((r) => r.method === 'POST' && r.url.endsWith('/agents'))!
+    expect(JSON.parse(post.body!)).toMatchObject({
+      name: 'claude-desktop',
+      template: 'ai_ops',
+      expires_in: '2160h',
+    })
+    expect(root.querySelector('[data-agent="claude-desktop"]')!.textContent).toContain('AI 运维')
+    agentList.length = 0
+    await router.push('/')
+    await settle()
+  })
+
+  it('lists the runbooks off by default with their last run, and turns one on', async () => {
+    const { router } = await import('@/router')
+    await router.push('/settings')
+    await settle()
+    const row = root.querySelector('[data-runbook="restart-once"]')!
+    expect(row.textContent).toContain('已关闭')
+    expect(row.textContent).toContain('local/process/web')
+    expect(row.querySelector('[data-runbook-last]')!.textContent).toContain('用完次数仍未恢复')
+    // Deviation 2: turning a runbook on also acts on alerts already firing.
+    const note = row.querySelector('[data-runbook-firing]')!
+    expect(note.textContent).toContain('开启后也会处理当前正在触发的告警')
+    expect(row.querySelector('[aria-describedby]')!.getAttribute('aria-describedby')).toBe(note.id)
+    row.querySelector<HTMLElement>('[data-runbook-toggle]')!.click()
+    await settle()
+    const put = requests.find((r) => r.method === 'PUT' && r.url.endsWith('/runbooks/restart-once'))!
+    expect(JSON.parse(put.body!)).toEqual({ enabled: true })
+    expect(root.querySelector('[data-runbook="restart-once"]')!.textContent).toContain('已开启')
+    await router.push('/')
+    await settle()
+  })
+
+  it('confirms inline with real buttons: focus inside, Escape cancels and gives the focus back', async () => {
+    const { router } = await import('@/router')
+    agentList.push({
+      id: 'a_x',
+      name: 'tmp-ai',
+      template: 'ai_observer',
+      statements: [],
+      created_at: '2026-12-01T00:00:00Z',
+      used_this_hour: 0,
+    })
+    await router.push('/settings')
+    await settle()
+    const trigger = root.querySelector<HTMLButtonElement>('[data-agent="tmp-ai"] [data-agent-delete]')!
+    trigger.focus()
+    trigger.click()
+    await settle()
+    const pop = document.querySelector<HTMLElement>('[data-confirm-pop]')!
+    expect(pop.getAttribute('role')).toBe('dialog')
+    const cancel = pop.querySelector<HTMLButtonElement>('[data-confirm-cancel]')!
+    expect(cancel.tagName).toBe('BUTTON')
+    expect(cancel.textContent!.trim()).toBe('取消')
+    expect(pop.querySelector('[data-confirm-ok]')!.tagName).toBe('BUTTON')
+    expect(document.activeElement).toBe(cancel)
+    pop.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    await settle()
+    expect(document.querySelector('[data-confirm-pop]')).toBeNull()
+    expect(document.activeElement).toBe(trigger)
+    expect(requests.some((r) => r.method === 'DELETE' && r.url.includes('/agents/'))).toBe(false)
+    agentList.length = 0
+    await router.push('/')
+    await settle()
+  })
+
+  it('shows 09 审计 with the principal chain, the statements, the plan hash, and filters by chain', async () => {
+    const { router } = await import('@/router')
+    await router.push('/audit')
+    await settle()
+    expect(root.querySelector('.pagehead .crumb')!.textContent).toBe('记录 / 审计')
+    const entry = root.querySelector('[data-audit-entry="7"]')!
+    expect(entry.querySelector('[data-audit-chain-label]')!.textContent).toContain(
+      'user:admin→agent:claude-local→session:s_1',
+    )
+    expect(entry.querySelector('[data-audit-chain-label] [title="user:u1"]')).not.toBeNull()
+    expect(entry.querySelector('[data-audit-fact="statements"]')!.textContent).toContain('#1')
+    expect(entry.querySelector('[data-audit-fact="plan_hash"]')!.textContent).toContain('feedfacecafebeef')
+    expect(entry.querySelector('[data-audit-fact="reason_code"]')!.textContent).toContain('预算已用完')
+    const input = root.querySelector<HTMLInputElement>('[data-audit-chain] input')!
+    input.value = 'agent:a_2'
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+    await settle()
+    root.querySelector<HTMLButtonElement>('[data-audit-apply]')!.click()
+    await settle()
+    expect(requests.some((r) => r.url.includes('/audit') && r.url.includes('chain=agent%3Aa_2'))).toBe(true)
+    expect(root.textContent).toContain('没有符合条件的审计记录')
+    await router.push('/')
+    await settle()
   })
 
   it('shows the alert rules and the channels without secrets, with test and the critical warning', async () => {

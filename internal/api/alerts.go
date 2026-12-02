@@ -379,3 +379,44 @@ func (s *Server) testChannel(w http.ResponseWriter, r *http.Request) error {
 	writeJSON(w, http.StatusOK, res)
 	return nil
 }
+
+// --- runbooks (SPEC-0007 3.6) -------------------------------------------------------
+
+func (s *Server) listRunbooks(w http.ResponseWriter, r *http.Request) error {
+	m, err := s.alerts()
+	if err != nil {
+		return err
+	}
+	list, err := m.Runbooks(r.Context())
+	if err != nil {
+		return err
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": list})
+	return nil
+}
+
+func (s *Server) putRunbook(w http.ResponseWriter, r *http.Request) error {
+	m, err := s.alerts()
+	if err != nil {
+		return err
+	}
+	var body struct {
+		Enabled *bool `json:"enabled"`
+	}
+	if err := decodeJSON(r, &body, false); err != nil {
+		return err
+	}
+	if body.Enabled == nil {
+		return core.NewError(core.CodeInvalidArgument, "enabled is required")
+	}
+	name := r.PathValue("name")
+	if info := infoFrom(r.Context()); info.audit != nil {
+		info.audit.details = map[string]any{"runbook": name, "enabled": *body.Enabled}
+	}
+	v, err := m.SetRunbookEnabled(r.Context(), name, *body.Enabled)
+	if err != nil {
+		return err
+	}
+	writeJSON(w, http.StatusOK, v)
+	return nil
+}

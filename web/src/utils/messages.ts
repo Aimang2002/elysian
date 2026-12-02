@@ -36,7 +36,11 @@ export function jobErrorText(j: Pick<Job, 'error'>, t: T, te: Te): string {
   const e = j.error
   if (!e) return ''
   const key = `errors.${e.code ?? 'internal'}`
-  return te(key) ? t(key) : (e.message ?? key)
+  const base = te(key) ? t(key) : (e.message ?? key)
+  // Refusals and unapproved jobs carry a stable reason (SPEC-0007).
+  const code = e.details?.reason_code
+  if (typeof code === 'string' && te(`policyReason.${code}`)) return `${base}：${t(`policyReason.${code}`)}`
+  return base
 }
 
 /** Why a job step was skipped, in the user's language. */

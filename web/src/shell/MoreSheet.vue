@@ -7,6 +7,7 @@ import { useI18n } from 'vue-i18n'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 
 import { useAlertsStore } from '@/stores/alerts'
+import { useApprovalsStore } from '@/stores/approvals'
 import { useDiscoveryStore } from '@/stores/discovery'
 import { useSessionStore } from '@/stores/session'
 import { useUnitsStore } from '@/stores/units'
@@ -19,8 +20,15 @@ const route = useRoute()
 const router = useRouter()
 const discovery = useDiscoveryStore()
 const alerts = useAlertsStore()
+const approvals = useApprovalsStore()
 const badge = (name: string): number =>
-  name === 'inbox' ? discovery.count : name === 'alerts' ? alerts.counts.unacknowledged : 0
+  name === 'inbox'
+    ? discovery.count
+    : name === 'alerts'
+      ? alerts.counts.unacknowledged
+      : name === 'approvals'
+        ? approvals.pending
+        : 0
 const session = useSessionStore()
 const units = useUnitsStore()
 

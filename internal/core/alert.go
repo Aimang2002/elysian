@@ -267,10 +267,25 @@ type AlertEvaluator interface {
 	Evaluate(ctx context.Context, rule AlertRule, ev Event) ([]AlertSignal, error)
 }
 
-// Responder reacts to a firing alert (automatic remediation, M5). It acts
-// only through jobs, under its own principal (taken from ctx), so that the
-// policy layer, guard rails and audit apply.
+// Responder reacts to a firing alert (automatic remediation, SPEC-0007
+// 3.6). Kind is the runbook action it performs ("restart", "start").
+//
+// Contract for implementers: act only through jobs submitted with ctx,
+// which carries the alert's just-in-time principal (system:alert/<rule>,
+// limited to the alert's unit and the runbook's actions), so the policy
+// layer, the automation switch, cooldowns and the audit apply; return the
+// submitted job (nil when nothing was submitted) or the refusal.
 type Responder interface {
 	Kind() string
-	Respond(ctx context.Context, alert Alert, jobs JobSubmitter) error
+	Respond(ctx context.Context, alert Alert, jobs JobSubmitter) (*Job, error)
 }
+
+// Timeline kinds of automatic remediation (SPEC-0007 3.6). Their detail is
+// "action|attempt|attempts|job id or reason code" (and the runbook name in
+// Actor's place is system:alert/<rule>).
+const (
+	TimelineRemediation          = "remediation"           // an action was submitted
+	TimelineRemediationFailed    = "remediation_failed"    // its job failed
+	TimelineRemediationRefused   = "remediation_refused"   // the policy refused it
+	TimelineRemediationExhausted = "remediation_exhausted" // attempts used up, still firing
+)

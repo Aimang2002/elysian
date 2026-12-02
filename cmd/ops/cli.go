@@ -482,14 +482,13 @@ func logsCmd(args []string, stdout, stderr io.Writer) error {
 
 func tokenCmd(args []string, stdout, stderr io.Writer) error {
 	if len(args) == 0 || args[0] != "create" {
-		return usageError{"usage: ops token create --name NAME --scope read|operate|admin [--expires 720h] [--agent]"}
+		return usageError{"usage: ops token create --name NAME --scope read|operate|admin [--expires 720h] (AI agents: 设置 › AI 代理, or POST /agents)"}
 	}
 	fs := flag.NewFlagSet("token create", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	name := fs.String("name", "", "token name")
 	scope := fs.String("scope", "read", "comma-separated scopes: read, operate, admin")
 	expires := fs.String("expires", "", "lifetime, for example 720h (default: no expiry)")
-	agent := fs.Bool("agent", false, "create an AI agent credential")
 	if err := fs.Parse(args[1:]); err != nil {
 		return usageError{err.Error()}
 	}
@@ -504,9 +503,7 @@ func tokenCmd(args []string, stdout, stderr io.Writer) error {
 	if *expires != "" {
 		body["expires_in"] = *expires
 	}
-	if *agent {
-		body["kind"] = "agent"
-	}
+
 	var out struct {
 		ID        string   `json:"id"`
 		Scopes    []string `json:"scopes"`

@@ -153,9 +153,11 @@
 | `dependency_cycle` | 422 | 依赖成环，`details.cycle` 给出环 |
 | `idempotency_key_reused` | 422 | 同一个幂等键用于不同的请求 |
 | `unauthenticated` | 401 | 未登录、会话过期、令牌无效或已吊销 |
+| `agent_credential_needs_session` | 401 | 用代理的长期凭证（`ops_agt_`）调用了 `POST /agents/session` 以外的接口（M5） |
 | `forbidden` | 403 | 当前主体不能做这件事（接口级） |
-| `policy_denied` | 403 | 策略层拒绝，Job 以 `rejected` 记录 |
-| `approval_required` | 202 | 需要审批（M5）；Job 处于 `pending_approval` |
+| `forbidden_zone` | 403 | 禁区（`tokens:manage`、`policy:manage`、`automation:resume`、`approvals:decide`）：只有人能做，令牌和 AI 无论持有什么都得到它（M5） |
+| `policy_denied` | 403 | 策略层拒绝，Job 以 `rejected` 记录；`details.reason_code` 写明原因 |
+| `approval_required` | 202 | 保留未用：需要审批的变更直接返回 202 和处于 `pending_approval` 的 Job（带 `approval_id`），不当作错误 |
 | `confirmation_required` | 428 | 操作受保护服务需要 `confirm` |
 | `csrf_token_invalid` | 403 | Cookie 认证的写请求缺少或带错 `X-CSRF-Token` |
 | `login_locked` | 429 | 登录失败过多，暂时锁定 |
@@ -177,6 +179,7 @@
 - **开机记录的原因** `units[].reason_code`：`start_failed`（`cause`、`path`、`detail`，同服务状态）、`dependency_failed`（`unit`）、`still_starting`、`unstable`、`not_ready`、`provider_unavailable`。
 - **步骤的错误** 单元步骤失败时若错误带原因码（如 `start_failed`），`steps[].error_code` / `error_params` 同服务状态的原因码；对象步骤的 `steps[].error_code`（参数在 `error_params`）：`invalid_name`（`value`）、`duplicate`（`value`）、`not_found`、`already_adopted`（`unit`）、`ignored`、`failed`。
 - **系统创建的 Job** 带 `reason_code`（参数在 `reason_params`）：`auto_repair`（应运行但已停止）、`unhealthy`（`message`：健康检查输出）、`boot`（`session`）。人发起的 Job 只有自由文本 `reason`。
+- **策略拒绝的原因码**（M5，`error.details.reason_code`，也在 `decision.reason_code`）：`forbidden_zone`、`budget_exhausted`、`cooldown`、`blast_radius`、`outside_time_window`、`source_ip`、`plan_required`、`plan_stale`、`automation_paused`、`approval_not_supported`（不生成 Job 的接口命中了 `require_approval`）、`access_path_locked`、`access_path_needs_permission`；没有执行的待审批 Job 另有 `approval_rejected`、`approval_expired`。
 - 新增代码时同时更新 `api/openapi.yaml`、本节和前端的 `zh-CN` 文案（`fieldError.*`、`jobs.reasonCode.*`）。
 
 ## 事件类型与载荷
@@ -202,6 +205,8 @@
 | `alert.pending` / `alert.fired` / `alert.acknowledged` / `alert.resolved` | 事件的 `unit` 是告警的服务（有的话）；`data`：`alert_id`、`rule`、`severity`、`target`、`state`、`summary`，确认时另有 `by` |
 | `alert.suppressed` | 同上，另有 `code`（`boot_grace`、`dependency`、`silenced`）与 `by_unit` 或 `silence_id` |
 | `notify.failed` | `channel`、`error`（不含密钥）、`alert_ids`；渠道测试失败时是 `test: true` |
+| `approval.created` / `approval.updated` | `job_id` 是审批单的 Job；`data`：`id`、`state`、`action`、`targets`（或 `objects`）、`requester`、`requester_name`、`reason`、`expires_at`、`night`，结束后另有 `result_code`（M5） |
+| `automation.changed` | `paused`、`by`、`by_name`、`reason`（M5） |
 | `auth.login` | `username`、`source` |
 | `auth.failed` | `username`、`source`、`locked`（是否因此被锁定） |
 | `stream.reset` | 只出现在 SSE 流里，不落库：`reason` |
@@ -224,10 +229,23 @@
 | `POST /alerts/{id}/ack`、`POST /silences`、`DELETE /silences/{id}` | `alerts:ack` | R1 |
 | `PUT /alert-rules/{name}`、`PUT /notify/channels`、`PUT /notify/routes`、`POST /notify/channels/{name}/test` | `alerts:rules` | R3 |
 | `GET/POST /tokens`、`DELETE /tokens/{token_id}` | `tokens:manage`（禁区：只有 `user`） | forbidden |
+| `GET /automation`、`POST /policy/explain` | `units:read`（explain 不执行、不写审计） | R0 |
+| `POST /automation/pause` | `automation:pause` | R1 |
+| `POST /automation/resume` | `automation:resume`（禁区） | forbidden |
+| `GET /approvals`、`GET /approvals/{id}` | `jobs:read`（按资源范围过滤） | R0 |
+| `POST /approvals/{id}/approve`、`.../reject` | `approvals:decide`（禁区，且写死只有 `user`） | forbidden |
+| `GET/POST /agents`、`GET/PUT/DELETE /agents/{name}`、`POST/DELETE /agents/{name}/credential` | `agents:manage`（禁区） | forbidden |
+| `POST /agents/session` | `none`：长期凭证换自己的会话；`user` 委托给 `agent`；其它主体 403 | R0 |
+| `GET /units/{id}/diagnosis` | `units:read`（日志部分另需 `logs:read`） | R0 |
+| `GET /runbooks` | `alerts:read` | R0 |
+| `PUT /runbooks/{name}` | `alerts:rules`（只开关；内容在 `notify.yaml`） | R3 |
 | `POST /auth/login`、`/auth/logout`、`GET /auth/me`、`GET /healthz`、`POST /auth/password` | `none` | R0 |
 
 - 角色：`admin` 持有词表里除禁区的全部权限，`operator` 是运维模板，`viewer` 是只读模板。
-- 路由层拒绝返回 `403 forbidden`（`details.permission` 是缺的权限）；任务引擎层的拒绝（例如批量里有未覆盖的目标）返回 `policy_denied`，并写明是哪个服务。
+- 路由层拒绝返回 `403 forbidden`（`details.permission` 是缺的权限；禁区是 `forbidden_zone`）；任务引擎层的拒绝（例如批量里有未覆盖的目标、条件不满足、自动化已暂停）返回 `policy_denied`，写明是哪个服务，`details.reason_code` 写明原因。
+- **自动处置**（M5）：手册动作的 Job 由 `system:alert/<规则名>` 提交，`reason_code: remediation`（参数 `runbook`、`rule`、`alert_id`、`attempt`、`attempts`）；告警时间线多了 `remediation`、`remediation_failed`、`remediation_refused`、`remediation_exhausted`，`detail` 为 `动作|第几次|共几次|Job ID 或原因码`。
+- **AI 代理**（M5）：会话凭证的主体类型是 `agent`，`principal.chain` 是主体链，`principal.bounds` 是与之取交集的语句（委托人的、会话收窄的）；`GET /audit?chain=agent:<id>` 列出经过它的所有记录。日志、单元事件、事件流和诊断的文字都经过脱敏（`[REDACTED:<类型>]`）。
+- **审批与先计划后执行**（M5）：命中 `require_approval` 的变更返回 202 和 `pending_approval` 的 Job（带 `approval_id`），由人在 `/approvals/{id}` 批准或拒绝；语句带 `require_plan` 时先 `dry_run`，再把返回的 `plan.id` 作为 `plan_id`（请求体字段，或没有请求体的接口用查询参数）在 10 分钟内执行。
 - 只读接口按资源范围**过滤**结果，不报错：令牌只能看 `providers: [docker]` 时，列表、总览、分组、迷你曲线、事件流、任务、收件箱都只含范围内的服务。
 
 ### 令牌（M3）

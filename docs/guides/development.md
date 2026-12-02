@@ -32,6 +32,8 @@
 | `make web-check` | 生成的类型是否最新、`vue-tsc` 类型检查、eslint + prettier、vitest |
 | `make web-fixtures` | 重新生成 `web/src/test/fixtures/schemas.json`（后端实际返回的通用 Schema 与 Provider 信息，前端测试用）；改了 Schema 或模板后运行，`TestFrontendSchemaFixture` 会在它过期时失败 |
 | `make check` | 提交前必须通过：lint、build（含前端）、depcheck、test、web-check。需要不走缓存时用 `make check TESTFLAGS="-race -count=1"` |
+| `make mcp-gen` | 从 `api/openapi.yaml` 重新生成 MCP 工具表 `internal/mcp/tools.json`；改了接口后运行，`TestCatalog` 会在它过期时失败 |
+| `make release` | 构建 `dist/ops-linux-amd64`、`dist/ops-darwin-arm64`（macOS 版只做客户端：`ops mcp --url`、CLI）和 `SHA256SUMS` |
 | `make dev` | 编译并以 `OPS_HOME=.dev` 在 `127.0.0.1:7790` 前台运行开发实例，带 `--dev`（Ctrl-C 退出，被托管的进程不会随之退出） |
 | `make install DEST=<目录>` | 把 `bin/ops` 装进运行目录：没有默认目录，拒绝含 `manager.py` 的目录，保留 `ops.prev`，不启停任何东西（见部署指南） |
 | `make clean` | 目前只打印构建产物位置；需要手动删除 `bin/ops`（删除命令待所有者补上） |
@@ -164,6 +166,11 @@ OPS_HOME=$PWD/.dev ./bin/ops logs -f some-unit
 - **演示告警**：开发实例的演示服务自然会产生告警：`demo-broken`（应开未开）、`demo-crashy` 与 `demo-sysd-flappy`（反复重启，`critical`）、依赖 `demo-broken` 的 `demo-needs-broken`（被依赖抑制）、`demo-docker-gone` 与 `demo-sysd-gone`（对象不存在）。让一条告警恢复：`./bin/fake-docker ctl -control .dev/fake-docker.ctl stop demo-docker-web` 等两分钟出现"应开未开"，再在面板上启动它；或者把 `disk_usage` 的 `warning_percent` 临时调到比当前使用率低，再调回去。模拟开机（总览上的按钮或 `POST /dev/simulate-boot`）会在结束时发出标注"模拟"的开机报告。
 
 ### 外部哨兵（`ops sentinel`）
+
+- **演示 AI 代理与审批**（SPEC-0007）：`testdata/demo/approvals-demo.sh` 经开发实例自己的套接字和 HTTP 地址工作。`agent [名字] [模板]` 以本机管理员身份建一个代理（默认 `demo-ai`、"AI 运维"档位），长期凭证存到 `.dev/<名字>.credential`（0600）；`session [名字]` 用它换一个会话凭证；`delegate [名字]` 以本机管理员身份委托出一个会话（主体链 `user → agent → session`）；`ask <服务 ID> [理由] [名字]` 以代理的身份先 `dry_run` 再带 `plan_id` 申请停止，得到一张待审批单；`reject <审批单 ID> <理由>` 以本机管理员身份拒绝。审批提醒发到 `fake-notify`（开发实例的 `notify.yaml` 没有 `approval` 路由，按默认发 `qq`），`curl -s http://127.0.0.1:7791/` 能看到"🛂 待审批"和审批页链接。审批单的过期时间在 `.dev/config.yaml` 的 `approvals.expiry` 里调（最短 5 分钟），要演示"已过期"就先调成 `5m` 申请一张、等它过期，再调回去。顶栏的"自动化"状态灯可以暂停和恢复；用 `demo-ai` 暂停：`curl -H "Authorization: Bearer $(testdata/demo/approvals-demo.sh session)" -X POST http://127.0.0.1:7790/api/v1/automation/pause`。诊断：`curl -H "Authorization: Bearer $(testdata/demo/approvals-demo.sh session)" http://127.0.0.1:7790/api/v1/units/local/process/demo-web/diagnosis`。
+
+- **演示自动处置**（SPEC-0007 第四批）：开发实例的 `.dev/notify.yaml` 里有三条开启的演示手册：`demo-docker-web-restart`（`unit_down` → 重启 `local/docker/demo-docker-web`，先等 30 秒）、`demo-unhealthy-restart`（`unit_unhealthy` → 重启 `demo-unhealthy` 一次，它重启后仍不健康，演示"用完次数仍未恢复"）、`demo-broken-restart`（`unit_down` → 重启 `demo-broken`，启动失败，演示"动作失败"）。让 Docker 演示服务"挂掉"：`./bin/fake-docker ctl -control .dev/fake-docker.ctl stop demo-docker-web`，约 2 分钟后告警触发，再 30 秒自动重启，告警恢复；告警详情的时间线和 `curl -s http://127.0.0.1:7791/` 里都能看到。
+- **在开发实例上试 `ops mcp`**：本机模式 `OPS_HOME=$PWD/.dev ./bin/ops mcp --agent demo-ai`（需要先用演示脚本建好代理），远程模式 `./bin/ops mcp --url http://127.0.0.1:7790 --credential-file .dev/demo-ai.credential`（开发地址是本机，允许 `http://`）。在终端里手写一行 JSON-RPC 就能看到回答，例如 `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`。配置给 AI 用时见 [接入 AI](ai.md)。**开发和测试从不连真实的大模型。**
 
 哨兵只在开发环境里测试，**不登录 VPS、不在 VPS 上做任何事**。`internal/sentinel` 的测试用本地的假健康接口和假 Bark / Server酱 / SMTP 接收端加手动时钟，覆盖"连续 3 次失败才通知、失联期间每 30 分钟提醒、恢复时附时长、启动自检"。需要手动看效果时，在 `.dev/sentinel/` 下写一份配置，健康地址指向开发实例、渠道指向 `fake-notify`：
 

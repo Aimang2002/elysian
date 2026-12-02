@@ -129,6 +129,9 @@ const (
 	ReasonAutoRepair JobReason = "auto_repair" // intent is running but the unit is stopped
 	ReasonUnhealthy  JobReason = "unhealthy"   // message: the health check output
 	ReasonBoot       JobReason = "boot"        // session: boot session id
+	// ReasonRemediation: an alert runbook acted (SPEC-0007 3.6); params
+	// runbook, rule, alert_id, attempt, attempts.
+	ReasonRemediation JobReason = "remediation"
 )
 
 // Stable skip codes of job steps.
@@ -199,6 +202,9 @@ type JobRequest struct {
 	// schedules a start from the provider's own system after that long, so
 	// it happens even if the panel is stopped (ADR-0013 section 4).
 	RestoreIn Duration `json:"restore_in,omitempty"`
+	// PlanID is the plan of an earlier dry run this execution follows
+	// (require_plan, SPEC-0007 3.1). Not part of the idempotency hash.
+	PlanID string `json:"plan_id,omitempty"`
 }
 
 // PlanStep is one unit action inside a plan; steps of discovered.* jobs
@@ -263,6 +269,12 @@ type Plan struct {
 	// Warnings are dependencies that are not running (starting) and
 	// running dependents (stopping) the plan leaves alone.
 	Warnings []PlanWarning `json:"warnings,omitempty"`
+	// ID is set on a dry run's plan: an execution may name it as plan_id
+	// within PlanTTL (require_plan). Hash is the plan's content hash: the
+	// action, the targets after expansion, the steps, the request's
+	// options and each unit's state version.
+	ID   string `json:"id,omitempty"`
+	Hash string `json:"hash,omitempty"`
 }
 
 // JobStep records the execution of one plan step.
@@ -326,11 +338,16 @@ type Job struct {
 	RestoreIn Duration `json:"restore_in,omitempty"`
 	// Restore is the timer the provider created for it (a stop job of an
 	// access path unit at the confirm level).
-	Restore    *Restore   `json:"restore,omitempty"`
-	Preflight  *Preflight `json:"preflight,omitempty"`
-	CreatedAt  time.Time  `json:"created_at"`
-	StartedAt  time.Time  `json:"started_at,omitzero"`
-	FinishedAt time.Time  `json:"finished_at,omitzero"`
+	Restore   *Restore   `json:"restore,omitempty"`
+	Preflight *Preflight `json:"preflight,omitempty"`
+	// PlanID is the plan_id the request named (require_plan).
+	PlanID string `json:"plan_id,omitempty"`
+	// ApprovalID is the approval ticket of a job that needed one
+	// (SPEC-0007 3.2).
+	ApprovalID string    `json:"approval_id,omitempty"`
+	CreatedAt  time.Time `json:"created_at"`
+	StartedAt  time.Time `json:"started_at,omitzero"`
+	FinishedAt time.Time `json:"finished_at,omitzero"`
 }
 
 // JobSubmitter submits jobs. The job engine implements it; responders,

@@ -4,6 +4,63 @@
 
 ## 未发布
 
+### 修复（SPEC-0007 上线中发现）
+
+- `ops mcp` 在客户端关闭 stdin 后不退出：等待权限监视协程时没有先取消它（f246f2c）。
+
+### 新增（SPEC-0007 第四批：告警自动处置）
+
+- **运行手册**：`notify.yaml` 的 `runbooks` 把告警规则绑定到服务（`units` / `providers` / `all`）和动作（`restart` / `start`，`max_attempts`、`wait_before`），另有 `cooldown`（默认 10 分钟）；默认全部关闭，新装带一条关闭、未指定服务的 `restart-once`。
+- 告警进入 `firing` 后，面板以 `system:alert/<规则名>` 的**即时授权**（只覆盖这条告警的服务和 `units:control`，带手册冷却）经 `Responder` 提交 Job，照样经过策略层、自动化总开关、接入通道档位和冷却；接入通道服务永远不自动处置；告警被确认或恢复后授权失效。每次动作写进告警时间线并通知；Job 失败或用完次数仍未恢复时按 `critical` 通知"自动处置未能恢复"；次数按服务在一小时内累计（固定一小时，不可配置），动作让告警暂时恢复后再告警不会重新计数。开启手册时正在触发的告警也会被处置，设置页的开关旁写明了这一点。时间线里失败、被拒、用完次数的条目也写明 `system:alert/<规则名>`。手册之外的动作仍只作为建议操作。
+- 接口 `GET /runbooks`、`PUT /runbooks/{name}`；设置页新增"自动处置"一节（逐条开关、作用范围、动作、最近一次执行）；告警详情的时间线显示自动处置的每一步。
+- 行内确认框（删除代理、吊销令牌、删除渠道）改为自带的确认弹层：真正的按钮、打开时焦点移进去、Esc 取消、关闭后焦点回到原按钮、不透明底色。
+
+### 新增（SPEC-0007 第三批：MCP）
+
+- **`ops mcp`**（`internal/mcp`）：stdio 形式的 MCP 服务，跑在 AI 所在的机器上。本机 `ops mcp --agent <名字>` 经本机套接字委托给代理（`user → agent → session`）；远程 `ops mcp --url https://… --credential-file <文件>` 用代理的长期凭证换会话并在过期前续期，凭证文件必须是 0600。协议子集自己实现（不引入 SDK）：`initialize`、`ping`、`tools/list`、`tools/call`、`notifications/tools/list_changed`。
+- 工具构建时从 `api/openapi.yaml` 生成到 `internal/mcp/tools.json`（`make mcp-gen`），测试保证与接口一致、每个接口要么是工具要么被明确排除（禁区、登录与会话、事件流、`/dev/*`、`/healthz`）。连接时按 `/auth/me` 过滤，标出需要人批准的工具，权限变化后通知。变更类工具必须带 `reason`，默认先演练、再带 `plan_id` 执行；需要审批时返回审批单编号和链接。结果里来自被管理服务的数据都放在 `<untrusted_data>` 块里。
+- **`make release`**：`dist/ops-linux-amd64`、`dist/ops-darwin-arm64` 和 `SHA256SUMS`；macOS 版只做客户端（`serve` 只在 Linux 上）。
+- 新文档 [接入 AI](docs/guides/ai.md)：服务器上的 Claude Code、Mac 上的 Claude 桌面端。
+
+### 变更（SPEC-0007 第二批验收）
+
+- 不能再新建 `kind: agent` 的令牌（提示改用 AI 代理）；已有的在过期或吊销前照常可用，令牌列表标为"旧式 AI 令牌"，创建令牌的表单去掉了"类型"。
+- 诊断里"能做的动作"按演练判定，带 `require_plan` 的显示"需要审批"并标 `needs_plan`。
+- 审计页的主体链显示用户名和代理名（`GET /audit` 返回 `chain_names`），悬停看 ID。
+- AI 代理的配置示例用通知设置里的面板地址（`public_url`，没设时用浏览器地址）；Claude 桌面端的示例用绝对路径（它不展开 `~`）。
+- 所有弹出确认框、提示框改为不透明底色。
+
+### 新增（SPEC-0007 第二批：AI 代理、会话凭证、委托、诊断与脱敏）
+
+- **AI 代理**：`/agents` 增删改查（禁区 `agents:manage`，只有人能做），模板"AI 运维"（读；启动、重启、确认告警、暂停自动化每小时 10 次、同服务冷却 10 分钟；停止、改定义、删除、纳管先预览再审批；不能关闭接入通道）和"AI 观察员"（只读）。长期凭证 `ops_agt_`（默认 90 天，最长 1 年）只能 `POST /agents/session` 换会话凭证 `ops_ses_`（默认 1 小时，最长 8 小时，可收窄），其它接口 401 `agent_credential_needs_session`；可重新签发、吊销；吊销或删除时它换出的会话立刻失效（每次使用都查库）。迁移 7。
+- **委托**：人（本机套接字或浏览器会话）可以开一个委托给代理的会话，主体链 `user → agent → session`，有效权限是两者（及收窄语句）的交集；主体类型仍是 `agent`，永远拿不到禁区。本机套接字上带凭证的请求按凭证的主体处理。
+- **审计**：记录主体链，`GET /audit?chain=` 按链上任一成员筛选；新增导航 `09 审计`，显示主体链、命中的语句、计划哈希、审批人，可以按代理筛选。
+- **诊断**：`GET /units/{id}/diagnosis` 一次返回状态与意图、最近一次阶段变化、最近 5 次健康变化、最近 20 条事件、日志尾部 100 行（需要 `logs:read`，否则写明原因）、依赖与被依赖的状态、活动告警、最近的资源样本、调用者能做的动作。
+- **脱敏**（`internal/redact`）：日志、单元事件、事件流和诊断输出前替换本项目的凭证、`secrets.yaml` 的值、`Bearer`、`sk-`、`ghp_`、AWS Key、JWT 和 `password=`/`token=`/`secret=` 的值为 `[REDACTED:<类型>]`；`config.yaml` 的 `redact.patterns` 可追加。
+- 设置页新增"AI 代理"：列表（档位、凭证过期时间、最近一次会话、本小时用掉的预算），新建时只显示一次长期凭证并给出 `ops mcp` 配置示例（命令行、Claude 桌面端、本机委托）。词表升到版本 3。
+
+### 修复（SPEC-0007 第一批验收）
+
+- "待审批"的状态筛选改为可以用键盘操作的按钮（`aria-pressed`），手机宽度下换行不再溢出；顶栏"自动化"面板改为不透明底色。
+
+### 安全影响（SPEC-0007 第二批）
+
+- 新禁区 `agents:manage`；代理的会话无论谁委托，主体类型都是 `agent`，禁区检查不看主体链的起点（有测试覆盖管理员委托的情况）。
+- 长期凭证只能换会话；会话、凭证、代理、委托人每次请求都从库里校验，吊销立即生效。
+
+### 新增（SPEC-0007 第一批：条件、审批流、自动化总开关）
+
+- **授权语句的 `require_approval` 效果与六种条件**：`max_per_hour`（预算，按主体 × 语句的滑动一小时）、`cooldown_per_unit`、`max_units_per_job`、`time_window`（可跨午夜）、`source_ips`（`local` 指本机套接字）、`require_plan`（先 `dry_run` 拿 `plan.id`，10 分钟内带 `plan_id` 执行，计划内容变了是 `plan_stale`）。多条语句同时命中时 `deny` > `require_approval` > `allow`；条件不满足的拒绝写明原因码。预算和冷却持久化在 SQLite（迁移 6）。词表升到版本 2，追加 `approvals:decide`（禁区）和 `automation:pause`。
+- **审批流**：需要审批的变更生成 `pending_approval` 的 Job 和审批单（计划及哈希、主体链、理由、命中的语句，默认 30 分钟过期，`config.yaml` 的 `approvals.expiry` 可配 5 分钟到 24 小时）；`approval` 路由类别默认发 QQ，带 `public_url` 拼出的审批页链接；夜间免打扰时段内创建的审批单默认 8 小时过期（至少到早上汇总之后），早上推送一条"夜间待审批汇总"。只有人能批准或拒绝（令牌和 AI 得到 `403 forbidden_zone`）；批准时重新计算计划，变了就作废（`invalidated`，`plan_stale`）；拒绝要写理由；结果写进审计和 Job。接口 `GET /approvals`、`GET /approvals/{id}`、`POST /approvals/{id}/approve`、`POST /approvals/{id}/reject`，事件 `approval.created`、`approval.updated`。
+- **自动化总开关**：`GET /automation`、`POST /automation/pause`（任何持有 `automation:pause` 的主体）、`POST /automation/resume`（禁区）。暂停期间 `agent`、`token` 和告警处置主体的变更一律被拒绝（`automation_paused`），审批单不能批准、可以拒绝；状态持久化，面板重启后仍然暂停。事件 `automation.changed`。
+- **`POST /policy/explain`**：对一个假设的请求给出判定顺序每一步的结论、命中的语句和预算余量，与实际判定用同一段代码，不执行、不写审计。`GET /auth/me` 的 `effective_permissions` 增加 `usage`（预算余量、冷却中的服务）和 `automation_paused`。
+- **界面**：导航新增 `08 待审批`（角标是待审批数量，手机上在"更多"里），列表按状态筛选，详情页显示计划、主体链、理由、命中的语句，可以批准或带理由拒绝；顶栏新增"自动化"状态灯，点开可以暂停或恢复；暂停时整站显示横幅。
+
+### 安全影响（SPEC-0007 第一批）
+
+- 新增的禁区 `approvals:decide` 与已有的禁区一样写死在代码里：任何语句、模板、配置都不能把它给令牌或 AI；批准和拒绝接口在策略层之外还在 Job 引擎里再次检查主体是 `user`。
+- 路由层对会生成 Job 的接口只做"关卡"判定（禁区、显式拒绝、覆盖），条件、审批效果和总开关由 Job 引擎判定；不生成 Job 的变更接口命中 `require_approval` 时拒绝，不会被当作允许执行。
+
 ### 新增（SPEC-0006 修订，2026-12-01）
 
 - 哨兵新增**邮件渠道**（`type: email`，SMTP）：`security` 为 `tls`（默认 465）或 `starttls`（587），始终校验证书；`none` 只允许本机回环地址。密码（或授权码）用 `secret_ref` 引用。实现在 `internal/notify/email.go`，测试用 `internal/notify/smtptest` 假服务器；`cmd/fake-notify` 增加 `-smtp 127.0.0.1:7792`。

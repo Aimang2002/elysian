@@ -21,7 +21,16 @@ info:
     - Every operation carries `x-ops-permission`: the permission it needs (ADR-0014,
       `resource:action` from the vocabulary in `Permission`); `none` for operations every
       principal may use on itself. A route-level refusal is `forbidden` with
-      `details.permission`; a job-level refusal is `policy_denied`.
+      `details.permission`; a job-level refusal is `policy_denied`. Refusals carry a stable
+      `details.reason_code` when there is one (budget_exhausted, cooldown, blast_radius,
+      outside_time_window, source_ip, plan_required, plan_stale, automation_paused,
+      approval_not_supported, access_path_locked, ...). The forbidden zone (tokens:manage,
+      policy:manage, automation:resume, approvals:decide, agents:manage) is refused to every token and agent
+      with `forbidden_zone`.
+    - Changes a `require_approval` statement covers return 202 with a job in state
+      `pending_approval` and its `approval_id`; a user approves or rejects the ticket on the
+      web page (/approvals). With `require_plan`, run the change with `dry_run` first and send
+      the returned `plan.id` as `plan_id` within 10 minutes.
     - Unit ids are `<node>/<provider>/<name>` and appear in paths as three segments.
 servers:
   - url: /api/v1
@@ -42,6 +51,9 @@ tags:
   - name: dev
   - name: discovery
   - name: alerts
+  - name: approvals
+  - name: agents
+  - name: policy
 paths:
   /healthz:
     get:
@@ -269,6 +281,7 @@ paths:
       x-ops-permission: units:edit
       parameters:
         - {$ref: "#/components/parameters/DryRun"}
+        - {$ref: "#/components/parameters/PlanID"}
         - {$ref: "#/components/parameters/IdempotencyKey"}
         - {$ref: "#/components/parameters/Reason"}
       requestBody:
@@ -325,6 +338,7 @@ paths:
         - {name: restart, in: query, description: Restart the unit after saving if it is running., schema: {type: boolean, default: false}}
         - {name: confirm, in: query, description: "With restart=true on a protected unit: the unit name.", schema: {type: string}}
         - {$ref: "#/components/parameters/DryRun"}
+        - {$ref: "#/components/parameters/PlanID"}
         - {$ref: "#/components/parameters/IdempotencyKey"}
         - {$ref: "#/components/parameters/Reason"}
       requestBody:
@@ -352,6 +366,7 @@ paths:
       x-ops-permission: units:delete
       parameters:
         - {$ref: "#/components/parameters/DryRun"}
+        - {$ref: "#/components/parameters/PlanID"}
         - {$ref: "#/components/parameters/IdempotencyKey"}
         - {$ref: "#/components/parameters/Reason"}
         - {name: confirm, in: query, description: Unit name, required for protected units., schema: {type: string}}
@@ -381,6 +396,7 @@ paths:
       x-ops-permission: units:control
       parameters:
         - {$ref: "#/components/parameters/DryRun"}
+        - {$ref: "#/components/parameters/PlanID"}
         - {$ref: "#/components/parameters/IdempotencyKey"}
       requestBody:
         content:
@@ -412,6 +428,7 @@ paths:
       x-ops-permission: units:stop
       parameters:
         - {$ref: "#/components/parameters/DryRun"}
+        - {$ref: "#/components/parameters/PlanID"}
         - {$ref: "#/components/parameters/IdempotencyKey"}
       requestBody:
         content:
@@ -440,6 +457,7 @@ paths:
       x-ops-permission: units:control
       parameters:
         - {$ref: "#/components/parameters/DryRun"}
+        - {$ref: "#/components/parameters/PlanID"}
         - {$ref: "#/components/parameters/IdempotencyKey"}
       requestBody:
         content:
@@ -471,6 +489,7 @@ paths:
       x-ops-permission: units:stop
       parameters:
         - {$ref: "#/components/parameters/DryRun"}
+        - {$ref: "#/components/parameters/PlanID"}
         - {$ref: "#/components/parameters/IdempotencyKey"}
       requestBody:
         content:
@@ -497,6 +516,7 @@ paths:
       x-ops-permission: units:stop
       parameters:
         - {$ref: "#/components/parameters/DryRun"}
+        - {$ref: "#/components/parameters/PlanID"}
         - {$ref: "#/components/parameters/IdempotencyKey"}
       requestBody:
         content:
@@ -526,6 +546,7 @@ paths:
       x-ops-permission: units:stop
       parameters:
         - {$ref: "#/components/parameters/DryRun"}
+        - {$ref: "#/components/parameters/PlanID"}
         - {$ref: "#/components/parameters/IdempotencyKey"}
       requestBody:
         content:
@@ -554,6 +575,7 @@ paths:
       x-ops-permission: units:stop
       parameters:
         - {$ref: "#/components/parameters/DryRun"}
+        - {$ref: "#/components/parameters/PlanID"}
         - {$ref: "#/components/parameters/IdempotencyKey"}
       requestBody:
         content:
@@ -614,6 +636,7 @@ paths:
       x-ops-permission: units:control
       parameters:
         - {$ref: "#/components/parameters/DryRun"}
+        - {$ref: "#/components/parameters/PlanID"}
         - {$ref: "#/components/parameters/IdempotencyKey"}
       requestBody:
         required: true
@@ -1004,6 +1027,7 @@ paths:
         - {name: principal, in: query, description: Principal id (user id, token id or system component)., schema: {type: string}}
         - {name: unit, in: query, schema: {type: string}}
         - {name: job_id, in: query, description: Only the records of one job., schema: {type: string}}
+        - {name: chain, in: query, description: 'A member of the principal chain ("agent:a_1", "user:u_1"): everything done by it or through it.', schema: {type: string}}
         - {$ref: "#/components/parameters/Limit"}
         - {$ref: "#/components/parameters/Cursor"}
       responses:
@@ -1094,6 +1118,7 @@ paths:
         - {$ref: "#/components/parameters/Provider"}
         - {$ref: "#/components/parameters/Name"}
         - {$ref: "#/components/parameters/DryRun"}
+        - {$ref: "#/components/parameters/PlanID"}
         - {$ref: "#/components/parameters/IdempotencyKey"}
         - {$ref: "#/components/parameters/Reason"}
       requestBody:
@@ -1123,6 +1148,7 @@ paths:
         - {$ref: "#/components/parameters/Provider"}
         - {$ref: "#/components/parameters/Name"}
         - {$ref: "#/components/parameters/DryRun"}
+        - {$ref: "#/components/parameters/PlanID"}
         - {$ref: "#/components/parameters/IdempotencyKey"}
         - {$ref: "#/components/parameters/Reason"}
       responses:
@@ -1142,6 +1168,7 @@ paths:
         - {$ref: "#/components/parameters/Provider"}
         - {$ref: "#/components/parameters/Name"}
         - {$ref: "#/components/parameters/DryRun"}
+        - {$ref: "#/components/parameters/PlanID"}
         - {$ref: "#/components/parameters/IdempotencyKey"}
         - {$ref: "#/components/parameters/Reason"}
       responses:
@@ -1165,6 +1192,7 @@ paths:
       x-ops-permission: inbox:manage
       parameters:
         - {$ref: "#/components/parameters/DryRun"}
+        - {$ref: "#/components/parameters/PlanID"}
         - {$ref: "#/components/parameters/IdempotencyKey"}
       requestBody:
         required: true
@@ -1186,6 +1214,7 @@ paths:
       x-ops-permission: inbox:manage
       parameters:
         - {$ref: "#/components/parameters/DryRun"}
+        - {$ref: "#/components/parameters/PlanID"}
         - {$ref: "#/components/parameters/IdempotencyKey"}
       requestBody:
         required: true
@@ -1468,6 +1497,516 @@ paths:
         "401": {$ref: "#/components/responses/Error"}
         "403": {$ref: "#/components/responses/Error"}
         "404": {$ref: "#/components/responses/Error"}
+  /automation:
+    get:
+      operationId: getAutomation
+      tags: [policy]
+      summary: Read the automation switch
+      description: >-
+        Whether automation is paused (SPEC-0007 3.1), since when, by whom and why.
+        `applies_to_me` is true when the switch refuses the caller's own changes (agents, tokens
+        and alert runbooks; users are never paused).
+      x-ops-risk: R0
+      x-ops-permission: units:read
+      responses:
+        "200":
+          description: The switch.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Automation"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+  /automation/pause:
+    post:
+      operationId: pauseAutomation
+      tags: [policy]
+      summary: Pause all automation
+      description: >-
+        Pulls the handbrake: from now on every change requested by an agent, a token or an alert
+        runbook (system:alert/*) is refused with reason_code automation_paused, and no approval
+        ticket can be approved; users are not affected and reads go on. Any principal holding
+        automation:pause may pause (an AI too); only a user can resume. The state survives a
+        restart of the panel. Pausing a paused panel changes nothing.
+      x-ops-risk: R1
+      x-ops-permission: automation:pause
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                reason: {type: string, maxLength: 500}
+      responses:
+        "200":
+          description: The switch after the call.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Automation"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+  /automation/resume:
+    post:
+      operationId: resumeAutomation
+      tags: [policy]
+      summary: Resume automation
+      description: >-
+        Releases the handbrake. In the forbidden zone (automation:resume): only a user principal
+        may call it; tokens and agents get 403 forbidden_zone whatever they hold.
+      x-ops-risk: forbidden
+      x-ops-permission: automation:resume
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                reason: {type: string, maxLength: 500}
+      responses:
+        "200":
+          description: The switch after the call.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Automation"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+  /policy/explain:
+    post:
+      operationId: explainPolicy
+      tags: [policy]
+      summary: Explain a policy decision without acting
+      description: |
+        Decides a hypothetical request with the same code that decides real ones and returns each
+        step of the decision order (forbidden zone, deny, coverage, conditions, access path,
+        effect, automation switch), the statements by index with what they cover, the condition
+        that failed and their budgets and cooldowns ("4 of 10 left this hour"). Nothing is
+        executed and nothing is written to the audit.
+
+        `principal` defaults to the caller; only a user may name another one (a user, token or
+        agent by id). Name either a `permission` or a job `action` (unit.stop, ...); `targets`
+        are unit ids as given (a job counts its targets after expanding dependencies).
+        `dry_run: true` explains a dry run (require_plan is then satisfied); otherwise a request
+        without a valid plan is reported as plan_required, since plan_id is not checked here.
+        `source` overrides the client address for source_ips ("local" for the local socket).
+      x-ops-risk: R0
+      x-ops-permission: units:read
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/ExplainRequest"}
+      responses:
+        "200":
+          description: The decision and its trace.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Explanation"}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+  /approvals:
+    get:
+      operationId: listApprovals
+      tags: [approvals]
+      summary: List approval tickets
+      description: >-
+        Approval tickets newest first, optionally in given states (comma-separated: pending,
+        approved, rejected, expired, invalidated). A ticket is listed when the caller may read every
+        unit it touches. `counts.pending` is the number of tickets waiting (the navigation badge).
+      x-ops-risk: R0
+      x-ops-permission: jobs:read
+      parameters:
+        - {name: state, in: query, description: Comma-separated approval states., schema: {type: string}}
+        - {$ref: "#/components/parameters/Limit"}
+        - {$ref: "#/components/parameters/Cursor"}
+      responses:
+        "200":
+          description: A page of tickets.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, counts]
+                properties:
+                  items: {type: array, items: {$ref: "#/components/schemas/Approval"}}
+                  counts:
+                    type: object
+                    required: [pending]
+                    properties:
+                      pending: {type: integer}
+                  next_cursor: {type: string}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+  /approvals/{approval_id}:
+    get:
+      operationId: getApproval
+      tags: [approvals]
+      summary: Get one approval ticket
+      description: The ticket with its plan, principal chain, reason and matched statements, and its job.
+      x-ops-risk: R0
+      x-ops-permission: jobs:read
+      parameters:
+        - {name: approval_id, in: path, required: true, schema: {type: string}}
+      responses:
+        "200":
+          description: The ticket.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ApprovalDetail"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+  /approvals/{approval_id}/approve:
+    post:
+      operationId: approveApproval
+      tags: [approvals]
+      summary: Approve a ticket and run its job
+      description: |
+        Only a user can approve (approvals:decide is in the forbidden zone, and the check is fixed in
+        code): tokens and agents get 403 forbidden_zone. Refused with 409 conflict while
+        automation is paused (details.reason_code automation_paused; the ticket stays pending and
+        can still be rejected) and for a ticket that is not pending.
+
+        Before running, the plan is computed again: when its hash differs from the ticket's (a
+        unit changed state or definition since), the ticket becomes `invalidated` with
+        result_code plan_stale, its job is rejected and nothing runs (409, details.reason_code
+        plan_stale); the requester has to ask again. The access path level and the automation
+        switch are checked again; the budget is not charged again. On success the job is queued
+        and the answer carries the ticket and the job.
+      x-ops-risk: forbidden
+      x-ops-permission: approvals:decide
+      parameters:
+        - {name: approval_id, in: path, required: true, schema: {type: string}}
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                comment: {type: string, maxLength: 500}
+      responses:
+        "200":
+          description: Approved; the job is queued.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ApprovalDetail"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}
+  /approvals/{approval_id}/reject:
+    post:
+      operationId: rejectApproval
+      tags: [approvals]
+      summary: Reject a ticket
+      description: >-
+        Only a user can reject (403 forbidden_zone otherwise), with a reason (`comment`, required).
+        Rejecting works while automation is paused. The job is rejected with reason_code
+        approval_rejected; the requester learns it from GET /jobs/{id} or job.finished.
+      x-ops-risk: forbidden
+      x-ops-permission: approvals:decide
+      parameters:
+        - {name: approval_id, in: path, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [comment]
+              properties:
+                comment: {type: string, minLength: 1, maxLength: 500}
+      responses:
+        "200":
+          description: Rejected.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ApprovalDetail"}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}
+  /agents:
+    get:
+      operationId: listAgents
+      tags: [agents]
+      summary: List AI agents
+      description: >-
+        Agents with their template, current credential (never its secret), last session and the
+        budget used in the last hour, plus the agent templates (ai_ops, ai_observer) with their
+        statements. agents:manage is in the forbidden zone: only users.
+      x-ops-risk: forbidden
+      x-ops-permission: agents:manage
+      responses:
+        "200":
+          description: Agents.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, templates]
+                properties:
+                  items: {type: array, items: {$ref: "#/components/schemas/Agent"}}
+                  templates:
+                    type: array
+                    items:
+                      type: object
+                      required: [name, statements]
+                      properties:
+                        name: {type: string, enum: [ai_ops, ai_observer]}
+                        statements: {type: array, items: {$ref: "#/components/schemas/Statement"}}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+    post:
+      operationId: createAgent
+      tags: [agents]
+      summary: Create an AI agent
+      description: >-
+        Creates an agent principal with its statements (a template or custom, never more than the
+        creating user holds, never the forbidden zone) and its first long-lived credential
+        (`ops_agt_`, default 90 days, at most a year). The secret is in this response only; it can
+        only open sessions (POST /agents/session).
+      x-ops-risk: forbidden
+      x-ops-permission: agents:manage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/AgentRequest"}
+      responses:
+        "201":
+          description: Created; `secret` is shown only here.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/AgentCreated"}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}
+  /agents/session:
+    post:
+      operationId: createAgentSession
+      tags: [agents]
+      summary: Open an agent session
+      description: |
+        Returns an `ops_ses_` session secret (default 1h, at most 8h, never past the credential's
+        expiry), the only credential that calls the API for an agent.
+
+        - With the agent's long-lived credential (`Authorization: Bearer ops_agt_...`): a session
+          of that agent; principal chain `agent → session`.
+        - As a user (typically the local socket, from `ops mcp --agent NAME`): a delegated session
+          of the named `agent`; chain `user → agent → session`, and its permissions are the
+          intersection of the user's and the agent's. The principal is still the agent: it never
+          gets the forbidden zone.
+
+        `statements` narrow the session further (intersection). Every use is checked: revoking
+        the credential or deleting the agent ends its sessions at once.
+      x-ops-risk: R0
+      x-ops-permission: none
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                agent: {type: string, description: "The agent to delegate to (users only)."}
+                ttl: {type: string, description: "Lifetime such as 30m; default 1h, at most 8h."}
+                statements: {type: array, items: {$ref: "#/components/schemas/Statement"}}
+      responses:
+        "201":
+          description: The session; `secret` is shown only here.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [secret, id, agent, expires_at, principal]
+                properties:
+                  secret: {type: string}
+                  id: {type: string}
+                  agent: {type: string}
+                  expires_at: {type: string, format: date-time}
+                  principal: {$ref: "#/components/schemas/Principal"}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+  /agents/{name}:
+    parameters:
+      - {name: name, in: path, required: true, schema: {type: string}}
+    get:
+      operationId: getAgent
+      tags: [agents]
+      summary: Get one AI agent
+      description: The agent with its statements, credential and budget use.
+      x-ops-risk: forbidden
+      x-ops-permission: agents:manage
+      responses:
+        "200":
+          description: The agent.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Agent"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+    put:
+      operationId: updateAgent
+      tags: [agents]
+      summary: Change an AI agent
+      description: Replaces the description and the grant (template or statements); open sessions follow at once. The name cannot change.
+      x-ops-risk: forbidden
+      x-ops-permission: agents:manage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/AgentRequest"}
+      responses:
+        "200":
+          description: The agent.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Agent"}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+    delete:
+      operationId: deleteAgent
+      tags: [agents]
+      summary: Delete an AI agent
+      description: Deletes the agent; its credentials and all its sessions (delegated ones included) stop working at once.
+      x-ops-risk: forbidden
+      x-ops-permission: agents:manage
+      responses:
+        "204": {description: Deleted.}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+  /agents/{name}/credential:
+    parameters:
+      - {name: name, in: path, required: true, schema: {type: string}}
+    post:
+      operationId: rotateAgentCredential
+      tags: [agents]
+      summary: Issue a new long-lived credential
+      description: Revokes the agent's credentials and the sessions they opened, and issues a new `ops_agt_` credential (shown only here).
+      x-ops-risk: forbidden
+      x-ops-permission: agents:manage
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                expires_in: {type: string, description: "Default 2160h (90 days), at most 8760h."}
+      responses:
+        "201":
+          description: The agent with its new credential; `secret` is shown only here.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/AgentCreated"}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+    delete:
+      operationId: revokeAgentCredential
+      tags: [agents]
+      summary: Revoke the long-lived credential
+      description: Revokes the agent's credentials and every session they opened; delegated sessions of the local socket are not affected.
+      x-ops-risk: forbidden
+      x-ops-permission: agents:manage
+      responses:
+        "204": {description: Revoked.}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+  /units/{node}/{provider}/{name}/diagnosis:
+    parameters:
+      - {$ref: "#/components/parameters/Node"}
+      - {$ref: "#/components/parameters/Provider"}
+      - {$ref: "#/components/parameters/Name"}
+    get:
+      operationId: getUnitDiagnosis
+      tags: [observe]
+      summary: Everything needed to troubleshoot a unit
+      description: >-
+        One answer with the current and desired state, the last phase change, the last 5 health
+        changes, the last 20 events, the last 100 log lines (only with logs:read on the unit,
+        otherwise `logs_omitted` says why), the state of its dependencies and dependents, its
+        active alerts, the latest resource sample, and what the caller may do with it (the
+        /policy/explain summary per action, judged as a dry run; `needs_plan` marks a require_plan
+        statement). Every text is redacted ([REDACTED:kind]).
+      x-ops-risk: R0
+      x-ops-permission: units:read
+      responses:
+        "200":
+          description: The diagnosis.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Diagnosis"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+  /runbooks:
+    get:
+      operationId: listRunbooks
+      tags: [alerts]
+      summary: List the alert runbooks
+      description: >-
+        The runbooks of notify.yaml (SPEC-0007 3.6): which alert rules and units each acts on,
+        its actions and attempts, its cooldown, whether it is enabled (all are off by default),
+        and its last action. While an alert it matches fires, the panel itself acts under
+        system:alert/<rule> with a grant limited to the alert's unit and these actions, through
+        the policy layer; access path units are never acted on.
+      x-ops-risk: R0
+      x-ops-permission: alerts:read
+      responses:
+        "200":
+          description: The runbooks.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: {type: array, items: {$ref: "#/components/schemas/Runbook"}}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+  /runbooks/{name}:
+    put:
+      operationId: putRunbook
+      tags: [alerts]
+      summary: Turn a runbook on or off
+      description: Enables or disables one runbook (saved in notify.yaml). The definition itself is edited in notify.yaml.
+      x-ops-risk: R3
+      x-ops-permission: alerts:rules
+      parameters:
+        - {name: name, in: path, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [enabled]
+              additionalProperties: false
+              properties:
+                enabled: {type: boolean}
+      responses:
+        "200":
+          description: The runbook.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Runbook"}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
 components:
   securitySchemes:
     session:
@@ -1490,6 +2029,13 @@ components:
       in: query
       description: Only plan; nothing is executed or stored. The job comes back with state `planned`, the ordered plan and the policy decision.
       schema: {type: boolean, default: false}
+    PlanID:
+      name: plan_id
+      in: query
+      description: >-
+        The `plan.id` of the caller's own dry run of the same change from the last 10 minutes
+        (require_plan). Operations with a JSON body may send it there as `plan_id` instead.
+      schema: {type: string}
     IdempotencyKey:
       name: Idempotency-Key
       in: header
@@ -1533,7 +2079,7 @@ components:
     ErrorCode:
       type: string
       enum: [invalid_argument, validation_failed, not_found, already_exists, conflict, unit_busy,
-        dependency_cycle, idempotency_key_reused, unauthenticated, forbidden, policy_denied,
+        dependency_cycle, idempotency_key_reused, unauthenticated, agent_credential_needs_session, forbidden, forbidden_zone, policy_denied,
         approval_required, confirmation_required, csrf_token_invalid, login_locked, rate_limited,
         payload_too_large, unsupported, provider_unavailable, logs_unavailable, timeout, unavailable,
         internal]
@@ -1756,6 +2302,7 @@ components:
             other action.
         enable_boot: {type: boolean, description: "start only: also set spec.enabled to true (the job is then at least R2)."}
         disable_boot: {type: boolean, description: "stop only: also set spec.enabled to false."}
+        plan_id: {type: string, description: "The plan.id of the caller's dry run (require_plan)."}
         with_dependencies:
           type: boolean
           default: false
@@ -1892,6 +2439,7 @@ components:
         reason: {type: string, maxLength: 500}
         confirm: {type: string, description: Comma-separated names of the protected units included.}
         dry_run: {type: boolean}
+        plan_id: {type: string, description: "The plan.id of the caller's dry run (require_plan)."}
         with_dependencies:
           type: boolean
           default: false
@@ -1922,14 +2470,19 @@ components:
         template: {type: string, description: The token's template (read, operate, admin or custom).}
         statements: {type: array, items: {$ref: "#/components/schemas/Statement"}}
         channel: {type: string, enum: [local], description: Set only for the local unix socket channel.}
+        credential: {type: string, enum: [agent_credential, agent_session], description: "How an agent authenticated: its long-lived credential (only opens sessions) or a session."}
+        chain: {type: array, items: {type: string}, description: 'The principal chain as "kind:id": user → agent → session for a delegated session.'}
+        bounds: {type: array, items: {$ref: "#/components/schemas/Bound"}, description: Statements the own ones are intersected with (delegating user, session narrowing).}
     Decision:
       type: object
       required: [effect, policy, risk]
       properties:
         effect: {type: string, enum: [allow, deny, require_approval]}
         reason: {type: string}
+        reason_code: {type: string, description: Stable reason of a refusal (see the conventions above).}
         policy: {type: string}
         risk: {$ref: "#/components/schemas/Risk"}
+        statements: {type: array, items: {type: integer}, description: Indexes of the statements that decided (matched allow/require_approval statements, or the deny).}
     PlanStep:
       type: object
       required: [action]
@@ -1971,6 +2524,8 @@ components:
         layers: {type: array, items: {type: array, items: {$ref: "#/components/schemas/PlanStep"}}}
         risk: {$ref: "#/components/schemas/Risk"}
         requires_approval: {type: boolean}
+        id: {type: string, description: "Set on a dry run: send it as plan_id to execute this plan (require_plan) within 10 minutes."}
+        hash: {type: string, description: "The plan's content hash: action, targets after expansion, steps, options and each unit's state version (phase, intent, definition)."}
         confirm_required: {type: array, items: {type: string}, description: Protected units that need confirmation.}
         warnings:
           type: array
@@ -2029,7 +2584,8 @@ components:
           description: >-
             Set when the system created the job; clients localise it with `reason_params`.
             auto_repair (intent is running but the unit is stopped), unhealthy (message: the
-            health check output; on_unhealthy restart), boot (session).
+            health check output; on_unhealthy restart), boot (session), remediation (runbook, rule,
+            alert_id, attempt, attempts: an alert runbook acted, SPEC-0007 3.6).
         reason_params: {type: object, additionalProperties: {type: string}}
         state: {$ref: "#/components/schemas/JobState"}
         dry_run: {type: boolean}
@@ -2053,12 +2609,20 @@ components:
             timer: {type: string, description: "The provider's timer name, for example ops-restore-frpc."}
             at: {type: string, format: date-time, description: When it fires.}
         steps: {type: array, items: {$ref: "#/components/schemas/JobStep"}}
+        plan_id: {type: string, description: The plan_id the request named.}
+        approval_id: {type: string, description: The approval ticket of a job that needed one.}
         error:
           type: object
           properties:
             code: {$ref: "#/components/schemas/ErrorCode"}
             message: {type: string}
             hint: {type: string}
+            details:
+              type: object
+              additionalProperties: true
+              description: >-
+                `reason_code`: why the job was refused or not approved (approval_rejected,
+                approval_expired, plan_stale, automation_paused, budget_exhausted, ...).
         created_at: {type: string, format: date-time}
         started_at: {type: string, format: date-time}
         finished_at: {type: string, format: date-time}
@@ -2168,7 +2732,11 @@ components:
       required: [name]
       properties:
         name: {type: string, maxLength: 100}
-        kind: {type: string, enum: [token, agent], default: token}
+        kind:
+          type: string
+          enum: [token, agent]
+          default: token
+          description: "`agent` is refused since M5 (invalid_argument): AI access uses agents (POST /agents). Existing agent-kind tokens keep working until they expire or are revoked."
         template:
           type: string
           enum: [read, operate, admin, custom]
@@ -2196,13 +2764,13 @@ components:
       type: string
       description: >-
         A permission of the vocabulary (ADR-0014 section 1), "resource:action". The
-        vocabulary is versioned (`EffectivePermissions.version`); unknown names are refused
-        when a token is created, and the forbidden zone (tokens:manage, policy:manage,
-        automation:resume) can be held by no token or agent.
+        vocabulary is versioned (`EffectivePermissions.version`, 3 since M5); unknown names are
+        refused when a token is created, and the forbidden zone (tokens:manage, policy:manage,
+        automation:resume, approvals:decide, agents:manage) can be held by no token or agent.
       enum: ["units:read", "logs:read", "units:control", "units:stop", "units:edit",
         "units:delete", "inbox:manage", "groups:write", "access_path:close", "jobs:read",
         "boots:read", "alerts:read", "alerts:ack", "alerts:rules", "audit:read",
-        "tokens:manage", "policy:manage", "automation:resume"]
+        "tokens:manage", "policy:manage", "automation:resume", "approvals:decide", "automation:pause", "agents:manage"]
     PermissionResources:
       type: object
       description: The resource scope of a statement; exactly one of all, providers or units.
@@ -2215,15 +2783,17 @@ components:
       required: [permissions, resources, effect]
       description: >-
         One authorization statement (ADR-0014 section 2): permissions a principal holds (or
-        is refused) on a resource scope. An explicit deny wins over any allow; a request no
-        allow statement covers is refused.
+        is refused) on a resource scope. An explicit deny wins over any require_approval, and
+        require_approval over allow; a request no allow or require_approval statement covers
+        (with its conditions holding) is refused.
       properties:
         permissions: {type: array, minItems: 1, items: {$ref: "#/components/schemas/Permission"}}
         resources: {$ref: "#/components/schemas/PermissionResources"}
         effect:
           type: string
-          enum: [allow, deny]
-          description: "`require_approval` and conditions arrive in M5 and are refused until then."
+          enum: [allow, require_approval, deny]
+          description: "`allow` runs at once, `require_approval` waits for a user's approval (jobs only), `deny` refuses."
+        conditions: {$ref: "#/components/schemas/Conditions"}
     AccessInfo:
       type: object
       required: [path, level, closable]
@@ -2259,6 +2829,13 @@ components:
           type: string
           enum: [locked, confirm, off]
           description: The deployment's access path level for this principal (ADR-0013).
+        usage:
+          type: array
+          items: {$ref: "#/components/schemas/StatementUsage"}
+          description: Budget and cooldowns of the statements that have max_per_hour or cooldown_per_unit.
+        automation_paused: {type: boolean, description: Automation is paused and refuses this principal's changes.}
+        chain: {type: array, items: {type: string}}
+        bounds: {type: array, items: {$ref: "#/components/schemas/Bound"}, description: The effective permissions are the statements intersected with every bound.}
     TokenCreated:
       allOf:
         - {$ref: "#/components/schemas/Token"}
@@ -2501,6 +3078,281 @@ components:
         job_id: {type: string}
         request_id: {type: string}
         details: {type: object, additionalProperties: true}
+        chain_names:
+          type: object
+          additionalProperties: {type: string}
+          description: 'Display names of the principal chain members, keyed by "kind:id" (GET /audit).'
+    Conditions:
+      type: object
+      additionalProperties: false
+      description: >-
+        Conditions of an allow or require_approval statement (ADR-0014 section 2, SPEC-0007 3.1).
+        A statement whose conditions do not hold does not match; when no statement matches, the
+        refusal's details.reason_code names the condition (budget_exhausted, cooldown,
+        blast_radius, outside_time_window, source_ip, plan_required, plan_stale). Budget,
+        cooldown, blast radius and require_plan only apply to changes (R1 and above).
+      properties:
+        max_per_hour: {type: integer, minimum: 1, maximum: 10000, description: Changes per principal and statement in a sliding hour; dry runs and refusals do not count.}
+        cooldown_per_unit: {type: string, description: "After a change of a unit, wait this long (e.g. 10m, at most 24h) before this statement allows another change of it."}
+        max_units_per_job: {type: integer, minimum: 1, maximum: 10000, description: Units one request touches after dependencies are expanded.}
+        time_window:
+          type: object
+          required: [from, to]
+          description: In the panel's time zone; may cross midnight (it then belongs to the day it starts).
+          properties:
+            days: {type: array, items: {type: string, enum: [mon, tue, wed, thu, fri, sat, sun]}}
+            from: {type: string, description: HH:MM}
+            to: {type: string, description: HH:MM}
+        source_ips: {type: array, items: {type: string}, description: Addresses or CIDRs; "local" is the local unix socket and matches nothing else.}
+        require_plan: {type: boolean, description: "An execution must carry the plan_id of the principal's own dry run from the last 10 minutes, with unchanged content."}
+    StatementUsage:
+      type: object
+      required: [index, used]
+      description: A statement's budget and cooldowns for the caller.
+      properties:
+        index: {type: integer}
+        max_per_hour: {type: integer}
+        used: {type: integer, description: Changes charged in the last hour.}
+        remaining: {type: integer}
+        resets_at: {type: string, format: date-time, description: When the oldest counted change leaves the hour.}
+        cooldown_per_unit: {type: string}
+        cooling:
+          type: array
+          items:
+            type: object
+            required: [unit, until]
+            properties:
+              unit: {type: string}
+              until: {type: string, format: date-time}
+    Automation:
+      type: object
+      required: [paused, applies_to_me]
+      properties:
+        paused: {type: boolean}
+        since: {type: string, format: date-time}
+        by: {type: string, description: '"kind:id" of who paused or last resumed it.'}
+        by_name: {type: string}
+        reason: {type: string}
+        applies_to_me: {type: boolean, description: The switch refuses the caller's changes right now.}
+    ExplainRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        principal:
+          type: object
+          required: [kind, id]
+          properties:
+            kind: {type: string, enum: [user, token, agent]}
+            id: {type: string}
+        permission: {$ref: "#/components/schemas/Permission"}
+        action: {type: string, description: A job action (unit.start, unit.stop, ...); its permission is used when none is named.}
+        targets: {type: array, items: {type: string}}
+        dry_run: {type: boolean}
+        source: {type: string}
+    ExplainStep:
+      type: object
+      required: [step, name, result]
+      properties:
+        step: {type: integer, minimum: 1, maximum: 7}
+        name: {type: string, enum: [forbidden_zone, deny, coverage, conditions, access_path, effect, automation]}
+        result: {type: string, enum: [pass, deny, skip, allow, require_approval]}
+        detail: {type: string}
+        reason_code: {type: string}
+    StatementTrace:
+      type: object
+      required: [index, effect, holds, matched]
+      properties:
+        index: {type: integer}
+        effect: {type: string, enum: [allow, deny, require_approval]}
+        holds: {type: boolean, description: The statement names the permission.}
+        covers: {type: array, items: {type: string}}
+        matched: {type: boolean}
+        failed: {type: string, description: Reason code of the condition that did not hold.}
+        usage: {$ref: "#/components/schemas/StatementUsage"}
+    Explanation:
+      type: object
+      required: [decision, steps, statements, principal]
+      properties:
+        decision: {$ref: "#/components/schemas/Decision"}
+        steps: {type: array, items: {$ref: "#/components/schemas/ExplainStep"}}
+        statements: {type: array, items: {$ref: "#/components/schemas/StatementTrace"}}
+        principal: {$ref: "#/components/schemas/Principal"}
+    ApprovalState: {type: string, enum: [pending, approved, rejected, expired, invalidated]}
+    Approval:
+      type: object
+      required: [id, job_id, state, principal, chain, action, targets, plan_hash, statements, risk, created_at, expires_at]
+      description: >-
+        An approval ticket (SPEC-0007 3.2): a change a require_approval statement sent to a user.
+        Its job stays pending_approval until a user approves (the job runs), rejects, or the ticket
+        expires (default 30 minutes; 8 hours for tickets created in the notification quiet hours,
+        and at least until the morning summary).
+      properties:
+        id: {type: string}
+        job_id: {type: string}
+        state: {$ref: "#/components/schemas/ApprovalState"}
+        principal: {$ref: "#/components/schemas/Principal"}
+        chain: {type: array, items: {type: string}, description: 'The principal chain as "kind:id", the requester last.'}
+        reason: {type: string}
+        action: {type: string}
+        targets: {type: array, items: {type: string}}
+        objects: {type: array, items: {$ref: "#/components/schemas/ObjectRef"}}
+        plan: {$ref: "#/components/schemas/Plan"}
+        plan_hash: {type: string}
+        statements:
+          type: array
+          items:
+            type: object
+            required: [index, statement]
+            properties:
+              index: {type: integer}
+              statement: {$ref: "#/components/schemas/Statement"}
+        risk: {$ref: "#/components/schemas/Risk"}
+        request: {type: object, additionalProperties: true, description: The change that runs once approved.}
+        created_at: {type: string, format: date-time}
+        expires_at: {type: string, format: date-time}
+        night: {type: boolean, description: Created in the quiet hours; its reminder waited for the morning summary.}
+        decided_at: {type: string, format: date-time}
+        decided_by: {$ref: "#/components/schemas/Principal"}
+        comment: {type: string, description: The reason given with the decision.}
+        result_code:
+          type: string
+          description: >-
+            approval_rejected, approval_expired, or why an approved ticket was invalidated
+            (plan_stale, access_path_locked, access_path_needs_permission).
+    ApprovalDetail:
+      type: object
+      required: [approval]
+      properties:
+        approval: {$ref: "#/components/schemas/Approval"}
+        job: {$ref: "#/components/schemas/Job"}
+    Bound:
+      type: object
+      required: [label, statements]
+      description: One side of an intersection (a delegating user's statements, a session's narrowing).
+      properties:
+        label: {type: string}
+        statements: {type: array, items: {$ref: "#/components/schemas/Statement"}}
+    AgentRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        name: {type: string, description: "Lowercase letters, digits and -, at most 63; fixed after creation."}
+        description: {type: string, maxLength: 500}
+        template: {type: string, enum: [ai_ops, ai_observer, custom]}
+        statements: {type: array, items: {$ref: "#/components/schemas/Statement"}, description: The grant; overrides the template.}
+        expires_in: {type: string, description: "Credential lifetime (create only): default 2160h, at most 8760h."}
+    AgentCredential:
+      type: object
+      required: [id, agent_id, created_at, expires_at]
+      properties:
+        id: {type: string}
+        agent_id: {type: string}
+        created_at: {type: string, format: date-time}
+        expires_at: {type: string, format: date-time}
+        last_used_at: {type: string, format: date-time}
+        last_used_ip: {type: string}
+    Agent:
+      type: object
+      required: [id, name, template, statements, created_at, used_this_hour]
+      properties:
+        id: {type: string}
+        name: {type: string}
+        description: {type: string}
+        template: {type: string, description: "ai_ops, ai_observer or custom."}
+        statements: {type: array, items: {$ref: "#/components/schemas/Statement"}}
+        created_by: {type: string}
+        created_at: {type: string, format: date-time}
+        updated_at: {type: string, format: date-time}
+        credential: {$ref: "#/components/schemas/AgentCredential"}
+        last_session_at: {type: string, format: date-time}
+        used_this_hour: {type: integer, description: Changes charged to its statements in the last hour.}
+        usage: {type: array, items: {$ref: "#/components/schemas/StatementUsage"}}
+    AgentCreated:
+      allOf:
+        - {$ref: "#/components/schemas/Agent"}
+        - type: object
+          required: [secret]
+          properties:
+            secret: {type: string, description: The ops_agt_ credential; shown only once.}
+    Diagnosis:
+      type: object
+      required: [unit, provider, status, intent, enabled, health_history, events, dependencies, dependents, alerts, actions, generated_at]
+      properties:
+        unit: {type: string}
+        title: {type: string}
+        provider: {type: string}
+        status: {$ref: "#/components/schemas/Status"}
+        intent: {$ref: "#/components/schemas/Intent"}
+        enabled: {type: boolean}
+        last_change: {$ref: "#/components/schemas/Event"}
+        health_history: {type: array, items: {$ref: "#/components/schemas/Event"}, description: The last 5 health changes (unit.health_changed).}
+        events: {type: array, items: {$ref: "#/components/schemas/Event"}}
+        logs: {type: array, items: {$ref: "#/components/schemas/LogLine"}}
+        logs_omitted: {type: string}
+        dependencies:
+          type: array
+          items: {$ref: "#/components/schemas/DiagnosisDependency"}
+        dependents:
+          type: array
+          items: {$ref: "#/components/schemas/DiagnosisDependency"}
+        alerts: {type: array, items: {$ref: "#/components/schemas/Alert"}}
+        resources: {$ref: "#/components/schemas/StatsSample"}
+        actions:
+          type: array
+          items:
+            type: object
+            required: [action, permission, effect]
+            properties:
+              action: {type: string}
+              permission: {$ref: "#/components/schemas/Permission"}
+              effect: {type: string, enum: [allow, deny, require_approval], description: Judged as a dry run.}
+              needs_plan: {type: boolean, description: The execution must carry the plan_id of a dry run (require_plan).}
+              reason_code: {type: string}
+              reason: {type: string}
+        generated_at: {type: string, format: date-time}
+    DiagnosisDependency:
+      type: object
+      required: [unit, exists]
+      properties:
+        unit: {type: string}
+        exists: {type: boolean}
+        phase: {$ref: "#/components/schemas/Phase"}
+        sync: {$ref: "#/components/schemas/Sync"}
+        health: {type: string}
+    Runbook:
+      type: object
+      required: [name, rules, actions, enabled, cooldown_effective]
+      properties:
+        name: {type: string}
+        rules: {type: array, items: {type: string}}
+        units: {type: array, items: {type: string}}
+        providers: {type: array, items: {type: string}}
+        all: {type: boolean}
+        actions:
+          type: array
+          items:
+            type: object
+            required: [action]
+            properties:
+              action: {type: string, enum: [restart, start]}
+              max_attempts: {type: integer, minimum: 1, maximum: 5}
+              wait_before: {type: string}
+        cooldown: {type: string}
+        cooldown_effective: {type: string, description: The cooldown with the default (10m) applied.}
+        enabled: {type: boolean}
+        last_run:
+          type: object
+          required: [time, alert_id, unit, action, attempt, attempts, result]
+          properties:
+            time: {type: string, format: date-time}
+            alert_id: {type: string}
+            unit: {type: string}
+            action: {type: string}
+            attempt: {type: integer}
+            attempts: {type: integer}
+            result: {type: string, enum: [submitted, succeeded, failed, refused, exhausted]}
+            reason_code: {type: string}
+            job_id: {type: string}
     Severity: {type: string, enum: [info, warning, critical]}
     AlertState: {type: string, enum: [pending, firing, acknowledged, resolved]}
     Alert:
@@ -2549,11 +3401,11 @@ components:
         id: {type: integer}
         alert_id: {type: string}
         time: {type: string, format: date-time}
-        kind: {type: string, enum: [pending, fired, notified, notify_failed, held, no_channel, channel_skipped, suppressed, silenced, escalated, acknowledged, resolved]}
+        kind: {type: string, enum: [pending, fired, notified, notify_failed, held, no_channel, channel_skipped, suppressed, silenced, escalated, acknowledged, resolved, remediation, remediation_failed, remediation_refused, remediation_exhausted]}
         channel: {type: string}
         reminder: {type: boolean}
         recovery: {type: boolean}
-        detail: {type: string, description: "notify_failed: the error (never a secret); channel_skipped: disabled, invalid, secrets_file, secret_missing, dependency_missing, dependency_down, undefined; no_channel: no_route or no_available_channel."}
+        detail: {type: string, description: "notify_failed: the error (never a secret); channel_skipped: disabled, invalid, secrets_file, secret_missing, dependency_missing, dependency_down, undefined; no_channel: no_route or no_available_channel; remediation*: \"action|attempt|attempts|job id or reason code\" (SPEC-0007 3.6)."}
         actor: {type: string}
     AlertRule:
       type: object

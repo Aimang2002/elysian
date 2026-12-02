@@ -146,8 +146,10 @@ type AuditQuery struct {
 	PrincipalID string
 	Unit        UnitID
 	JobID       string
-	BeforeID    int64
-	Limit       int
+	// Chain matches any member of the principal chain ("agent:a_1").
+	Chain    string
+	BeforeID int64
+	Limit    int
 }
 
 // AuditLog persists audit records.
@@ -271,5 +273,6 @@ type StateStore interface {
 	UserStore
 	SessionStore
 	TokenStore
+	AgentStore
 	Close() error
 }

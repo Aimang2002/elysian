@@ -284,6 +284,107 @@ type NotifyConfig struct {
 	QuietHours QuietHours           `yaml:"quiet_hours" json:"quiet_hours"`
 	// SentinelNote describes the external sentinel (display only).
 	SentinelNote string `yaml:"sentinel_note,omitempty" json:"sentinel_note"`
+	// Runbooks are the automatic remediations of alerts (SPEC-0007 3.6);
+	// every one is off until enabled.
+	Runbooks []Runbook `yaml:"runbooks,omitempty" json:"runbooks"`
+}
+
+// Runbook binds alert rules to automatic actions on the units they are
+// about (SPEC-0007 3.6). While an alert it matches fires, the panel acts
+// itself under system:alert/<rule> with a grant limited to the alert's
+// unit and these actions, through the job engine and the policy layer.
+type Runbook struct {
+	Name  string   `yaml:"name" json:"name"`
+	Rules []string `yaml:"rules" json:"rules"`
+	// The units it may act on: unit ids, whole providers, or all.
+	Units     []string `yaml:"units,omitempty" json:"units,omitempty"`
+	Providers []string `yaml:"providers,omitempty" json:"providers,omitempty"`
+	All       bool     `yaml:"all,omitempty" json:"all,omitempty"`
+	// Actions run in order, each up to MaxAttempts times.
+	Actions []RunbookAction `yaml:"actions" json:"actions"`
+	// Cooldown: after an automatic action on a unit, none follows for
+	// this long (default 10m), also across alerts: the policy layer's
+	// cooldown_per_unit, so a unit that keeps failing is not restarted in
+	// a loop. Attempts of one alert wait at least this long apart.
+	Cooldown core.Duration `yaml:"cooldown,omitempty" json:"cooldown,omitempty"`
+	Enabled  bool          `yaml:"enabled" json:"enabled"`
+}
+
+// RunbookAction is one step of a runbook.
+type RunbookAction struct {
+	// Action is restart or start (units:control); nothing that closes a
+	// unit can be automatic.
+	Action      string        `yaml:"action" json:"action"`
+	MaxAttempts int           `yaml:"max_attempts,omitempty" json:"max_attempts,omitempty"`
+	WaitBefore  core.Duration `yaml:"wait_before,omitempty" json:"wait_before,omitempty"`
+}
+
+// DefaultRunbookCooldown is a runbook's cooldown when it sets none.
+const DefaultRunbookCooldown = 10 * time.Minute
+
+// cooldown is the runbook's cooldown with the default applied.
+func (b Runbook) cooldown() time.Duration {
+	if b.Cooldown.D() > 0 {
+		return b.Cooldown.D()
+	}
+	return DefaultRunbookCooldown
+}
+
+// steps flattens the actions into attempts: one entry per attempt.
+func (b Runbook) steps() []RunbookAction {
+	var out []RunbookAction
+	for _, a := range b.Actions {
+		n := a.MaxAttempts
+		if n <= 0 {
+			n = 1
+		}
+		for i := 0; i < n; i++ {
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
+// covers reports whether the runbook may act on the unit.
+func (b Runbook) covers(id core.UnitID) bool {
+	return !id.IsZero() && (b.All || slices.Contains(b.Units, id.String()) || slices.Contains(b.Providers, id.Provider))
+}
+
+// validateRunbooks checks the runbooks of notify.yaml.
+func validateRunbooks(list []Runbook) error {
+	names := map[string]bool{}
+	for _, b := range list {
+		if b.Name == "" || names[b.Name] || strings.ContainsAny(b.Name, " /\t\n") {
+			return core.Errorf(core.CodeInvalidArgument, "runbook name %q is empty, invalid or listed twice", b.Name)
+		}
+		names[b.Name] = true
+		if len(b.Rules) == 0 {
+			return core.Errorf(core.CodeInvalidArgument, "runbook %s: name at least one alert rule", b.Name)
+		}
+		if len(b.Actions) == 0 {
+			return core.Errorf(core.CodeInvalidArgument, "runbook %s: name at least one action", b.Name)
+		}
+		for _, u := range b.Units {
+			if _, err := core.ParseUnitID(u); err != nil {
+				return core.Errorf(core.CodeInvalidArgument, "runbook %s: unit %q is not a unit id", b.Name, u)
+			}
+		}
+		if d := b.Cooldown.D(); d < 0 || d > 24*time.Hour {
+			return core.Errorf(core.CodeInvalidArgument, "runbook %s: cooldown must be between 0 and 24h", b.Name)
+		}
+		for _, a := range b.Actions {
+			if a.Action != "restart" && a.Action != "start" {
+				return core.Errorf(core.CodeInvalidArgument, "runbook %s: action %q (only restart and start can be automatic)", b.Name, a.Action)
+			}
+			if a.MaxAttempts < 0 || a.MaxAttempts > 5 {
+				return core.Errorf(core.CodeInvalidArgument, "runbook %s: max_attempts must be between 1 and 5", b.Name)
+			}
+			if d := a.WaitBefore.D(); d < 0 || d > time.Hour {
+				return core.Errorf(core.CodeInvalidArgument, "runbook %s: wait_before must be between 0 and 1h", b.Name)
+			}
+		}
+	}
+	return nil
 }
 
 // DefaultNotifyConfig is used when notify.yaml does not exist: QQ plus the
@@ -302,7 +403,12 @@ func DefaultNotifyConfig() NotifyConfig {
 			{Name: "critical", Match: core.RouteMatch{Severities: []core.Severity{core.SeverityCritical}}, Channels: []string{"qq", "bark", "serverchan"}},
 			{Name: "warning", Match: core.RouteMatch{Severities: []core.Severity{core.SeverityWarning}}, Channels: []string{"qq"}},
 			{Name: "boot-report", Match: core.RouteMatch{Rules: []string{RuleBootReport}}, Channels: []string{"qq"}},
+			{Name: "approval", Match: core.RouteMatch{Rules: []string{RuleApproval}}, Channels: []string{"qq"}},
 		},
+		// The runbook of SPEC-0007 3.6, off and acting on no unit until the
+		// owner names one and enables it.
+		Runbooks: []Runbook{{Name: "restart-once", Rules: []string{RuleUnitDown, RuleUnitUnhealthy}, Units: []string{},
+			Actions: []RunbookAction{{Action: "restart", MaxAttempts: 1, WaitBefore: core.Duration(2 * time.Minute)}}}},
 		QuietHours: QuietHours{Enabled: true, Start: "23:00", End: "08:00"},
 	}
 }
@@ -328,6 +434,14 @@ func loadNotifyConfig(home string) (NotifyConfig, error) {
 	}
 	if _, _, err := parseQuiet(c.QuietHours); err != nil {
 		return DefaultNotifyConfig(), fmt.Errorf("%s: %w", NotifyFileName, err)
+	}
+	if err := validateRunbooks(c.Runbooks); err != nil {
+		// Fail closed: a broken runbook section turns every runbook off.
+		c.Runbooks = nil
+		return c, fmt.Errorf("%s: runbooks: %w", NotifyFileName, err)
+	}
+	if c.Runbooks == nil {
+		c.Runbooks = []Runbook{}
 	}
 	return c, nil
 }
@@ -456,5 +570,5 @@ func validateNotify(c NotifyConfig, kinds map[string]core.NotifierFactory, chann
 	if _, _, err := parseQuiet(c.QuietHours); err != nil {
 		return err
 	}
-	return nil
+	return validateRunbooks(c.Runbooks)
 }

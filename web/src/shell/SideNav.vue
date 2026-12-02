@@ -8,6 +8,7 @@ import { useI18n } from 'vue-i18n'
 import { RouterLink, useRoute } from 'vue-router'
 
 import { useAlertsStore } from '@/stores/alerts'
+import { useApprovalsStore } from '@/stores/approvals'
 import { useDiscoveryStore } from '@/stores/discovery'
 import { useMetaStore } from '@/stores/meta'
 import { useUnitsStore } from '@/stores/units'
@@ -18,6 +19,7 @@ const { t } = useI18n()
 const route = useRoute()
 const discovery = useDiscoveryStore()
 const alerts = useAlertsStore()
+const approvals = useApprovalsStore()
 const units = useUnitsStore()
 const meta = useMetaStore()
 
@@ -29,6 +31,7 @@ const badges = computed<Partial<Record<NavName, number>>>(() => ({
   overview: units.counts.attention,
   inbox: discovery.count,
   alerts: alerts.counts.unacknowledged,
+  approvals: approvals.pending,
 }))
 </script>
 

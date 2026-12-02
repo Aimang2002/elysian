@@ -123,7 +123,7 @@ func TestDecisionChain(t *testing.T) {
 	if d.Risk != core.RiskR3 {
 		t.Fatalf("risk %s", d.Risk)
 	}
-	if _, ok := NewRegistry(core.AccessPathConfirm).Get(BuiltinName); !ok {
+	if _, ok := NewRegistry(Builtin{AccessPath: AccessPath(core.AccessPathConfirm)}).Get(BuiltinName); !ok {
 		t.Fatal("builtin not registered")
 	}
 }

@@ -59,6 +59,27 @@ type Principal struct {
 	// Channel is "local" for requests over the local unix socket
 	// (SPEC-0005 3.3); never set for TCP requests.
 	Channel string `json:"channel,omitempty"`
+	// Credential says which kind of credential authenticated an agent:
+	// CredentialAgent (long-lived, may only open sessions) or
+	// CredentialSession (SPEC-0007 3.3).
+	Credential string `json:"credential,omitempty"`
+	// Chain is the principal chain as "kind:id": a delegated session is
+	// user → agent → session, a credential's session agent → session.
+	Chain []string `json:"chain,omitempty"`
+	// Bounds limit what the principal's own statements allow: its
+	// effective permissions are the intersection (delegation, narrowed
+	// sessions). The principal's kind decides the forbidden zone: an
+	// agent acting for a user is still an agent.
+	Bounds []Bound `json:"bounds,omitempty"`
+}
+
+// ChainList is the principal chain for display and audit filtering:
+// the chain, or the principal itself.
+func (p Principal) ChainList() []string {
+	if len(p.Chain) > 0 {
+		return p.Chain
+	}
+	return []string{p.String()}
 }
 
 // ChannelLocal marks requests that came in over $OPS_HOME/run/ops.sock

@@ -229,7 +229,7 @@ func TestScopesAndPolicy(t *testing.T) {
 	if j := op.submit("POST", "/units/local/process/svc/actions/start", map[string]any{"reason": "operate"}, nil); j["state"] != "succeeded" {
 		t.Fatalf("operate start: %v", j)
 	}
-	agent := e.client(e.token(core.ScopeAdmin, core.TokenKindAgent))
+	agent := e.client(e.legacyAgentToken())
 	if r := agent.do("GET", "/tokens", nil, nil); r.status != 403 {
 		t.Fatalf("agent token management: %d", r.status)
 	}

@@ -29,6 +29,9 @@ export const EVENT_TYPES = [
   'alert.resolved',
   'alert.suppressed',
   'notify.failed',
+  'approval.created',
+  'approval.updated',
+  'automation.changed',
 ] as const
 
 export const RESET_EVENT = 'stream.reset'

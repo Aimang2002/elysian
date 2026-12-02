@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // Creating a token, laid out like GitHub's fine-grained tokens (SPEC-0005
-// 3.3): name, kind, expiry, a template, one row per permission of the
+// 3.3): name, expiry (AI agents have their own section), a template, one row per permission of the
 // vocabulary, and the resource scope. Picking a template fills the rows;
 // changing a row (or the scope) makes the token "custom". The secret is
 // never kept here: the caller shows it once.
@@ -54,7 +54,6 @@ type Scope = 'all' | 'providers' | 'units'
 type PermMap = Record<string, boolean>
 
 const name = ref('')
-const kind = ref<'token' | 'agent'>('token')
 const expiry = ref('720h')
 const customDays = ref(30)
 const never = ref(false)
@@ -124,7 +123,6 @@ watch(
   (open) => {
     if (!open) return
     name.value = ''
-    kind.value = 'token'
     expiry.value = '720h'
     customDays.value = 30
     never.value = false
@@ -172,7 +170,7 @@ async function submit(): Promise<void> {
   if (!never.value && !ttl) return void (error.value = t('settings.expiryRequired'))
   const req: TokenCreateRequest = {
     name: name.value.trim(),
-    kind: kind.value,
+    kind: 'token',
     ...(never.value ? { never_expires: true, confirm_never_expires: true } : { expires_in: ttl }),
   }
   if (effectiveTemplate.value === 'custom') {
@@ -208,13 +206,6 @@ async function submit(): Promise<void> {
     <NForm class="token-form" @submit.prevent="submit">
       <NFormItem :label="t('settings.tokenName')">
         <NInput v-model:value="name" maxlength="100" :placeholder="t('settings.tokenNamePlaceholder')" />
-      </NFormItem>
-
-      <NFormItem :label="t('settings.tokenKind')">
-        <NRadioGroup v-model:value="kind">
-          <NRadioButton value="token">{{ t('settings.tokenKinds.token') }}</NRadioButton>
-          <NRadioButton value="agent">{{ t('settings.tokenKinds.agent') }}</NRadioButton>
-        </NRadioGroup>
       </NFormItem>
 
       <NFormItem :label="t('settings.expires')">

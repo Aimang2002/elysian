@@ -1209,6 +1209,362 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/automation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read the automation switch
+         * @description Whether automation is paused (SPEC-0007 3.1), since when, by whom and why. `applies_to_me` is true when the switch refuses the caller's own changes (agents, tokens and alert runbooks; users are never paused).
+         */
+        get: operations["getAutomation"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/automation/pause": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Pause all automation
+         * @description Pulls the handbrake: from now on every change requested by an agent, a token or an alert runbook (system:alert/*) is refused with reason_code automation_paused, and no approval ticket can be approved; users are not affected and reads go on. Any principal holding automation:pause may pause (an AI too); only a user can resume. The state survives a restart of the panel. Pausing a paused panel changes nothing.
+         */
+        post: operations["pauseAutomation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/automation/resume": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Resume automation
+         * @description Releases the handbrake. In the forbidden zone (automation:resume): only a user principal may call it; tokens and agents get 403 forbidden_zone whatever they hold.
+         */
+        post: operations["resumeAutomation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/policy/explain": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Explain a policy decision without acting
+         * @description Decides a hypothetical request with the same code that decides real ones and returns each
+         *     step of the decision order (forbidden zone, deny, coverage, conditions, access path,
+         *     effect, automation switch), the statements by index with what they cover, the condition
+         *     that failed and their budgets and cooldowns ("4 of 10 left this hour"). Nothing is
+         *     executed and nothing is written to the audit.
+         *
+         *     `principal` defaults to the caller; only a user may name another one (a user, token or
+         *     agent by id). Name either a `permission` or a job `action` (unit.stop, ...); `targets`
+         *     are unit ids as given (a job counts its targets after expanding dependencies).
+         *     `dry_run: true` explains a dry run (require_plan is then satisfied); otherwise a request
+         *     without a valid plan is reported as plan_required, since plan_id is not checked here.
+         *     `source` overrides the client address for source_ips ("local" for the local socket).
+         */
+        post: operations["explainPolicy"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/approvals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List approval tickets
+         * @description Approval tickets newest first, optionally in given states (comma-separated: pending, approved, rejected, expired, invalidated). A ticket is listed when the caller may read every unit it touches. `counts.pending` is the number of tickets waiting (the navigation badge).
+         */
+        get: operations["listApprovals"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/approvals/{approval_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get one approval ticket
+         * @description The ticket with its plan, principal chain, reason and matched statements, and its job.
+         */
+        get: operations["getApproval"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/approvals/{approval_id}/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Approve a ticket and run its job
+         * @description Only a user can approve (approvals:decide is in the forbidden zone, and the check is fixed in
+         *     code): tokens and agents get 403 forbidden_zone. Refused with 409 conflict while
+         *     automation is paused (details.reason_code automation_paused; the ticket stays pending and
+         *     can still be rejected) and for a ticket that is not pending.
+         *
+         *     Before running, the plan is computed again: when its hash differs from the ticket's (a
+         *     unit changed state or definition since), the ticket becomes `invalidated` with
+         *     result_code plan_stale, its job is rejected and nothing runs (409, details.reason_code
+         *     plan_stale); the requester has to ask again. The access path level and the automation
+         *     switch are checked again; the budget is not charged again. On success the job is queued
+         *     and the answer carries the ticket and the job.
+         */
+        post: operations["approveApproval"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/approvals/{approval_id}/reject": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reject a ticket
+         * @description Only a user can reject (403 forbidden_zone otherwise), with a reason (`comment`, required). Rejecting works while automation is paused. The job is rejected with reason_code approval_rejected; the requester learns it from GET /jobs/{id} or job.finished.
+         */
+        post: operations["rejectApproval"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agents": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List AI agents
+         * @description Agents with their template, current credential (never its secret), last session and the budget used in the last hour, plus the agent templates (ai_ops, ai_observer) with their statements. agents:manage is in the forbidden zone: only users.
+         */
+        get: operations["listAgents"];
+        put?: never;
+        /**
+         * Create an AI agent
+         * @description Creates an agent principal with its statements (a template or custom, never more than the creating user holds, never the forbidden zone) and its first long-lived credential (`ops_agt_`, default 90 days, at most a year). The secret is in this response only; it can only open sessions (POST /agents/session).
+         */
+        post: operations["createAgent"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agents/session": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Open an agent session
+         * @description Returns an `ops_ses_` session secret (default 1h, at most 8h, never past the credential's
+         *     expiry), the only credential that calls the API for an agent.
+         *
+         *     - With the agent's long-lived credential (`Authorization: Bearer ops_agt_...`): a session
+         *       of that agent; principal chain `agent → session`.
+         *     - As a user (typically the local socket, from `ops mcp --agent NAME`): a delegated session
+         *       of the named `agent`; chain `user → agent → session`, and its permissions are the
+         *       intersection of the user's and the agent's. The principal is still the agent: it never
+         *       gets the forbidden zone.
+         *
+         *     `statements` narrow the session further (intersection). Every use is checked: revoking
+         *     the credential or deleting the agent ends its sessions at once.
+         */
+        post: operations["createAgentSession"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agents/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * Get one AI agent
+         * @description The agent with its statements, credential and budget use.
+         */
+        get: operations["getAgent"];
+        /**
+         * Change an AI agent
+         * @description Replaces the description and the grant (template or statements); open sessions follow at once. The name cannot change.
+         */
+        put: operations["updateAgent"];
+        post?: never;
+        /**
+         * Delete an AI agent
+         * @description Deletes the agent; its credentials and all its sessions (delegated ones included) stop working at once.
+         */
+        delete: operations["deleteAgent"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agents/{name}/credential": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Issue a new long-lived credential
+         * @description Revokes the agent's credentials and the sessions they opened, and issues a new `ops_agt_` credential (shown only here).
+         */
+        post: operations["rotateAgentCredential"];
+        /**
+         * Revoke the long-lived credential
+         * @description Revokes the agent's credentials and every session they opened; delegated sessions of the local socket are not affected.
+         */
+        delete: operations["revokeAgentCredential"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/units/{node}/{provider}/{name}/diagnosis": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                node: components["parameters"]["Node"];
+                provider: components["parameters"]["Provider"];
+                name: components["parameters"]["Name"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Everything needed to troubleshoot a unit
+         * @description One answer with the current and desired state, the last phase change, the last 5 health changes, the last 20 events, the last 100 log lines (only with logs:read on the unit, otherwise `logs_omitted` says why), the state of its dependencies and dependents, its active alerts, the latest resource sample, and what the caller may do with it (the /policy/explain summary per action, judged as a dry run; `needs_plan` marks a require_plan statement). Every text is redacted ([REDACTED:kind]).
+         */
+        get: operations["getUnitDiagnosis"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/runbooks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the alert runbooks
+         * @description The runbooks of notify.yaml (SPEC-0007 3.6): which alert rules and units each acts on, its actions and attempts, its cooldown, whether it is enabled (all are off by default), and its last action. While an alert it matches fires, the panel itself acts under system:alert/<rule> with a grant limited to the alert's unit and these actions, through the policy layer; access path units are never acted on.
+         */
+        get: operations["listRunbooks"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/runbooks/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Turn a runbook on or off
+         * @description Enables or disables one runbook (saved in notify.yaml). The definition itself is edited in notify.yaml.
+         */
+        put: operations["putRunbook"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -1226,7 +1582,7 @@ export interface components {
             };
         };
         /** @enum {string} */
-        ErrorCode: "invalid_argument" | "validation_failed" | "not_found" | "already_exists" | "conflict" | "unit_busy" | "dependency_cycle" | "idempotency_key_reused" | "unauthenticated" | "forbidden" | "policy_denied" | "approval_required" | "confirmation_required" | "csrf_token_invalid" | "login_locked" | "rate_limited" | "payload_too_large" | "unsupported" | "provider_unavailable" | "logs_unavailable" | "timeout" | "unavailable" | "internal";
+        ErrorCode: "invalid_argument" | "validation_failed" | "not_found" | "already_exists" | "conflict" | "unit_busy" | "dependency_cycle" | "idempotency_key_reused" | "unauthenticated" | "agent_credential_needs_session" | "forbidden" | "forbidden_zone" | "policy_denied" | "approval_required" | "confirmation_required" | "csrf_token_invalid" | "login_locked" | "rate_limited" | "payload_too_large" | "unsupported" | "provider_unavailable" | "logs_unavailable" | "timeout" | "unavailable" | "internal";
         /** @enum {string} */
         Risk: "R0" | "R1" | "R2" | "R3" | "forbidden";
         /** @enum {string} */
@@ -1407,6 +1763,8 @@ export interface components {
             enable_boot?: boolean;
             /** @description stop only: also set spec.enabled to false. */
             disable_boot?: boolean;
+            /** @description The plan.id of the caller's dry run (require_plan). */
+            plan_id?: string;
             /**
              * @description start only: also start every unit in the targets' dependency closure (any provider) that is not running, in depends_on order; they appear in the plan with `added: dependency` and go through the policy like the targets (one denied unit rejects the whole job, naming it). Units the panel cannot start stay out with a `dependency_not_startable` warning. Without it the plan only warns (`dependency_not_running`).
              * @default false
@@ -1517,6 +1875,8 @@ export interface components {
             /** @description Comma-separated names of the protected units included. */
             confirm?: string;
             dry_run?: boolean;
+            /** @description The plan.id of the caller's dry run (require_plan). */
+            plan_id?: string;
             /**
              * @description start only: also start every unit in the targets' dependency closure (any provider) that is not running, in depends_on order; they appear in the plan with `added: dependency` and go through the policy like the targets (one denied unit rejects the whole job, naming it). Units the panel cannot start stay out with a `dependency_not_startable` warning. Without it the plan only warns (`dependency_not_running`).
              * @default false
@@ -1545,13 +1905,26 @@ export interface components {
              * @enum {string}
              */
             channel?: "local";
+            /**
+             * @description How an agent authenticated: its long-lived credential (only opens sessions) or a session.
+             * @enum {string}
+             */
+            credential?: "agent_credential" | "agent_session";
+            /** @description The principal chain as "kind:id": user → agent → session for a delegated session. */
+            chain?: string[];
+            /** @description Statements the own ones are intersected with (delegating user */
+            bounds?: components["schemas"]["Bound"][];
         };
         Decision: {
             /** @enum {string} */
             effect: "allow" | "deny" | "require_approval";
             reason?: string;
+            /** @description Stable reason of a refusal (see the conventions above). */
+            reason_code?: string;
             policy: string;
             risk: components["schemas"]["Risk"];
+            /** @description Indexes of the statements that decided (matched allow/require_approval statements */
+            statements?: number[];
         };
         PlanStep: {
             /** @description The unit of a unit step. */
@@ -1584,6 +1957,10 @@ export interface components {
             layers: components["schemas"]["PlanStep"][][];
             risk: components["schemas"]["Risk"];
             requires_approval: boolean;
+            /** @description Set on a dry run: send it as plan_id to execute this plan (require_plan) within 10 minutes. */
+            id?: string;
+            /** @description The plan's content hash: action, targets after expansion, steps, options and each unit's state version (phase, intent, definition). */
+            hash?: string;
             /** @description Protected units that need confirmation. */
             confirm_required?: string[];
             /** @description Starting: dependencies outside the plan that are not running (or missing); stopping: running dependents outside the plan. They do not stop the job. */
@@ -1633,7 +2010,7 @@ export interface components {
             principal: components["schemas"]["Principal"];
             /** @description Free text from the requester */
             reason?: string;
-            /** @description Set when the system created the job; clients localise it with `reason_params`. auto_repair (intent is running but the unit is stopped), unhealthy (message: the health check output; on_unhealthy restart), boot (session). */
+            /** @description Set when the system created the job; clients localise it with `reason_params`. auto_repair (intent is running but the unit is stopped), unhealthy (message: the health check output; on_unhealthy restart), boot (session), remediation (runbook, rule, alert_id, attempt, attempts: an alert runbook acted, SPEC-0007 3.6). */
             reason_code?: string;
             reason_params?: {
                 [key: string]: string;
@@ -1674,10 +2051,18 @@ export interface components {
                 at: string;
             };
             steps?: components["schemas"]["JobStep"][];
+            /** @description The plan_id the request named. */
+            plan_id?: string;
+            /** @description The approval ticket of a job that needed one. */
+            approval_id?: string;
             error?: {
                 code?: components["schemas"]["ErrorCode"];
                 message?: string;
                 hint?: string;
+                /** @description `reason_code`: why the job was refused or not approved (approval_rejected, approval_expired, plan_stale, automation_paused, budget_exhausted, ...). */
+                details?: {
+                    [key: string]: unknown;
+                };
             };
             /** Format: date-time */
             created_at: string;
@@ -1784,6 +2169,7 @@ export interface components {
         TokenCreateRequest: {
             name: string;
             /**
+             * @description `agent` is refused since M5 (invalid_argument): AI access uses agents (POST /agents). Existing agent-kind tokens keep working until they expire or are revoked.
              * @default token
              * @enum {string}
              */
@@ -1805,10 +2191,10 @@ export interface components {
             confirm_never_expires?: boolean;
         };
         /**
-         * @description A permission of the vocabulary (ADR-0014 section 1), "resource:action". The vocabulary is versioned (`EffectivePermissions.version`); unknown names are refused when a token is created, and the forbidden zone (tokens:manage, policy:manage, automation:resume) can be held by no token or agent.
+         * @description A permission of the vocabulary (ADR-0014 section 1), "resource:action". The vocabulary is versioned (`EffectivePermissions.version`, 3 since M5); unknown names are refused when a token is created, and the forbidden zone (tokens:manage, policy:manage, automation:resume, approvals:decide, agents:manage) can be held by no token or agent.
          * @enum {string}
          */
-        Permission: "units:read" | "logs:read" | "units:control" | "units:stop" | "units:edit" | "units:delete" | "inbox:manage" | "groups:write" | "access_path:close" | "jobs:read" | "boots:read" | "alerts:read" | "alerts:ack" | "alerts:rules" | "audit:read" | "tokens:manage" | "policy:manage" | "automation:resume";
+        Permission: "units:read" | "logs:read" | "units:control" | "units:stop" | "units:edit" | "units:delete" | "inbox:manage" | "groups:write" | "access_path:close" | "jobs:read" | "boots:read" | "alerts:read" | "alerts:ack" | "alerts:rules" | "audit:read" | "tokens:manage" | "policy:manage" | "automation:resume" | "approvals:decide" | "automation:pause" | "agents:manage";
         /** @description The resource scope of a statement; exactly one of all, providers or units. */
         PermissionResources: {
             /** @description Every unit. */
@@ -1818,15 +2204,16 @@ export interface components {
             /** @description These unit ids. */
             units?: string[];
         };
-        /** @description One authorization statement (ADR-0014 section 2): permissions a principal holds (or is refused) on a resource scope. An explicit deny wins over any allow; a request no allow statement covers is refused. */
+        /** @description One authorization statement (ADR-0014 section 2): permissions a principal holds (or is refused) on a resource scope. An explicit deny wins over any require_approval, and require_approval over allow; a request no allow or require_approval statement covers (with its conditions holding) is refused. */
         Statement: {
             permissions: components["schemas"]["Permission"][];
             resources: components["schemas"]["PermissionResources"];
             /**
-             * @description `require_approval` and conditions arrive in M5 and are refused until then.
+             * @description `allow` runs at once, `require_approval` waits for a user's approval (jobs only), `deny` refuses.
              * @enum {string}
              */
-            effect: "allow" | "deny";
+            effect: "allow" | "require_approval" | "deny";
+            conditions?: components["schemas"]["Conditions"];
         };
         /** @description What the caller may do with an access path unit (ADR-0013). The interface shows the close actions from here and never decides the level itself. */
         AccessInfo: {
@@ -1860,6 +2247,13 @@ export interface components {
              * @enum {string}
              */
             access_path_level?: "locked" | "confirm" | "off";
+            /** @description Budget and cooldowns of the statements that have max_per_hour or cooldown_per_unit. */
+            usage?: components["schemas"]["StatementUsage"][];
+            /** @description Automation is paused and refuses this principal's changes. */
+            automation_paused?: boolean;
+            chain?: string[];
+            /** @description The effective permissions are the statements intersected with every bound. */
+            bounds?: components["schemas"]["Bound"][];
         };
         TokenCreated: components["schemas"]["Token"] & {
             /** @description Shown only once. */
@@ -2077,6 +2471,264 @@ export interface components {
             details?: {
                 [key: string]: unknown;
             };
+            /** @description Display names of the principal chain members, keyed by "kind:id" (GET /audit). */
+            chain_names?: {
+                [key: string]: string;
+            };
+        };
+        /** @description Conditions of an allow or require_approval statement (ADR-0014 section 2, SPEC-0007 3.1). A statement whose conditions do not hold does not match; when no statement matches, the refusal's details.reason_code names the condition (budget_exhausted, cooldown, blast_radius, outside_time_window, source_ip, plan_required, plan_stale). Budget, cooldown, blast radius and require_plan only apply to changes (R1 and above). */
+        Conditions: {
+            /** @description Changes per principal and statement in a sliding hour; dry runs and refusals do not count. */
+            max_per_hour?: number;
+            /** @description After a change of a unit, wait this long (e.g. 10m, at most 24h) before this statement allows another change of it. */
+            cooldown_per_unit?: string;
+            /** @description Units one request touches after dependencies are expanded. */
+            max_units_per_job?: number;
+            /** @description In the panel's time zone; may cross midnight (it then belongs to the day it starts). */
+            time_window?: {
+                days?: ("mon" | "tue" | "wed" | "thu" | "fri" | "sat" | "sun")[];
+                /** @description HH:MM */
+                from: string;
+                /** @description HH:MM */
+                to: string;
+            };
+            /** @description Addresses or CIDRs; "local" is the local unix socket and matches nothing else. */
+            source_ips?: string[];
+            /** @description An execution must carry the plan_id of the principal's own dry run from the last 10 minutes, with unchanged content. */
+            require_plan?: boolean;
+        };
+        /** @description A statement's budget and cooldowns for the caller. */
+        StatementUsage: {
+            index: number;
+            max_per_hour?: number;
+            /** @description Changes charged in the last hour. */
+            used: number;
+            remaining?: number;
+            /**
+             * Format: date-time
+             * @description When the oldest counted change leaves the hour.
+             */
+            resets_at?: string;
+            cooldown_per_unit?: string;
+            cooling?: {
+                unit: string;
+                /** Format: date-time */
+                until: string;
+            }[];
+        };
+        Automation: {
+            paused: boolean;
+            /** Format: date-time */
+            since?: string;
+            /** @description "kind:id" of who paused or last resumed it. */
+            by?: string;
+            by_name?: string;
+            reason?: string;
+            /** @description The switch refuses the caller's changes right now. */
+            applies_to_me: boolean;
+        };
+        ExplainRequest: {
+            principal?: {
+                /** @enum {string} */
+                kind: "user" | "token" | "agent";
+                id: string;
+            };
+            permission?: components["schemas"]["Permission"];
+            /** @description A job action (unit.start */
+            action?: string;
+            targets?: string[];
+            dry_run?: boolean;
+            source?: string;
+        };
+        ExplainStep: {
+            step: number;
+            /** @enum {string} */
+            name: "forbidden_zone" | "deny" | "coverage" | "conditions" | "access_path" | "effect" | "automation";
+            /** @enum {string} */
+            result: "pass" | "deny" | "skip" | "allow" | "require_approval";
+            detail?: string;
+            reason_code?: string;
+        };
+        StatementTrace: {
+            index: number;
+            /** @enum {string} */
+            effect: "allow" | "deny" | "require_approval";
+            /** @description The statement names the permission. */
+            holds: boolean;
+            covers?: string[];
+            matched: boolean;
+            /** @description Reason code of the condition that did not hold. */
+            failed?: string;
+            usage?: components["schemas"]["StatementUsage"];
+        };
+        Explanation: {
+            decision: components["schemas"]["Decision"];
+            steps: components["schemas"]["ExplainStep"][];
+            statements: components["schemas"]["StatementTrace"][];
+            principal: components["schemas"]["Principal"];
+        };
+        /** @enum {string} */
+        ApprovalState: "pending" | "approved" | "rejected" | "expired" | "invalidated";
+        /** @description An approval ticket (SPEC-0007 3.2): a change a require_approval statement sent to a user. Its job stays pending_approval until a user approves (the job runs), rejects, or the ticket expires (default 30 minutes; 8 hours for tickets created in the notification quiet hours, and at least until the morning summary). */
+        Approval: {
+            id: string;
+            job_id: string;
+            state: components["schemas"]["ApprovalState"];
+            principal: components["schemas"]["Principal"];
+            /** @description The principal chain as "kind:id", the requester last. */
+            chain: string[];
+            reason?: string;
+            action: string;
+            targets: string[];
+            objects?: components["schemas"]["ObjectRef"][];
+            plan?: components["schemas"]["Plan"];
+            plan_hash: string;
+            statements: {
+                index: number;
+                statement: components["schemas"]["Statement"];
+            }[];
+            risk: components["schemas"]["Risk"];
+            /** @description The change that runs once approved. */
+            request?: {
+                [key: string]: unknown;
+            };
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            expires_at: string;
+            /** @description Created in the quiet hours; its reminder waited for the morning summary. */
+            night?: boolean;
+            /** Format: date-time */
+            decided_at?: string;
+            decided_by?: components["schemas"]["Principal"];
+            /** @description The reason given with the decision. */
+            comment?: string;
+            /** @description approval_rejected, approval_expired, or why an approved ticket was invalidated (plan_stale, access_path_locked, access_path_needs_permission). */
+            result_code?: string;
+        };
+        ApprovalDetail: {
+            approval: components["schemas"]["Approval"];
+            job?: components["schemas"]["Job"];
+        };
+        /** @description One side of an intersection (a delegating user's statements, a session's narrowing). */
+        Bound: {
+            label: string;
+            statements: components["schemas"]["Statement"][];
+        };
+        AgentRequest: {
+            /** @description Lowercase letters, digits and -, at most 63; fixed after creation. */
+            name?: string;
+            description?: string;
+            /** @enum {string} */
+            template?: "ai_ops" | "ai_observer" | "custom";
+            /** @description The grant; overrides the template. */
+            statements?: components["schemas"]["Statement"][];
+            /** @description Credential lifetime (create only): default 2160h, at most 8760h. */
+            expires_in?: string;
+        };
+        AgentCredential: {
+            id: string;
+            agent_id: string;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            expires_at: string;
+            /** Format: date-time */
+            last_used_at?: string;
+            last_used_ip?: string;
+        };
+        Agent: {
+            id: string;
+            name: string;
+            description?: string;
+            /** @description ai_ops, ai_observer or custom. */
+            template: string;
+            statements: components["schemas"]["Statement"][];
+            created_by?: string;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at?: string;
+            credential?: components["schemas"]["AgentCredential"];
+            /** Format: date-time */
+            last_session_at?: string;
+            /** @description Changes charged to its statements in the last hour. */
+            used_this_hour: number;
+            usage?: components["schemas"]["StatementUsage"][];
+        };
+        AgentCreated: components["schemas"]["Agent"] & {
+            /** @description The ops_agt_ credential; shown only once. */
+            secret: string;
+        };
+        Diagnosis: {
+            unit: string;
+            title?: string;
+            provider: string;
+            status: components["schemas"]["Status"];
+            intent: components["schemas"]["Intent"];
+            enabled: boolean;
+            last_change?: components["schemas"]["Event"];
+            /** @description The last 5 health changes (unit.health_changed). */
+            health_history: components["schemas"]["Event"][];
+            events: components["schemas"]["Event"][];
+            logs?: components["schemas"]["LogLine"][];
+            logs_omitted?: string;
+            dependencies: components["schemas"]["DiagnosisDependency"][];
+            dependents: components["schemas"]["DiagnosisDependency"][];
+            alerts: components["schemas"]["Alert"][];
+            resources?: components["schemas"]["StatsSample"];
+            actions: {
+                action: string;
+                permission: components["schemas"]["Permission"];
+                /**
+                 * @description Judged as a dry run.
+                 * @enum {string}
+                 */
+                effect: "allow" | "deny" | "require_approval";
+                /** @description The execution must carry the plan_id of a dry run (require_plan). */
+                needs_plan?: boolean;
+                reason_code?: string;
+                reason?: string;
+            }[];
+            /** Format: date-time */
+            generated_at: string;
+        };
+        DiagnosisDependency: {
+            unit: string;
+            exists: boolean;
+            phase?: components["schemas"]["Phase"];
+            sync?: components["schemas"]["Sync"];
+            health?: string;
+        };
+        Runbook: {
+            name: string;
+            rules: string[];
+            units?: string[];
+            providers?: string[];
+            all?: boolean;
+            actions: {
+                /** @enum {string} */
+                action: "restart" | "start";
+                max_attempts?: number;
+                wait_before?: string;
+            }[];
+            cooldown?: string;
+            /** @description The cooldown with the default (10m) applied. */
+            cooldown_effective: string;
+            enabled: boolean;
+            last_run?: {
+                /** Format: date-time */
+                time: string;
+                alert_id: string;
+                unit: string;
+                action: string;
+                attempt: number;
+                attempts: number;
+                /** @enum {string} */
+                result: "submitted" | "succeeded" | "failed" | "refused" | "exhausted";
+                reason_code?: string;
+                job_id?: string;
+            };
         };
         /** @enum {string} */
         Severity: "info" | "warning" | "critical";
@@ -2140,11 +2792,11 @@ export interface components {
             /** Format: date-time */
             time: string;
             /** @enum {string} */
-            kind: "pending" | "fired" | "notified" | "notify_failed" | "held" | "no_channel" | "channel_skipped" | "suppressed" | "silenced" | "escalated" | "acknowledged" | "resolved";
+            kind: "pending" | "fired" | "notified" | "notify_failed" | "held" | "no_channel" | "channel_skipped" | "suppressed" | "silenced" | "escalated" | "acknowledged" | "resolved" | "remediation" | "remediation_failed" | "remediation_refused" | "remediation_exhausted";
             channel?: string;
             reminder?: boolean;
             recovery?: boolean;
-            /** @description notify_failed: the error (never a secret); channel_skipped: disabled, invalid, secrets_file, secret_missing, dependency_missing, dependency_down, undefined; no_channel: no_route or no_available_channel. */
+            /** @description notify_failed: the error (never a secret); channel_skipped: disabled, invalid, secrets_file, secret_missing, dependency_missing, dependency_down, undefined; no_channel: no_route or no_available_channel; remediation*: "action|attempt|attempts|job id or reason code" (SPEC-0007 3.6). */
             detail?: string;
             actor?: string;
         };
@@ -2308,6 +2960,8 @@ export interface components {
         Cursor: string;
         /** @description Only plan; nothing is executed or stored. The job comes back with state `planned`, the ordered plan and the policy decision. */
         DryRun: boolean;
+        /** @description The `plan.id` of the caller's own dry run of the same change from the last 10 minutes (require_plan). Operations with a JSON body may send it there as `plan_id` instead. */
+        PlanID: string;
         /** @description Repeating a request with the same key (per principal, for 24h) returns the original job instead of executing again. Reusing a key for a different request fails with idempotency_key_reused. */
         IdempotencyKey: string;
         /** @description Why the change is made; recorded in the job and the audit log. */
@@ -2575,6 +3229,8 @@ export interface operations {
             query?: {
                 /** @description Only plan; nothing is executed or stored. The job comes back with state `planned`, the ordered plan and the policy decision. */
                 dry_run?: components["parameters"]["DryRun"];
+                /** @description The `plan.id` of the caller's own dry run of the same change from the last 10 minutes (require_plan). Operations with a JSON body may send it there as `plan_id` instead. */
+                plan_id?: components["parameters"]["PlanID"];
                 /** @description Why the change is made; recorded in the job and the audit log. */
                 reason?: components["parameters"]["Reason"];
             };
@@ -2635,6 +3291,8 @@ export interface operations {
                 confirm?: string;
                 /** @description Only plan; nothing is executed or stored. The job comes back with state `planned`, the ordered plan and the policy decision. */
                 dry_run?: components["parameters"]["DryRun"];
+                /** @description The `plan.id` of the caller's own dry run of the same change from the last 10 minutes (require_plan). Operations with a JSON body may send it there as `plan_id` instead. */
+                plan_id?: components["parameters"]["PlanID"];
                 /** @description Why the change is made; recorded in the job and the audit log. */
                 reason?: components["parameters"]["Reason"];
             };
@@ -2669,6 +3327,8 @@ export interface operations {
             query?: {
                 /** @description Only plan; nothing is executed or stored. The job comes back with state `planned`, the ordered plan and the policy decision. */
                 dry_run?: components["parameters"]["DryRun"];
+                /** @description The `plan.id` of the caller's own dry run of the same change from the last 10 minutes (require_plan). Operations with a JSON body may send it there as `plan_id` instead. */
+                plan_id?: components["parameters"]["PlanID"];
                 /** @description Why the change is made; recorded in the job and the audit log. */
                 reason?: components["parameters"]["Reason"];
                 /** @description Unit name */
@@ -2700,6 +3360,8 @@ export interface operations {
             query?: {
                 /** @description Only plan; nothing is executed or stored. The job comes back with state `planned`, the ordered plan and the policy decision. */
                 dry_run?: components["parameters"]["DryRun"];
+                /** @description The `plan.id` of the caller's own dry run of the same change from the last 10 minutes (require_plan). Operations with a JSON body may send it there as `plan_id` instead. */
+                plan_id?: components["parameters"]["PlanID"];
             };
             header?: {
                 /** @description Repeating a request with the same key (per principal, for 24h) returns the original job instead of executing again. Reusing a key for a different request fails with idempotency_key_reused. */
@@ -2732,6 +3394,8 @@ export interface operations {
             query?: {
                 /** @description Only plan; nothing is executed or stored. The job comes back with state `planned`, the ordered plan and the policy decision. */
                 dry_run?: components["parameters"]["DryRun"];
+                /** @description The `plan.id` of the caller's own dry run of the same change from the last 10 minutes (require_plan). Operations with a JSON body may send it there as `plan_id` instead. */
+                plan_id?: components["parameters"]["PlanID"];
             };
             header?: {
                 /** @description Repeating a request with the same key (per principal, for 24h) returns the original job instead of executing again. Reusing a key for a different request fails with idempotency_key_reused. */
@@ -2765,6 +3429,8 @@ export interface operations {
             query?: {
                 /** @description Only plan; nothing is executed or stored. The job comes back with state `planned`, the ordered plan and the policy decision. */
                 dry_run?: components["parameters"]["DryRun"];
+                /** @description The `plan.id` of the caller's own dry run of the same change from the last 10 minutes (require_plan). Operations with a JSON body may send it there as `plan_id` instead. */
+                plan_id?: components["parameters"]["PlanID"];
             };
             header?: {
                 /** @description Repeating a request with the same key (per principal, for 24h) returns the original job instead of executing again. Reusing a key for a different request fails with idempotency_key_reused. */
@@ -2797,6 +3463,8 @@ export interface operations {
             query?: {
                 /** @description Only plan; nothing is executed or stored. The job comes back with state `planned`, the ordered plan and the policy decision. */
                 dry_run?: components["parameters"]["DryRun"];
+                /** @description The `plan.id` of the caller's own dry run of the same change from the last 10 minutes (require_plan). Operations with a JSON body may send it there as `plan_id` instead. */
+                plan_id?: components["parameters"]["PlanID"];
             };
             header?: {
                 /** @description Repeating a request with the same key (per principal, for 24h) returns the original job instead of executing again. Reusing a key for a different request fails with idempotency_key_reused. */
@@ -2828,6 +3496,8 @@ export interface operations {
             query?: {
                 /** @description Only plan; nothing is executed or stored. The job comes back with state `planned`, the ordered plan and the policy decision. */
                 dry_run?: components["parameters"]["DryRun"];
+                /** @description The `plan.id` of the caller's own dry run of the same change from the last 10 minutes (require_plan). Operations with a JSON body may send it there as `plan_id` instead. */
+                plan_id?: components["parameters"]["PlanID"];
             };
             header?: {
                 /** @description Repeating a request with the same key (per principal, for 24h) returns the original job instead of executing again. Reusing a key for a different request fails with idempotency_key_reused. */
@@ -2859,6 +3529,8 @@ export interface operations {
             query?: {
                 /** @description Only plan; nothing is executed or stored. The job comes back with state `planned`, the ordered plan and the policy decision. */
                 dry_run?: components["parameters"]["DryRun"];
+                /** @description The `plan.id` of the caller's own dry run of the same change from the last 10 minutes (require_plan). Operations with a JSON body may send it there as `plan_id` instead. */
+                plan_id?: components["parameters"]["PlanID"];
             };
             header?: {
                 /** @description Repeating a request with the same key (per principal, for 24h) returns the original job instead of executing again. Reusing a key for a different request fails with idempotency_key_reused. */
@@ -2890,6 +3562,8 @@ export interface operations {
             query?: {
                 /** @description Only plan; nothing is executed or stored. The job comes back with state `planned`, the ordered plan and the policy decision. */
                 dry_run?: components["parameters"]["DryRun"];
+                /** @description The `plan.id` of the caller's own dry run of the same change from the last 10 minutes (require_plan). Operations with a JSON body may send it there as `plan_id` instead. */
+                plan_id?: components["parameters"]["PlanID"];
             };
             header?: {
                 /** @description Repeating a request with the same key (per principal, for 24h) returns the original job instead of executing again. Reusing a key for a different request fails with idempotency_key_reused. */
@@ -2946,6 +3620,8 @@ export interface operations {
             query?: {
                 /** @description Only plan; nothing is executed or stored. The job comes back with state `planned`, the ordered plan and the policy decision. */
                 dry_run?: components["parameters"]["DryRun"];
+                /** @description The `plan.id` of the caller's own dry run of the same change from the last 10 minutes (require_plan). Operations with a JSON body may send it there as `plan_id` instead. */
+                plan_id?: components["parameters"]["PlanID"];
             };
             header?: {
                 /** @description Repeating a request with the same key (per principal, for 24h) returns the original job instead of executing again. Reusing a key for a different request fails with idempotency_key_reused. */
@@ -3383,6 +4059,8 @@ export interface operations {
                 unit?: string;
                 /** @description Only the records of one job. */
                 job_id?: string;
+                /** @description A member of the principal chain ("agent:a_1", "user:u_1"): everything done by it or through it. */
+                chain?: string;
                 limit?: components["parameters"]["Limit"];
                 /** @description Opaque cursor from a previous next_cursor. */
                 cursor?: components["parameters"]["Cursor"];
@@ -3467,6 +4145,8 @@ export interface operations {
             query?: {
                 /** @description Only plan; nothing is executed or stored. The job comes back with state `planned`, the ordered plan and the policy decision. */
                 dry_run?: components["parameters"]["DryRun"];
+                /** @description The `plan.id` of the caller's own dry run of the same change from the last 10 minutes (require_plan). Operations with a JSON body may send it there as `plan_id` instead. */
+                plan_id?: components["parameters"]["PlanID"];
                 /** @description Why the change is made; recorded in the job and the audit log. */
                 reason?: components["parameters"]["Reason"];
             };
@@ -3500,6 +4180,8 @@ export interface operations {
             query?: {
                 /** @description Only plan; nothing is executed or stored. The job comes back with state `planned`, the ordered plan and the policy decision. */
                 dry_run?: components["parameters"]["DryRun"];
+                /** @description The `plan.id` of the caller's own dry run of the same change from the last 10 minutes (require_plan). Operations with a JSON body may send it there as `plan_id` instead. */
+                plan_id?: components["parameters"]["PlanID"];
                 /** @description Why the change is made; recorded in the job and the audit log. */
                 reason?: components["parameters"]["Reason"];
             };
@@ -3526,6 +4208,8 @@ export interface operations {
             query?: {
                 /** @description Only plan; nothing is executed or stored. The job comes back with state `planned`, the ordered plan and the policy decision. */
                 dry_run?: components["parameters"]["DryRun"];
+                /** @description The `plan.id` of the caller's own dry run of the same change from the last 10 minutes (require_plan). Operations with a JSON body may send it there as `plan_id` instead. */
+                plan_id?: components["parameters"]["PlanID"];
                 /** @description Why the change is made; recorded in the job and the audit log. */
                 reason?: components["parameters"]["Reason"];
             };
@@ -3553,6 +4237,8 @@ export interface operations {
             query?: {
                 /** @description Only plan; nothing is executed or stored. The job comes back with state `planned`, the ordered plan and the policy decision. */
                 dry_run?: components["parameters"]["DryRun"];
+                /** @description The `plan.id` of the caller's own dry run of the same change from the last 10 minutes (require_plan). Operations with a JSON body may send it there as `plan_id` instead. */
+                plan_id?: components["parameters"]["PlanID"];
             };
             header?: {
                 /** @description Repeating a request with the same key (per principal, for 24h) returns the original job instead of executing again. Reusing a key for a different request fails with idempotency_key_reused. */
@@ -3578,6 +4264,8 @@ export interface operations {
             query?: {
                 /** @description Only plan; nothing is executed or stored. The job comes back with state `planned`, the ordered plan and the policy decision. */
                 dry_run?: components["parameters"]["DryRun"];
+                /** @description The `plan.id` of the caller's own dry run of the same change from the last 10 minutes (require_plan). Operations with a JSON body may send it there as `plan_id` instead. */
+                plan_id?: components["parameters"]["PlanID"];
             };
             header?: {
                 /** @description Repeating a request with the same key (per principal, for 24h) returns the original job instead of executing again. Reusing a key for a different request fails with idempotency_key_reused. */
@@ -3940,6 +4628,552 @@ export interface operations {
                     "application/json": components["schemas"]["ChannelTestResult"];
                 };
             };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    getAutomation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The switch. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Automation"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+        };
+    };
+    pauseAutomation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": {
+                    reason?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The switch after the call. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Automation"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+        };
+    };
+    resumeAutomation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": {
+                    reason?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The switch after the call. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Automation"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+        };
+    };
+    explainPolicy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ExplainRequest"];
+            };
+        };
+        responses: {
+            /** @description The decision and its trace. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Explanation"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    listApprovals: {
+        parameters: {
+            query?: {
+                /** @description Comma-separated approval states. */
+                state?: string;
+                limit?: components["parameters"]["Limit"];
+                /** @description Opaque cursor from a previous next_cursor. */
+                cursor?: components["parameters"]["Cursor"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of tickets. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["Approval"][];
+                        counts: {
+                            pending: number;
+                        };
+                        next_cursor?: string;
+                    };
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+        };
+    };
+    getApproval: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                approval_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The ticket. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApprovalDetail"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    approveApproval: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                approval_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": {
+                    comment?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Approved; the job is queued. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApprovalDetail"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+        };
+    };
+    rejectApproval: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                approval_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    comment: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Rejected. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApprovalDetail"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+        };
+    };
+    listAgents: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Agents. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["Agent"][];
+                        templates: {
+                            /** @enum {string} */
+                            name: "ai_ops" | "ai_observer";
+                            statements: components["schemas"]["Statement"][];
+                        }[];
+                    };
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+        };
+    };
+    createAgent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AgentRequest"];
+            };
+        };
+        responses: {
+            /** @description Created; `secret` is shown only here. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentCreated"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+        };
+    };
+    createAgentSession: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": {
+                    /** @description The agent to delegate to (users only). */
+                    agent?: string;
+                    /** @description Lifetime such as 30m; default 1h, at most 8h. */
+                    ttl?: string;
+                    statements?: components["schemas"]["Statement"][];
+                };
+            };
+        };
+        responses: {
+            /** @description The session; `secret` is shown only here. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        secret: string;
+                        id: string;
+                        agent: string;
+                        /** Format: date-time */
+                        expires_at: string;
+                        principal: components["schemas"]["Principal"];
+                    };
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    getAgent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The agent. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Agent"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    updateAgent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AgentRequest"];
+            };
+        };
+        responses: {
+            /** @description The agent. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Agent"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    deleteAgent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    rotateAgentCredential: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": {
+                    /** @description Default 2160h (90 days), at most 8760h. */
+                    expires_in?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The agent with its new credential; `secret` is shown only here. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentCreated"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    revokeAgentCredential: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Revoked. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    getUnitDiagnosis: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                node: components["parameters"]["Node"];
+                provider: components["parameters"]["Provider"];
+                name: components["parameters"]["Name"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The diagnosis. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Diagnosis"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    listRunbooks: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The runbooks. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["Runbook"][];
+                    };
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+        };
+    };
+    putRunbook: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    enabled: boolean;
+                };
+            };
+        };
+        responses: {
+            /** @description The runbook. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Runbook"];
+                };
+            };
+            400: components["responses"]["Error"];
             401: components["responses"]["Error"];
             403: components["responses"]["Error"];
             404: components["responses"]["Error"];

@@ -68,12 +68,12 @@ func TestTokenRules(t *testing.T) {
 	if _, _, err := s.CreateToken(ctx, TokenRequest{Name: "e", Template: core.TemplateOperate, Creator: op}); err != nil {
 		t.Fatalf("operator granting operate: %v", err)
 	}
-	// Statements: vocabulary, forbidden zone, M5 features.
+	// Statements: vocabulary, forbidden zone, malformed conditions.
 	bad := []core.Statement{
 		{Permissions: []core.Permission{"units:fly"}, Resources: core.Resources{All: true}, Effect: core.EffectAllow},
 		{Permissions: []core.Permission{core.PermTokensManage}, Resources: core.Resources{All: true}, Effect: core.EffectAllow},
-		{Permissions: []core.Permission{core.PermUnitsStop}, Resources: core.Resources{All: true}, Effect: core.EffectRequireApproval},
-		{Permissions: []core.Permission{core.PermUnitsStop}, Resources: core.Resources{All: true}, Effect: core.EffectAllow, Conditions: map[string]any{"max_per_hour": 2}},
+		{Permissions: []core.Permission{core.PermUnitsStop}, Resources: core.Resources{All: true}, Effect: core.EffectDeny, Conditions: &core.Conditions{MaxPerHour: 2}},
+		{Permissions: []core.Permission{core.PermUnitsStop}, Resources: core.Resources{All: true}, Effect: core.EffectAllow, Conditions: &core.Conditions{TimeWindow: &core.TimeWindow{From: "25:00", To: "08:00"}}},
 		{Permissions: []core.Permission{core.PermUnitsStop}, Resources: core.Resources{All: true, Providers: []string{"docker"}}, Effect: core.EffectAllow},
 		{Permissions: []core.Permission{core.PermUnitsStop}, Resources: core.Resources{Units: []string{"nope"}}, Effect: core.EffectAllow},
 	}
@@ -83,10 +83,31 @@ func TestTokenRules(t *testing.T) {
 			t.Errorf("bad statement %d accepted: %v", i, err)
 		}
 		if i == 2 || i == 3 {
-			if err == nil || !strings.Contains(err.Error(), "M5") {
-				t.Errorf("statement %d: want the M5 message, got %v", i, err)
+			if err == nil || !strings.Contains(err.Error(), map[int]string{2: "deny statement takes no conditions", 3: "time_window"}[i]) {
+				t.Errorf("statement %d: want the conditions message, got %v", i, err)
 			}
 		}
+	}
+	// M5: require_approval and conditions are accepted (SPEC-0007 3.1),
+	// and a token cannot be given a require_approval statement on a
+	// permission its creator lacks.
+	m5 := []core.Statement{
+		{Permissions: []core.Permission{core.PermUnitsStop}, Resources: core.Resources{All: true}, Effect: core.EffectRequireApproval,
+			Conditions: &core.Conditions{RequirePlan: true}},
+		{Permissions: []core.Permission{core.PermUnitsControl, core.PermAutomationPause}, Resources: core.Resources{All: true}, Effect: core.EffectAllow,
+			Conditions: &core.Conditions{MaxPerHour: 10, CooldownPerUnit: core.Duration(10 * time.Minute), SourceIPs: []string{"local", "10.0.0.0/8"},
+				TimeWindow: &core.TimeWindow{Days: []string{"mon", "fri"}, From: "23:00", To: "08:00"}, MaxUnitsPerJob: 3}},
+	}
+	if _, _, err := s.CreateToken(ctx, TokenRequest{Name: "m5", Statements: m5, Creator: adminUser}); err != nil {
+		t.Fatalf("M5 statements refused: %v", err)
+	}
+	edit := []core.Statement{{Permissions: []core.Permission{core.PermUnitsEdit}, Resources: core.Resources{All: true}, Effect: core.EffectRequireApproval}}
+	if _, _, err := s.CreateToken(ctx, TokenRequest{Name: "m5", Statements: edit, Creator: op}); !core.IsCode(err, core.CodeForbidden) {
+		t.Fatalf("operator granting require_approval units:edit beyond itself: %v", err)
+	}
+	if _, _, err := s.CreateToken(ctx, TokenRequest{Name: "fz", Creator: adminUser, Statements: []core.Statement{
+		{Permissions: []core.Permission{core.PermApprovalsDecide}, Resources: core.Resources{All: true}, Effect: core.EffectRequireApproval}}}); !core.IsCode(err, core.CodeInvalidArgument) {
+		t.Fatalf("approvals:decide granted: %v", err)
 	}
 	// A custom token authenticates with its statements.
 	custom := []core.Statement{{Permissions: []core.Permission{core.PermUnitsRead, core.PermUnitsControl}, Resources: core.Resources{Providers: []string{"docker"}}, Effect: core.EffectAllow}}

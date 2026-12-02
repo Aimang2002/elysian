@@ -29,8 +29,21 @@ func encode62(n uint64, width int) string {
 	return string(b)
 }
 
+// Agent credential prefixes (SPEC-0007 3.3): the long-lived credential and
+// the session, with the same format as ops_pat_.
+const (
+	AgentPrefix   = "ops_agt_"
+	SessionPrefix = "ops_ses_"
+)
+
 // NewPAT returns a new token secret.
-func NewPAT() (string, error) {
+func NewPAT() (string, error) { return newSecret(PATPrefix) }
+
+// ValidPAT checks a secret's format and checksum.
+func ValidPAT(secret string) bool { return validSecret(PATPrefix, secret) }
+
+// newSecret returns a new secret with the given prefix.
+func newSecret(prefix string) (string, error) {
 	var sb strings.Builder
 	max := big.NewInt(62)
 	for i := 0; i < patRandLen; i++ {
@@ -41,12 +54,12 @@ func NewPAT() (string, error) {
 		sb.WriteByte(base62[n.Int64()])
 	}
 	r := sb.String()
-	return PATPrefix + r + encode62(uint64(crc32.ChecksumIEEE([]byte(r))), patSumLen), nil
+	return prefix + r + encode62(uint64(crc32.ChecksumIEEE([]byte(r))), patSumLen), nil
 }
 
-// ValidPAT checks a secret's format and checksum.
-func ValidPAT(secret string) bool {
-	body, ok := strings.CutPrefix(secret, PATPrefix)
+// validSecret checks a prefixed secret's format and checksum.
+func validSecret(prefix, secret string) bool {
+	body, ok := strings.CutPrefix(secret, prefix)
 	if !ok || len(body) != patRandLen+patSumLen {
 		return false
 	}

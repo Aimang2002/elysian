@@ -17,6 +17,7 @@ type Store interface {
 	core.UserStore
 	core.SessionStore
 	core.TokenStore
+	core.AgentStore
 }
 
 // Options configures the service.
@@ -307,6 +308,10 @@ func (s *Service) AuthenticateToken(ctx context.Context, secret, ip string) (cor
 		return core.Principal{}, errBadToken
 	}
 	switch {
+	case strings.HasPrefix(secret, AgentPrefix):
+		return s.authenticateAgentCredential(ctx, secret, ip)
+	case strings.HasPrefix(secret, SessionPrefix):
+		return s.authenticateAgentSession(ctx, secret)
 	case strings.HasPrefix(secret, PATPrefix):
 		if !ValidPAT(secret) {
 			return core.Principal{}, errBadToken
@@ -373,7 +378,14 @@ func (s *Service) CreateToken(ctx context.Context, req TokenRequest) (core.Token
 	if req.Kind == "" {
 		req.Kind = core.TokenKindToken
 	}
-	if req.Kind != core.TokenKindToken && req.Kind != core.TokenKindAgent {
+	if req.Kind == core.TokenKindAgent {
+		// SPEC-0007 (architect, 2026-12-01): AI access goes through agents,
+		// whose credential only opens short sessions. Existing agent-kind
+		// tokens keep working until they expire or are revoked.
+		return core.Token{}, "", core.NewError(core.CodeInvalidArgument, "tokens of kind agent can no longer be created").
+			WithHint("create an AI agent instead: POST /agents (设置 › AI 代理)")
+	}
+	if req.Kind != core.TokenKindToken {
 		return core.Token{}, "", core.Errorf(core.CodeInvalidArgument, "invalid token kind %q", req.Kind)
 	}
 	if !req.Creator.IsZero() && req.Creator.Kind != core.PrincipalUser {
@@ -461,7 +473,7 @@ func grantOf(req TokenRequest) ([]core.Statement, string, error) {
 func withinCreator(creator core.Principal, stmts []core.Statement) error {
 	own := creator.EffectiveStatements()
 	for _, st := range stmts {
-		if st.Effect != core.EffectAllow {
+		if st.Effect == core.EffectDeny {
 			continue
 		}
 		for _, p := range st.Permissions {
@@ -531,6 +543,35 @@ func (s *Service) LocalAdmin(ctx context.Context) (core.Principal, error) {
 	p := UserPrincipal(u)
 	p.Channel = core.ChannelLocal
 	return p, nil
+}
+
+// PrincipalByID resolves a principal for POST /policy/explain: a user by
+// id, or a token or agent credential by id (revoked or expired ones are
+// refused). Nothing is authenticated or touched.
+func (s *Service) PrincipalByID(ctx context.Context, kind core.PrincipalKind, id string) (core.Principal, error) {
+	switch kind {
+	case core.PrincipalUser:
+		u, err := s.opts.Store.GetUser(ctx, id)
+		if err != nil {
+			return core.Principal{}, err
+		}
+		return UserPrincipal(u), nil
+	case core.PrincipalToken, core.PrincipalAgent:
+		t, err := s.opts.Store.GetToken(ctx, id)
+		if err != nil {
+			return core.Principal{}, err
+		}
+		now := s.opts.Clock.Now()
+		if !t.RevokedAt.IsZero() || (!t.ExpiresAt.IsZero() && !now.Before(t.ExpiresAt)) {
+			return core.Principal{}, core.Errorf(core.CodeInvalidArgument, "credential %s is revoked or expired", id)
+		}
+		p := TokenPrincipal(t)
+		if p.Kind != kind {
+			return core.Principal{}, core.Errorf(core.CodeNotFound, "no %s %q", kind, id)
+		}
+		return p, nil
+	}
+	return core.Principal{}, core.Errorf(core.CodeInvalidArgument, "principal kind must be user, token or agent, not %q", kind)
 }
 
 // HasUsers reports whether any account exists.

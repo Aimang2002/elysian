@@ -7,6 +7,7 @@ import { useI18n } from 'vue-i18n'
 import { RouterLink, useRoute } from 'vue-router'
 
 import { useAlertsStore } from '@/stores/alerts'
+import { useApprovalsStore } from '@/stores/approvals'
 import { useDiscoveryStore } from '@/stores/discovery'
 import { useUnitsStore } from '@/stores/units'
 
@@ -18,6 +19,7 @@ const route = useRoute()
 const units = useUnitsStore()
 const discovery = useDiscoveryStore()
 const alerts = useAlertsStore()
+const approvals = useApprovalsStore()
 
 const active = computed(() => navOf(route.name))
 const moreActive = computed(() => (active.value ? moreNames.includes(active.value) : false))
@@ -25,8 +27,8 @@ const tabs = computed(() => navItems.filter((n) => tabNames.includes(n.name)))
 const showMore = ref(false)
 
 const badge = (name: NavName): number => (name === 'overview' ? units.counts.attention : 0)
-/** The "more" tab carries the alert and inbox counts, so they are not lost behind the sheet. */
-const moreBadge = computed(() => alerts.counts.unacknowledged + discovery.count)
+/** The "more" tab carries the alert, approval and inbox counts, so they are not lost behind the sheet. */
+const moreBadge = computed(() => alerts.counts.unacknowledged + approvals.pending + discovery.count)
 </script>
 
 <template>
