@@ -2,7 +2,11 @@
 // 10 资源 (SPEC-0008 3.5): the machine the panel runs on. From top to
 // bottom: CPU, memory, GPUs, disks, network, temperatures and power, and
 // the managed services by usage. The range applies to every curve; the
-// 1-hour curves move with host.sample while the page is open.
+// 1-hour curves move with host.sample while the page is open. The refresh
+// rate (SPEC-0009, 100 ms to 1 minute, this browser's choice) sets how
+// often the current values change and how the live range (the last 2
+// minutes) is drawn.
+import { NSelect } from 'naive-ui'
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { RouterLink, useRoute } from 'vue-router'
@@ -21,6 +25,7 @@ import Sparkline from '@/ui/Sparkline.vue'
 import { formatPoint, formatSpan } from '@/utils/format'
 import {
   HOST_RANGES,
+  REFRESH_RATES,
   buckets,
   formatBytes,
   formatValue,
@@ -30,6 +35,7 @@ import {
   maxSince,
   memoryStack,
   num,
+  rateText,
   valuesOf,
   type HostRange,
 } from '@/utils/host'
@@ -56,12 +62,26 @@ onMounted(() => {
 })
 onBeforeUnmount(() => stop?.())
 
-const snap = computed(() => host.snapshot)
+/** The snapshot with the latest sample's values: readouts follow the refresh rate. */
+const snap = computed(() => host.current)
 const r = computed(() => host.series)
 const times = computed(() => r.value?.times ?? [])
 const range = computed(() => host.range)
 const rangeText = (x: HostRange) => t(`resources.range.${x}`)
 const aria = (what: string) => t('resources.aria', { what, range: rangeText(range.value) })
+
+// --- refresh rate (SPEC-0009) ----------------------------------------------------
+const rateOptions = computed(() => REFRESH_RATES.map((ms) => ({ label: rateText(t, ms), value: ms })))
+const setRate = (v: number | null) => {
+  if (v !== null) host.setRate(v)
+}
+/** The fast rates say about how much they keep sending. */
+const bandwidthHint = computed(() =>
+  host.rate <= 250 && host.bandwidth !== null
+    ? t('resources.rate.bandwidth', { v: formatBytes(host.bandwidth) })
+    : '',
+)
+const netNow = (iface: string) => snap.value?.network.find((n) => n.interface === iface)
 
 /** Rates are absent until the second sample: "采集中", never 0. */
 const collecting = computed(() => !!snap.value?.cpu && snap.value.cpu.total_percent === undefined)
@@ -169,10 +189,27 @@ const sampler = computed(() => snap.value?.sampler)
     <PageHead :crumb="navCrumb(t, 'resources')" :title="t('resources.title')">
       <template #summary>
         <span v-if="snap?.time" class="summary" data-host-summary>{{
-          t('resources.sampled', { time: formatPoint(snap.time, t), interval: snap.interval })
+          t('resources.sampled', {
+            time: formatPoint(snap.time, t),
+            interval: rateText(t, host.effectiveRate),
+          })
         }}</span>
       </template>
       <template #actions>
+        <div class="rate" data-host-rate>
+          <span class="rate-label" aria-hidden="true">{{ t('resources.rate.label') }}</span>
+          <NSelect
+            :value="host.rate"
+            :options="rateOptions"
+            size="small"
+            class="rate-pick"
+            :consistent-menu-width="false"
+            :aria-label="t('resources.rate.aria')"
+            data-host-rate-select
+            @update:value="setRate"
+          />
+          <span v-if="bandwidthHint" class="rate-hint" data-host-bandwidth>{{ bandwidthHint }}</span>
+        </div>
         <div class="range" role="group" :aria-label="t('resources.rangeLabel')" data-host-range>
           <button
             v-for="x in HOST_RANGES"
@@ -398,7 +435,15 @@ const sampler = computed(() => snap.value?.sampler)
           </p>
           <div v-else class="grid">
             <section v-for="i in ifaces" :key="i" class="cell" :data-iface="i">
-              <h3 class="cell-title mono">{{ i }}</h3>
+              <h3 class="cell-title">
+                <span class="mono">{{ i }}</span>
+                <span v-if="netNow(i)?.rx_bytes_per_second !== undefined" class="mono cell-now" data-net-now
+                  >{{ t('resources.net.rx') }}
+                  {{ formatValue(netNow(i)!.rx_bytes_per_second!, 'bytes_per_second') }} ·
+                  {{ t('resources.net.tx') }}
+                  {{ formatValue(netNow(i)!.tx_bytes_per_second ?? 0, 'bytes_per_second') }}</span
+                >
+              </h3>
               <HostChart
                 :times="times"
                 :lines="[
@@ -524,6 +569,24 @@ const sampler = computed(() => snap.value?.sampler)
 .stack > :deep(section),
 .stack > section {
   scroll-margin-top: calc(var(--topbar-h, 56px) + 16px);
+}
+.rate {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+}
+.rate-label {
+  font-size: var(--fs-xs);
+  color: var(--text-3);
+}
+.rate-pick {
+  width: 104px;
+}
+.rate-hint {
+  font-size: var(--fs-xs);
+  color: var(--text-3);
+  white-space: nowrap;
 }
 .range {
   display: flex;
@@ -691,9 +754,18 @@ const sampler = computed(() => snap.value?.sampler)
   padding: 14px 18px;
 }
 .cell-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 10px;
   margin: 0 0 8px;
   font-size: var(--fs-sm);
   font-weight: 600;
+}
+.cell-now {
+  font-size: var(--fs-xs);
+  font-weight: 400;
+  color: var(--text-2);
 }
 .two {
   display: grid;
@@ -769,6 +841,12 @@ const sampler = computed(() => snap.value?.sampler)
   .cell {
     padding: 12px 16px;
   }
+  .rate {
+    flex: 1 1 100%;
+  }
+  .rate-pick {
+    width: 120px;
+  }
   .range {
     flex: 1;
   }
@@ -776,6 +854,7 @@ const sampler = computed(() => snap.value?.sampler)
     flex: 1;
     height: 36px;
     min-width: 44px;
+    padding: 0 8px;
   }
 }
 </style>

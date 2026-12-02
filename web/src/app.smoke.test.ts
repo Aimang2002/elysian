@@ -2800,8 +2800,9 @@ describe('app shell', () => {
     expect(root.querySelector('[data-no-gpu]')!.textContent).toBe('未检测到 GPU')
     expect(root.querySelector('[data-no-battery]')).not.toBeNull()
     expect(root.querySelector('[data-top="gpu_mem"]')).toBeNull()
-    // The first sample: rates are "采集中", not 0.
-    const first = hostSnapshot([])
+    // The first sample: rates are "采集中", not 0 (a snapshot newer than
+    // the live sample above).
+    const first = hostSnapshot([], { time: new Date(Date.now() + 60_000).toISOString() })
     first.cpu = { cores: 4, load: { one: 0.1, five: 0.1, fifteen: 0.1 } }
     hostSnap = first
     await store.loadSnapshot()
@@ -2843,6 +2844,129 @@ describe('app shell', () => {
     for (const x of FakeEventSource.instances
       .slice(before)
       .filter((y) => y.url.includes('type=host.sample'))) {
+      expect(x.closed).toBe(true)
+      FakeEventSource.instances.splice(FakeEventSource.instances.indexOf(x), 1)
+    }
+  })
+
+  it('changes the refresh rate, slows down in the background and draws the live range (SPEC-0009)', async () => {
+    const { router } = await import('@/router')
+    const { useHostStore } = await import('@/stores/host')
+    const store = useHostStore()
+    const before = FakeEventSource.instances.length
+    const hostStreams = () =>
+      FakeEventSource.instances.slice(before).filter((x) => x.url.includes('type=host.sample'))
+    const sample = (src: FakeEventSource, at: number, values: Record<string, number>) =>
+      src.emit('host.sample', {
+        id: 0,
+        type: 'host.sample',
+        version: 1,
+        time: new Date(at).toISOString(),
+        data: {
+          time: new Date(at).toISOString(),
+          values,
+          live: true,
+          interval: '100ms',
+          sampled_at: { disk: new Date().toISOString() },
+        },
+      })
+    hostSnap = hostSnapshot([gtx, intelGPU])
+    await router.push('/resources')
+    await settle()
+    // The default is the recording interval: no host_interval.
+    expect(hostStreams().at(-1)!.url).not.toContain('host_interval')
+    expect(root.querySelector('[data-host-rate]')!.textContent).toContain('5 秒')
+    expect(root.querySelector('[data-host-summary]')!.textContent).toContain('每 5 秒一次')
+    expect(root.querySelector('[data-host-bandwidth]')).toBeNull()
+
+    // 100 ms takes effect at once: a new stream, kept in this browser.
+    store.setRate(100)
+    await settle()
+    const fast = hostStreams().at(-1)!
+    expect(fast.url).toContain('host_interval=100ms')
+    expect(hostStreams().at(-2)!.closed).toBe(true)
+    expect(localStorage.getItem('ops.hostRate')).toBe('100')
+    expect(root.querySelector('[data-host-rate]')!.textContent).toContain('100 毫秒')
+    fast.open()
+    const t0 = Date.now()
+    sample(fast, t0 + 1000, {
+      'cpu.total': 61.5,
+      'cpu.core{0}': 70,
+      'cpu.core{1}': 60,
+      'cpu.core{2}': 55,
+      'cpu.core{3}': 61,
+      'mem.total': 16 * 2 ** 30,
+      'mem.used': 8 * 2 ** 30,
+      'mem.cached': 2 ** 30,
+      'mem.available': 8 * 2 ** 30,
+      'net.rx{enp2s0f1}': 2048,
+      'net.tx{enp2s0f1}': 1024,
+      'gpu.util{nvidia0}': 88,
+    })
+    await settle()
+    // The readouts follow the samples; the 1-hour curve keeps its 5-second points.
+    expect(root.querySelector('[data-cpu-now]')!.textContent).toBe('61.5%')
+    expect(root.querySelector('[data-core="0"]')!.textContent).toContain('70%')
+    expect(root.querySelector('[data-mem-now]')!.textContent).toContain('8.0 GiB / 16.0 GiB')
+    expect(root.querySelector('[data-iface="enp2s0f1"] [data-net-now]')!.textContent).toContain('2.0 KiB/s')
+    expect(root.querySelector('[data-gpu="nvidia0"] [data-gpu-readout="util"]')!.textContent).toContain('88%')
+    expect(store.series!.times.length).toBe(20)
+    expect(root.querySelector('[data-host-summary]')!.textContent).toContain('每 100 毫秒一次')
+    // The fast rates say about how much they send.
+    expect(root.querySelector('[data-host-bandwidth]')!.textContent).toMatch(/^约 .+\/s$/)
+
+    // Never more than 10 redraws a second: the first of a burst is applied
+    // at once, the rest together 100 ms later.
+    for (let i = 1; i <= 5; i++) sample(fast, t0 + 1000 + i * 20, { 'cpu.total': 70 + i })
+    expect(store.live!.values['cpu.total']).toBe(71)
+    await settle()
+    expect(store.live!.values['cpu.total']).toBe(75)
+
+    // The live range: the last 2 minutes, recorded points first, then every sample.
+    root.querySelector<HTMLButtonElement>('[data-host-range] [data-range="live"]')!.click()
+    await settle()
+    expect(root.querySelector('[data-range="live"]')!.textContent).toContain('实时')
+    expect(localStorage.getItem('ops.hostRange')).toBe('live')
+    const seeded = store.series!.times.length
+    const now = Math.floor(Date.now() / 1000)
+    expect(store.series!.times.every((x) => x >= now - 125)).toBe(true)
+    await new Promise((r) => setTimeout(r, 120))
+    sample(fast, t0 + 2000, { 'cpu.total': 50 })
+    sample(fast, t0 + 2100, { 'cpu.total': 51 })
+    await settle()
+    expect(store.series!.times.length).toBe(seeded + 2)
+    expect(store.series!.times.at(-1)).toBe((t0 + 2100) / 1000)
+    expect(store.series!.series.find((s) => s.key === 'cpu.total')!.values.at(-1)).toBe(51)
+
+    // In the background the stream drops to 5 s and comes back when shown.
+    Object.defineProperty(document, 'hidden', { configurable: true, get: () => true })
+    document.dispatchEvent(new Event('visibilitychange'))
+    await settle()
+    expect(hostStreams().at(-1)!.url).not.toContain('host_interval')
+    expect(store.rate).toBe(100)
+    Object.defineProperty(document, 'hidden', { configurable: true, get: () => false })
+    document.dispatchEvent(new Event('visibilitychange'))
+    await settle()
+    expect(hostStreams().at(-1)!.url).toContain('host_interval=100ms')
+
+    // The overview's cards follow the same setting.
+    await router.push('/')
+    await settle()
+    const ov = hostStreams().at(-1)!
+    expect(ov.url).toContain('host_interval=100ms')
+    ov.open()
+    sample(ov, Date.now() + 3000, { 'cpu.total': 33.3 })
+    await settle()
+    expect(root.querySelector('[data-host-tile="cpu"]')!.textContent).toContain('33.3%')
+
+    // Back to the defaults for the tests after this one.
+    store.setRate(5000)
+    store.setRange('1h')
+    delete (document as unknown as Record<string, unknown>).hidden
+    hostSnap = null
+    await router.push('/settings')
+    await settle()
+    for (const x of hostStreams()) {
       expect(x.closed).toBe(true)
       FakeEventSource.instances.splice(FakeEventSource.instances.indexOf(x), 1)
     }

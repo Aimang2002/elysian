@@ -204,6 +204,8 @@ OPS_HOME=$PWD/.dev ./bin/ops logs -f some-unit
   | 断电、电量低 | `ctl power battery`、`ctl power low`，`ctl power ac` 恢复 |
   | 内存不足、CPU 满载、GPU 过热 | `ctl mem 4`、`ctl cpu 99`、`ctl gpu-temp 90`，`auto` / `gpu-temp 52` 恢复 |
 
+  看实时刷新率（SPEC-0009）时，让夹具动得和最快档位一样快：`serve` 加 `-interval 100ms`（默认 5 秒时，100 毫秒档位的 CPU、网络速率大多是 0，每 5 秒跳一次）。实时采样器的状态在 `GET /api/v1/host` 的 `live` 里；额外的伪造 `nvidia-smi` 进程用 `ps -o pid,args --ppid <面板 pid>` 查看（只看自己起的进程）。
+
   切换状态（`./bin/fake-host ctl -dir .dev/fake-host <命令>`）：`set owner|cloud|nvidia2|amd|intel` 换一套夹具（GPU 在面板启动时探测，换套后重启开发实例）；`gpu ok|two|driver_error|stuck|none`（`set` 会按夹具自动选：`owner` 为 `ok`、`nvidia2` 为 `two`、其余为 `none`）、`gpu-temp 90`（`gpu_overheat`）；`power battery|low|ac`（`power_on_battery`、电量低）；`mem 4`（可用内存 4%，`host_memory_low`）、`cpu 99`（`host_cpu_saturated`），`auto` 恢复随机。也可以不用 `fake-host`，把 `host` 直接指向 `testdata/host/<套>` 的静态夹具（数值不动，速率为 0、CPU 一直"采集中"）。
 
 ### 外部哨兵（`ops sentinel`）

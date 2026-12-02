@@ -174,7 +174,8 @@ function options(width: number): uPlot.Options {
         gap: 4,
         splits: (_u, _i, min, max) =>
           timeSplits(min, max, step, new Date(min * 1000).getTimezoneOffset() * -60),
-        values: (_u, splits) => splits.map((s) => (props.range === '7d' ? dateLabel(s) : clock(s, false))),
+        values: (_u, splits) =>
+          splits.map((s) => (props.range === '7d' ? dateLabel(s) : clock(s, props.range === 'live'))),
       },
       {
         font,
@@ -220,7 +221,7 @@ function onCursor(u: uPlot): void {
     time:
       props.range === '7d'
         ? `${dateLabel(props.times[idx]!)} ${clock(props.times[idx]!, false)}`
-        : clock(props.times[idx]!, props.range === '1h'),
+        : clock(props.times[idx]!, props.range === '1h' || props.range === 'live'),
     rows,
   }
 }

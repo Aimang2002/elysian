@@ -1,13 +1,29 @@
 import { defineStore } from 'pinia'
-import { ref } from 'vue'
+import { computed, ref, shallowRef, watch as watchRef } from 'vue'
 
 import { api } from '@/api/client'
 import { ApiError, buildUrl } from '@/api/http'
 import type { HostSeriesResult, HostSnapshot, HostTop } from '@/api/types'
 import { EventStream, type EventSourceFactory } from '@/sse/eventStream'
-import { HOST_RANGES, HOST_TICKS, appendSample, type HostRange } from '@/utils/host'
+import {
+  DEFAULT_RATE,
+  HOST_RANGES,
+  HOST_TICKS,
+  appendSample,
+  intervalMs,
+  isRefreshRate,
+  overlaySnapshot,
+  rateParam,
+  tail,
+  type HostRange,
+  type RefreshRate,
+} from '@/utils/host'
 
 const RANGE_KEY = 'ops.hostRange'
+const RATE_KEY = 'ops.hostRate'
+
+/** Charts and readouts change at most this often (10 times a second, the fastest rate). */
+const FLUSH_MS = 100
 
 /** What a watcher needs: the overview's row, or the whole page. */
 export type HostScope = 'overview' | 'page'
@@ -27,14 +43,40 @@ function savedRange(): HostRange {
   return '1h'
 }
 
+function savedRate(): RefreshRate {
+  try {
+    const v = Number(localStorage.getItem(RATE_KEY))
+    if (isRefreshRate(v)) return v
+  } catch {
+    // storage unavailable
+  }
+  return DEFAULT_RATE
+}
+
+const pageHidden = () => typeof document !== 'undefined' && document.hidden
+
+/** One host.sample as the store keeps it. */
+export interface HostSample {
+  /** Seconds since the epoch, with the milliseconds. */
+  time: number
+  values: Record<string, number>
+  /** From the live sampler (SPEC-0009), not a recorded sample. */
+  live: boolean
+}
+
 /**
- * The host's resources (SPEC-0008 3.5): the snapshot, the curves of the
- * chosen range, the rankings and the 7-day temperature and power history.
- * Pages call watch(scope) while they are shown; the first watcher loads
- * and opens a stream of host.sample (only those, a stream of its own), the
- * last one closes it. Live samples extend the 1-hour curves; the snapshot
- * and the rankings refresh every 30 s, longer ranges every minute. A
- * principal without host:read gets `forbidden` and nothing is opened.
+ * The host's resources (SPEC-0008 3.5, SPEC-0009): the snapshot, the
+ * curves of the chosen range, the rankings and the 7-day temperature and
+ * power history. Pages call watch(scope) while they are shown; the first
+ * watcher loads and opens a stream of host.sample (only those, a stream of
+ * its own) at the chosen refresh rate, the last one closes it. Samples
+ * update the current values (`current`), extend the 1-hour curves at the
+ * recording interval and draw the live range (the last 2 minutes, in this
+ * browser only); readouts and charts change at most 10 times a second.
+ * While the page is hidden the rate drops to the recording interval and
+ * comes back when it is shown. The snapshot and the rankings refresh every
+ * 30 s, longer ranges every minute. A principal without host:read gets
+ * `forbidden` and nothing is opened.
  */
 export const useHostStore = defineStore('host', () => {
   const snapshot = ref<HostSnapshot | null>(null)
@@ -42,28 +84,51 @@ export const useHostStore = defineStore('host', () => {
   const loading = ref(false)
   const error = ref<unknown>(null)
   const forbidden = ref(false)
-  const series = ref<HostSeriesResult | null>(null)
+  const series = shallowRef<HostSeriesResult | null>(null)
   const seriesError = ref<unknown>(null)
   const range = ref<HostRange>(savedRange())
   const scope = ref<HostScope>('overview')
   const tops = ref<Record<TopBy, HostTop | null>>({ cpu: null, mem: null, gpu_mem: null })
   const history = ref<HostSeriesResult | null>(null)
-  /** The latest host.sample values (key -> value) and their time. */
-  const live = ref<{ time: number; values: Record<string, number> } | null>(null)
+  /** The latest host.sample. */
+  const live = shallowRef<HostSample | null>(null)
+  /** The chosen refresh rate in ms (this browser's choice). */
+  const rate = ref<RefreshRate>(savedRate())
+  const hidden = ref(pageHidden())
+  /** About how many bytes one sample takes on the wire (for the bandwidth hint). */
+  const sampleBytes = ref<number | null>(null)
+
+  /** The recording interval in ms (5 s). */
+  const recordedMs = computed(() => intervalMs(snapshot.value?.interval) ?? DEFAULT_RATE)
+  /** The rate in effect: the chosen one, at most the recording interval while the page is hidden. */
+  const effectiveRate = computed(() => (hidden.value ? Math.max(rate.value, recordedMs.value) : rate.value))
+  /** Bytes per second at the chosen rate; null until a sample was seen. */
+  const bandwidth = computed(() =>
+    sampleBytes.value === null ? null : (sampleBytes.value * 1000) / rate.value,
+  )
+  /** The snapshot with the latest sample's values (what readouts show). */
+  const current = computed<HostSnapshot | null>(() => {
+    const s = snapshot.value
+    const l = live.value
+    if (!s || !s.supported || !l) return s
+    if (s.time && Date.parse(s.time) / 1000 > l.time) return s
+    return overlaySnapshot(s, l.time, l.values)
+  })
 
   let watchers = 0
   let stream: EventStream | null = null
   let timers: Array<ReturnType<typeof setInterval>> = []
   let factory: EventSourceFactory | undefined
+  let pending: HostSample[] = []
+  let lastFlush = 0
+  let flushTimer: ReturnType<typeof setTimeout> | null = null
   /** Tests provide a fake EventSource. */
   function setFactory(f: EventSourceFactory | undefined): void {
     factory = f
   }
 
-  const intervalSec = () => {
-    const m = /^(\d+)s$/.exec(snapshot.value?.interval ?? '')
-    return m ? Number(m[1]) : 5
-  }
+  /** The range the charts show: the overview always shows the last hour. */
+  const shown = (): HostRange => (scope.value === 'overview' ? '1h' : range.value)
 
   async function loadSnapshot(): Promise<void> {
     loading.value = true
@@ -82,11 +147,12 @@ export const useHostStore = defineStore('host', () => {
 
   async function loadSeries(): Promise<void> {
     const metrics = scope.value === 'overview' ? OVERVIEW_METRICS : []
-    const r = scope.value === 'overview' ? '1h' : range.value
+    const r = shown()
     try {
-      const res = await api.hostSeries(r, metrics)
+      // The live range starts with the recorded samples of its window.
+      const res = await api.hostSeries(r === 'live' ? '1h' : r, metrics)
       // A range switched while loading: the newer request wins.
-      if ((scope.value === 'overview' ? '1h' : range.value) === r) series.value = res
+      if (shown() === r) series.value = r === 'live' ? tail(res, HOST_TICKS.live.window) : res
       seriesError.value = null
     } catch (e) {
       seriesError.value = e
@@ -115,22 +181,63 @@ export const useHostStore = defineStore('host', () => {
     }
   }
 
+  /** Applies the samples received since the last flush. */
+  function flush(): void {
+    if (flushTimer !== null) {
+      clearTimeout(flushTimer)
+      flushTimer = null
+    }
+    lastFlush = Date.now()
+    const batch = pending
+    pending = []
+    if (!batch.length) return
+    let r = series.value
+    const view = shown()
+    const recSec = recordedMs.value / 1000
+    const rateSec = effectiveRate.value / 1000
+    for (const p of batch) {
+      if (!r) break
+      if (view === 'live') {
+        // A break only where samples are missing for two recording intervals.
+        r = appendSample(r, p.time, p.values, Math.max(rateSec, recSec), HOST_TICKS.live.window)
+      } else if (view === '1h') {
+        // The hour keeps the recording interval: faster samples are skipped.
+        const last = r.times.length ? r.times[r.times.length - 1]! : null
+        const t = Math.floor(p.time)
+        if (last === null || t - last >= recSec * 0.9)
+          r = appendSample(r, t, p.values, Math.max(recSec, rateSec), HOST_TICKS['1h'].window)
+      }
+    }
+    if (r !== series.value) series.value = r
+    live.value = batch[batch.length - 1]!
+  }
+
   function onSample(data: Record<string, unknown> | undefined): void {
     if (!data) return
     const t = typeof data.time === 'string' ? Date.parse(data.time) / 1000 : NaN
-    const values = (data.values ?? {}) as Record<string, number>
     if (!Number.isFinite(t)) return
-    live.value = { time: Math.floor(t), values }
-    const r = series.value
-    const shown = scope.value === 'overview' ? '1h' : range.value
-    if (r && shown === '1h')
-      series.value = appendSample(r, Math.floor(t), values, intervalSec(), HOST_TICKS['1h'].window)
+    const values = (data.values ?? {}) as Record<string, number>
+    // The envelope and the SSE framing add about 100 bytes to the data.
+    const size = JSON.stringify(data).length + 100
+    sampleBytes.value = sampleBytes.value === null ? size : sampleBytes.value * 0.8 + size * 0.2
+    pending.push({ time: t, values, live: data.live === true })
+    const wait = FLUSH_MS - (Date.now() - lastFlush)
+    if (wait <= 0) flush()
+    else if (flushTimer === null) flushTimer = setTimeout(flush, wait)
+  }
+
+  function streamUrl(): string {
+    const ms = effectiveRate.value
+    return buildUrl('/events/stream', {
+      type: 'host.sample',
+      ...(ms !== recordedMs.value ? { host_interval: rateParam(ms) } : {}),
+    })
   }
 
   function openStream(): void {
     if (stream) return
     stream = new EventStream({
-      url: buildUrl('/events/stream', { type: 'host.sample' }),
+      url: streamUrl(),
       types: ['host.sample'],
       ...(factory ? { factory } : {}),
       onEvent: (ev) => {
@@ -145,9 +252,30 @@ export const useHostStore = defineStore('host', () => {
     stream.start()
   }
 
+  function closeStream(): void {
+    stream?.stop()
+    stream = null
+    pending = []
+    if (flushTimer !== null) {
+      clearTimeout(flushTimer)
+      flushTimer = null
+    }
+  }
+
+  // A new rate (chosen, or the page hidden or shown again) takes effect at once.
+  watchRef(effectiveRate, () => {
+    if (!stream) return
+    closeStream()
+    openStream()
+  })
+
+  function onVisibility(): void {
+    hidden.value = pageHidden()
+  }
+
   function startTimers(): void {
     stopTimers()
-    const visible = () => typeof document === 'undefined' || !document.hidden
+    const visible = () => !pageHidden()
     timers.push(
       setInterval(() => {
         if (!visible()) return
@@ -157,8 +285,8 @@ export const useHostStore = defineStore('host', () => {
     )
     timers.push(
       setInterval(() => {
-        const shown = scope.value === 'overview' ? '1h' : range.value
-        if (visible() && shown !== '1h') void loadSeries()
+        const r = shown()
+        if (visible() && r !== '1h' && r !== 'live') void loadSeries()
       }, 60_000),
     )
   }
@@ -186,6 +314,10 @@ export const useHostStore = defineStore('host', () => {
     watchers++
     const changed = scope.value !== s
     scope.value = s
+    if (watchers === 1 && typeof document !== 'undefined') {
+      hidden.value = pageHidden()
+      document.addEventListener('visibilitychange', onVisibility)
+    }
     if (watchers === 1 || changed) {
       if (changed) series.value = null
       void begin()
@@ -196,8 +328,8 @@ export const useHostStore = defineStore('host', () => {
       done = true
       watchers--
       if (watchers > 0) return
-      stream?.stop()
-      stream = null
+      if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVisibility)
+      closeStream()
       stopTimers()
     }
   }
@@ -214,8 +346,20 @@ export const useHostStore = defineStore('host', () => {
     void loadSeries()
   }
 
+  /** Chooses the refresh rate (kept in this browser). */
+  function setRate(ms: number): void {
+    if (!isRefreshRate(ms) || ms === rate.value) return
+    rate.value = ms
+    try {
+      localStorage.setItem(RATE_KEY, String(ms))
+    } catch {
+      // The choice still applies for this page view.
+    }
+  }
+
   return {
     snapshot,
+    current,
     loaded,
     loading,
     error,
@@ -227,8 +371,13 @@ export const useHostStore = defineStore('host', () => {
     tops,
     history,
     live,
+    rate,
+    hidden,
+    effectiveRate,
+    bandwidth,
     watch,
     setRange,
+    setRate,
     loadSnapshot,
     loadSeries,
     loadTops,
