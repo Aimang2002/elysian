@@ -849,12 +849,17 @@ const sampler = computed(() => snap.value?.sampler)
   }
   .range {
     flex: 1;
+    min-width: 0;
+    width: 100%;
   }
   .seg {
-    flex: 1;
+    /* Five equal segments that always fit a 390 px phone: no content-based
+       width, so "24 小时" cannot push "7 天" off the screen. */
+    flex: 1 1 0;
+    min-width: 0;
     height: 36px;
-    min-width: 44px;
-    padding: 0 8px;
+    padding: 0 2px;
+    white-space: nowrap;
   }
 }
 </style>
