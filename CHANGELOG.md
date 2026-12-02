@@ -4,6 +4,10 @@
 
 ## 未发布
 
+### 修复（SPEC-0007 上线中发现）
+
+- `ops mcp` 在客户端关闭 stdin 后不退出：等待权限监视协程时没有先取消它（f246f2c）。
+
 ### 新增（SPEC-0007 第四批：告警自动处置）
 
 - **运行手册**：`notify.yaml` 的 `runbooks` 把告警规则绑定到服务（`units` / `providers` / `all`）和动作（`restart` / `start`，`max_attempts`、`wait_before`），另有 `cooldown`（默认 10 分钟）；默认全部关闭，新装带一条关闭、未指定服务的 `restart-once`。
