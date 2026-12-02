@@ -65,6 +65,11 @@ export const palettes = {
     'series-1': '#8370EE',
     'series-1-fill': 'rgba(131,112,238,.14)',
     'series-2': '#2C9FD0',
+    'series-2-fill': 'rgba(44,159,208,.14)',
+    'series-3': '#D46BA6',
+    'series-3-fill': 'rgba(212,107,166,.14)',
+    'series-4': '#9AA65A',
+    'series-4-fill': 'rgba(154,166,90,.14)',
     'shadow-pop': '0 10px 30px rgba(0,0,0,.45)',
   },
   light: {
@@ -122,6 +127,11 @@ export const palettes = {
     'series-1': '#5A45DD',
     'series-1-fill': 'rgba(90,69,221,.10)',
     'series-2': '#1D8EC0',
+    'series-2-fill': 'rgba(29,142,192,.10)',
+    'series-3': '#B03F7C',
+    'series-3-fill': 'rgba(176,63,124,.10)',
+    'series-4': '#6B7A1F',
+    'series-4-fill': 'rgba(107,122,31,.10)',
     'shadow-pop': '0 10px 30px rgba(22,23,42,.14)',
   },
 } as const satisfies Record<ThemeMode, Record<string, string>>

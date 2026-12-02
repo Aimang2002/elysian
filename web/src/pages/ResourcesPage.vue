@@ -1,0 +1,744 @@
+<script setup lang="ts">
+// 10 资源 (SPEC-0008 3.5): the machine the panel runs on. From top to
+// bottom: CPU, memory, GPUs, disks, network, temperatures and power, and
+// the managed services by usage. The range applies to every curve; the
+// 1-hour curves move with host.sample while the page is open.
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
+import { RouterLink, useRoute } from 'vue-router'
+
+import { api } from '@/api/client'
+import StateView from '@/components/StateView.vue'
+import { unitRoute } from '@/router'
+import { navCrumb } from '@/shell/nav'
+import { useHostStore, type TopBy } from '@/stores/host'
+import Card from '@/ui/Card.vue'
+import CardHead from '@/ui/CardHead.vue'
+import HostChart from '@/ui/HostChart.vue'
+import Notice from '@/ui/Notice.vue'
+import PageHead from '@/ui/PageHead.vue'
+import Sparkline from '@/ui/Sparkline.vue'
+import { formatPoint, formatSpan } from '@/utils/format'
+import {
+  HOST_RANGES,
+  buckets,
+  formatBytes,
+  formatValue,
+  labelsOf,
+  lastOutage,
+  maxOf,
+  maxSince,
+  memoryStack,
+  num,
+  valuesOf,
+  type HostRange,
+} from '@/utils/host'
+
+import GpuCard from './resources/GpuCard.vue'
+
+const { t, te } = useI18n()
+const route = useRoute()
+const host = useHostStore()
+
+let stop: (() => void) | null = null
+const disk = reactive({ warning: 90, critical: 95 })
+onMounted(() => {
+  stop = host.watch('page')
+  // The capacity bars change colour at the disk_usage thresholds.
+  void api
+    .listAlertRules()
+    .then((r) => {
+      const p = r.items.find((x) => x.name === 'disk_usage')?.params ?? {}
+      if (typeof p.warning_percent === 'number') disk.warning = p.warning_percent
+      if (typeof p.critical_percent === 'number') disk.critical = p.critical_percent
+    })
+    .catch(() => {})
+})
+onBeforeUnmount(() => stop?.())
+
+const snap = computed(() => host.snapshot)
+const r = computed(() => host.series)
+const times = computed(() => r.value?.times ?? [])
+const range = computed(() => host.range)
+const rangeText = (x: HostRange) => t(`resources.range.${x}`)
+const aria = (what: string) => t('resources.aria', { what, range: rangeText(range.value) })
+
+/** Rates are absent until the second sample: "采集中", never 0. */
+const collecting = computed(() => !!snap.value?.cpu && snap.value.cpu.total_percent === undefined)
+const emptyText = computed(() => (collecting.value ? t('resources.collecting') : t('chart.noData')))
+const nowPct = (v: number | undefined) =>
+  v === undefined ? t('resources.collecting') : formatValue(v, 'percent')
+
+// Scroll to the section the overview linked to, once there is something.
+watch(
+  () => host.loaded,
+  async (ok) => {
+    if (!ok || !route.hash) return
+    await nextTick()
+    document.querySelector(route.hash)?.scrollIntoView({ block: 'start' })
+  },
+  { immediate: true },
+)
+
+// --- CPU -------------------------------------------------------------------------
+const cpuLines = computed(() => [
+  { key: 'user', label: t('resources.cpu.user'), values: valuesOf(r.value, 'cpu.user'), color: 1 as const },
+  {
+    key: 'system',
+    label: t('resources.cpu.system'),
+    values: valuesOf(r.value, 'cpu.system'),
+    color: 2 as const,
+  },
+  {
+    key: 'iowait',
+    label: t('resources.cpu.iowait'),
+    values: valuesOf(r.value, 'cpu.iowait'),
+    color: 3 as const,
+  },
+])
+const cores = computed(() =>
+  labelsOf(r.value, 'cpu.core').map((c) => ({
+    id: c,
+    values: buckets(valuesOf(r.value, `cpu.core{${c}}`), 60),
+    now: snap.value?.cpu?.per_core_percent?.[Number(c)],
+  })),
+)
+
+// --- memory --------------------------------------------------------------------------
+const memLines = computed(() => {
+  const s = memoryStack(
+    valuesOf(r.value, 'mem.used'),
+    valuesOf(r.value, 'mem.cached'),
+    valuesOf(r.value, 'mem.available'),
+  )
+  return [
+    { key: 'used', label: t('resources.memory.used'), values: s.used, color: 1 as const },
+    { key: 'cache', label: t('resources.memory.cache'), values: s.cache, color: 2 as const },
+    { key: 'free', label: t('resources.memory.free'), values: s.free, color: 4 as const },
+    {
+      key: 'total',
+      label: t('resources.memory.total'),
+      values: valuesOf(r.value, 'mem.total'),
+      color: 'ref' as const,
+    },
+  ]
+})
+const swap = computed(() => buckets(valuesOf(r.value, 'swap.used'), 60))
+
+// --- disks ---------------------------------------------------------------------------
+const diskTone = (pct: number) => (pct >= disk.critical ? 'danger' : pct >= disk.warning ? 'warn' : 'ok')
+const ioDisks = computed(() => labelsOf(r.value, 'diskio.read'))
+const ifaces = computed(() => labelsOf(r.value, 'net.rx'))
+
+// --- temperatures and power ----------------------------------------------------------
+const hist = computed(() => host.history)
+const temps = computed(() =>
+  (snap.value?.temperatures ?? []).map((x) => ({
+    ...x,
+    max24: maxSince(hist.value?.times ?? [], maxOf(hist.value, `temp{${x.sensor}}`), 86400),
+  })),
+)
+const outage = computed(() => {
+  const h = hist.value
+  if (!h) return null
+  return lastOutage(h.times, valuesOf(h, 'power.ac'))
+})
+const batteryStatus = (s: string) =>
+  te(`resources.power.status.${s}`) ? t(`resources.power.status.${s}`) : s
+
+// --- top -------------------------------------------------------------------------------
+const topCols: TopBy[] = ['cpu', 'mem', 'gpu_mem']
+const topValue = (by: TopBy, v: number) =>
+  by === 'cpu' ? t('resources.top.cores', { v: num(v / 100) }) : formatBytes(v)
+const tops = computed(() =>
+  topCols
+    .filter((by) => by !== 'gpu_mem' || snap.value?.gpu_detected)
+    .map((by) => ({ by, top: host.tops[by] })),
+)
+
+const sampler = computed(() => snap.value?.sampler)
+</script>
+
+<template>
+  <div class="resources">
+    <PageHead :crumb="navCrumb(t, 'resources')" :title="t('resources.title')">
+      <template #summary>
+        <span v-if="snap?.time" class="summary" data-host-summary>{{
+          t('resources.sampled', { time: formatPoint(snap.time, t), interval: snap.interval })
+        }}</span>
+      </template>
+      <template #actions>
+        <div class="range" role="group" :aria-label="t('resources.rangeLabel')" data-host-range>
+          <button
+            v-for="x in HOST_RANGES"
+            :key="x"
+            type="button"
+            class="seg"
+            :class="{ on: range === x }"
+            :aria-pressed="range === x"
+            :data-range="x"
+            @click="host.setRange(x)"
+          >
+            {{ rangeText(x) }}
+          </button>
+        </div>
+      </template>
+    </PageHead>
+
+    <StateView
+      :loading="!host.loaded && host.loading"
+      :error="!host.loaded ? host.error : null"
+      @retry="host.loadSnapshot()"
+    >
+      <Card v-if="snap && !snap.supported" tone="warn" data-host-unsupported>
+        <div class="whole">
+          <b>{{ t('resources.unsupported') }}</b>
+          <span>{{ t('resources.unsupportedHint') }}</span>
+        </div>
+      </Card>
+
+      <div v-else-if="snap" class="stack">
+        <Notice v-if="sampler && sampler.errors.length" tone="warn" data-sampler-errors>
+          {{
+            t('resources.samplerErrors', {
+              list: sampler.errors.map((e) => `${e.source}: ${e.message}`).join('；'),
+            })
+          }}
+        </Notice>
+
+        <!-- CPU -->
+        <Card id="cpu" aria-labelledby="cpu-title" data-section="cpu">
+          <CardHead code="CPU" :title="t('resources.section.cpu')" title-id="cpu-title" stack>
+            <span class="head-now"
+              ><b class="mono" data-cpu-now>{{ nowPct(snap.cpu?.total_percent) }}</b>
+              <span class="muted">{{ t('resources.cpu.cores', { n: snap.cpu?.cores ?? 0 }) }}</span></span
+            >
+          </CardHead>
+          <div class="split">
+            <HostChart
+              class="main"
+              :times="times"
+              :lines="cpuLines"
+              unit="percent"
+              stacked
+              :range="range"
+              :empty-text="emptyText"
+              :label="aria(t('resources.section.cpu'))"
+            />
+            <div v-if="snap.cpu?.load" class="side" data-load>
+              <span class="side-title">{{ t('resources.cpu.load') }}</span>
+              <div class="kv">
+                <span>{{ t('resources.cpu.load1') }}</span><b class="mono">{{
+                  formatValue(snap.cpu.load.one, 'load')
+                }}</b>
+              </div>
+              <div class="kv">
+                <span>{{ t('resources.cpu.load5') }}</span><b class="mono">{{
+                  formatValue(snap.cpu.load.five, 'load')
+                }}</b>
+              </div>
+              <div class="kv">
+                <span>{{ t('resources.cpu.load15') }}</span><b class="mono">{{
+                  formatValue(snap.cpu.load.fifteen, 'load')
+                }}</b>
+              </div>
+              <div v-if="snap.cpu.steal_percent" class="kv">
+                <span>{{ t('resources.cpu.steal') }}</span><b class="mono">{{
+                  formatValue(snap.cpu.steal_percent, 'percent')
+                }}</b>
+              </div>
+            </div>
+          </div>
+          <ul v-if="cores.length" class="cores" data-cores>
+            <li v-for="c in cores" :key="c.id" :data-core="c.id">
+              <span class="core-name">{{ t('resources.cpu.core', { n: c.id }) }}</span>
+              <Sparkline :values="c.values" :width="120" :height="28" />
+              <span class="mono core-now">{{ nowPct(c.now) }}</span>
+            </li>
+          </ul>
+        </Card>
+
+        <!-- memory -->
+        <Card id="memory" aria-labelledby="mem-title" data-section="memory">
+          <CardHead code="MEM" :title="t('resources.section.memory')" title-id="mem-title" stack>
+            <span v-if="snap.memory" class="head-now"
+              ><b class="mono" data-mem-now
+                >{{ formatBytes(snap.memory.used_bytes) }} / {{ formatBytes(snap.memory.total_bytes) }}</b
+              >
+              <span class="muted">{{
+                t('resources.memory.availableNow', { v: formatBytes(snap.memory.available_bytes) })
+              }}</span></span
+            >
+          </CardHead>
+          <div class="split">
+            <HostChart
+              class="main"
+              :times="times"
+              :lines="memLines"
+              unit="bytes"
+              stacked
+              :range="range"
+              :empty-text="t('chart.noData')"
+              :label="aria(t('resources.section.memory'))"
+            />
+            <div v-if="snap.memory" class="side">
+              <div v-if="snap.capabilities.memory_pressure" class="kv" data-pressure>
+                <span :title="t('resources.memory.pressureHint')">{{
+                  t('resources.memory.pressure')
+                }}</span><b class="mono">{{
+                  formatValue(snap.memory.pressure_some_avg60 ?? 0, 'percent')
+                }}</b>
+              </div>
+              <div class="kv" data-swap>
+                <span>{{ t('resources.memory.swap') }}</span><b class="mono">{{
+                  snap.capabilities.swap
+                    ? `${formatBytes(snap.memory.swap_used_bytes)} / ${formatBytes(snap.memory.swap_total_bytes)}`
+                    : t('resources.memory.noSwap')
+                }}</b>
+              </div>
+              <Sparkline v-if="snap.capabilities.swap" :values="swap" :width="140" :height="28" />
+              <p class="note">{{ t('resources.memory.availableNote') }}</p>
+            </div>
+          </div>
+        </Card>
+
+        <!-- GPU -->
+        <Card id="gpu" aria-labelledby="gpu-title" data-section="gpu">
+          <CardHead code="GPU" :title="t('resources.section.gpu')" title-id="gpu-title" />
+          <p v-if="!snap.gpu_detected" class="line" data-no-gpu>{{ t('resources.gpu.none') }}</p>
+          <GpuCard
+            v-for="g in snap.gpus"
+            v-else
+            :key="g.id"
+            :gpu="g"
+            :series="r"
+            :range="range"
+            :empty-text="emptyText"
+          />
+        </Card>
+
+        <!-- disks -->
+        <Card id="disk" aria-labelledby="disk-title" data-section="disk">
+          <CardHead code="DISK" :title="t('resources.section.disk')" title-id="disk-title" />
+          <ul class="bars" data-disks>
+            <li v-for="d in snap.disks" :key="d.mount" :data-disk="d.mount" :data-tone="diskTone(d.percent)">
+              <div class="bar-head">
+                <span class="mono">{{ d.mount }}</span>
+                <span class="muted mono">{{ d.device }} · {{ d.fstype }}</span>
+                <span class="mono bar-val"
+                  >{{ formatBytes(d.used_bytes) }} / {{ formatBytes(d.total_bytes) }} ·
+                  {{ num(d.percent) }}%</span
+                >
+              </div>
+              <div
+                class="bar"
+                role="meter"
+                :aria-valuenow="Math.round(d.percent)"
+                aria-valuemin="0"
+                aria-valuemax="100"
+                :aria-label="d.mount"
+              >
+                <span
+                  class="fill"
+                  :class="`t-${diskTone(d.percent)}`"
+                  :style="{ width: `${Math.min(100, d.percent)}%` }"
+                />
+              </div>
+            </li>
+          </ul>
+          <div v-if="ioDisks.length" class="grid">
+            <section v-for="dev in ioDisks" :key="dev" class="cell" :data-diskio="dev">
+              <h3 class="cell-title mono">{{ dev }}</h3>
+              <HostChart
+                :times="times"
+                :lines="[
+                  {
+                    key: 'read',
+                    label: t('resources.disk.read'),
+                    values: valuesOf(r, `diskio.read{${dev}}`),
+                    color: 1,
+                  },
+                  {
+                    key: 'write',
+                    label: t('resources.disk.write'),
+                    values: valuesOf(r, `diskio.write{${dev}}`),
+                    color: 2,
+                  },
+                ]"
+                unit="bytes_per_second"
+                :range="range"
+                :height="150"
+                :empty-text="emptyText"
+                :label="aria(t('resources.disk.ioAria', { dev }))"
+              />
+            </section>
+          </div>
+        </Card>
+
+        <!-- network -->
+        <Card id="network" aria-labelledby="net-title" data-section="network">
+          <CardHead code="NET" :title="t('resources.section.network')" title-id="net-title" />
+          <p v-if="!ifaces.length" class="line">
+            {{ collecting ? t('resources.collecting') : t('resources.net.none') }}
+          </p>
+          <div v-else class="grid">
+            <section v-for="i in ifaces" :key="i" class="cell" :data-iface="i">
+              <h3 class="cell-title mono">{{ i }}</h3>
+              <HostChart
+                :times="times"
+                :lines="[
+                  { key: 'rx', label: t('resources.net.rx'), values: valuesOf(r, `net.rx{${i}}`), color: 1 },
+                  { key: 'tx', label: t('resources.net.tx'), values: valuesOf(r, `net.tx{${i}}`), color: 2 },
+                ]"
+                unit="bytes_per_second"
+                :range="range"
+                :height="150"
+                :empty-text="emptyText"
+                :label="aria(t('resources.net.aria', { iface: i }))"
+              />
+            </section>
+          </div>
+        </Card>
+
+        <!-- temperatures and power -->
+        <Card id="power" aria-labelledby="power-title" data-section="power">
+          <CardHead code="TEMP" :title="t('resources.section.power')" title-id="power-title" />
+          <div class="two">
+            <div class="col">
+              <h3 class="cell-title">{{ t('resources.power.temps') }}</h3>
+              <p v-if="!temps.length" class="note">{{ t('resources.power.noSensors') }}</p>
+              <table v-else class="kvt" data-temps>
+                <thead>
+                  <tr>
+                    <th scope="col">{{ t('resources.power.sensor') }}</th>
+                    <th scope="col">{{ t('resources.power.now') }}</th>
+                    <th scope="col">{{ t('resources.power.max24h') }}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr v-for="x in temps" :key="x.sensor" :data-temp="x.sensor">
+                    <td class="mono">{{ x.sensor }}</td>
+                    <td class="mono">{{ formatValue(x.celsius, 'celsius') }}</td>
+                    <td class="mono">{{ x.max24 === null ? '—' : formatValue(x.max24, 'celsius') }}</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="col" data-power>
+              <h3 class="cell-title">{{ t('resources.power.title') }}</h3>
+              <p
+                v-if="!snap.power.batteries.length && snap.power.ac_online === undefined"
+                class="note"
+                data-no-battery
+              >
+                {{ t('resources.power.noBattery') }}
+              </p>
+              <template v-else>
+                <div v-if="snap.power.ac_online !== undefined" class="kv" data-ac>
+                  <span>{{ t('resources.power.ac') }}</span>
+                  <b :class="snap.power.ac_online ? 'ok' : 'warn'">{{
+                    snap.power.ac_online ? t('resources.power.acOn') : t('resources.power.acOff')
+                  }}</b>
+                </div>
+                <div v-for="b in snap.power.batteries" :key="b.name" class="kv" :data-battery="b.name">
+                  <span>{{ t('resources.power.battery', { name: b.name }) }}</span>
+                  <b class="mono"
+                    >{{ b.capacity_percent ?? '—' }}% · {{ batteryStatus(b.status)
+                    }}<template v-if="b.seconds_remaining !== undefined">
+                      ·
+                      {{
+                        t('resources.power.remaining', { span: formatSpan(b.seconds_remaining, t) })
+                      }}</template
+                    ></b
+                  >
+                </div>
+                <p v-if="snap.power.batteries.length" class="note" data-outage>
+                  {{
+                    outage === null
+                      ? t('resources.power.noOutage')
+                      : t('resources.power.lastOutage', {
+                          time: formatPoint(new Date(outage * 1000).toISOString(), t),
+                        })
+                  }}
+                </p>
+              </template>
+            </div>
+          </div>
+        </Card>
+
+        <!-- top -->
+        <Card id="top" aria-labelledby="top-title" data-section="top">
+          <CardHead code="TOP" :title="t('resources.section.top')" title-id="top-title" />
+          <div class="tops">
+            <section v-for="c in tops" :key="c.by" class="top" :data-top="c.by">
+              <h3 class="cell-title">{{ t(`resources.top.${c.by}`) }}</h3>
+              <p v-if="!c.top || (!c.top.items.length && c.top.total === undefined)" class="note">
+                {{ t('resources.top.empty') }}
+              </p>
+              <ol v-else>
+                <li v-for="it in c.top.items" :key="it.unit">
+                  <RouterLink :to="unitRoute(it.unit)">{{ it.title }}</RouterLink>
+                  <span class="mono">{{ topValue(c.by, it.value) }}</span>
+                </li>
+                <li v-if="c.top.total !== undefined" class="other" data-top-other>
+                  <span>{{ t('resources.top.other') }}</span>
+                  <span class="mono">{{ topValue(c.by, c.top.other) }}</span>
+                </li>
+              </ol>
+            </section>
+          </div>
+        </Card>
+      </div>
+    </StateView>
+  </div>
+</template>
+
+<style scoped>
+.resources {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap, 16px);
+}
+.stack {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.stack > :deep(section),
+.stack > section {
+  scroll-margin-top: calc(var(--topbar-h, 56px) + 16px);
+}
+.range {
+  display: flex;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--r-md);
+}
+.seg {
+  height: 28px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--text-2);
+  font: inherit;
+  font-size: var(--fs-xs);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.seg:hover {
+  background: var(--hover);
+}
+.seg.on {
+  background: var(--accent-soft);
+  color: var(--text);
+}
+.whole {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 28px 20px;
+  text-align: center;
+  color: var(--text-2);
+}
+.head-now {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+.head-now b {
+  font-size: 20px;
+}
+.muted {
+  font-size: var(--fs-xs);
+  color: var(--text-3);
+}
+.split {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(150px, 200px);
+  gap: 12px 20px;
+  padding: 14px 18px;
+}
+.side {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+}
+.side-title {
+  font-size: var(--fs-xs);
+  color: var(--text-3);
+}
+.kv {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: var(--fs-sm);
+}
+.kv span {
+  color: var(--text-2);
+}
+.ok {
+  color: var(--ok);
+}
+.warn {
+  color: var(--warn);
+}
+.cores {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 6px 18px;
+  margin: 0;
+  padding: 0 18px 14px;
+  list-style: none;
+}
+.cores li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--fs-xs);
+}
+.core-name {
+  width: 48px;
+  color: var(--text-3);
+}
+.core-now {
+  margin-left: auto;
+}
+.note {
+  margin: 0;
+  font-size: var(--fs-xs);
+  color: var(--text-3);
+}
+.line {
+  margin: 0;
+  padding: 16px 18px;
+  font-size: var(--fs-sm);
+  color: var(--text-3);
+}
+.bars {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 0;
+  padding: 14px 18px;
+  list-style: none;
+}
+.bar-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  margin-bottom: 4px;
+  font-size: var(--fs-sm);
+}
+.bar-val {
+  margin-left: auto;
+}
+.bar {
+  height: 8px;
+  border-radius: 4px;
+  background: var(--line);
+  overflow: hidden;
+}
+.fill {
+  display: block;
+  height: 100%;
+  border-radius: 4px;
+  background: var(--accent);
+}
+.fill.t-warn {
+  background: var(--warn);
+}
+.fill.t-danger {
+  background: var(--danger);
+}
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr));
+  border-top: 1px solid var(--line);
+}
+.cell {
+  min-width: 0;
+  padding: 14px 18px;
+}
+.cell-title {
+  margin: 0 0 8px;
+  font-size: var(--fs-sm);
+  font-weight: 600;
+}
+.two {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr));
+  gap: 16px 24px;
+  padding: 14px 18px;
+}
+.col {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.kvt {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--fs-sm);
+}
+.kvt th,
+.kvt td {
+  padding: 4px 0;
+  text-align: left;
+  border-bottom: 1px solid var(--line);
+}
+.kvt th {
+  font-size: var(--fs-xs);
+  font-weight: 500;
+  color: var(--text-3);
+}
+.tops {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr));
+  gap: 12px 24px;
+  padding: 14px 18px;
+}
+.top ol {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.top li {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 5px 0;
+  border-bottom: 1px solid var(--line);
+  font-size: var(--fs-sm);
+}
+.top .other {
+  color: var(--text-3);
+}
+@media (max-width: 767px) {
+  .split {
+    grid-template-columns: minmax(0, 1fr);
+    padding: 12px 16px;
+  }
+  .cores,
+  .bars,
+  .two,
+  .tops {
+    padding-inline: 16px;
+  }
+  .cell {
+    padding: 12px 16px;
+  }
+  .range {
+    flex: 1;
+  }
+  .seg {
+    flex: 1;
+    height: 36px;
+    min-width: 44px;
+  }
+}
+</style>

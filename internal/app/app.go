@@ -242,6 +242,9 @@ func New(ctx context.Context, cfg config.Config, opts Options) (_ *App, err erro
 	if err := a.migrateTokens(ctx); err != nil {
 		return nil, err
 	}
+	if err := a.migrateHostRead(ctx); err != nil {
+		return nil, err
+	}
 	// Notification channels and alert rules (M4); responders arrive with
 	// automatic remediation (M5).
 	a.Notifiers = notify.NewRegistry(nil)
@@ -425,6 +428,27 @@ func (a *App) migrateTokens(ctx context.Context) error {
 			Details: map[string]any{"token_id": t.ID, "token_name": t.Name, "scopes": t.Scopes, "template": t.Template, "permissions_version": core.PermissionsVersion}}
 		if err := a.State.AppendAudit(ctx, entry); err != nil {
 			return fmt.Errorf("audit token migration: %w", err)
+		}
+	}
+	return nil
+}
+
+// migrateHostRead appends host:read to the stored grants of tokens and
+// agents made from a template that now holds it (SPEC-0008), and records
+// each change in the audit.
+func (a *App) migrateHostRead(ctx context.Context) error {
+	done, err := a.Auth.MigrateHostRead(ctx)
+	if err != nil {
+		return fmt.Errorf("migrate grants to host:read: %w", err)
+	}
+	for _, g := range done {
+		a.Log.Info("grant widened with a new permission", "kind", g.Kind, "id", g.ID, "name", g.Name, "template", g.Template, "permission", g.Permission)
+		entry := core.AuditEntry{Time: a.Clock.Now(), Principal: core.SystemPrincipal("migration"), Action: "grants.migrate",
+			Decision: core.EffectAllow, Result: "migrated",
+			Details: map[string]any{"kind": string(g.Kind), "id": g.ID, "name": g.Name, "template": g.Template,
+				"added": string(g.Permission), "permissions_version": core.PermissionsVersion}}
+		if err := a.State.AppendAudit(ctx, entry); err != nil {
+			return fmt.Errorf("audit grant migration: %w", err)
 		}
 	}
 	return nil

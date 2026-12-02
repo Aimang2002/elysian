@@ -251,7 +251,16 @@ MCP 的工具由 OpenAPI 生成，所以 AI 会自动多出 `get_host`、`get_ho
 7. **显存归属**：进程是服务主进程（`Status.PID`）或其子孙时直接归属；否则问实现了新的可选接口 `core.ProcessOwner` 的 Provider（systemd 看 `ControlGroup`，docker 看 cgroup 路径里的完整容器 ID，`docker exec` 进来的进程也能归上）。
 8. **夹具里的磁盘大小**来自夹具目录的 `statfs` 文件（配置 `host.statfs_file`），否则夹具里的挂载点会去 `statfs` 这台机器的真实分区。
 9. **开发实例的夹具切换**：除了把 `host.proc_root`、`host.sys_root` 直接指向 `testdata/host/<套>`，另有 `cmd/fake-host`（`make fake-host`）把夹具复制到 `.dev/fake-host` 并推动计数器、切换伪造 `nvidia-smi` 的模式和电源状态，见开发指南。静态夹具的计数器不动，CPU 会一直是"采集中"。
-10. **权限模板**：`host:read` 加进了两个 AI 代理模板和令牌的 `admin` 模板（它本来就是"除禁区外全部"）；`read`、`operate` 模板（也就是 `viewer`、`operator` 角色）没有加，规格没有要求。需要所有者决定是否加。
+10. **权限模板**（架构师 2026-12-02 决定）：`host:read` 加进 `read`、`operate`、`admin` 令牌模板（因此 `viewer`、`operator` 角色）和两个 AI 代理模板。已有的令牌和代理，如果语句仍与它们的模板（追加前）完全一致，启动时自动补上 `host:read` 并记审计 `grants.migrate`；改过的、自定义的、已吊销的不动。
+
+## 6.2 实现中的澄清（第二批）
+
+1. 资源页在 `/resources`，导航 `10 资源`，在"概览"组、"待审批"之后；手机上在"更多"里。
+2. 新组件 `HostChart.vue`（多序列、堆叠、虚线参考线、图例），`MetricChart.vue` 不变；新增序列色令牌 `--series-2-fill`、`--series-3(-fill)`、`--series-4(-fill)`，界面设计 7.3 写明哪种数据用哪种颜色。
+3. 内存堆叠的三层是"已用、可用里的缓存、其余可用"，三层相加等于总量（`MemAvailable` 已包含可回收的缓存，直接叠"已用 + 缓存 + 可用"会超过总量）；提示框显示各自的值。
+4. 页面和总览各开一条只含 `host.sample` 的事件流（`type=host.sample`），离开时关闭；和主事件流分开，不改主事件流的订阅列表。
+5. 近 24 小时最高温度和最近一次断电取自 `range=7d&metrics=temp,power`（10 分钟聚合的最大值和 `power.ac` 的均值），所以断电时间精确到 10 分钟，"最近一次"只看近 7 天。
+6. 总览的资源小卡片在值越过默认告警阈值时（CPU 95%、可用内存 10%、磁盘 90%）数值变黄，只作提示，不读用户改过的阈值；资源页的磁盘容量条读 `disk_usage` 的实际阈值。
 
 ## 7. 未决问题
 

@@ -138,7 +138,7 @@
 - `GET /host`：当前快照。`supported` 为 `false` 时（非 Linux）其余都不填。`capabilities` 说明这台机器有什么（`gpu`、`battery`、`ac`、`temperatures`、`memory_pressure`、`swap`）；速率类数值（CPU 百分比、磁盘与网络吞吐）在第一次采样时缺省，界面显示"采集中"。`gpus[].state` 是 `ok`、`no_metrics`、`driver_error`（`message` 是错误的第一行）、`stale`；一块卡都没有时 `gpu_detected: false`、`gpus: []`。`sampler` 是采样器自身的健康（最近一次采样时间与耗时、失败的来源、`nvidia_smi` 读取进程的状态与重启次数）。
 - `GET /host/series?range=1h|6h|24h|7d&metrics=cpu,mem,…`：`times`（Unix 秒）为所有序列共用；每个序列有 `key`（例如 `net.rx{enp2s0f1}`）、`unit`、`kind`（`gauge` / `rate`）、`interval`、`values`，聚合范围里的量值另有 `max`。面板没在采样的地方插一个全为 `null` 的点，客户端画断开，不连线、不插值。类别：`cpu`、`cpu_cores`、`load`、`mem`、`swap`、`disk`、`diskio`、`net`、`temp`、`power`、`gpu`；未知类别 `invalid_argument`。
 - `GET /host/top?by=cpu|mem|gpu_mem&limit=5`：托管服务的占用排行（`cpu` 以单核为 100%，`mem`、`gpu_mem` 为字节），`total` 是主机自己的用量，`other` 是总量减去所有服务之和（最小为 0，调用者看不到的服务也算在其中）。
-- 三个接口都要 `host:read`（R0）。词表因此升到版本 4；"AI 运维""AI 观察员"两个代理模板和令牌的 `admin` 模板含有它，`read`、`operate` 模板（以及 `viewer`、`operator` 角色）没有。
+- 三个接口都要 `host:read`（R0）。词表因此升到版本 4；令牌的 `read`、`operate`、`admin` 模板（因此 `viewer`、`operator`、`admin` 角色）和"AI 运维""AI 观察员"两个代理模板都含有它；升级时，按这些模板创建、内容没改过的令牌和代理自动补上它（审计动作 `grants.migrate`）。
 
 ### 分组、批量操作与开机（M1）
 

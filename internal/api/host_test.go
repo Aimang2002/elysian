@@ -87,11 +87,19 @@ func TestHostEndpoints(t *testing.T) {
 	if top.status != http.StatusOK || top.body["unit"] != "bytes" || top.body["total"] == nil {
 		t.Fatalf("top %d %s", top.status, top.raw)
 	}
-	// The read template predates host:read; a token holding it alone may
-	// read the host, not the units.
+	// The read template holds host:read; a token without it is refused, a
+	// token holding it alone may read the host, not the units.
 	reader := e.client(e.token(core.ScopeRead, core.TokenKindToken))
-	if r := reader.do("GET", "/host", nil, nil); r.status != http.StatusForbidden || !strings.Contains(string(r.raw), "host:read") {
+	if r := reader.do("GET", "/host", nil, nil); r.status != http.StatusOK {
 		t.Fatalf("read template: %d %s", r.status, r.raw)
+	}
+	_, noHost, err := e.app.Auth.CreateToken(context.Background(), auth.TokenRequest{Name: "units-only",
+		Statements: []core.Statement{{Permissions: []core.Permission{core.PermUnitsRead}, Resources: core.Resources{All: true}, Effect: core.EffectAllow}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r := e.client(noHost).do("GET", "/host", nil, nil); r.status != http.StatusForbidden || !strings.Contains(string(r.raw), "host:read") {
+		t.Fatalf("units-only token: %d %s", r.status, r.raw)
 	}
 	_, secret, err := e.app.Auth.CreateToken(context.Background(), auth.TokenRequest{Name: "host-only",
 		Statements: []core.Statement{{Permissions: []core.Permission{core.PermHostRead}, Resources: core.Resources{All: true}, Effect: core.EffectAllow}}})

@@ -45,7 +45,7 @@ export const FORBIDDEN: readonly PermissionName[] = [
  * The admin template holds everything outside the forbidden zone.
  */
 export const TEMPLATES = {
-  read: ['units:read', 'logs:read', 'jobs:read', 'boots:read', 'alerts:read', 'audit:read'],
+  read: ['units:read', 'logs:read', 'jobs:read', 'boots:read', 'alerts:read', 'audit:read', 'host:read'],
   operate: [
     'units:read',
     'logs:read',
@@ -53,6 +53,7 @@ export const TEMPLATES = {
     'boots:read',
     'alerts:read',
     'audit:read',
+    'host:read',
     'units:control',
     'units:stop',
     'groups:write',

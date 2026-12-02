@@ -190,6 +190,20 @@ OPS_HOME=$PWD/.dev ./bin/ops logs -f some-unit
     nvidia_smi: /home/you/workspace/operations/.dev/fake-host/nvidia-smi
   ```
 
+  浏览器验收时逐个切换（每条命令后刷新资源页；换套夹具后先 `.dev/restart-dev.sh`）：
+
+  | 要看的状态 | 命令 |
+  |---|---|
+  | 所有者的机器（GTX 1050 正常 + Intel 没有指标，有电池） | `ctl set owner`，重启开发实例 |
+  | 云主机：没有 GPU、没有电池、没有压力指标 | `ctl set cloud`，重启 |
+  | 两块 NVIDIA | `ctl set nvidia2`，重启（模式自动为 `two`） |
+  | AMD | `ctl set amd`，重启 |
+  | 只有 Intel 集成显卡 | `ctl set intel`，重启 |
+  | 驱动出错 | `ctl gpu driver_error`（几秒内变黄色提示），`ctl gpu ok` 恢复（等下一次重启 nvidia-smi，退避 5 秒起、每次翻倍，最长 5 分钟） |
+  | 卡住（stale） | `ctl gpu stuck`（15 秒后变 stale），`ctl gpu ok` 恢复（同样等退避后的重启） |
+  | 断电、电量低 | `ctl power battery`、`ctl power low`，`ctl power ac` 恢复 |
+  | 内存不足、CPU 满载、GPU 过热 | `ctl mem 4`、`ctl cpu 99`、`ctl gpu-temp 90`，`auto` / `gpu-temp 52` 恢复 |
+
   切换状态（`./bin/fake-host ctl -dir .dev/fake-host <命令>`）：`set owner|cloud|nvidia2|amd|intel` 换一套夹具（GPU 在面板启动时探测，换套后重启开发实例）；`gpu ok|two|driver_error|stuck`、`gpu-temp 90`（`gpu_overheat`）；`power battery|low|ac`（`power_on_battery`、电量低）；`mem 4`（可用内存 4%，`host_memory_low`）、`cpu 99`（`host_cpu_saturated`），`auto` 恢复随机。也可以不用 `fake-host`，把 `host` 直接指向 `testdata/host/<套>` 的静态夹具（数值不动，速率为 0、CPU 一直"采集中"）。
 
 ### 外部哨兵（`ops sentinel`）

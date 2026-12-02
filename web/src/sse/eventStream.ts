@@ -65,6 +65,8 @@ export interface EventStreamOptions {
   factory?: EventSourceFactory
   /** Delays between reconnect attempts in ms; the last one repeats. */
   backoff?: number[]
+  /** The event types to listen to (default EVENT_TYPES); a stream of transient types (host.sample) names them here and in its URL. */
+  types?: readonly string[]
   timers?: Timers
 }
 
@@ -74,7 +76,8 @@ const defaultTimers: Timers = {
 }
 
 export class EventStream {
-  private readonly opts: Required<Omit<EventStreamOptions, 'onOpen'>> & Pick<EventStreamOptions, 'onOpen'>
+  private readonly opts: Required<Omit<EventStreamOptions, 'onOpen' | 'types'>> &
+    Pick<EventStreamOptions, 'onOpen' | 'types'>
   private source: EventSourceLike | null = null
   private timer: unknown = null
   private attempt = 0
@@ -156,7 +159,7 @@ export class EventStream {
       }
       this.opts.onEvent(parsed)
     }
-    for (const t of EVENT_TYPES) src.addEventListener(t, handle)
+    for (const t of this.opts.types ?? EVENT_TYPES) src.addEventListener(t, handle)
     src.addEventListener(RESET_EVENT, () => {
       if (this.source !== src) return
       this.closeSource()

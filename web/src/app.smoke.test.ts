@@ -309,6 +309,238 @@ const boots = {
     units: [],
   }),
 }
+// SPEC-0008: the host's resources. null answers 404 (the earlier tests see no
+// resource row and no extra event stream).
+let hostSnap: Record<string, unknown> | null = null
+function hostSnapshot(
+  gpus: Array<Record<string, unknown>>,
+  extra: Record<string, unknown> = {},
+): Record<string, unknown> {
+  return {
+    supported: true,
+    interval: '5s',
+    time: new Date().toISOString(),
+    capabilities: {
+      gpu: gpus.length > 0,
+      battery: true,
+      ac: true,
+      temperatures: true,
+      memory_pressure: true,
+      swap: true,
+    },
+    cpu: {
+      cores: 4,
+      total_percent: 23.4,
+      user_percent: 15,
+      system_percent: 6,
+      iowait_percent: 2.4,
+      per_core_percent: [20, 25, 22, 26],
+      load: { one: 0.99, five: 0.69, fifteen: 0.58 },
+    },
+    memory: {
+      total_bytes: 16 * 2 ** 30,
+      available_bytes: 4 * 2 ** 30,
+      used_bytes: 12 * 2 ** 30,
+      cached_bytes: 3 * 2 ** 30,
+      swap_total_bytes: 2 ** 31,
+      swap_used_bytes: 2 ** 30,
+      pressure_some_avg60: 0.01,
+    },
+    disks: [
+      {
+        mount: '/',
+        device: '/dev/nvme0n1p3',
+        fstype: 'ext4',
+        total_bytes: 250e9,
+        used_bytes: 177e9,
+        percent: 74.8,
+      },
+      {
+        mount: '/mnt/data',
+        device: '/dev/nvme1n1p1',
+        fstype: 'ext4',
+        total_bytes: 500e9,
+        used_bytes: 470e9,
+        percent: 96.1,
+      },
+    ],
+    disk_io: [
+      { device: 'nvme0n1', read_bytes_per_second: 1000, write_bytes_per_second: 2000, busy_percent: 3 },
+    ],
+    network: [{ interface: 'enp2s0f1', rx_bytes_per_second: 10000, tx_bytes_per_second: 2000 }],
+    temperatures: [{ sensor: 'coretemp', celsius: 71 }],
+    power: { ac_online: true, batteries: [{ name: 'BAT0', capacity_percent: 100, status: 'full' }] },
+    gpu_detected: gpus.length > 0,
+    gpus,
+    sampler: { state: 'ok', last_duration_ms: 1.2, samples: 10, errors: [] },
+    ...extra,
+  }
+}
+const gtx = {
+  id: 'nvidia0',
+  vendor: 'nvidia',
+  name: 'NVIDIA GeForce GTX 1050',
+  state: 'ok',
+  utilization_percent: 23,
+  memory_used_bytes: 2 ** 30,
+  memory_total_bytes: 2 ** 32,
+  temperature_celsius: 52,
+  processes: [
+    { pid: 4242, memory_bytes: 812 * 2 ** 20, unit: 'local/process/web' },
+    { pid: 5151, memory_bytes: 100 * 2 ** 20 },
+  ],
+}
+const intelGPU = { id: 'card1', vendor: 'intel', name: 'Intel 0x1912 (i915)', state: 'no_metrics' }
+function hostSeries(range: string): Record<string, unknown> {
+  const now = Math.floor(Date.now() / 1000)
+  const step = range === '1h' ? 5 : range === '7d' ? 600 : 60
+  const times = Array.from({ length: 20 }, (_, i) => now - (19 - i) * step)
+  const s = (key: string, unit: string, kind: string, v: (i: number) => number | null) => {
+    const [metric, label] = key.includes('{')
+      ? [key.slice(0, key.indexOf('{')), key.slice(key.indexOf('{') + 1, -1)]
+      : [key, undefined]
+    return {
+      key,
+      metric,
+      ...(label ? { label } : {}),
+      unit,
+      kind,
+      interval: `${step}s`,
+      values: times.map((_, i) => v(i)),
+    }
+  }
+  // A gap: points 8-10 are null everywhere (the panel was not sampling).
+  const gap = (f: (i: number) => number) => (i: number) => (i >= 8 && i <= 10 ? null : f(i))
+  return {
+    range,
+    interval: range === '1h' ? '5s' : range === '7d' ? '10m' : '1m',
+    from: new Date((now - 3600) * 1000).toISOString(),
+    to: new Date(now * 1000).toISOString(),
+    times,
+    series: [
+      s(
+        'cpu.total',
+        'percent',
+        'rate',
+        gap((i) => 20 + i),
+      ),
+      s(
+        'cpu.user',
+        'percent',
+        'rate',
+        gap(() => 12),
+      ),
+      s(
+        'cpu.system',
+        'percent',
+        'rate',
+        gap(() => 6),
+      ),
+      s(
+        'cpu.iowait',
+        'percent',
+        'rate',
+        gap(() => 2),
+      ),
+      ...[0, 1, 2, 3].map((c) =>
+        s(
+          `cpu.core{${c}}`,
+          'percent',
+          'rate',
+          gap(() => 20 + c),
+        ),
+      ),
+      s(
+        'mem.total',
+        'bytes',
+        'gauge',
+        gap(() => 16 * 2 ** 30),
+      ),
+      s(
+        'mem.used',
+        'bytes',
+        'gauge',
+        gap(() => 12 * 2 ** 30),
+      ),
+      s(
+        'mem.cached',
+        'bytes',
+        'gauge',
+        gap(() => 3 * 2 ** 30),
+      ),
+      s(
+        'mem.available',
+        'bytes',
+        'gauge',
+        gap(() => 4 * 2 ** 30),
+      ),
+      s(
+        'swap.used',
+        'bytes',
+        'gauge',
+        gap(() => 2 ** 30),
+      ),
+      s(
+        'diskio.read{nvme0n1}',
+        'bytes_per_second',
+        'rate',
+        gap(() => 1000),
+      ),
+      s(
+        'diskio.write{nvme0n1}',
+        'bytes_per_second',
+        'rate',
+        gap(() => 2000),
+      ),
+      s(
+        'net.rx{enp2s0f1}',
+        'bytes_per_second',
+        'rate',
+        gap(() => 10000),
+      ),
+      s(
+        'net.tx{enp2s0f1}',
+        'bytes_per_second',
+        'rate',
+        gap(() => 2000),
+      ),
+      s(
+        'gpu.util{nvidia0}',
+        'percent',
+        'gauge',
+        gap(() => 23),
+      ),
+      s(
+        'gpu.mem_used{nvidia0}',
+        'bytes',
+        'gauge',
+        gap(() => 2 ** 30),
+      ),
+      s(
+        'gpu.mem_total{nvidia0}',
+        'bytes',
+        'gauge',
+        gap(() => 2 ** 32),
+      ),
+      s(
+        'temp{coretemp}',
+        'celsius',
+        'gauge',
+        gap((i) => 60 + i),
+      ),
+      s('power.ac', 'bool', 'gauge', (i) => (i === 5 ? 0 : 1)),
+      s('battery.capacity{BAT0}', 'percent', 'gauge', () => 100),
+    ],
+  }
+}
+const hostTop = (by: string) => ({
+  by,
+  unit: by === 'cpu' ? 'percent' : 'bytes',
+  total: by === 'cpu' ? 93.6 : 12 * 2 ** 30,
+  items: [{ unit: 'local/process/web', title: 'web', value: by === 'cpu' ? 40 : 2 ** 30 }],
+  other: by === 'cpu' ? 53.6 : 11 * 2 ** 30,
+})
+
 let overviewBoot: () => Record<string, unknown> = boots.quiet
 let devMode = true
 const batchSteps = (dry: boolean, action: string) => {
@@ -497,6 +729,14 @@ async function fakeFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
     })).filter((_, i) => !path.endsWith('/web/stats') || i < 12 || i > 14)
     return jsonResponse(200, { range, interval: minute ? '1m' : '10s', samples })
   }
+  if (path === '/api/v1/host')
+    return hostSnap
+      ? jsonResponse(200, hostSnap)
+      : jsonResponse(404, { error: { code: 'not_found', message: path } })
+  if (path === '/api/v1/host/series' && hostSnap)
+    return jsonResponse(200, hostSeries(new URL(url, 'http://x').searchParams.get('range') ?? '1h'))
+  if (path === '/api/v1/host/top' && hostSnap)
+    return jsonResponse(200, hostTop(new URL(url, 'http://x').searchParams.get('by') ?? 'cpu'))
   if (path === '/api/v1/stats/sparklines')
     return jsonResponse(200, { window: '1h', points: 24, units: sparklines })
   if (path === '/api/v1/discovered') return jsonResponse(200, inbox)
@@ -568,6 +808,25 @@ async function fakeFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
           severity: 'warning',
           for: '0s',
           params: { mounts: ['/'], warning_percent: 90, critical_percent: 95 },
+        },
+        {
+          name: 'host_memory_low',
+          kind: 'host_memory_low',
+          enabled: true,
+          builtin: true,
+          severity: 'warning',
+          for: '5m0s',
+          params: { warning_available_percent: 10, critical_available_percent: 5 },
+        },
+        {
+          name: 'gpu_overheat',
+          kind: 'gpu_overheat',
+          enabled: true,
+          builtin: true,
+          severity: 'warning',
+          for: '2m0s',
+          params: { warning_celsius: 85, critical_celsius: 92 },
+          not_applicable: 'no_gpu',
         },
       ],
       problems: [],
@@ -1009,6 +1268,7 @@ describe('app shell', () => {
       ['inbox', '03'],
       ['alerts', '07'],
       ['approvals', '08'],
+      ['resources', '10'],
       ['jobs', '04'],
       ['boots', '05'],
       ['audit', '09'],
@@ -1020,6 +1280,7 @@ describe('app shell', () => {
       '未纳管',
       '告警',
       '待审批',
+      '资源',
       '任务',
       '开机记录',
       '审计',
@@ -1043,6 +1304,7 @@ describe('app shell', () => {
       'inbox',
       'alerts',
       'approvals',
+      'resources',
       'boots',
       'audit',
       'settings',
@@ -2422,5 +2684,184 @@ describe('app shell', () => {
     await settle()
     expect(root.querySelector('[data-live-pill]')!.textContent).toContain('实时')
     expect(root.querySelector('[data-outage]')).toBeNull()
+  })
+  it('shows 10 资源 with every section, the GPU by state, gaps, the ranking and live samples (SPEC-0008)', async () => {
+    const { router } = await import('@/router')
+    const before = FakeEventSource.instances.length
+    hostSnap = hostSnapshot([gtx, intelGPU])
+    await router.push('/jobs')
+    await settle()
+    await router.push('/')
+    await settle()
+    // The overview's row: CPU, memory, GPU, disk, power, each linking to its section.
+    const row = root.querySelector('[data-host-row]')!
+    expect(
+      [...row.querySelectorAll('[data-host-tile]')].map((t) => t.getAttribute('data-host-tile')),
+    ).toEqual(['cpu', 'memory', 'gpu', 'disk', 'power'])
+    expect(row.querySelector('[data-host-tile="cpu"]')!.getAttribute('href')).toBe('/resources#cpu')
+    expect(row.querySelector('[data-host-tile="disk"]')!.textContent).toContain('96.1%')
+
+    await router.push('/resources')
+    await settle()
+    expect(root.querySelector('[data-nav="resources"]')!.getAttribute('aria-current')).toBe('page')
+    expect([...root.querySelectorAll('[data-section]')].map((x) => x.getAttribute('data-section'))).toEqual([
+      'cpu',
+      'memory',
+      'gpu',
+      'disk',
+      'network',
+      'power',
+      'top',
+    ])
+    expect(root.querySelector('[data-cpu-now]')!.textContent).toBe('23.4%')
+    expect(root.querySelectorAll('[data-core]')).toHaveLength(4)
+    expect(root.querySelector('[data-load]')!.textContent).toContain('0.99')
+    // The CPU chart stacks three named series; the memory chart adds the dashed total.
+    const cpuLegend = root.querySelector('[data-section="cpu"] [data-chart-legend]')!
+    expect(cpuLegend.textContent).toContain('用户')
+    expect(cpuLegend.textContent).toContain('等待 IO')
+    expect(root.querySelector('[data-section="memory"] [data-legend="total"]')).not.toBeNull()
+    // GPUs by state.
+    expect(root.querySelector('[data-gpu="nvidia0"] [data-gpu-readout="temp"]')!.textContent).toContain(
+      '52 °C',
+    )
+    expect(root.querySelector('[data-gpu="nvidia0"] [data-gpu-services]')!.textContent).toContain('web')
+    expect(root.querySelector('[data-gpu="nvidia0"] [data-gpu-services]')!.textContent).toContain(
+      '其它（未托管）',
+    )
+    expect(root.querySelector('[data-gpu="card1"] [data-gpu-no-metrics]')!.textContent).toContain(
+      'Intel 集成显卡：已识别，没有可读的使用率指标',
+    )
+    // The disk over the critical threshold is coloured.
+    expect(root.querySelector('[data-disk="/mnt/data"]')!.getAttribute('data-tone')).toBe('danger')
+    expect(root.querySelector('[data-disk="/"]')!.getAttribute('data-tone')).toBe('ok')
+    expect(root.querySelector('[data-iface="enp2s0f1"]')).not.toBeNull()
+    // Temperatures with the 24-hour maximum; the battery and the last outage.
+    expect(root.querySelector('[data-temp="coretemp"]')!.textContent).toContain('79 °C')
+    expect(root.querySelector('[data-ac]')!.textContent).toContain('已接通')
+    expect(root.querySelector('[data-outage]')!.textContent).toContain('最近一次断电')
+    // The ranking links to the unit and lists "other".
+    const top = root.querySelector('[data-top="mem"]')!
+    expect(top.querySelector('a')!.getAttribute('href')).toBe('/units/local/process/web')
+    expect(top.querySelector('[data-top-other]')!.textContent).toContain('11.0 GiB')
+    // A stream of host.sample only, opened for this page.
+    const live = FakeEventSource.instances.slice(before).filter((x) => x.url.includes('type=host.sample'))
+    expect(live.length).toBeGreaterThan(0)
+    const src = live.at(-1)!
+    src.open()
+    src.emit('host.sample', {
+      id: 0,
+      type: 'host.sample',
+      version: 1,
+      time: new Date().toISOString(),
+      data: { time: new Date(Date.now() + 5000).toISOString(), values: { 'cpu.total': 40 } },
+    })
+    await settle()
+    const { useHostStore } = await import('@/stores/host')
+    const store = useHostStore()
+    expect(store.series!.times.length).toBe(21)
+    // The 6-hour range comes from the minute aggregates.
+    root.querySelector<HTMLButtonElement>('[data-host-range] [data-range="6h"]')!.click()
+    await settle()
+    expect(requests.some((x) => x.url.includes('/host/series') && x.url.includes('range=6h'))).toBe(true)
+    root.querySelector<HTMLButtonElement>('[data-host-range] [data-range="1h"]')!.click()
+    await settle()
+
+    // driver_error and stale: a warning with the first line; no GPU: one line.
+    hostSnap = hostSnapshot([
+      {
+        id: 'nvidia0',
+        vendor: 'nvidia',
+        name: 'NVIDIA GeForce GTX 1050',
+        state: 'driver_error',
+        message: "NVIDIA-SMI has failed because it couldn't communicate with the NVIDIA driver.",
+      },
+    ])
+    await store.loadSnapshot()
+    await settle()
+    expect(root.querySelector('[data-gpu="nvidia0"] [data-gpu-problem]')!.textContent).toContain(
+      'NVIDIA-SMI has failed',
+    )
+    hostSnap = hostSnapshot([
+      { ...gtx, state: 'stale', message: 'nvidia-smi produced no output for 15s', processes: undefined },
+    ])
+    await store.loadSnapshot()
+    await settle()
+    expect(root.querySelector('[data-gpu="nvidia0"] [data-gpu-problem]')!.textContent).toContain(
+      '超过 15 秒没有输出',
+    )
+    hostSnap = hostSnapshot([], { power: { batteries: [] } })
+    await store.loadSnapshot()
+    await settle()
+    expect(root.querySelector('[data-no-gpu]')!.textContent).toBe('未检测到 GPU')
+    expect(root.querySelector('[data-no-battery]')).not.toBeNull()
+    expect(root.querySelector('[data-top="gpu_mem"]')).toBeNull()
+    // The first sample: rates are "采集中", not 0.
+    const first = hostSnapshot([])
+    first.cpu = { cores: 4, load: { one: 0.1, five: 0.1, fifteen: 0.1 } }
+    hostSnap = first
+    await store.loadSnapshot()
+    await settle()
+    expect(root.querySelector('[data-cpu-now]')!.textContent).toBe('采集中')
+    // Not Linux: one notice for the whole page.
+    hostSnap = {
+      supported: false,
+      interval: '5s',
+      capabilities: {},
+      disks: [],
+      disk_io: [],
+      network: [],
+      temperatures: [],
+      power: { batteries: [] },
+      gpu_detected: false,
+      gpus: [],
+      sampler: { state: 'unsupported', last_duration_ms: 0, samples: 0, errors: [] },
+    }
+    await store.loadSnapshot()
+    await settle()
+    expect(root.querySelector('[data-host-unsupported]')!.textContent).toContain('主机资源只支持 Linux')
+    expect(root.querySelector('[data-section]')).toBeNull()
+
+    // Without a GPU the overview shows no GPU card and leaves no gap.
+    hostSnap = hostSnapshot([], { power: { batteries: [] } })
+    await router.push('/jobs')
+    await settle()
+    await router.push('/')
+    await settle()
+    expect(
+      [...root.querySelectorAll('[data-host-tile]')].map((t) => t.getAttribute('data-host-tile')),
+    ).toEqual(['cpu', 'memory', 'disk'])
+    hostSnap = null
+    await router.push('/settings')
+    await settle()
+    // Every host stream this test opened is closed again; forget them, so
+    // later tests find the unit stream.
+    for (const x of FakeEventSource.instances
+      .slice(before)
+      .filter((y) => y.url.includes('type=host.sample'))) {
+      expect(x.closed).toBe(true)
+      FakeEventSource.instances.splice(FakeEventSource.instances.indexOf(x), 1)
+    }
+  })
+
+  it('edits the host rules thresholds and says when a rule does not apply', async () => {
+    const { router } = await import('@/router')
+    await router.push('/settings')
+    await settle()
+    const mem = root.querySelector('[data-rule="host_memory_low"]')!
+    expect(mem.textContent).toContain('内存不足')
+    expect(mem.querySelector('[data-rule-param="warning_available_percent"]')!.textContent).toContain(
+      '警告：可用低于 %',
+    )
+    expect(mem.querySelector('[data-rule-na]')).toBeNull()
+    const gpu = root.querySelector('[data-rule="gpu_overheat"]')!
+    expect(gpu.querySelector('[data-rule-na]')!.textContent).toBe('不适用（没有 GPU）')
+    expect(gpu.querySelector('[data-rule-param="critical_celsius"]')).not.toBeNull()
+    await router.push('/')
+    await settle()
+  })
+
+  it('reported no errors on the resources page', () => {
+    expect(errors).toEqual([])
   })
 })

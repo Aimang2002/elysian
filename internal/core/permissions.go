@@ -208,9 +208,12 @@ const (
 	TemplateCustom  = "custom"
 )
 
+// host:read (SPEC-0008) is in both: viewers and operators see the
+// resources page; stored grants made from the templates before it existed
+// are widened at start-up (auth.MigrateHostRead).
 var templatePerms = map[string][]Permission{
-	TemplateRead: {PermUnitsRead, PermLogsRead, PermJobsRead, PermBootsRead, PermAlertsRead, PermAuditRead},
-	TemplateOperate: {PermUnitsRead, PermLogsRead, PermJobsRead, PermBootsRead, PermAlertsRead, PermAuditRead,
+	TemplateRead: {PermUnitsRead, PermLogsRead, PermJobsRead, PermBootsRead, PermAlertsRead, PermAuditRead, PermHostRead},
+	TemplateOperate: {PermUnitsRead, PermLogsRead, PermJobsRead, PermBootsRead, PermAlertsRead, PermAuditRead, PermHostRead,
 		PermUnitsControl, PermUnitsStop, PermGroupsWrite, PermAlertsAck},
 }
 

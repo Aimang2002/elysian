@@ -1,0 +1,233 @@
+// Pure helpers of the resources page and the overview's resource row
+// (SPEC-0008 3.5): ranges, number formats by unit, series lookup, live
+// appends and the memory stack.
+import type { HostSeriesResult } from '@/api/types'
+
+/** The ranges of GET /host/series. */
+export type HostRange = '1h' | '6h' | '24h' | '7d'
+export const HOST_RANGES: readonly HostRange[] = ['1h', '6h', '24h', '7d']
+
+/** Seconds between two time labels and the window shown, by range. */
+export const HOST_TICKS: Record<HostRange, { step: number; window: number }> = {
+  '1h': { step: 900, window: 3600 },
+  '6h': { step: 3600, window: 21600 },
+  '24h': { step: 21600, window: 86400 },
+  '7d': { step: 86400, window: 604800 },
+}
+
+/** The unit of a series as the API names it. */
+export type HostUnit = 'percent' | 'bytes' | 'bytes_per_second' | 'celsius' | 'watts' | 'load' | 'bool'
+
+const BYTE_UNITS = ['B', 'KiB', 'MiB', 'GiB', 'TiB']
+
+/** 1.5 GiB, 512 MiB, 0 B. */
+export function formatBytes(v: number): string {
+  let x = Math.abs(v)
+  let i = 0
+  while (x >= 1024 && i < BYTE_UNITS.length - 1) {
+    x /= 1024
+    i++
+  }
+  const n = x >= 100 || i === 0 ? Math.round(x).toString() : x.toFixed(1)
+  return `${v < 0 ? '-' : ''}${n} ${BYTE_UNITS[i]}`
+}
+
+/** 12.5, 3, 412: one decimal below 100 when there is a fraction. */
+export function num(v: number): string {
+  const r = Math.round(v * 10) / 10
+  return Math.abs(r) >= 100 || Number.isInteger(r) ? String(Math.round(v)) : r.toFixed(1)
+}
+
+/** A value with its unit, for tooltips and readouts. */
+export function formatValue(v: number, unit: HostUnit | string): string {
+  switch (unit) {
+    case 'percent':
+      return `${num(v)}%`
+    case 'bytes':
+      return formatBytes(v)
+    case 'bytes_per_second':
+      return `${formatBytes(v)}/s`
+    case 'celsius':
+      return `${num(v)} °C`
+    case 'watts':
+      return `${num(v)} W`
+    case 'load':
+      return v.toFixed(2)
+    default:
+      return num(v)
+  }
+}
+
+/** A short axis label: 8G, 512M, 40%, 1.2M/s. */
+export function axisValue(v: number, unit: HostUnit | string): string {
+  if (unit === 'bytes' || unit === 'bytes_per_second') {
+    if (v === 0) return '0'
+    const short = formatBytes(v).replace(/iB$/, '').replace(' ', '')
+    return unit === 'bytes' ? short : `${short}/s`
+  }
+  if (unit === 'percent') return `${num(v)}%`
+  return num(v)
+}
+
+/** The values of one series key aligned with result.times (all null when absent). */
+export function valuesOf(r: HostSeriesResult | null, key: string): Array<number | null> {
+  if (!r) return []
+  const s = r.series.find((x) => x.key === key)
+  return s ? s.values : r.times.map(() => null)
+}
+
+/** The maxima of one series key (minute aggregates); the values when absent. */
+export function maxOf(r: HostSeriesResult | null, key: string): Array<number | null> {
+  if (!r) return []
+  const s = r.series.find((x) => x.key === key)
+  return s?.max ?? valuesOf(r, key)
+}
+
+/** The labels of a metric present in the result ("net.rx" -> interfaces), in order. */
+export function labelsOf(r: HostSeriesResult | null, metric: string): string[] {
+  if (!r) return []
+  return r.series.filter((s) => s.metric === metric && s.label).map((s) => s.label!)
+}
+
+/** The last non-null value of a series key. */
+export function lastOf(r: HostSeriesResult | null, key: string): number | null {
+  const v = valuesOf(r, key)
+  for (let i = v.length - 1; i >= 0; i--) if (v[i] !== null && v[i] !== undefined) return v[i]!
+  return null
+}
+
+/**
+ * Appends one live sample (host.sample) to a 1-hour result in place of a
+ * new fetch: one more time for every series, null where the sample has no
+ * value; points older than the window fall off the front. A sample further
+ * from the last point than two intervals is preceded by a null point, so
+ * the line breaks there. Keys the result does not have yet wait for the
+ * next reload.
+ */
+export function appendSample(
+  r: HostSeriesResult,
+  time: number,
+  values: Record<string, number>,
+  intervalSec: number,
+  windowSec: number,
+): HostSeriesResult {
+  const last = r.times.length ? r.times[r.times.length - 1]! : null
+  if (last !== null && time <= last) return r
+  const times = [...r.times]
+  const gap = last !== null && time - last > intervalSec * 2
+  if (gap) times.push(last + intervalSec)
+  times.push(time)
+  const cut = times.findIndex((t) => t >= time - windowSec)
+  const drop = cut < 0 ? 0 : cut
+  const series = r.series.map((s) => {
+    const vals = [...s.values]
+    if (gap) vals.push(null)
+    vals.push(values[s.key] ?? null)
+    const out = { ...s, values: vals.slice(drop) }
+    if (s.max) {
+      const m = [...s.max]
+      if (gap) m.push(null)
+      m.push(values[s.key] ?? null)
+      out.max = m.slice(drop)
+    }
+    return out
+  })
+  return { ...r, times: times.slice(drop), series, to: new Date(time * 1000).toISOString() }
+}
+
+/**
+ * The memory stack, bottom to top: used, the cache that is available, the
+ * rest of available. The three add up to the total (available counts
+ * reclaimable cache, so drawing used + cached + available would overshoot).
+ */
+export function memoryStack(
+  used: ReadonlyArray<number | null>,
+  cached: ReadonlyArray<number | null>,
+  available: ReadonlyArray<number | null>,
+): { used: Array<number | null>; cache: Array<number | null>; free: Array<number | null> } {
+  const out = {
+    used: [] as Array<number | null>,
+    cache: [] as Array<number | null>,
+    free: [] as Array<number | null>,
+  }
+  used.forEach((u, i) => {
+    const c = cached[i] ?? null
+    const a = available[i] ?? null
+    if (u === null || c === null || a === null) {
+      out.used.push(null)
+      out.cache.push(null)
+      out.free.push(null)
+      return
+    }
+    const cache = Math.min(c, a)
+    out.used.push(u)
+    out.cache.push(cache)
+    out.free.push(a - cache)
+  })
+  return out
+}
+
+/** Running sums for a stacked chart; a null anywhere in a column leaves the column null. */
+export function stack(layers: ReadonlyArray<ReadonlyArray<number | null>>): Array<Array<number | null>> {
+  const n = layers[0]?.length ?? 0
+  const out = layers.map(() => [] as Array<number | null>)
+  for (let i = 0; i < n; i++) {
+    let sum = 0
+    let broken = false
+    layers.forEach((l, k) => {
+      const v = l[i]
+      if (v === null || v === undefined) broken = true
+      else sum += v
+      out[k]!.push(broken ? null : sum)
+    })
+  }
+  return out
+}
+
+/** Down-samples values to n buckets (mean; null for an empty bucket), for the mini curves. */
+export function buckets(values: ReadonlyArray<number | null>, n: number): Array<number | null> {
+  if (values.length <= n) return [...values]
+  const out: Array<number | null> = []
+  const size = values.length / n
+  for (let b = 0; b < n; b++) {
+    let sum = 0
+    let k = 0
+    for (let i = Math.floor(b * size); i < Math.floor((b + 1) * size); i++) {
+      const v = values[i]
+      if (v !== null && v !== undefined) {
+        sum += v
+        k++
+      }
+    }
+    out.push(k ? sum / k : null)
+  }
+  return out
+}
+
+/** The highest value of a series within the last `seconds`. */
+export function maxSince(
+  times: ReadonlyArray<number>,
+  values: ReadonlyArray<number | null>,
+  seconds: number,
+): number | null {
+  if (!times.length) return null
+  const from = times[times.length - 1]! - seconds
+  let m: number | null = null
+  times.forEach((t, i) => {
+    const v = values[i]
+    if (t >= from && v !== null && v !== undefined) m = m === null ? v : Math.max(m, v)
+  })
+  return m
+}
+
+/** The start of the last stretch on battery (power.ac below 1) within the data, in seconds. */
+export function lastOutage(times: ReadonlyArray<number>, ac: ReadonlyArray<number | null>): number | null {
+  let start: number | null = null
+  for (let i = times.length - 1; i >= 0; i--) {
+    const v = ac[i]
+    if (v === null || v === undefined) continue
+    if (v < 1) start = times[i]!
+    else if (start !== null) break
+  }
+  return start
+}

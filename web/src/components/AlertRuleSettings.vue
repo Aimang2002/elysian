@@ -21,6 +21,22 @@ interface Draft {
   critical: number | null
   mounts: string
   ignore: string
+  /** The host rules' numeric thresholds (SPEC-0008), by parameter name. */
+  host: Record<string, number | null>
+}
+
+/** The numeric thresholds of the host rules, in display order, with their bounds. */
+const HOST_PARAMS: Record<string, Array<{ name: string; min: number; max: number }>> = {
+  host_memory_low: [
+    { name: 'warning_available_percent', min: 1, max: 100 },
+    { name: 'critical_available_percent', min: 1, max: 100 },
+  ],
+  host_cpu_saturated: [{ name: 'percent', min: 1, max: 100 }],
+  gpu_overheat: [
+    { name: 'warning_celsius', min: 1, max: 150 },
+    { name: 'critical_celsius', min: 1, max: 150 },
+  ],
+  power_on_battery: [{ name: 'battery_low_percent', min: 0, max: 100 }],
 }
 
 const { t, te } = useI18n()
@@ -56,6 +72,7 @@ function draftOf(r: AlertRule): Draft {
     critical: num(p.critical_percent),
     mounts: list(p.mounts).join(', '),
     ignore: list(p.ignore_proxies).join(', '),
+    host: Object.fromEntries((HOST_PARAMS[r.name] ?? []).map((x) => [x.name, num(p[x.name])])),
   }
 }
 
@@ -87,6 +104,7 @@ async function save(r: AlertRule): Promise<void> {
   if (r.name === 'disk_usage')
     body.params = { warning_percent: d.warning, critical_percent: d.critical, mounts: split(d.mounts) }
   if (r.name === 'access_path_degraded') body.params = { ignore_proxies: split(d.ignore) }
+  if (HOST_PARAMS[r.name]) body.params = { ...d.host }
   saving.value = r.name
   try {
     const next = await api.putAlertRule(r.name, body)
@@ -109,6 +127,9 @@ async function save(r: AlertRule): Promise<void> {
         <div class="head">
           <span class="name">{{ ruleLabel(r.name, t, te) }}</span>
           <span class="id mono">{{ r.name }}</span>
+          <span v-if="r.not_applicable" class="na" data-rule-na>{{
+            t('notify.notApplicable', { reason: t(`notify.notApplicableReason.${r.not_applicable}`) })
+          }}</span>
         </div>
         <div v-if="drafts[r.name]" class="controls">
           <label class="ctl">
@@ -161,6 +182,16 @@ async function save(r: AlertRule): Promise<void> {
               <NInput v-model:value="drafts[r.name]!.mounts" size="small" class="mono" />
             </label>
           </template>
+          <label v-for="p in HOST_PARAMS[r.name] ?? []" :key="p.name" class="ctl" :data-rule-param="p.name">
+            <span class="lbl">{{ t(`notify.params.${p.name}`) }}</span>
+            <NInputNumber
+              v-model:value="drafts[r.name]!.host[p.name]"
+              size="small"
+              :min="p.min"
+              :max="p.max"
+              class="pct"
+            />
+          </label>
           <label v-if="r.name === 'access_path_degraded'" class="ctl wide">
             <span class="lbl">{{ t('notify.params.ignore_proxies') }}</span>
             <NInput v-model:value="drafts[r.name]!.ignore" size="small" class="mono" placeholder="samba" />
@@ -202,6 +233,11 @@ async function save(r: AlertRule): Promise<void> {
   font-weight: 600;
 }
 .id {
+  font-size: var(--fs-xs);
+  color: var(--text-3);
+}
+.na {
+  margin-top: 2px;
   font-size: var(--fs-xs);
   color: var(--text-3);
 }
