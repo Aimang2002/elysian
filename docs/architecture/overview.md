@@ -464,7 +464,7 @@ host.sample（临时事件）
 
 `alert.*` 是告警生命周期的每一步（M4），`notify.failed` 是一条通知重试后仍然失败；AI 将来订阅它们来响应告警。
 
-`host.sample` 是**临时事件**（SPEC-0008）：主机采样器每次采样发布一次，只带当前值；它没有事件编号、不落库、不重放，只送给过滤条件里点名要它的订阅者（告警子系统、在 `type` 里写了它的 SSE 连接）。
+`host.sample` 是**临时事件**（SPEC-0008）：主机采样器每次采样发布一次，只带当前值；它没有事件编号、不落库、不重放，只送给过滤条件里点名要它的订阅者（告警子系统、在 `type` 里写了它的 SSE 连接）。SSE 连接带 `host_interval` 快于记录间隔时（SPEC-0009），它的 `host.sample` 改由实时采样器直接送给这条连接，不经过事件总线，所以告警子系统只看到记录样本。
 
 订阅者：SSE 推送、事件落库（历史时间线）、告警子系统、指标。新增订阅者不影响发布方。
 
@@ -496,7 +496,8 @@ Notifier 接口 `Send(ctx, Message)`，只负责"把一条消息送到某个渠�
 - **GPU**：扩展点 `GPUCollector`，按 NVIDIA、AMD、其它的顺序探测 `/sys/class/drm/card*`，每块卡只归一个采集器。NVIDIA 用一个常驻的 `nvidia-smi --query-gpu=… -lms 5000`（15 秒没有输出判 `stale`，杀掉后退避重启，最长 5 分钟；进程带 `Pdeathsig`，随面板退出），每 30 秒再查一次 `--query-compute-apps` 把显存归到服务。每块卡有状态 `ok`、`no_metrics`、`driver_error`、`stale`。
 - **显存归属**：进程是服务的主进程或其子孙（看 `Status.PID`），或者它所在的 cgroup 属于某个服务。后者由 Provider 的可选接口 `ProcessOwner` 判断：systemd 看单元的 `ControlGroup`，docker 看 cgroup 路径里的容器 ID；核心代码不按 Provider 类型分支。
 - **存储**：5 秒样本在内存里保留 1 小时；每分钟的平均值和最大值（速率只存平均值）压成 JSON 写进 SQLite 表 `host_minutes`，保留 7 天，每小时清理一次。`GET /host/series` 的 `1h` 用 5 秒样本，`6h`、`24h` 用分钟聚合，`7d` 在查询时再聚合成 10 分钟；面板没在采样的时间留空，不插值。
-- **接口与事件**：`GET /host`、`/host/series`、`/host/top`（权限 `host:read`），以及临时事件 `host.sample`（9.1）。
+- **实时采样器**（SPEC-0009）：和记录采样器完全分开、按需运行。有 SSE 连接要求快于 5 秒的 `host_interval` 时才启动，按所有连接里最快的间隔采样，最后一个连接断开 10 秒后停止；它有自己的 `Collector`（自己的上一次计数器），只读便宜的来源（`CollectFast`：CPU 与负载、内存、磁盘吞吐、网络），磁盘容量、温度、电源沿用记录样本的最新值并带上它的采样时间。GPU 最快每 500 毫秒读一次：NVIDIA 另起一个 `nvidia-smi -lms <间隔>`（不查进程，显存归属沿用主读取进程的），只在需要时运行；AMD 的 sysfs 同样不快于 500 毫秒。实时样本直接分发给订阅的连接（每条连接只保留最新的一个，按自己的间隔取），不进事件总线、不进内存环形缓冲、不写库，所以记录和告警完全不变。
+- **接口与事件**：`GET /host`（含实时采样器的状态 `live`）、`/host/series`、`/host/top`（权限 `host:read`），以及临时事件 `host.sample`（9.1；事件流的 `host_interval`）。
 - **告警**：四条内置规则 `host_memory_low`、`host_cpu_saturated`、`gpu_overheat`、`power_on_battery`，硬件不存在时"不适用"，见 [告警](alerting.md) 第 3 节。
 - 非 Linux 系统上采样器不运行，`GET /host` 返回 `supported: false`。
 

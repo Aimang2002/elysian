@@ -61,6 +61,8 @@
 - 断线重连带 `Last-Event-ID`（或查询参数 `last_event_id`），服务端先从事件库补发缺失的事件，再接上实时流。
 - 心跳：定期发送注释行 `: ping`。
 - 客户端跟不上时服务端发送 `event: stream.reset` 并关闭连接，客户端带 `Last-Event-ID` 重连补齐即可。慢客户端不会拖慢服务端。
+- `type` 里写了 `host.sample` 时还需要 `host:read`，没有就是 `403 forbidden`。
+- `host_interval`（SPEC-0009）：这条连接自己的 `host.sample` 间隔，写成时长，例如 `100ms`、`250ms`、`1s`、`1m`；限制在 100 毫秒到 60 秒之间（`10ms` 按 100 毫秒、`5m` 按 60 秒），解析不了或不是正数时 `400 invalid_argument`。快于记录间隔（5 秒）时样本来自**按需启动的实时采样器**：有这样的连接时才运行，按其中最快的间隔采样，最后一个断开 10 秒后停止；每条连接仍按自己的间隔收到样本。实时样本的 `data` 多三项：`live: true`、`interval`（这条连接的间隔）、`sampled_at`（按类别给出不是在 `time` 读到的值的采样时间：`disk`、`temp`、`power` 沿用最近一次记录的值，`gpu` 最快每 500 毫秒读一次）。CPU、内存、交换区、负载、磁盘吞吐、网络在 `time` 读取，速率由相邻两次实时样本算出，不平滑。等于或慢于记录间隔时，收到每第 n 个记录样本。不带它时和以前一样，每个记录样本一条。记录（内存里的一小时、库里的分钟、告警）不受影响。
 - `GET /units/{id}/logs?follow=1&tail=200` 也是 SSE：每行一条 `event: line`，`data` 为 `{"time","text"}`。日志轮转后补不回的部分以 `event: gap`（`data` 为 `{"time","text":"","gap":true}`）标出，表示此处可能有若干行被跳过；不跟随时它是 `lines` 里带 `"gap": true` 的一项。永远不会输出半行。
 
 ### 界面重做相关（SPEC-0004）
@@ -135,7 +137,7 @@
 
 ### 主机资源（SPEC-0008）
 
-- `GET /host`：当前快照。`supported` 为 `false` 时（非 Linux）其余都不填。`capabilities` 说明这台机器有什么（`gpu`、`battery`、`ac`、`temperatures`、`memory_pressure`、`swap`）；速率类数值（CPU 百分比、磁盘与网络吞吐）在第一次采样时缺省，界面显示"采集中"。`gpus[].state` 是 `ok`、`no_metrics`、`driver_error`（`message` 是错误的第一行）、`stale`；一块卡都没有时 `gpu_detected: false`、`gpus: []`。`sampler` 是采样器自身的健康（最近一次采样时间与耗时、失败的来源、`nvidia_smi` 读取进程的状态与重启次数）。
+- `GET /host`：当前快照。`supported` 为 `false` 时（非 Linux）其余都不填。`capabilities` 说明这台机器有什么（`gpu`、`battery`、`ac`、`temperatures`、`memory_pressure`、`swap`）；速率类数值（CPU 百分比、磁盘与网络吞吐）在第一次采样时缺省，界面显示"采集中"。`gpus[].state` 是 `ok`、`no_metrics`、`driver_error`（`message` 是错误的第一行）、`stale`；一块卡都没有时 `gpu_detected: false`、`gpus: []`。`sampler` 是采样器自身的健康（最近一次采样时间与耗时、失败的来源、`nvidia_smi` 读取进程的状态与重启次数）。`live` 是 SPEC-0009 的实时采样器：`running`、`interval`（运行时最快的间隔）、`subscribers`（要求快于记录间隔的连接数）、`gpu_interval`（额外的 `nvidia-smi` 运行时的周期）、`last_duration_ms`、`samples`；快照里的数值始终是记录的值。
 - `GET /host/series?range=1h|6h|24h|7d&metrics=cpu,mem,…`：`times`（Unix 秒）为所有序列共用；每个序列有 `key`（例如 `net.rx{enp2s0f1}`）、`unit`、`kind`（`gauge` / `rate`）、`interval`、`values`，聚合范围里的量值另有 `max`。面板没在采样的地方插一个全为 `null` 的点，客户端画断开，不连线、不插值。类别：`cpu`、`cpu_cores`、`load`、`mem`、`swap`、`disk`、`diskio`、`net`、`temp`、`power`、`gpu`；未知类别 `invalid_argument`。
 - `GET /host/top?by=cpu|mem|gpu_mem&limit=5`：托管服务的占用排行（`cpu` 以单核为 100%，`mem`、`gpu_mem` 为字节），`total` 是主机自己的用量，`other` 是总量减去所有服务之和（最小为 0，调用者看不到的服务也算在其中）。
 - 三个接口都要 `host:read`（R0）。词表因此升到版本 4；令牌的 `read`、`operate`、`admin` 模板（因此 `viewer`、`operator`、`admin` 角色）和"AI 运维""AI 观察员"两个代理模板都含有它；升级时，按这些模板创建、内容没改过的令牌和代理自动补上它（审计动作 `grants.migrate`）。
@@ -217,7 +219,7 @@
 | `auth.login` | `username`、`source` |
 | `auth.failed` | `username`、`source`、`locked`（是否因此被锁定） |
 | `stream.reset` | 只出现在 SSE 流里，不落库：`reason` |
-| `host.sample` | **临时事件**（SPEC-0008）：没有 `id`、不落库、不重放，只发给 `type` 里点名要它的 SSE 连接，每个采样间隔一次；`data`：`time`、`values`（`/host/series` 的序列键 → 当前值） |
+| `host.sample` | **临时事件**（SPEC-0008）：没有 `id`、不落库、不重放，只发给 `type` 里点名要它的 SSE 连接，每个采样间隔一次；`data`：`time`、`values`（`/host/series` 的序列键 → 当前值）；带 `host_interval` 时按连接自己的间隔，实时样本另有 `live`、`interval`、`sampled_at`（SPEC-0009，见上文“实时事件”） |
 
 ## 权限与接口（M3 起）
 

@@ -48,6 +48,9 @@ type NvidiaOptions struct {
 	// Attribute maps process ids to the unit ids they belong to (nil: no
 	// attribution).
 	Attribute func(ctx context.Context, pids []int) map[int]string
+	// NoApps leaves out the compute-apps poll: the live reader (SPEC-0009)
+	// takes the processes from the main one.
+	NoApps bool
 }
 
 // NvidiaCollector reads NVIDIA cards through one long-running
@@ -136,6 +139,54 @@ func (n *NvidiaCollector) Health() *ReaderHealth {
 	return &ReaderHealth{Path: n.path, Running: n.running, Restarts: n.restarts, LastOutputAt: n.lastOut, NextStartAt: n.nextStart}
 }
 
+// interval is the -lms period.
+func (n *NvidiaCollector) interval() time.Duration { return n.o.Interval }
+
+// liveReader returns a second reader of the same nvidia-smi and cards with
+// its own -lms period and without the compute-apps poll (SPEC-0009): it
+// runs only while a live view needs GPU values faster than the main
+// reader gives them.
+func (n *NvidiaCollector) liveReader(interval time.Duration) *NvidiaCollector {
+	o := n.o
+	o.Interval, o.NoApps = interval, true
+	r := NewNvidiaCollector(o)
+	n.mu.Lock()
+	r.path, r.lookErr = n.path, n.lookErr
+	r.cards = append([]Card(nil), n.cards...)
+	n.mu.Unlock()
+	return r
+}
+
+// lastOutput is when nvidia-smi last printed a valid line (zero: never).
+func (n *NvidiaCollector) lastOutput() time.Time {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return n.lastOut
+}
+
+// overlayNvidia copies the metrics of live's working cards onto the same
+// cards in gpus (which keep their processes) and reports when live read
+// them; ok is false when live has no working card yet.
+func overlayNvidia(gpus []GPU, live *NvidiaCollector) (at time.Time, ok bool) {
+	at = live.lastOutput()
+	for _, l := range live.GPUs() {
+		if l.State != GPUOK {
+			continue
+		}
+		for i := range gpus {
+			g := &gpus[i]
+			if g.ID != l.ID || g.Vendor != "nvidia" {
+				continue
+			}
+			g.State, g.Message = GPUOK, ""
+			g.UtilizationPercent, g.MemoryUsedBytes, g.MemoryTotalBytes = l.UtilizationPercent, l.MemoryUsedBytes, l.MemoryTotalBytes
+			g.TemperatureCelsius, g.PowerWatts, g.PowerLimitWatts, g.FanPercent = l.TemperatureCelsius, l.PowerWatts, l.PowerLimitWatts, l.FanPercent
+			ok = true
+		}
+	}
+	return at, ok
+}
+
 // noDevices is what nvidia-smi says when the driver is installed but no
 // card is present (exit code 6): no GPU, not a driver error.
 const noDevices = "No devices were found"
@@ -215,8 +266,10 @@ func (n *NvidiaCollector) Run(ctx context.Context) {
 		return
 	}
 	var wg sync.WaitGroup
-	wg.Add(1)
-	go func() { defer wg.Done(); n.appsLoop(ctx) }()
+	if !n.o.NoApps {
+		wg.Add(1)
+		go func() { defer wg.Done(); n.appsLoop(ctx) }()
+	}
 	backoff := n.o.BackoffMin
 	for ctx.Err() == nil {
 		healthy := n.readOnce(ctx)

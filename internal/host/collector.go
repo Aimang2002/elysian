@@ -89,6 +89,19 @@ func (c *Collector) sys(p ...string) string {
 // reported and left empty; optional ones (pressure, sensors, power
 // supplies) are silently absent.
 func (c *Collector) Collect(now time.Time) (Reading, []SourceError) {
+	return c.collect(now, true)
+}
+
+// CollectFast reads only the cheap sources, a few small files under /proc:
+// CPU and load, memory, disk throughput and network (the live sampler,
+// SPEC-0009). Disks, temperatures and power are left empty. A collector
+// keeps one set of previous counters, so it is used either with Collect
+// or with CollectFast.
+func (c *Collector) CollectFast(now time.Time) (Reading, []SourceError) {
+	return c.collect(now, false)
+}
+
+func (c *Collector) collect(now time.Time, full bool) (Reading, []SourceError) {
 	r := Reading{Time: now, Disks: []Disk{}, DiskIO: []DiskIO{}, Network: []NetIf{}, Temperatures: []Temperature{}, Power: Power{Batteries: []Battery{}}}
 	var errs []SourceError
 	fail := func(src string, err error) { errs = append(errs, SourceError{Source: src, Message: err.Error()}) }
@@ -102,8 +115,10 @@ func (c *Collector) Collect(now time.Time) (Reading, []SourceError) {
 	if err := c.memory(&r); err != nil {
 		fail("memory", err)
 	}
-	if err := c.disks(&r); err != nil {
-		fail("disks", err)
+	if full {
+		if err := c.disks(&r); err != nil {
+			fail("disks", err)
+		}
 	}
 	if err := c.diskIO(&r, elapsed); err != nil {
 		fail("disk_io", err)
@@ -111,8 +126,10 @@ func (c *Collector) Collect(now time.Time) (Reading, []SourceError) {
 	if err := c.network(&r, elapsed); err != nil {
 		fail("network", err)
 	}
-	r.Temperatures = c.temperatures()
-	r.Power = c.power()
+	if full {
+		r.Temperatures = c.temperatures()
+		r.Power = c.power()
+	}
 	c.prevAt = now
 	return r, errs
 }

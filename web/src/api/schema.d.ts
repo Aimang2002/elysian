@@ -616,6 +616,20 @@ export interface paths {
          *     `host.sample` (SPEC-0008) is transient: sent only when `type` names it, every sampling
          *     interval, without an `id` (never persisted or replayed, Last-Event-ID is not affected); its
          *     data is `time` and `values` (the series keys of /host/series with their current values).
+         *     Asking for it needs `host:read` as well (403 without it).
+         *
+         *     `host_interval` (SPEC-0009) sets this connection's own interval for `host.sample`: a
+         *     duration such as `100ms`, `250ms`, `1s` or `1m`, limited to 100 ms–60 s (an unparsable or
+         *     non-positive value is a 400). Below the recording interval (5 s) the samples come from a
+         *     live sampler that runs only while such connections exist, at the fastest interval asked for,
+         *     and stops 10 s after the last one left; their data adds `live: true`, `interval` (this
+         *     connection's) and `sampled_at`: the time of the values that were not read at `time`, by
+         *     category (`disk`, `temp`, `power` keep the latest recorded values; `gpu` is read at most
+         *     every 500 ms). CPU, memory, swap, load, disk throughput and network are read at `time`;
+         *     rates come from two consecutive live samples and are not smoothed. At or above the recording
+         *     interval the connection gets every n-th recorded sample. Without `host_interval`, every
+         *     recorded sample. Recording (the hour in memory, the minutes in the store, the alert rules)
+         *     never changes with it.
          */
         get: operations["streamEvents"];
         put?: never;
@@ -1593,6 +1607,10 @@ export interface paths {
          *     no output for 15 s; it is restarted with backoff up to 5 minutes). Without any card
          *     `gpu_detected` is false and `gpus` is empty. NVIDIA processes using GPU memory are attributed
          *     to managed units every 30 s (`processes[].unit`; empty for other processes).
+         *
+         *     `live` is the on-demand live sampler of SPEC-0009 (see `host_interval` on the event stream):
+         *     whether it runs, at which interval, for how many connections, and the period of its extra
+         *     nvidia-smi while one runs. Values here are always the recorded ones.
          *
          *     On systems other than Linux `supported` is false and nothing else is filled in.
          */
@@ -3056,6 +3074,27 @@ export interface components {
             gpu_detected: boolean;
             gpus: components["schemas"]["HostGPU"][];
             sampler: components["schemas"]["HostSamplerHealth"];
+            live: components["schemas"]["HostLive"];
+        };
+        /** @description The on-demand live sampler (SPEC-0009). */
+        HostLive: {
+            running: boolean;
+            /**
+             * @description The fastest interval asked for; absent while stopped.
+             * @example 100ms
+             */
+            interval?: string;
+            /** @description Connections asking for an interval below the recording one. */
+            subscribers: number;
+            /**
+             * @description The period of the extra nvidia-smi while it runs (never below 500 ms).
+             * @example 500ms
+             */
+            gpu_interval?: string;
+            /** @description How long the last live sample took. */
+            last_duration_ms: number;
+            /** @description Live samples taken since the panel started. */
+            samples: number;
         };
         HostCapabilities: {
             gpu: boolean;
@@ -4076,6 +4115,8 @@ export interface operations {
                 unit?: string;
                 /** @description Comma-separated event types. */
                 type?: string;
+                /** @description This connection's host.sample interval (SPEC-0009): 100ms to 60s, for example 100ms, 1s, 1m. */
+                host_interval?: string;
                 last_event_id?: number;
             };
             header?: {
