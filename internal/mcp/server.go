@@ -129,7 +129,13 @@ func (s *Server) Run(ctx context.Context, in io.Reader, out io.Writer) error {
 		defer wg.Done()
 		s.watch(ctx)
 	}()
-	defer wg.Wait()
+	// Stop the watcher before waiting for it: when the client closes stdin
+	// the server must exit, not wait for ctx (deferred calls run last-in
+	// first-out, so a bare defer wg.Wait() would run before cancel).
+	defer func() {
+		cancel()
+		wg.Wait()
+	}()
 	sc := bufio.NewScanner(in)
 	sc.Buffer(make([]byte, 0, 64<<10), 8<<20)
 	for sc.Scan() {

@@ -495,3 +495,28 @@ func mustAdminID(t *testing.T, p *panel) string {
 	}
 	return pr.ID
 }
+
+// The client closing stdin ends the server even while the permission
+// watcher is still running (it used to wait for ctx instead).
+func TestRunEndsOnEOF(t *testing.T) {
+	p := newPanel(t)
+	secret := p.agent("eof-check", core.TemplateAIObserver)
+	conn, err := mcp.RemoteConn(p.srv.URL, credentialFile(t, secret, 0o600), mcp.ConnOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv, err := mcp.New(mcp.Options{API: conn, Version: "test", Refresh: time.Hour})
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- srv.Run(context.Background(), strings.NewReader(""), io.Discard) }()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("Run: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Run did not return after stdin closed")
+	}
+}
