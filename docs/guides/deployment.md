@@ -220,6 +220,22 @@ spec:
 3. 在"设置 → 通知渠道与路由"里补全渠道：QQ 渠道填 LLOneBot（或 NapCat）的 OneBot 11 HTTP 地址（例如 `http://127.0.0.1:3000`）和接收通知的**群号**（发给个人则填 QQ 号），"依赖的服务"填这个 QQ 客户端的服务 ID（没有纳管就留空）；Bark、Server酱 的地址留空即用官方服务器。"面板地址"填 `https://ops.example.com`，通知里的链接用它。
 4. 每个渠道点"发送测试"，确认收到。`critical` 路由可用渠道少于两个时设置页会提示；只用 QQ 时，QQ 客户端挂掉会让面板告警发不出去，而整台服务器失联由下面的哨兵发邮件兜底。
 
+## 主机资源（SPEC-0008）
+
+面板自己采样这台机器的 CPU、内存、GPU、磁盘、网络、温度和电源，不需要额外安装。`config.yaml` 里可选的 `host` 一节：
+
+```yaml
+host:
+  nvidia_smi: /usr/bin/nvidia-smi   # 默认从 PATH 里找；没有 NVIDIA 卡时不用填
+  net_exclude: [lo, "veth*", "br-*"] # 不显示的网卡（glob），写了就替换默认的这三项
+  # interval: 5s                     # 采样间隔，至少 1s
+  # proc_root / sys_root / statfs_file 只给测试和开发实例指向夹具用，线上不要设
+```
+
+- NVIDIA 卡：面板常驻一个 `nvidia-smi … -lms 5000`，每 30 秒再查一次占用显存的进程；`nvidia-smi` 15 秒没有输出会被重启（退避最长 5 分钟），资源页显示"stale"。驱动坏了显示"driver_error"和错误的第一行。面板退出时它一起退出。
+- 历史：每分钟一行存在 `data/ops.db` 的 `host_minutes`，保留 7 天、每小时清理，约几 MB；备份数据库时一起备份。
+- 断电告警 `power_on_battery`（笔记本当服务器时）：交流电断开 30 秒后按 `critical` 通知；电量低于 20% 时再通知一次。
+
 ## 外部哨兵（VPS）
 
 服务器整台失联时它发不出任何通知，所以由 VPS 上的 `ops sentinel` 盯着它：每 60 秒请求一次 `https://ops.example.com/api/v1/healthz`，连续 3 次失败发"服务器失联"，之后每 30 分钟提醒一次，恢复后发"服务器已恢复"并附失联时长。它只用邮件、Bark、Server酱（不依赖这台服务器），不需要数据库，也不需要面板的任何令牌。以下命令在 **VPS** 上由所有者执行：

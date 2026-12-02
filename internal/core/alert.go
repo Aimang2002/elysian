@@ -75,6 +75,11 @@ type AlertRule struct {
 	Params map[string]any `json:"params,omitempty"`
 	// Scope limits the rule to groups, tags or units; empty means all.
 	Scope map[string][]string `json:"scope,omitempty"`
+	// NotApplicable is set (to a reason code: no_gpu, no_gpu_metrics,
+	// no_battery, unsupported_platform) when the hardware the rule watches
+	// is absent: the rule raises no alert (SPEC-0008 3.4). It is computed,
+	// never configured.
+	NotApplicable string `json:"not_applicable,omitempty"`
 }
 
 // AlertSignal is an evaluator's statement that a condition is (Active) or
@@ -96,6 +101,10 @@ type AlertSignal struct {
 	ReasonCode   string            `json:"reason_code,omitempty"`
 	ReasonParams map[string]string `json:"reason_params,omitempty"`
 	Labels       map[string]string `json:"labels,omitempty"`
+	// Renotify asks for a new notification of a firing alert when its
+	// ReasonCode changes to this signal's, without a severity change
+	// (power_on_battery when the battery runs low).
+	Renotify bool `json:"renotify,omitempty"`
 }
 
 // AlertSuppression says why an alert is not notified on its own.

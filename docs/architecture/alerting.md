@@ -63,10 +63,16 @@ pending ──(持续满 for 时长)──▶ firing ──(人确认)──▶ 
 | `manager_restarted` 管理器异常重启 | 同一次开机内，上次管理器没有正常退出（`run/manager.state` 仍是 `running`） | 启动时，`warning` |
 | `disk_usage` 磁盘使用率 | `mounts`（默认 `/` 和 `$OPS_HOME`，同一分区只算一次）用 `statfs` 每分钟采样，超过 `warning_percent` / `critical_percent` | 90% / 95% |
 | `access_path_degraded` 接入通道断开 | 有 `access_check` 的接入通道单元：每 30 秒探测一次（复用看门狗的 `frp_all_running` 判定），有代理不在运行（`ignore_proxies` 里的除外，例如 `samba`）或探测失败；没有 `access_check` 的：单元不在运行 | 2 分钟，`critical` |
+| `host_memory_low` 内存不足 | 可用内存（`MemAvailable`）占比低于 `warning_available_percent`；低于 `critical_available_percent` 时升为 `critical` | 10% / 5%，5 分钟 |
+| `host_cpu_saturated` CPU 持续满载 | CPU 总使用率（最近 1 分钟平均，避免一次空闲采样打断计时）高于 `percent` | 95%，10 分钟，`warning` |
+| `gpu_overheat` GPU 过热 | 任意一块状态 `ok` 的 GPU 温度高于 `warning_celsius`，高于 `critical_celsius` 时升为 `critical`；每块卡单独一条告警（目标是卡的 ID） | 85 / 92 °C，2 分钟 |
+| `power_on_battery` 断电（电池供电） | 有电池且交流电断开（没有交流电条目时：有电池在放电）；电量低于 `battery_low_percent` 时摘要加"电量低"、原因码变为 `battery_low` 并**再通知一次**（标题加"（加重）"），之后按 `critical` 每 30 分钟提醒 | 20%，30 秒，`critical` |
+
+主机规则（SPEC-0008）在每次主机采样（`host.sample`，5 秒）时评估，也参与每分钟的全量评估。硬件不存在时规则"不适用"：`GET /alert-rules` 的 `not_applicable` 写明原因（`no_gpu`、`no_gpu_metrics` 只有读不到指标的集成显卡、`no_battery`、`unsupported_platform` 非 Linux），不产生告警。它们的通知附资源页链接（`public_url` + `/resources`），并列出占用最多的三个托管服务和"其它（未托管）"：内存规则按内存、GPU 规则按显存、CPU 和断电规则按 CPU；断电时另写每块电池预计还能用多久。
 
 - 规则存放在 `$OPS_HOME/alerts.d/<规则名>.yaml`，**只保存与默认不同的字段**（`enabled`、`severity`、`for`、`params`）；默认值在代码里。手改文件后，下一次全量评估（一分钟内）生效。
 - 内置规则不能删除，只能停用；停用后它的告警立即转为 `resolved`。
-- 预留：日志关键字匹配、外部系统推入的告警、CPU 与内存阈值（不做，资源曲线已可查看）。
+- 预留：日志关键字匹配、外部系统推入的告警。主机的 CPU、内存、GPU 和电源由上面四条规则覆盖（SPEC-0008）；单个服务的 CPU、内存阈值不做。
 
 ---
 
@@ -148,7 +154,7 @@ https://ops.example.com/units/local/docker/xunlei
 | `GET /alerts`（按状态、严重程度、服务、规则筛选，分页，带计数） | `alerts:read` |
 | `GET /alerts/{id}`（含时间线） | `alerts:read` |
 | `POST /alerts/{id}/ack` | `alerts:ack` |
-| `GET /alert-rules`、`PUT /alert-rules/{name}` | `alerts:read`、`alerts:rules` |
+| `GET /alert-rules`、`PUT /alert-rules/{name}`（列表带 `not_applicable`） | `alerts:read`、`alerts:rules` |
 | `GET/POST/DELETE /silences` | `alerts:read`、`alerts:ack` |
 | `GET/PUT /notify/channels`、`GET/PUT /notify/routes` | `alerts:read`、`alerts:rules` |
 | `POST /notify/channels/{name}/test` | `alerts:rules` |

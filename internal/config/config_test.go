@@ -67,6 +67,10 @@ func TestInvalid(t *testing.T) {
 		"relative journalctl": "providers: {systemd: {journalctl: bin/journalctl}}\n",
 		"relative cgroups":    "providers: {systemd: {cgroup_root: sys/fs/cgroup}}\n",
 		"tcp bus":             "providers: {systemd: {user_bus: \"tcp:host=x,port=1\"}}\n",
+		"relative proc root":  "host: {proc_root: testdata/proc}\n",
+		"relative nvidia":     "host: {nvidia_smi: nvidia-smi}\n",
+		"host interval":       "host: {interval: 100ms}\n",
+		"bad net pattern":     "host: {net_exclude: [\"[\"]}\n",
 	}
 	for name, content := range cases {
 		home := t.TempDir()
@@ -85,5 +89,21 @@ func TestResolveHome(t *testing.T) {
 	h, err = ResolveHome(env(nil))
 	if err != nil || h == "" {
 		t.Fatalf("%s %v", h, err)
+	}
+}
+
+func TestHostConfig(t *testing.T) {
+	home := t.TempDir()
+	content := "host:\n  proc_root: /srv/fx/proc\n  sys_root: /srv/fx/sys\n  nvidia_smi: /srv/fx/nvidia-smi\n  net_exclude: [lo, \"tap*\"]\n"
+	_ = os.WriteFile(filepath.Join(home, FileName), []byte(content), 0o600)
+	c, err := Load(home, env(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Host.ProcRoot != "/srv/fx/proc" || c.Host.NvidiaSMI != "/srv/fx/nvidia-smi" || len(c.Host.NetExclude) != 2 || c.Host.Interval.D().Seconds() != 5 {
+		t.Fatalf("host %+v", c.Host)
+	}
+	if d := Default(home).Host; d.ProcRoot != "" || d.NvidiaSMI != "" || d.NetExclude != nil {
+		t.Fatalf("defaults read the real machine and look nvidia-smi up on the PATH: %+v", d)
 	}
 }

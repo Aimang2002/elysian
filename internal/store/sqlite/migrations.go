@@ -264,4 +264,12 @@ CREATE INDEX agent_sessions_credential ON agent_sessions(credential_id);
 ALTER TABLE audit ADD COLUMN chain TEXT;
 CREATE INDEX audit_chain ON audit(chain);
 `,
+	// 8: SPEC-0008: the host sampler's one-minute aggregates (minute =
+	// Unix seconds of the start of the minute; data = JSON), kept 7 days.
+	`
+CREATE TABLE host_minutes (
+	minute INTEGER PRIMARY KEY,
+	data   TEXT NOT NULL
+);
+`,
 }

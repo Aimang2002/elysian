@@ -105,6 +105,10 @@ func newPanel(t *testing.T) *panel {
 		"systemd": {UserBus: "unix:path=" + filepath.Join(home, "no-user-bus"), SystemBus: "unix:path=" + filepath.Join(home, "no-system-bus")}}
 	cfg.Reconcile.Interval = core.Duration(time.Second)
 	cfg.HTTP.RateLimit, cfg.HTTP.RateBurst = 1000, 1000
+	// Never the machine's own /proc, /sys or nvidia-smi (SPEC-0008 3.6).
+	fx, _ := filepath.Abs("../../testdata/host/cloud")
+	cfg.Host = config.HostConfig{ProcRoot: filepath.Join(fx, "proc"), SysRoot: filepath.Join(fx, "sys"), StatfsFile: filepath.Join(fx, "statfs"),
+		NvidiaSMI: filepath.Join(home, "no-nvidia-smi"), Interval: core.Duration(time.Second)}
 	ctx, cancel := context.WithCancel(context.Background())
 	a, err := app.New(ctx, cfg, app.Options{BootID: func() (string, error) { return "boot-1", nil }, DisableHTTP: true,
 		RepairBackoff: 200 * time.Millisecond, LogPoll: 20 * time.Millisecond,

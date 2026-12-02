@@ -54,6 +54,7 @@ tags:
   - name: approvals
   - name: agents
   - name: policy
+  - name: host
 paths:
   /healthz:
     get:
@@ -793,6 +794,10 @@ paths:
         event store first. A comment line `: ping` is sent periodically as a heartbeat. If the
         client cannot keep up, the server sends an event of type `stream.reset` and closes
         the stream; reconnect with Last-Event-ID to catch up.
+
+        `host.sample` (SPEC-0008) is transient: sent only when `type` names it, every sampling
+        interval, without an `id` (never persisted or replayed, Last-Event-ID is not affected); its
+        data is `time` and `values` (the series keys of /host/series with their current values).
       x-ops-risk: R0
       x-ops-permission: units:read
       parameters:
@@ -2007,6 +2012,115 @@ paths:
         "401": {$ref: "#/components/responses/Error"}
         "403": {$ref: "#/components/responses/Error"}
         "404": {$ref: "#/components/responses/Error"}
+  /host:
+    get:
+      operationId: getHost
+      tags: [host]
+      summary: Current resources of the host
+      description: |
+        The machine the panel runs on (SPEC-0008), sampled every `interval` (5 s): CPU (total and
+        user/system/iowait/steal, per core, load), memory (available, used = total - available,
+        cache, swap, pressure `some avg60` when the kernel has it), every real file system, every
+        physical disk's throughput, every network interface's throughput (lo, veth*, br-* left out
+        by default), the highest temperature per sensor name, power supplies and batteries, and the
+        GPUs. Rate values (CPU, disk and network throughput) are absent on the first sample
+        ("collecting"). `capabilities` says what this machine has (GPU, battery, mains supply,
+        temperature sensors, memory pressure, swap); `sampler` is the sampler's own health.
+
+        Every GPU has a `state`: `ok` (metrics), `no_metrics` (recognised, nothing readable, such as
+        Intel integrated graphics), `driver_error` (an NVIDIA card whose nvidia-smi fails or is
+        missing; `message` is the first line of the error), `stale` (the long-running nvidia-smi gave
+        no output for 15 s; it is restarted with backoff up to 5 minutes). Without any card
+        `gpu_detected` is false and `gpus` is empty. NVIDIA processes using GPU memory are attributed
+        to managed units every 30 s (`processes[].unit`; empty for other processes).
+
+        On systems other than Linux `supported` is false and nothing else is filled in.
+      x-ops-risk: R0
+      x-ops-permission: host:read
+      responses:
+        "200":
+          description: The current snapshot.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/HostSnapshot"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "503": {$ref: "#/components/responses/Error"}
+  /host/series:
+    get:
+      operationId: getHostSeries
+      tags: [host]
+      summary: Curves of the host resources
+      description: |
+        `range` picks the window and with it the granularity: `1h` from the 5-second samples kept
+        in memory (lost on a panel restart), `6h` and `24h` from the one-minute aggregates kept in
+        SQLite for 7 days, `7d` from those minutes aggregated to 10 minutes at query time.
+        Aggregated points carry the mean in `values` and, for gauges, the maximum in `max`; rates
+        store the mean only.
+
+        `times` (Unix seconds, oldest first) is shared by every series. Where the panel was not
+        sampling (a restart, a stop) a point whose values are all null marks the gap: draw a
+        break, never a line across, and never interpolate. A null in one series alone means that
+        value was not available then (a rate's first sample, a disk that was not mounted).
+
+        Series keys are a metric, optionally with a label in braces: `cpu.total`, `cpu.core{0}`,
+        `mem.available`, `disk.used{/mnt/data}`, `diskio.read{nvme0n1}`, `net.rx{enp2s0f1}`,
+        `temp{coretemp}`, `power.ac`, `battery.capacity{BAT0}`, `gpu.util{nvidia0}`. Each series
+        states its `unit` and `interval`. `metrics` selects categories (comma-separated): cpu,
+        cpu_cores, load, mem, swap, disk, diskio, net, temp, power, gpu; default all.
+      x-ops-risk: R0
+      x-ops-permission: host:read
+      parameters:
+        - name: range
+          in: query
+          description: How far back to look (default `1h`).
+          schema: {type: string, enum: [1h, 6h, 24h, 7d]}
+        - name: metrics
+          in: query
+          description: Comma-separated categories (default all).
+          schema: {type: string, example: "cpu,mem,gpu"}
+      responses:
+        "200":
+          description: The curves.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/HostSeriesResult"}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "503": {$ref: "#/components/responses/Error"}
+  /host/top:
+    get:
+      operationId: getHostTop
+      tags: [host]
+      summary: Managed services by resource usage
+      description: |
+        Managed units ranked by `cpu` (percent of one core: 100 = one core busy), `mem` (bytes of
+        memory) or `gpu_mem` (bytes of GPU memory, NVIDIA processes attributed to units), largest
+        first, at most `limit` (default 5). `total` is the host's own usage in the same unit (CPU:
+        total percentage x cores; memory: total - available; GPU memory: the cards' used memory);
+        `other` is total minus every unit's usage, at least 0 ("其它（未托管）"). Units the caller
+        may not see count as other. CPU and memory come from the per-unit resource sampler.
+      x-ops-risk: R0
+      x-ops-permission: host:read
+      parameters:
+        - name: by
+          in: query
+          required: true
+          schema: {type: string, enum: [cpu, mem, gpu_mem]}
+        - name: limit
+          in: query
+          schema: {type: integer, minimum: 1, maximum: 100, default: 5}
+      responses:
+        "200":
+          description: The ranking.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/HostTop"}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "503": {$ref: "#/components/responses/Error"}
 components:
   securitySchemes:
     session:
@@ -2764,13 +2878,14 @@ components:
       type: string
       description: >-
         A permission of the vocabulary (ADR-0014 section 1), "resource:action". The
-        vocabulary is versioned (`EffectivePermissions.version`, 3 since M5); unknown names are
+        vocabulary is versioned (`EffectivePermissions.version`, 4 since SPEC-0008); unknown names are
         refused when a token is created, and the forbidden zone (tokens:manage, policy:manage,
         automation:resume, approvals:decide, agents:manage) can be held by no token or agent.
       enum: ["units:read", "logs:read", "units:control", "units:stop", "units:edit",
         "units:delete", "inbox:manage", "groups:write", "access_path:close", "jobs:read",
         "boots:read", "alerts:read", "alerts:ack", "alerts:rules", "audit:read",
-        "tokens:manage", "policy:manage", "automation:resume", "approvals:decide", "automation:pause", "agents:manage"]
+        "tokens:manage", "policy:manage", "automation:resume", "approvals:decide", "automation:pause", "agents:manage",
+        "host:read"]
     PermissionResources:
       type: object
       description: The resource scope of a statement; exactly one of all, providers or units.
@@ -3417,7 +3532,13 @@ components:
         builtin: {type: boolean}
         severity: {$ref: "#/components/schemas/Severity"}
         for: {type: string, description: How long the condition must hold before the alert fires ("2m0s"; "0s" at once).}
-        params: {type: object, additionalProperties: true, description: "disk_usage: mounts, warning_percent, critical_percent; access_path_degraded: ignore_proxies."}
+        params: {type: object, additionalProperties: true, description: "disk_usage: mounts, warning_percent, critical_percent; access_path_degraded: ignore_proxies; host_memory_low: warning_available_percent, critical_available_percent; host_cpu_saturated: percent; gpu_overheat: warning_celsius, critical_celsius; power_on_battery: battery_low_percent."}
+        not_applicable:
+          type: string
+          enum: [no_gpu, no_gpu_metrics, no_battery, unsupported_platform]
+          description: >-
+            Set when the hardware the rule watches is absent (no GPU, only GPUs without metrics, no
+            battery, not Linux): the rule raises nothing ("不适用"). Computed, never configured.
     AlertRuleUpdate:
       type: object
       additionalProperties: false
@@ -3552,3 +3673,201 @@ components:
         error: {type: string}
         reason: {type: string, description: Why the channel cannot be used (as unavailable_reason).}
         duration_ms: {type: integer}
+    HostSnapshot:
+      type: object
+      required: [supported, interval, capabilities, disks, disk_io, network, temperatures, power, gpu_detected, gpus, sampler]
+      properties:
+        supported: {type: boolean, description: False on systems other than Linux.}
+        interval: {type: string, example: 5s}
+        time: {type: string, format: date-time, description: The latest sample; absent before the first.}
+        capabilities: {$ref: "#/components/schemas/HostCapabilities"}
+        cpu: {$ref: "#/components/schemas/HostCPU"}
+        memory: {$ref: "#/components/schemas/HostMemory"}
+        disks: {type: array, items: {$ref: "#/components/schemas/HostDisk"}}
+        disk_io: {type: array, items: {$ref: "#/components/schemas/HostDiskIO"}}
+        network: {type: array, items: {$ref: "#/components/schemas/HostNetIf"}}
+        temperatures: {type: array, items: {$ref: "#/components/schemas/HostTemperature"}}
+        power: {$ref: "#/components/schemas/HostPower"}
+        gpu_detected: {type: boolean}
+        gpus: {type: array, items: {$ref: "#/components/schemas/HostGPU"}}
+        sampler: {$ref: "#/components/schemas/HostSamplerHealth"}
+    HostCapabilities:
+      type: object
+      required: [gpu, battery, ac, temperatures, memory_pressure, swap]
+      properties:
+        gpu: {type: boolean}
+        battery: {type: boolean}
+        ac: {type: boolean, description: The machine reports a mains supply.}
+        temperatures: {type: boolean}
+        memory_pressure: {type: boolean}
+        swap: {type: boolean}
+    HostCPU:
+      type: object
+      required: [cores]
+      description: Percentages since the previous sample; absent on the first sample ("collecting").
+      properties:
+        cores: {type: integer}
+        total_percent: {type: number}
+        user_percent: {type: number, description: user + nice.}
+        system_percent: {type: number, description: system + irq + softirq.}
+        iowait_percent: {type: number}
+        steal_percent: {type: number}
+        per_core_percent: {type: array, items: {type: number}}
+        load: {$ref: "#/components/schemas/HostLoad"}
+    HostLoad:
+      type: object
+      required: [one, five, fifteen]
+      properties:
+        one: {type: number}
+        five: {type: number}
+        fifteen: {type: number}
+    HostMemory:
+      type: object
+      required: [total_bytes, available_bytes, used_bytes, cached_bytes, swap_total_bytes, swap_used_bytes]
+      properties:
+        total_bytes: {type: integer}
+        available_bytes: {type: integer, description: MemAvailable.}
+        used_bytes: {type: integer, description: total - available.}
+        cached_bytes: {type: integer, description: Page cache and buffers (much of it is available).}
+        swap_total_bytes: {type: integer}
+        swap_used_bytes: {type: integer}
+        pressure_some_avg60: {type: number, description: '"some avg60" of /proc/pressure/memory; absent without it.'}
+    HostDisk:
+      type: object
+      required: [mount, device, fstype, total_bytes, used_bytes, percent]
+      properties:
+        mount: {type: string}
+        device: {type: string}
+        fstype: {type: string}
+        total_bytes: {type: integer}
+        used_bytes: {type: integer}
+        percent: {type: number, description: "Used / (used + available), like df."}
+    HostDiskIO:
+      type: object
+      required: [device]
+      properties:
+        device: {type: string, description: A physical disk (partitions are counted in their disk; loop, ram, dm devices are left out).}
+        read_bytes_per_second: {type: number}
+        write_bytes_per_second: {type: number}
+        busy_percent: {type: number}
+    HostNetIf:
+      type: object
+      required: [interface]
+      properties:
+        interface: {type: string}
+        rx_bytes_per_second: {type: number}
+        tx_bytes_per_second: {type: number}
+    HostTemperature:
+      type: object
+      required: [sensor, celsius]
+      properties:
+        sensor: {type: string, description: The hwmon name (coretemp, k10temp, nvme, acpitz, ...).}
+        celsius: {type: number, description: The highest reading of the sensors with this name.}
+    HostPower:
+      type: object
+      required: [batteries]
+      properties:
+        ac_online: {type: boolean, description: Absent when the machine reports no mains supply.}
+        batteries: {type: array, items: {$ref: "#/components/schemas/HostBattery"}}
+    HostBattery:
+      type: object
+      required: [name, status]
+      properties:
+        name: {type: string}
+        capacity_percent: {type: integer}
+        status: {type: string, enum: [charging, discharging, full, not_charging, unknown]}
+        seconds_remaining: {type: integer, description: Until empty while discharging, until full while charging.}
+    HostGPU:
+      type: object
+      required: [id, vendor, name, state]
+      properties:
+        id: {type: string, description: "nvidia<index> or the DRM card name (card1)."}
+        vendor: {type: string, description: "nvidia, amd, intel, or the PCI vendor id."}
+        name: {type: string}
+        state: {type: string, enum: [ok, no_metrics, driver_error, stale]}
+        message: {type: string, description: The first line of the error (driver_error, stale).}
+        utilization_percent: {type: number}
+        memory_used_bytes: {type: number}
+        memory_total_bytes: {type: number}
+        temperature_celsius: {type: number}
+        power_watts: {type: number}
+        power_limit_watts: {type: number}
+        fan_percent: {type: number}
+        processes: {type: array, items: {$ref: "#/components/schemas/HostGPUProcess"}}
+    HostGPUProcess:
+      type: object
+      required: [pid, memory_bytes]
+      properties:
+        pid: {type: integer}
+        memory_bytes: {type: number}
+        unit: {type: string, description: The managed unit the process belongs to; absent for other processes.}
+    HostSamplerHealth:
+      type: object
+      required: [state, last_duration_ms, samples, errors]
+      properties:
+        state: {type: string, enum: [starting, ok, degraded, unsupported]}
+        last_sample_at: {type: string, format: date-time}
+        last_duration_ms: {type: number}
+        samples: {type: integer}
+        errors:
+          type: array
+          items:
+            type: object
+            required: [source, message]
+            properties:
+              source: {type: string}
+              message: {type: string}
+        nvidia_smi:
+          type: object
+          required: [path, running, restarts]
+          properties:
+            path: {type: string}
+            running: {type: boolean}
+            restarts: {type: integer}
+            last_output_at: {type: string, format: date-time}
+            next_start_at: {type: string, format: date-time}
+    HostSeries:
+      type: object
+      required: [key, metric, unit, kind, interval, values]
+      properties:
+        key: {type: string, example: "net.rx{enp2s0f1}"}
+        metric: {type: string, example: net.rx}
+        label: {type: string, example: enp2s0f1}
+        unit: {type: string, enum: [percent, bytes, bytes_per_second, celsius, watts, load, bool]}
+        kind: {type: string, enum: [gauge, rate]}
+        interval: {type: string, example: 1m}
+        values:
+          type: array
+          items: {type: [number, "null"]}
+          description: Aligned with times; the mean for aggregated points; null is no value.
+        max:
+          type: array
+          items: {type: [number, "null"]}
+          description: Gauges from aggregated ranges only (6h, 24h, 7d), the maximum of each point.
+    HostSeriesResult:
+      type: object
+      required: [range, interval, from, to, times, series]
+      properties:
+        range: {type: string, enum: [1h, 6h, 24h, 7d]}
+        interval: {type: string, description: "5s, 1m or 10m."}
+        from: {type: string, format: date-time}
+        to: {type: string, format: date-time}
+        times: {type: array, items: {type: integer}, description: Unix seconds, oldest first.}
+        series: {type: array, items: {$ref: "#/components/schemas/HostSeries"}}
+    HostTop:
+      type: object
+      required: [by, unit, items, other]
+      properties:
+        by: {type: string, enum: [cpu, mem, gpu_mem]}
+        unit: {type: string, enum: [percent, bytes]}
+        total: {type: number, description: The host's usage in the same unit; absent while unknown.}
+        items:
+          type: array
+          items:
+            type: object
+            required: [unit, title, value]
+            properties:
+              unit: {type: string, description: Unit id.}
+              title: {type: string}
+              value: {type: number}
+        other: {type: number, description: Total minus every unit's usage, at least 0.}

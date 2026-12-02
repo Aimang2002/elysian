@@ -958,6 +958,7 @@ export default {
       'approvals:decide': '批准或拒绝审批单（禁区）',
       'automation:pause': '暂停自动化',
       'agents:manage': '管理 AI 代理（禁区）',
+      'host:read': '查看主机资源',
     },
   },
   errors: {

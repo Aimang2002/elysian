@@ -238,6 +238,21 @@ MCP 的工具由 OpenAPI 生成，所以 AI 会自动多出 `get_host`、`get_ho
 - 浏览器验收由架构师会话完成。
 - **测试不依赖所在机器的真实硬件。**
 
+## 6.1 实现中的澄清（第一批）
+
+规格没写到、实现时定下的细节（小的澄清，按 CLAUDE.md 直接写在这里）：
+
+1. **compute-apps 带 `gpu_uuid`**：`--query-compute-apps=gpu_uuid,pid,used_memory`。规格里只有 `pid,used_memory`，多块卡时分不出进程用的是哪块。
+2. **`host.sample` 是临时事件**：没有事件编号、不落库、不重放，只送给在过滤条件里点名要它的订阅者（SSE 的 `type=host.sample`、告警子系统）。否则每 5 秒一条会占满事件表，并让 `Last-Event-ID` 的补发每次都等存储追上。它不在 `core.EventTypes`（落库的时间线事件）里。
+3. **`host_cpu_saturated` 用最近 1 分钟的平均值**判断是否高于阈值，再要求持续 10 分钟；用单次 5 秒采样的话，一次空闲就会让 10 分钟重新计时。
+4. **`power_on_battery` 的"重复提醒"**：电量第一次低于 `battery_low_percent` 时，原因码从 `on_battery` 变为 `battery_low`，立即再通知一次（标题加"（加重）"，告警信号的新字段 `renotify`）；之后按 `critical` 的提醒间隔（30 分钟）重复。占用排行：内存规则按内存、GPU 规则按显存、CPU 与断电规则按 CPU；断电消息另写电池预计还能用多久。
+5. **资源页的链接**是 `public_url` + `/resources`，第二批按这个路径建页面。
+6. **"不适用"**：`GET /alert-rules` 每条规则的 `not_applicable` 是原因码（`no_gpu`；`no_gpu_metrics` 只有读不到指标的卡，例如只有 Intel 集成显卡；`no_battery`；`unsupported_platform`）。第一次采样之前不判断。`driver_error`、`stale` 的 NVIDIA 卡仍算适用（只是暂时没有温度）。
+7. **显存归属**：进程是服务主进程（`Status.PID`）或其子孙时直接归属；否则问实现了新的可选接口 `core.ProcessOwner` 的 Provider（systemd 看 `ControlGroup`，docker 看 cgroup 路径里的完整容器 ID，`docker exec` 进来的进程也能归上）。
+8. **夹具里的磁盘大小**来自夹具目录的 `statfs` 文件（配置 `host.statfs_file`），否则夹具里的挂载点会去 `statfs` 这台机器的真实分区。
+9. **开发实例的夹具切换**：除了把 `host.proc_root`、`host.sys_root` 直接指向 `testdata/host/<套>`，另有 `cmd/fake-host`（`make fake-host`）把夹具复制到 `.dev/fake-host` 并推动计数器、切换伪造 `nvidia-smi` 的模式和电源状态，见开发指南。静态夹具的计数器不动，CPU 会一直是"采集中"。
+10. **权限模板**：`host:read` 加进了两个 AI 代理模板和令牌的 `admin` 模板（它本来就是"除禁区外全部"）；`read`、`operate` 模板（也就是 `viewer`、`operator` 角色）没有加，规格没有要求。需要所有者决定是否加。
+
 ## 7. 未决问题
 
 | # | 问题 | 处理（所有者 2026-12-02 按建议批准） |

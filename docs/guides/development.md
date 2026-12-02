@@ -165,6 +165,33 @@ OPS_HOME=$PWD/.dev ./bin/ops logs -f some-unit
   在设置页改渠道时同样只能填 `127.0.0.1:7791` 的地址。夜间时段内 `warning` 不推送（时间线记 `held`），早上 8 点后在接收端能看到"夜间汇总"。
 - **演示告警**：开发实例的演示服务自然会产生告警：`demo-broken`（应开未开）、`demo-crashy` 与 `demo-sysd-flappy`（反复重启，`critical`）、依赖 `demo-broken` 的 `demo-needs-broken`（被依赖抑制）、`demo-docker-gone` 与 `demo-sysd-gone`（对象不存在）。让一条告警恢复：`./bin/fake-docker ctl -control .dev/fake-docker.ctl stop demo-docker-web` 等两分钟出现"应开未开"，再在面板上启动它；或者把 `disk_usage` 的 `warning_percent` 临时调到比当前使用率低，再调回去。模拟开机（总览上的按钮或 `POST /dev/simulate-boot`）会在结束时发出标注"模拟"的开机报告。
 
+### 主机资源的夹具（SPEC-0008）
+
+开发实例和测试**从不读这台机器的 `/proc`、`/sys`，也从不运行真实的 `nvidia-smi`**：
+
+- `testdata/host/<套>/`：`proc/`、`sys/` 和 `statfs`（各挂载点的大小，代替 `statfs(2)`）。`owner` 是所有者服务器的结构（4 核、15 GiB、Intel 集成显卡 + GTX 1050、`AC` 与 `BAT0`、coretemp/nvme/acpitz），MAC、序列号、UUID、主机名、ZeroTier 与网桥的编号、带用户名的挂载路径都换成了占位值；`cloud` 是没有 GPU、没有电池、没有压力指标的云主机；`nvidia2` 两块 NVIDIA 卡；`amd` 一块带 `gpu_busy_percent` 的 AMD 卡；`intel` 只有 Intel 集成显卡。
+- `testdata/host/fake-nvidia-smi`：伪造的 `nvidia-smi`，模式 `ok`（GTX 1050）、`two`（再加一块 RTX 3090）、`driver_error`（和真的一样打印驱动错误并以 9 退出）、`stuck`（不输出、挂住）。模式取 `$FAKE_NVIDIA_SMI_MODE`，否则读与它同路径的 `.mode` 文件，每输出一行前重读，运行中可以切换；`.temp` 改第一块卡的温度，`.apps` 是 `--query-compute-apps` 的输出。
+- **Go 测试**：`internal/host` 直接用夹具和复制出来的伪造脚本；起整个面板的测试（`internal/api`、`internal/app`、`internal/mcp`、`cmd/ops` 端到端）都把 `host` 指向 `cloud` 夹具和一个不存在的 `nvidia-smi`。测试二进制里（`testing.Testing()`）或设了 `OPS_TEST_FORBID_DEFAULT_NVIDIA_SMI=1` 时，要用 PATH 上的 `nvidia-smi` 会直接 panic。
+- **开发实例**：`cmd/fake-host` 把一套夹具复制到 `.dev/fake-host/root` 并每 5 秒推动计数器（CPU、磁盘、网络有变化的速率，否则 CPU 永远是"采集中"），同时放一份伪造的 `nvidia-smi`。`make fake-host SET=owner` 前台运行；后台运行并记下 pid：
+
+  ```bash
+  go build -o bin/fake-host ./cmd/fake-host
+  setsid nohup ./bin/fake-host serve -dir .dev/fake-host -set owner > .dev/fake-host.log 2>&1 < /dev/null &
+  echo $! > .dev/fake-host.pid
+  ```
+
+  `.dev/config.yaml`：
+
+  ```yaml
+  host:
+    proc_root: /home/you/workspace/operations/.dev/fake-host/root/proc
+    sys_root: /home/you/workspace/operations/.dev/fake-host/root/sys
+    statfs_file: /home/you/workspace/operations/.dev/fake-host/root/statfs
+    nvidia_smi: /home/you/workspace/operations/.dev/fake-host/nvidia-smi
+  ```
+
+  切换状态（`./bin/fake-host ctl -dir .dev/fake-host <命令>`）：`set owner|cloud|nvidia2|amd|intel` 换一套夹具（GPU 在面板启动时探测，换套后重启开发实例）；`gpu ok|two|driver_error|stuck`、`gpu-temp 90`（`gpu_overheat`）；`power battery|low|ac`（`power_on_battery`、电量低）；`mem 4`（可用内存 4%，`host_memory_low`）、`cpu 99`（`host_cpu_saturated`），`auto` 恢复随机。也可以不用 `fake-host`，把 `host` 直接指向 `testdata/host/<套>` 的静态夹具（数值不动，速率为 0、CPU 一直"采集中"）。
+
 ### 外部哨兵（`ops sentinel`）
 
 - **演示 AI 代理与审批**（SPEC-0007）：`testdata/demo/approvals-demo.sh` 经开发实例自己的套接字和 HTTP 地址工作。`agent [名字] [模板]` 以本机管理员身份建一个代理（默认 `demo-ai`、"AI 运维"档位），长期凭证存到 `.dev/<名字>.credential`（0600）；`session [名字]` 用它换一个会话凭证；`delegate [名字]` 以本机管理员身份委托出一个会话（主体链 `user → agent → session`）；`ask <服务 ID> [理由] [名字]` 以代理的身份先 `dry_run` 再带 `plan_id` 申请停止，得到一张待审批单；`reject <审批单 ID> <理由>` 以本机管理员身份拒绝。审批提醒发到 `fake-notify`（开发实例的 `notify.yaml` 没有 `approval` 路由，按默认发 `qq`），`curl -s http://127.0.0.1:7791/` 能看到"🛂 待审批"和审批页链接。审批单的过期时间在 `.dev/config.yaml` 的 `approvals.expiry` 里调（最短 5 分钟），要演示"已过期"就先调成 `5m` 申请一张、等它过期，再调回去。顶栏的"自动化"状态灯可以暂停和恢复；用 `demo-ai` 暂停：`curl -H "Authorization: Bearer $(testdata/demo/approvals-demo.sh session)" -X POST http://127.0.0.1:7790/api/v1/automation/pause`。诊断：`curl -H "Authorization: Bearer $(testdata/demo/approvals-demo.sh session)" http://127.0.0.1:7790/api/v1/units/local/process/demo-web/diagnosis`。

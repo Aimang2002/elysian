@@ -211,6 +211,24 @@ func (s *Sampler) Samples(id core.UnitID) []core.Stats {
 	return r.fine.all()
 }
 
+// Latest returns every unit's newest sample that is not older than maxAge.
+func (s *Sampler) Latest(maxAge time.Duration) map[core.UnitID]core.Stats {
+	from := s.opts.Clock.Now().Add(-maxAge)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make(map[core.UnitID]core.Stats, len(s.ring))
+	for id, u := range s.ring {
+		if u.fine.n == 0 {
+			continue
+		}
+		last := u.fine.buf[(u.fine.start+u.fine.n-1)%len(u.fine.buf)]
+		if !last.Time.Before(from) {
+			out[id] = last
+		}
+	}
+	return out
+}
+
 // Range is how far back a series query looks.
 type Range string
 

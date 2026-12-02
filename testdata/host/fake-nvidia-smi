@@ -1,0 +1,78 @@
+#!/bin/sh
+# Fake nvidia-smi for tests and development instances (SPEC-0008 3.6). The
+# panel's tests and dev instances never run the real tool.
+#
+# Mode: $FAKE_NVIDIA_SMI_MODE, else the content of "<this path>.mode", else ok;
+# it is read again before every output line, so it can be switched while the
+# panel runs:
+#   ok            one GeForce GTX 1050 (4 GiB, no power or fan reading)
+#   two           the GTX 1050 and an RTX 3090
+#   driver_error  prints the driver error and exits 9, like the real tool
+#   stuck         prints nothing and hangs
+# "<this path>.temp" overrides the first card's temperature (default 52);
+# "<this path>.apps" holds the --query-compute-apps output (gpu_uuid, pid,
+# used_memory in MiB per line). UUIDs are placeholders.
+self=$0
+mode=ok
+read_mode() {
+	if [ -n "${FAKE_NVIDIA_SMI_MODE:-}" ]; then
+		mode=$FAKE_NVIDIA_SMI_MODE
+	elif [ -r "$self.mode" ]; then
+		mode=$(cat "$self.mode")
+	else
+		mode=ok
+	fi
+}
+read_mode
+
+apps=""
+lms=""
+while [ $# -gt 0 ]; do
+	case "$1" in
+	--query-compute-apps=*) apps=1 ;;
+	-lms) shift; lms=$1 ;;
+	-lms=*) lms=${1#-lms=} ;;
+	esac
+	shift
+done
+
+err="NVIDIA-SMI has failed because it couldn't communicate with the NVIDIA driver. Make sure that the latest NVIDIA driver is installed and running."
+
+gpus() {
+	t=52
+	[ -r "$self.temp" ] && t=$(cat "$self.temp")
+	echo "0, GPU-00000000-0000-0000-0000-000000000001, NVIDIA GeForce GTX 1050, 23, 1024, 4096, $t, [N/A], [N/A], [N/A]"
+	if [ "$mode" = two ]; then
+		echo "1, GPU-00000000-0000-0000-0000-000000000002, NVIDIA GeForce RTX 3090, 61, 20480, 24576, 71, 245.31, 350.00, 55"
+	fi
+}
+
+broken() {
+	case "$mode" in
+	driver_error)
+		echo "$err"
+		exit 9
+		;;
+	stuck) exec sleep 3600 ;;
+	esac
+}
+
+if [ -n "$apps" ]; then
+	broken
+	[ -r "$self.apps" ] && cat "$self.apps"
+	exit 0
+fi
+
+if [ -z "$lms" ]; then
+	broken
+	gpus
+	exit 0
+fi
+
+interval=$(awk "BEGIN { print $lms / 1000 }")
+while :; do
+	read_mode
+	broken
+	gpus
+	sleep "$interval"
+done

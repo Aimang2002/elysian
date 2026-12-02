@@ -28,6 +28,7 @@ export const PERMISSIONS: readonly PermissionName[] = [
   'approvals:decide',
   'automation:pause',
   'agents:manage',
+  'host:read',
 ]
 
 /** The forbidden zone: no token or agent may hold these (ADR-0014 section 1). */
@@ -74,6 +75,7 @@ export const TEMPLATES = {
     'alerts:rules',
     'audit:read',
     'automation:pause',
+    'host:read',
   ],
 } as const satisfies Record<string, readonly PermissionName[]>
 

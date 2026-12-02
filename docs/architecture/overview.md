@@ -454,6 +454,8 @@ boot.started         boot.updated          boot.settled
 auth.login           auth.failed
 alert.pending        alert.fired           alert.acknowledged
 alert.resolved       alert.suppressed      notify.failed
+approval.created     approval.updated      automation.changed
+host.sample（临时事件）
 ```
 
 `spec.invalid` 表示 `units.d/` 下某个文件校验失败（原有服务不受影响），载荷里带文件名和逐字段的错误。`spec.problems_changed` 在加载失败的文件集合发生任何变化时发布（文件变为无效、修好、或无效文件被删除），载荷是当前完整的问题列表，客户端用它替换已显示的错误，不会留下过期的提示。
@@ -461,6 +463,8 @@ alert.resolved       alert.suppressed      notify.failed
 `discovered.changed` 在收件箱内容（对象集合、属性与状态、来源可用性）变化时发布，载荷是当前数量，前端据此刷新导航角标与收件箱。阶段、健康、状态事件只在值真的变化时发布（`from` 与 `to` 不同）。
 
 `alert.*` 是告警生命周期的每一步（M4），`notify.failed` 是一条通知重试后仍然失败；AI 将来订阅它们来响应告警。
+
+`host.sample` 是**临时事件**（SPEC-0008）：主机采样器每次采样发布一次，只带当前值；它没有事件编号、不落库、不重放，只送给过滤条件里点名要它的订阅者（告警子系统、在 `type` 里写了它的 SSE 连接）。
 
 订阅者：SSE 推送、事件落库（历史时间线）、告警子系统、指标。新增订阅者不影响发布方。
 
@@ -483,6 +487,19 @@ Notifier 接口 `Send(ctx, Message)`，只负责"把一条消息送到某个渠�
 - 自有进程的日志由本系统轮转（大小和份数可配）。因为进程直接写日志文件（不经过管理器的管道），轮转用"复制后截断"（进程以 `O_APPEND` 打开文件，截断后接着写在新的文件末尾）；复制与截断之间写入的极少量内容可能丢失。实时跟随能识别截断和改名两种轮转：截断按内容判断（读取位置之前的一小段指纹不再吻合即视为已轮转，文件长回原来的长度也认得出；一次读取还要再读一遍确认，防止读到新旧拼接的内容），从 `.1` 副本补回尚未读到的内容（副本必须能证明是接着读的那份内容），然后从新文件开头继续。永远不输出半行；补不回来时不猜测，输出一个"此处可能有日志被跳过"的标记（API 里是 `gap`），界面据此提示。
 - 资源统计（CPU、内存）采样进内存环形缓冲：细粒度（每 10 秒一个点，一小时）和每分钟一个点（聚合，24 小时，`range=6h|24h` 用），供详情页画图和总览的迷你曲线（`/stats/sparklines` 把近一小时切成 24 段求平均，一次返回所有服务）；长期存储不做，预留 `/metrics` 给 Prometheus。
 
+### 10.1 主机资源（SPEC-0008）
+
+`internal/host` 采样面板所在的机器本身，和上面按服务的采样互相独立：
+
+- **来源**：只读 `/proc`、`/sys`（根目录可配置：`host.proc_root`、`host.sys_root`，测试和开发实例指向 `testdata/host/` 的夹具），不用 cgo。CPU（`/proc/stat`、`/proc/loadavg`）、内存与压力（`/proc/meminfo`、`/proc/pressure/memory`）、磁盘容量（`/proc/mounts` 里的真实文件系统，复用 `statfs`）、磁盘吞吐（`/proc/diskstats`，只算 `/sys/block` 里的物理盘）、网络（`/proc/net/dev`，默认排除 `lo`、`veth*`、`br-*`）、温度（`/sys/class/hwmon`，每个传感器名取最高值）、电源（`/sys/class/power_supply`）。
+- **采样**：每 5 秒一次；速率类由两次采样的差值算出，第一次只做基线；计数器回退或网卡重新出现时丢弃这一个差值。主采样器从不等待 GPU。
+- **GPU**：扩展点 `GPUCollector`，按 NVIDIA、AMD、其它的顺序探测 `/sys/class/drm/card*`，每块卡只归一个采集器。NVIDIA 用一个常驻的 `nvidia-smi --query-gpu=… -lms 5000`（15 秒没有输出判 `stale`，杀掉后退避重启，最长 5 分钟；进程带 `Pdeathsig`，随面板退出），每 30 秒再查一次 `--query-compute-apps` 把显存归到服务。每块卡有状态 `ok`、`no_metrics`、`driver_error`、`stale`。
+- **显存归属**：进程是服务的主进程或其子孙（看 `Status.PID`），或者它所在的 cgroup 属于某个服务。后者由 Provider 的可选接口 `ProcessOwner` 判断：systemd 看单元的 `ControlGroup`，docker 看 cgroup 路径里的容器 ID；核心代码不按 Provider 类型分支。
+- **存储**：5 秒样本在内存里保留 1 小时；每分钟的平均值和最大值（速率只存平均值）压成 JSON 写进 SQLite 表 `host_minutes`，保留 7 天，每小时清理一次。`GET /host/series` 的 `1h` 用 5 秒样本，`6h`、`24h` 用分钟聚合，`7d` 在查询时再聚合成 10 分钟；面板没在采样的时间留空，不插值。
+- **接口与事件**：`GET /host`、`/host/series`、`/host/top`（权限 `host:read`），以及临时事件 `host.sample`（9.1）。
+- **告警**：四条内置规则 `host_memory_low`、`host_cpu_saturated`、`gpu_overheat`、`power_on_battery`，硬件不存在时"不适用"，见 [告警](alerting.md) 第 3 节。
+- 非 Linux 系统上采样器不运行，`GET /host` 返回 `supported: false`。
+
 ---
 
 ## 11. 存储
@@ -493,6 +510,7 @@ Notifier 接口 `Send(ctx, Message)`，只负责"把一条消息送到某个渠�
 | 分组定义 | `groups.d/*.yaml` | 同上；与 Unit 分开，删分组不动 Unit |
 | 全局配置 | `config.yaml` | 监听地址、Provider 开关、通知渠道 |
 | 密钥 | `secrets.yaml`（权限 600） | 与 Spec 分离；Spec 里用 `secret://名字` 引用，API 永不返回明文 |
+| 主机资源的分钟聚合（7 天） | `data/ops.db` 的 `host_minutes` | SPEC-0008；每小时清理 |
 | 事件、Job、审计、会话、开机记录、忽略列表、Unit 的当前意图 | `data/ops.db`（SQLite） | 需要查询和保留策略；意图在新的一次开机时清空，回到 Spec 的 `enabled`；忽略列表（表 `discovered_ignored`：Provider、对象名、时间、操作人）按名字匹配，同名重建仍忽略 |
 | 进程运行态（pid、启动时间） | `run/*.json` | 管理器重启后接管用，必须在数据库不可用时也能读 |
 
@@ -543,6 +561,7 @@ Notifier 接口 `Send(ctx, Message)`，只负责"把一条消息送到某个渠�
 | POST | `/auth/login`、`/auth/logout`；GET `/auth/me` | 会话 |
 | GET / POST / DELETE | `/tokens` | API 令牌管理 |
 | GET | `/units/{id}/diagnosis` | 排障用的打包信息：状态、最近事件、日志尾部 |
+| GET | `/host`、`/host/series`、`/host/top` | 主机资源：当前值与能力、曲线（`1h`/`6h`/`24h`/`7d`）、托管服务按 CPU、内存、显存的占用排行（SPEC-0008） |
 | GET | `/alerts`；POST `/alerts/{id}/ack` | 告警列表与确认 |
 | GET / POST / PUT / DELETE | `/alert-rules` | 告警规则 |
 | GET | `/approvals`；POST `/approvals/{id}/{approve\|reject}` | 待审批的操作 |
@@ -683,7 +702,9 @@ Vue 3 + TypeScript + Vite + Pinia + Vue Router + Naive UI。构建产物内嵌�
 | 认证方式 | `AuthProvider` | 本地账号 + 令牌 | TOTP、OIDC |
 | 存储 | `SpecStore` / `StateStore` | 文件 + SQLite | 中心化存储 |
 | 授权策略 | `Policy` | 基于风险等级的规则 | 外部策略引擎 |
-| 告警规则 | `AlertEvaluator` | 十条内置规则（应开未开、不健康、反复重启、对象不存在、来源不可用、开机未就绪、管理器异常重启、磁盘使用率、接入通道断开等） | 日志模式、外部告警接入 |
+| 告警规则 | `AlertEvaluator` | 十四条内置规则（应开未开、不健康、反复重启、对象不存在、来源不可用、开机未就绪、管理器异常重启、磁盘使用率、接入通道断开，以及主机的内存不足、CPU 满载、GPU 过热、断电等） | 日志模式、外部告警接入 |
+| GPU 采集 | `GPUCollector` | NVIDIA（`nvidia-smi`）、AMD（sysfs）、其它（只列名字） | Intel 的指标 |
+| 进程归属 | `ProcessOwner`（Provider 可选） | systemd（control group）、docker（容器 cgroup） | 其它 Provider |
 | 自动处置 | `Responder` | 无（M4 只通知，建议操作由人点击） | 预设动作、AI 代理（M5） |
 | AI 接入协议 | — | REST | MCP 服务（`ops mcp`） |
 | 前端详情面板 | 组件注册表 | 通用面板 | 各 Provider 专属面板 |
@@ -782,6 +803,7 @@ operations/
 | **M3 systemd** | systemd Provider（用户级 + 系统级只读降级）、依赖编排 | bticket-monitor 纳管；完成 frp 切换，下线旧管理器 |
 | **M4 告警** | 告警规则与生命周期、通知渠道（webhook、QQ）、告警中心、审计界面、资源小图 | 服务异常时 QQ 收到提醒，恢复后收到恢复通知 |
 | **M5 AI 接入** | 条件与审批流、一键暂停自动化、`agent` 主体与会话凭证、诊断接口与脱敏、MCP 服务、告警自动处置（[SPEC-0007](../specs/0007-m5-ai.md) 第一至四批已完成，B 部分待所有者执行） | AI 能独立完成"发现异常 → 诊断 → 重启"，高风险操作等待人工批准 |
+| **资源** | 主机资源的采集、曲线与告警（[SPEC-0008](../specs/0008-host-resources.md)，第一批已完成） | 资源页能看到这台服务器的 CPU、内存、GPU、磁盘、网络、电源，停电时 QQ 先收到通知 |
 | **M6 扩展** | 节点代理、exec-plugin、TOTP / OIDC、告警自动处置 | VPS 作为第二个节点接入 |
 
 M0 就把第 16 节的接口全部定好并留出注册位置，即使当时只有一个实现；后续阶段只是往里填实现。各阶段的进度在 [路线图](../roadmap.md) 里跟踪。

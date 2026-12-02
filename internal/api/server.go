@@ -26,6 +26,7 @@ import (
 	"github.com/Aimang2002/operations/internal/core"
 	"github.com/Aimang2002/operations/internal/discovery"
 	"github.com/Aimang2002/operations/internal/events"
+	"github.com/Aimang2002/operations/internal/host"
 	"github.com/Aimang2002/operations/internal/jobs"
 	"github.com/Aimang2002/operations/internal/policy"
 	"github.com/Aimang2002/operations/internal/redact"
@@ -79,6 +80,9 @@ type Deps struct {
 	// Redactor cleans logs, event details and diagnoses (SPEC-0007 3.4);
 	// nil leaves them as they are.
 	Redactor *redact.Redactor
+	// Host is the host resource sampler (SPEC-0008); nil answers its
+	// routes with unavailable.
+	Host *host.Service
 }
 
 // BootSimulator starts a simulated boot (dev instances only).
@@ -273,6 +277,10 @@ func (s *Server) routeTable() []*route {
 		// M5 batch 4 (SPEC-0007 A6).
 		{method: "GET", path: "/runbooks", action: "runbooks.list", perm: core.PermAlertsRead, risk: r0, h: s.listRunbooks},
 		{method: "PUT", path: "/runbooks/{name}", action: "runbooks.put", perm: core.PermAlertsRules, risk: r3, mutating: true, h: s.putRunbook},
+		// SPEC-0008: host resources.
+		{method: "GET", path: "/host", action: "host.get", perm: core.PermHostRead, risk: r0, h: s.getHost},
+		{method: "GET", path: "/host/series", action: "host.series", perm: core.PermHostRead, risk: r0, h: s.getHostSeries},
+		{method: "GET", path: "/host/top", action: "host.top", perm: core.PermHostRead, risk: r0, h: s.getHostTop},
 	}
 }
 

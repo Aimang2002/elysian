@@ -119,6 +119,33 @@ func (b *Bus) Publish(ev core.Event) core.Event {
 	return ev
 }
 
+// PublishTransient delivers a transient event (core.TransientEventTypes):
+// it gets no id and goes only to subscriptions with a filter that accepts
+// it, so the recorder (no filter) never persists it and subscribers that
+// take everything never see it. It never blocks.
+func (b *Bus) PublishTransient(ev core.Event) {
+	if ev.Version == 0 {
+		ev.Version = core.EventVersion
+	}
+	if ev.Time.IsZero() {
+		ev.Time = b.clock.Now()
+	}
+	ev.ID = 0
+	b.mu.Lock()
+	for s := range b.subs {
+		if s.filter == nil || !s.filter(ev) {
+			continue
+		}
+		select {
+		case s.ch <- ev:
+		default:
+			// A slow subscriber misses current values: the next sample
+			// replaces them, so this is not counted as a drop.
+		}
+	}
+	b.mu.Unlock()
+}
+
 // LastID returns the id of the most recently published event.
 func (b *Bus) LastID() uint64 {
 	b.mu.Lock()

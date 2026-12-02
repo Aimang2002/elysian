@@ -70,6 +70,8 @@ func newEnv(t *testing.T, mod func(*config.Config)) *env {
 	cfg.HTTP.Heartbeat = core.Duration(200 * time.Millisecond)
 	cfg.HTTP.RateLimit, cfg.HTTP.RateBurst = 1000, 1000
 	cfg.Stats.Interval = core.Duration(time.Second)
+	// Never the machine's own /proc, /sys or nvidia-smi (SPEC-0008 3.6).
+	hostFixture(t, &cfg, "cloud")
 	if mod != nil {
 		mod(&cfg)
 	}
@@ -307,4 +309,17 @@ func (c *client) openSSE(ctx context.Context, path string, hdr map[string]string
 		}
 	}()
 	return ch, 200
+}
+
+// hostFixture points the host sampler at testdata/host/<set> with a
+// nvidia-smi that does not exist.
+func hostFixture(t *testing.T, cfg *config.Config, set string) {
+	t.Helper()
+	dir, err := filepath.Abs("../../testdata/host/" + set)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Host.ProcRoot, cfg.Host.SysRoot = filepath.Join(dir, "proc"), filepath.Join(dir, "sys")
+	cfg.Host.StatfsFile = filepath.Join(dir, "statfs")
+	cfg.Host.NvidiaSMI = filepath.Join(cfg.Home, "no-nvidia-smi")
 }

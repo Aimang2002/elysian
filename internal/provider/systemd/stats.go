@@ -2,6 +2,7 @@ package systemd
 
 import (
 	"context"
+	"strings"
 	"time"
 
 	"github.com/Aimang2002/operations/internal/core"
@@ -48,4 +49,32 @@ func (p *Provider) Stats(ctx context.Context, ref core.Ref) (core.Stats, error) 
 		}
 	}
 	return out, nil
+}
+
+// OwnsProcess implements core.ProcessOwner: the process is in the unit's
+// control group or below it (SPEC-0008, GPU memory by service).
+func (p *Provider) OwnsProcess(ctx context.Context, ref core.Ref, proc core.ProcessInfo) bool {
+	if proc.Cgroup == "" {
+		return false
+	}
+	u := refOf(ref.Spec)
+	b := p.busFor(u.Scope)
+	path, err := b.unitPath(ctx, u.Unit)
+	if err != nil {
+		return false
+	}
+	v, err := b.getProp(ctx, path, ifaceService, "ControlGroup")
+	if err != nil {
+		return false
+	}
+	cg, _ := v.Value().(string)
+	return cgroupContains(cg, proc.Cgroup)
+}
+
+// cgroupContains reports whether child is the cgroup parent or below it.
+func cgroupContains(parent, child string) bool {
+	if parent == "" || parent == "/" {
+		return false
+	}
+	return child == parent || strings.HasPrefix(child, parent+"/")
 }

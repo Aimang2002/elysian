@@ -4,6 +4,16 @@
 
 ## 未发布
 
+### 新增（SPEC-0008 第一批：主机资源的采集、存储、接口与告警）
+
+- **`internal/host`**：每 5 秒读 `/proc`、`/sys`（根目录可配置）：CPU 总使用率与 user/system/iowait/steal、每核、负载；内存、交换区、内存压力；真实文件系统的容量；物理盘的读写速率与繁忙度；网卡收发速率（默认排除 `lo`、`veth*`、`br-*`，`host.net_exclude` 可改）；每个传感器名的最高温度；交流电与电池（电量、状态、剩余时间）。速率第一次只做基线，计数器回退或网卡重新出现时不出负数。
+- **GPU**：`GPUCollector` 按 NVIDIA、AMD、其它探测。NVIDIA 用一个常驻的 `nvidia-smi -lms`（15 秒无输出判 `stale` 并退避重启，最长 5 分钟），每 30 秒查一次占用显存的进程并归到托管服务（主进程的子孙、systemd 的 control group、容器的 cgroup：新的可选接口 `ProcessOwner`）；状态 `ok`、`no_metrics`、`driver_error`、`stale`。
+- **存储**：5 秒样本在内存里保留 1 小时；每分钟的平均值和最大值写进 SQLite（迁移 8，表 `host_minutes`），保留 7 天，每小时清理。
+- **接口**：`GET /host`、`GET /host/series?range=1h|6h|24h|7d&metrics=…`（空档插 `null`，不插值）、`GET /host/top?by=cpu|mem|gpu_mem`（加"其它（未托管）"）；新权限 `host:read`（词表版本 4），两个 AI 代理模板都有它；MCP 多出 `get_host`、`get_host_series`、`get_host_top`。
+- **临时事件 `host.sample`**：只发给 `type` 里点名要它的 SSE 连接，没有编号、不落库。
+- **告警**：内置规则 `host_memory_low`（可用低于 10% 持续 5 分钟，低于 5% 升为 critical）、`host_cpu_saturated`（1 分钟平均高于 95% 持续 10 分钟）、`gpu_overheat`（每块卡单独，85 / 92 °C，2 分钟）、`power_on_battery`（断电 30 秒，critical；电量低于 20% 时再通知一次）；硬件不存在时 `not_applicable`。通知附资源页链接和占用最多的三个托管服务加"其它"。
+- **夹具**：`testdata/host/` 的 `owner`（所有者服务器的结构，已脱敏）、`cloud`、`nvidia2`、`amd`、`intel`，伪造的 `nvidia-smi`（正常、两块卡、驱动出错、卡住）；`cmd/fake-host`（`make fake-host`）让开发实例的夹具动起来并切换各种状态。测试和开发实例从不读真实硬件，也不运行真实的 `nvidia-smi`。
+
 ### 修复（SPEC-0007 上线中发现）
 
 - `ops mcp` 在客户端关闭 stdin 后不退出：等待权限监视协程时没有先取消它（f246f2c）。

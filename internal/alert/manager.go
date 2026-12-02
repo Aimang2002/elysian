@@ -55,6 +55,9 @@ type Options struct {
 	Units     Units
 	Providers ProviderStates
 	Disk      DiskSource
+	// Host is the host sampler of the host rules (SPEC-0008 3.4); nil:
+	// they raise nothing.
+	Host      HostSource
 	Notifiers *core.Registry[core.NotifierFactory]
 	Secrets   Secrets
 	// AccessProbe runs access checks (default probe.CheckAccess).
@@ -224,7 +227,7 @@ func (m *Manager) Evaluators() []core.AlertEvaluator {
 
 func (m *Manager) builtinEvaluators() []core.AlertEvaluator {
 	u := m.opts.Units
-	return []core.AlertEvaluator{
+	out := []core.AlertEvaluator{
 		&unitRule{kind: RuleUnitDown, units: u, cond: condUnitDown},
 		&unitRule{kind: RuleUnitShouldStop, units: u, cond: condShouldStop},
 		&unitRule{kind: RuleUnitUnhealthy, units: u, cond: condUnhealthy},
@@ -236,6 +239,10 @@ func (m *Manager) builtinEvaluators() []core.AlertEvaluator {
 		&diskRule{disk: m.opts.Disk},
 		m.access,
 	}
+	for _, r := range newHostRules(m.opts.Host) {
+		out = append(out, r)
+	}
+	return out
 }
 
 func newID(prefix string) string {
@@ -261,7 +268,8 @@ func (m *Manager) do(ctx context.Context, fn func(now time.Time)) error {
 }
 
 var loopEvents = func() events.Filter {
-	types := []core.EventType{core.EventBootStarted, core.EventBootSettled, core.EventDiscoveredChanged, core.EventApprovalCreated, core.EventJobFinished}
+	types := []core.EventType{core.EventBootStarted, core.EventBootSettled, core.EventDiscoveredChanged, core.EventApprovalCreated, core.EventJobFinished,
+		core.EventHostSample}
 	for t := range unitEventTypes {
 		types = append(types, t)
 	}
@@ -474,6 +482,7 @@ func (m *Manager) apply(ctx context.Context, r core.AlertRule, s core.AlertSigna
 		}
 		return
 	}
+	worsened := s.Renotify && s.ReasonCode != a.ReasonCode
 	changed := a.Summary != s.Summary || a.ReasonCode != s.ReasonCode || !maps.Equal(a.ReasonParams, s.ReasonParams)
 	a.Summary, a.ReasonCode, a.ReasonParams = s.Summary, s.ReasonCode, s.ReasonParams
 	if s.Labels != nil {
@@ -487,8 +496,14 @@ func (m *Manager) apply(ctx context.Context, r core.AlertRule, s core.AlertSigna
 			m.timeline(ctx, core.AlertTimelineEntry{AlertID: a.ID, Time: now, Kind: core.TimelineEscalated, Detail: string(sev)})
 			if a.State == core.AlertFiring && a.Notifications > 0 && a.Suppressed == nil && a.SilencedBy == "" {
 				m.notify(ctx, a, notifyEscalated, now)
+				worsened = false
 			}
 		}
+	}
+	// The condition got worse without a severity change (power_on_battery:
+	// the battery runs low): notify again (SPEC-0008 3.4).
+	if worsened && a.State == core.AlertFiring && a.Notifications > 0 && a.Suppressed == nil && a.SilencedBy == "" {
+		m.notify(ctx, a, notifyWorsened, now)
 	}
 	if changed && a.State != core.AlertPending {
 		m.save(ctx, a)

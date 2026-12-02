@@ -78,7 +78,7 @@ spec:
 
 	// A second manager on the same OPS_HOME is refused.
 	second := exec.Command(bin, "serve")
-	second.Env = append(os.Environ(), "OPS_HOME="+home, "OPS_LISTEN=127.0.0.1:0", forbidDocker, forbidSystemd)
+	second.Env = append(os.Environ(), "OPS_HOME="+home, "OPS_LISTEN=127.0.0.1:0", forbidDocker, forbidSystemd, forbidNvidia)
 	out, err := second.CombinedOutput()
 	if err == nil || !strings.Contains(string(out), "another manager is already running") {
 		t.Fatalf("second manager: %v\n%s", err, out)
@@ -168,7 +168,7 @@ func startManager(t *testing.T, bin, home, name string) *manager {
 	}
 	defer f.Close()
 	cmd := exec.Command(bin, "serve")
-	cmd.Env = append(os.Environ(), "OPS_HOME="+home, "OPS_LOG_LEVEL=debug", "OPS_LISTEN=127.0.0.1:0", forbidDocker, forbidSystemd)
+	cmd.Env = append(os.Environ(), "OPS_HOME="+home, "OPS_LOG_LEVEL=debug", "OPS_LISTEN=127.0.0.1:0", forbidDocker, forbidSystemd, forbidNvidia)
 	cmd.Stdout, cmd.Stderr = f, f
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if err := cmd.Start(); err != nil {
@@ -205,6 +205,9 @@ func buildOps(t *testing.T) string {
 const (
 	forbidDocker  = "OPS_TEST_FORBID_DEFAULT_DOCKER=1"
 	forbidSystemd = "OPS_TEST_FORBID_DEFAULT_SYSTEMD=1"
+	// forbidNvidia makes it panic if it would run the nvidia-smi on the
+	// PATH (SPEC-0008 3.6).
+	forbidNvidia = "OPS_TEST_FORBID_DEFAULT_NVIDIA_SMI=1"
 )
 
 // noRealDocker points the docker provider of a test manager at a socket
@@ -212,8 +215,15 @@ const (
 // systemd provider at buses that do not exist.
 func noRealDocker(t *testing.T, home string) {
 	t.Helper()
+	fx, err := filepath.Abs("../../testdata/host/cloud")
+	if err != nil {
+		t.Fatal(err)
+	}
 	cfg := "providers:\n  docker:\n    socket: " + filepath.Join(home, "no-docker.sock") + "\n" +
-		"  systemd:\n    user_bus: unix:path=" + filepath.Join(home, "no-user-bus") + "\n    system_bus: unix:path=" + filepath.Join(home, "no-system-bus") + "\n"
+		"  systemd:\n    user_bus: unix:path=" + filepath.Join(home, "no-user-bus") + "\n    system_bus: unix:path=" + filepath.Join(home, "no-system-bus") + "\n" +
+		// The host sampler reads a fixture, never the machine (SPEC-0008 3.6).
+		"host:\n    proc_root: " + filepath.Join(fx, "proc") + "\n    sys_root: " + filepath.Join(fx, "sys") + "\n" +
+		"    statfs_file: " + filepath.Join(fx, "statfs") + "\n    nvidia_smi: " + filepath.Join(home, "no-nvidia-smi") + "\n"
 	if err := os.WriteFile(filepath.Join(home, "config.yaml"), []byte(cfg), 0o600); err != nil {
 		t.Fatal(err)
 	}

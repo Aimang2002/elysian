@@ -109,6 +109,10 @@ func (s *Server) streamEvents(w http.ResponseWriter, r *http.Request) error {
 	}
 	see := s.visible(r)
 	match := func(e core.Event) bool {
+		if e.Type.Transient() {
+			// Transient events (host.sample) only when asked for by type.
+			return typeSet[e.Type] && unit.IsZero()
+		}
 		return (unit.IsZero() || e.Unit == unit) && (len(typeSet) == 0 || typeSet[e.Type]) && (e.Unit.IsZero() || see(e.Unit))
 	}
 	sub := s.d.Bus.Subscribe("sse:"+infoFrom(r.Context()).requestID, 256, events.Filter(match))
@@ -139,6 +143,12 @@ func (s *Server) streamEvents(w http.ResponseWriter, r *http.Request) error {
 			if sub.Dropped() > 0 {
 				_ = out.event("", "stream.reset", map[string]any{"reason": "client too slow; reconnect with Last-Event-ID"})
 				return nil
+			}
+			if ev.ID == 0 { // transient: no id, so Last-Event-ID is untouched
+				if err := out.event("", string(ev.Type), ev); err != nil {
+					return nil
+				}
+				continue
 			}
 			if ev.ID <= sent {
 				continue
