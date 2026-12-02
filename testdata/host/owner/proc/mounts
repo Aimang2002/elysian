@@ -1,0 +1,15 @@
+sysfs /sys sysfs rw,nosuid,nodev,noexec,relatime 0 0
+proc /proc proc rw,nosuid,nodev,noexec,relatime 0 0
+udev /dev devtmpfs rw,nosuid,relatime 0 0
+tmpfs /run tmpfs rw,nosuid,nodev,noexec,relatime 0 0
+/dev/nvme0n1p3 / ext4 rw,relatime 0 0
+tmpfs /dev/shm tmpfs rw,nosuid,nodev 0 0
+cgroup2 /sys/fs/cgroup cgroup2 rw,nosuid,nodev,noexec,relatime 0 0
+/dev/loop0 /snap/core20/2922 squashfs ro,nodev,relatime 0 0
+/dev/loop1 /snap/snapd/28254 squashfs ro,nodev,relatime 0 0
+/dev/nvme1n1p1 /mnt/data ext4 rw,relatime 0 0
+/dev/nvme0n1p2 /boot/efi vfat rw,relatime 0 0
+/dev/sda1 /mnt/data/share ext4 rw,relatime 0 0
+tmpfs /run/user/1000 tmpfs rw,nosuid,nodev,relatime 0 0
+overlay /var/lib/docker/overlay2/0000000000000000000000000000000000000000000000000000000000000001/merged overlay rw,relatime 0 0
+nsfs /run/docker/netns/000000000001 nsfs rw 0 0

@@ -56,6 +56,7 @@ export const router = createRouter({
           props: true,
         },
         { path: 'audit', name: 'audit', component: () => import('@/pages/AuditPage.vue') },
+        { path: 'resources', name: 'resources', component: () => import('@/pages/ResourcesPage.vue') },
         { path: 'settings', name: 'settings', component: () => import('@/pages/SettingsPage.vue') },
         { path: ':rest(.*)*', name: 'notfound', component: () => import('@/pages/NotFoundPage.vue') },
       ],

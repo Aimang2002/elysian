@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/netip"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -57,6 +58,28 @@ type Config struct {
 	// Redact adds patterns to the redactor of logs, events and diagnoses
 	// (SPEC-0007 3.4).
 	Redact RedactConfig `yaml:"redact"`
+	// Host configures the host resource sampler (SPEC-0008).
+	Host HostConfig `yaml:"host"`
+}
+
+// HostConfig configures the host resource sampler (SPEC-0008). The roots
+// and nvidia_smi point development instances and tests at fixtures; on a
+// real server they stay empty.
+type HostConfig struct {
+	// ProcRoot and SysRoot replace /proc and /sys (absolute paths).
+	ProcRoot string `yaml:"proc_root"`
+	SysRoot  string `yaml:"sys_root"`
+	// NvidiaSMI is the nvidia-smi executable (default: from the PATH).
+	NvidiaSMI string `yaml:"nvidia_smi"`
+	// NetExclude are glob patterns of network interfaces to leave out;
+	// when set it replaces the default [lo, veth*, br-*].
+	NetExclude []string `yaml:"net_exclude"`
+	// StatfsFile takes disk sizes from a fixture file instead of the file
+	// systems ("<mount> <total> <used> <available>" per line; fixtures
+	// only).
+	StatfsFile string `yaml:"statfs_file"`
+	// Interval between samples (default 5s, at least 1s).
+	Interval core.Duration `yaml:"interval"`
 }
 
 // RedactConfig extends the built-in redaction rules.
@@ -238,6 +261,7 @@ func Default(home string) Config {
 		Stats:  StatsConfig{Interval: core.Duration(10 * time.Second), Keep: 360},
 		Approvals: ApprovalsConfig{Expiry: core.Duration(core.DefaultApprovalExpiry),
 			NightExpiry: core.Duration(core.DefaultNightApprovalExpiry)},
+		Host: HostConfig{Interval: core.Duration(5 * time.Second)},
 	}
 }
 
@@ -379,6 +403,20 @@ func (c Config) Validate() error {
 	for i, p := range c.Redact.Patterns {
 		if _, err := regexp.Compile(p); err != nil {
 			v.Add(fmt.Sprintf("redact.patterns[%d]", i), "%v", err)
+		}
+	}
+	for _, f := range [][2]string{{"proc_root", c.Host.ProcRoot}, {"sys_root", c.Host.SysRoot},
+		{"nvidia_smi", c.Host.NvidiaSMI}, {"statfs_file", c.Host.StatfsFile}} {
+		if f[1] != "" && !filepath.IsAbs(f[1]) {
+			v.Add("host."+f[0], "must be an absolute path")
+		}
+	}
+	if c.Host.Interval.D() < time.Second {
+		v.Add("host.interval", "must be at least 1s")
+	}
+	for i, p := range c.Host.NetExclude {
+		if _, err := path.Match(p, ""); err != nil || p == "" {
+			v.Add(fmt.Sprintf("host.net_exclude[%d]", i), "invalid pattern %q", p)
 		}
 	}
 	for name, d := range map[string]time.Duration{"approvals.expiry": c.Approvals.Expiry.D(), "approvals.night_expiry": c.Approvals.NightExpiry.D()} {

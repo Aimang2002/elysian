@@ -13,7 +13,7 @@ type Permission string
 
 // PermissionsVersion is the version of the vocabulary. Entries are only
 // ever appended; a rename keeps the old name for two versions.
-const PermissionsVersion = 3
+const PermissionsVersion = 4
 
 // The permission vocabulary.
 const (
@@ -44,6 +44,9 @@ const (
 	// M5 batch 2: creating, changing and deleting AI agents (forbidden
 	// zone: an agent can never manage agents, itself included).
 	PermAgentsManage Permission = "agents:manage"
+	// SPEC-0008 (version 4): reading the host's resources (CPU, memory,
+	// GPU, disks, network, power).
+	PermHostRead Permission = "host:read"
 )
 
 // PermNone marks the operations every authenticated principal may use on
@@ -58,7 +61,7 @@ var AllPermissions = []Permission{
 	PermInboxManage, PermGroupsWrite, PermAccessPathClose, PermJobsRead, PermBootsRead,
 	PermAlertsRead, PermAlertsAck, PermAlertsRules, PermAuditRead,
 	PermTokensManage, PermPolicyManage, PermAutomationResume,
-	PermApprovalsDecide, PermAutomationPause, PermAgentsManage,
+	PermApprovalsDecide, PermAutomationPause, PermAgentsManage, PermHostRead,
 }
 
 // ForbiddenZone lists the permissions no token, agent or system principal
@@ -74,6 +77,7 @@ var PermissionRisk = map[Permission]Risk{
 	PermAlertsAck: RiskR1, PermAlertsRules: RiskR3, PermAuditRead: RiskR0,
 	PermTokensManage: RiskForbidden, PermPolicyManage: RiskForbidden, PermAutomationResume: RiskForbidden,
 	PermApprovalsDecide: RiskForbidden, PermAutomationPause: RiskR1, PermAgentsManage: RiskForbidden,
+	PermHostRead: RiskR0,
 }
 
 // Change reports whether p changes something (risk R1 and above, the
@@ -204,9 +208,12 @@ const (
 	TemplateCustom  = "custom"
 )
 
+// host:read (SPEC-0008) is in both: viewers and operators see the
+// resources page; stored grants made from the templates before it existed
+// are widened at start-up (auth.MigrateHostRead).
 var templatePerms = map[string][]Permission{
-	TemplateRead: {PermUnitsRead, PermLogsRead, PermJobsRead, PermBootsRead, PermAlertsRead, PermAuditRead},
-	TemplateOperate: {PermUnitsRead, PermLogsRead, PermJobsRead, PermBootsRead, PermAlertsRead, PermAuditRead,
+	TemplateRead: {PermUnitsRead, PermLogsRead, PermJobsRead, PermBootsRead, PermAlertsRead, PermAuditRead, PermHostRead},
+	TemplateOperate: {PermUnitsRead, PermLogsRead, PermJobsRead, PermBootsRead, PermAlertsRead, PermAuditRead, PermHostRead,
 		PermUnitsControl, PermUnitsStop, PermGroupsWrite, PermAlertsAck},
 }
 

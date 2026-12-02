@@ -48,6 +48,9 @@ import type {
   AgentRequest,
   AuditEntry,
   Runbook,
+  HostSeriesResult,
+  HostSnapshot,
+  HostTop,
 } from './types'
 
 /** Path of a unit; ids are node/provider/name and map to three segments. */
@@ -124,6 +127,13 @@ export const api = {
   healthz: () => request<{ status: string; version: string }>('GET', '/healthz', { noAuthRedirect: true }),
   nodes: () => request<{ items: Node[] }>('GET', '/nodes'),
   sparklines: () => request<Sparklines>('GET', '/stats/sparklines'),
+  host: () => request<HostSnapshot>('GET', '/host'),
+  hostSeries: (range: string, metrics: string[] = []) =>
+    request<HostSeriesResult>('GET', '/host/series', {
+      query: { range, metrics: metrics.length ? metrics.join(',') : undefined },
+    }),
+  hostTop: (by: 'cpu' | 'mem' | 'gpu_mem', limit = 5) =>
+    request<HostTop>('GET', '/host/top', { query: { by, limit } }),
   deleteUnit: (id: string, o: ChangeOptions = {}) =>
     request<Job>('DELETE', unitPath(id), {
       query: { reason: o.reason, dry_run: o.dryRun },

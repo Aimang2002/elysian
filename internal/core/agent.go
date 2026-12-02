@@ -110,7 +110,7 @@ var AgentTemplateNames = []string{TemplateAIOps, TemplateAIObserver}
 // only reads. groups:write and alerts:rules are not jobs and cannot wait
 // for approval, so AI 运维 does not hold them (architect, 2026-12-01).
 func AgentTemplateStatements(name string) []Statement {
-	read := Statement{Permissions: []Permission{PermUnitsRead, PermLogsRead, PermJobsRead, PermBootsRead, PermAlertsRead, PermAuditRead},
+	read := Statement{Permissions: []Permission{PermUnitsRead, PermLogsRead, PermJobsRead, PermBootsRead, PermAlertsRead, PermAuditRead, PermHostRead},
 		Resources: Resources{All: true}, Effect: EffectAllow}
 	switch name {
 	case TemplateAIObserver:

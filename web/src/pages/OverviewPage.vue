@@ -28,6 +28,7 @@ import { statusReasonText } from '@/utils/messages'
 import AccessBoard from './overview/AccessBoard.vue'
 import AccessRestart from './overview/AccessRestart.vue'
 import AttentionCard from './overview/AttentionCard.vue'
+import HostSummary from './overview/HostSummary.vue'
 import SourceBoard from './overview/SourceBoard.vue'
 import StatusCard from './overview/StatusCard.vue'
 import { verdictOf } from './overview/verdict'
@@ -238,6 +239,7 @@ const colophon = computed(() => {
       </template>
 
       <div class="stack" :class="{ stale: store.stale }">
+        <HostSummary />
         <Card v-if="store.specProblems.length" tone="warn" aria-labelledby="spec-title" data-spec-problems>
           <CardHead
             code="SPEC"

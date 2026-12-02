@@ -919,3 +919,37 @@ func TestDefaultBusForbiddenInTests(t *testing.T) {
 	}()
 	_, _ = p.Observe(context.Background(), ref("a", ScopeUser, "a.service"))
 }
+
+// TestOwnsProcess: a process in a running unit's control group (or below
+// it) belongs to the unit; other cgroups and stopped units do not
+// (SPEC-0008, GPU memory by service).
+func TestOwnsProcess(t *testing.T) {
+	f, p := setup(t)
+	userUnit(f, systemdtest.Unit{Name: "tts.service", ActiveState: "active"})
+	userUnit(f, systemdtest.Unit{Name: "idle.service", ActiveState: "inactive"})
+	ctx := context.Background()
+	cg := fmt.Sprintf("/user.slice/user-%d.slice/user@%d.service/app.slice/tts.service", os.Getuid(), os.Getuid())
+	r := ref("tts", ScopeUser, "tts.service")
+	var owner core.ProcessOwner = p
+	cases := []struct {
+		cgroup string
+		want   bool
+	}{
+		{cg, true},
+		{cg + "/worker", true},
+		{cg + "x", false},
+		{"/system.slice/other.service", false},
+		{"", false},
+	}
+	for _, c := range cases {
+		if got := owner.OwnsProcess(ctx, r, core.ProcessInfo{PID: 4242, Cgroup: c.cgroup}); got != c.want {
+			t.Errorf("cgroup %q: %v, want %v", c.cgroup, got, c.want)
+		}
+	}
+	if owner.OwnsProcess(ctx, ref("idle", ScopeUser, "idle.service"), core.ProcessInfo{PID: 1, Cgroup: cg}) {
+		t.Error("a stopped unit owns nothing")
+	}
+	if cgroupContains("/", "/system.slice/x.service") || cgroupContains("", "/x") {
+		t.Error("the root cgroup must not own everything")
+	}
+}

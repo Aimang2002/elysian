@@ -466,6 +466,32 @@ func (p *Provider) Stats(ctx context.Context, ref core.Ref) (core.Stats, error) 
 	return out, nil
 }
 
+// OwnsProcess implements core.ProcessOwner: the process's cgroup names
+// the container (".../docker-<id>.scope" with the systemd cgroup driver,
+// ".../docker/<id>" with cgroupfs), which covers processes started with
+// docker exec too (SPEC-0008, GPU memory by service).
+func (p *Provider) OwnsProcess(ctx context.Context, ref core.Ref, proc core.ProcessInfo) bool {
+	if proc.Cgroup == "" {
+		return false
+	}
+	in, err := p.c.inspect(ctx, strings.TrimPrefix(containerOf(ref.Spec), "/"))
+	if err != nil || len(in.ID) < 12 || !in.State.Running {
+		return false
+	}
+	return containerCgroup(proc.Cgroup, in.ID)
+}
+
+// containerCgroup reports whether a cgroup path belongs to the container
+// with the full id.
+func containerCgroup(cg, id string) bool {
+	for _, seg := range strings.Split(cg, "/") {
+		if seg == id || seg == "docker-"+id+".scope" {
+			return true
+		}
+	}
+	return false
+}
+
 // DiscoveryChanges implements core.DiscoveryNotifier.
 func (p *Provider) DiscoveryChanges() <-chan struct{} { return p.discover }
 

@@ -90,9 +90,10 @@
 | `alerts:read`、`alerts:ack`、`alerts:rules` | 告警的查看、确认、规则修改（M4） | R0 / R1 / R3 |
 | `audit:read` | 审计记录 | R0 |
 | `automation:pause` | 暂停全部自动化（拉手刹） | R1，任何主体都可以获得 |
+| `host:read` | 主机资源：当前值、曲线、托管服务的占用排行（SPEC-0008） | R0 |
 | `tokens:manage`、`policy:manage`、`automation:resume`、`approvals:decide`、`agents:manage` | 管理令牌、策略，恢复被暂停的自动化，批准或拒绝审批单，管理 AI 代理 | **禁区**：只有 `user` 主体能做，任何令牌或 AI 都不能获得（人委托出去的会话也不能）；写死在代码里，不能配置 |
 
-新增权限只能追加；改名要在两个版本内同时接受新旧名字。词表当前是版本 3（M5 追加 `approvals:decide`、`automation:pause`、`agents:manage`）。
+新增权限只能追加；改名要在两个版本内同时接受新旧名字。词表当前是版本 4（M5 追加 `approvals:decide`、`automation:pause`、`agents:manage`；SPEC-0008 追加 `host:read`，`read`、`operate`、`admin` 令牌模板和"AI 运维""AI 观察员"模板都有它；按模板创建、内容没改过的旧令牌和代理在启动时自动补上，记审计 `grants.migrate`）。
 
 ### 5.2 授权语句
 

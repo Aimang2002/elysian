@@ -1,0 +1,2 @@
+DRIVER=nvidia
+PCI_CLASS=30000

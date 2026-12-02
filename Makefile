@@ -9,7 +9,7 @@ TESTFLAGS ?= -race -timeout 600s
 OPS_HOME  ?= $(CURDIR)/.dev
 GO_DIRS   := cmd internal
 
-.PHONY: all build build-go test lint fmt-check vet depcheck web web-gen web-fixtures web-check check dev install fake-docker fake-systemd fake-notify clean release mcp-gen
+.PHONY: all build build-go test lint fmt-check vet depcheck web web-gen web-fixtures web-check check dev install fake-docker fake-systemd fake-notify fake-host clean release mcp-gen
 
 all: build
 
@@ -105,6 +105,13 @@ fake-notify:
 	CGO_ENABLED=0 go build -o bin/fake-notify ./cmd/fake-notify
 	@mkdir -p $(OPS_HOME)
 	./bin/fake-notify -listen 127.0.0.1:7791 -dir $(OPS_HOME)/fake-notify
+
+## fake-host: build bin/fake-host and animate a host fixture set (SET=owner by default) for the dev
+##            instance's host sampler in .dev/fake-host (control: bin/fake-host ctl <command>)
+fake-host:
+	CGO_ENABLED=0 go build -o bin/fake-host ./cmd/fake-host
+	@mkdir -p $(OPS_HOME)
+	./bin/fake-host serve -dir $(OPS_HOME)/fake-host -set $(or $(SET),owner)
 
 ## clean: remove build outputs
 clean:

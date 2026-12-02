@@ -425,3 +425,35 @@ func TestRealSocketIsForbiddenInTests(t *testing.T) {
 	}()
 	_, _ = p.Discover(context.Background())
 }
+
+// TestOwnsProcess: a process whose cgroup names the running container
+// belongs to its unit, with either cgroup driver (SPEC-0008, GPU memory by
+// service).
+func TestOwnsProcess(t *testing.T) {
+	d, p := setup(t)
+	id := strings.Repeat("ab12", 16)
+	d.Add(dockertest.Container{ID: id, Name: "sovits", Status: "running", Pid: 4242})
+	d.Add(dockertest.Container{Name: "stopped", Status: "exited"})
+	ctx := context.Background()
+	var owner core.ProcessOwner = p
+	r := ref("sovits", "sovits")
+	cases := []struct {
+		cgroup string
+		want   bool
+	}{
+		{"/system.slice/docker-" + id + ".scope", true},
+		{"/docker/" + id, true},
+		{"/docker/" + id + "/child", true},
+		{"/system.slice/docker-" + id[:12] + ".scope", false},
+		{"/system.slice/containerd.service", false},
+		{"", false},
+	}
+	for _, c := range cases {
+		if got := owner.OwnsProcess(ctx, r, core.ProcessInfo{PID: 5000, Cgroup: c.cgroup}); got != c.want {
+			t.Errorf("cgroup %q: %v, want %v", c.cgroup, got, c.want)
+		}
+	}
+	if owner.OwnsProcess(ctx, ref("stopped", "stopped"), core.ProcessInfo{PID: 1, Cgroup: "/docker/" + id}) {
+		t.Error("a stopped container owns nothing")
+	}
+}

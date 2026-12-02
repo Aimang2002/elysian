@@ -277,3 +277,16 @@ func TestMinuteRingKeepsTwentyFourHours(t *testing.T) {
 		}
 	}
 }
+
+func TestLatest(t *testing.T) {
+	now := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
+	s, _, id := seriesSampler(t, now)
+	other := core.UnitID{Node: "local", Provider: "s", Name: "old"}
+	s.addAt(id, core.Stats{Time: now.Add(-20 * time.Second), CPUPercent: 1})
+	s.addAt(id, core.Stats{Time: now.Add(-5 * time.Second), CPUPercent: 2})
+	s.addAt(other, core.Stats{Time: now.Add(-time.Hour), CPUPercent: 3})
+	got := s.Latest(30 * time.Second)
+	if len(got) != 1 || got[id].CPUPercent != 2 {
+		t.Fatalf("latest %+v", got)
+	}
+}

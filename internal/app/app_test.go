@@ -78,6 +78,10 @@ func startCfg(t *testing.T, home, bootID string, resync, settle time.Duration, d
 	// daemon (a dial of the default socket panics in tests).
 	cfg.Providers = map[string]config.ProviderConfig{"docker": {Socket: filepath.Join(home, "no-docker.sock")}}
 
+	// Never the machine's own /proc, /sys or nvidia-smi (SPEC-0008 3.6).
+	fx, _ := filepath.Abs("../../testdata/host/cloud")
+	cfg.Host = config.HostConfig{ProcRoot: filepath.Join(fx, "proc"), SysRoot: filepath.Join(fx, "sys"), StatfsFile: filepath.Join(fx, "statfs"),
+		NvidiaSMI: filepath.Join(home, "no-nvidia-smi"), Interval: core.Duration(time.Second)}
 	cfg.Reconcile.Interval = core.Duration(resync)
 	cfg.Boot.SettleTimeout = core.Duration(settle)
 	cfg.Boot.StablePeriod = core.Duration(300 * time.Millisecond)

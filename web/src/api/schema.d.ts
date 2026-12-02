@@ -612,6 +612,10 @@ export interface paths {
          *     event store first. A comment line `: ping` is sent periodically as a heartbeat. If the
          *     client cannot keep up, the server sends an event of type `stream.reset` and closes
          *     the stream; reconnect with Last-Event-ID to catch up.
+         *
+         *     `host.sample` (SPEC-0008) is transient: sent only when `type` names it, every sampling
+         *     interval, without an `id` (never persisted or replayed, Last-Event-ID is not affected); its
+         *     data is `time` and `values` (the series keys of /host/series with their current values).
          */
         get: operations["streamEvents"];
         put?: never;
@@ -1565,6 +1569,102 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/host": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Current resources of the host
+         * @description The machine the panel runs on (SPEC-0008), sampled every `interval` (5 s): CPU (total and
+         *     user/system/iowait/steal, per core, load), memory (available, used = total - available,
+         *     cache, swap, pressure `some avg60` when the kernel has it), every real file system, every
+         *     physical disk's throughput, every network interface's throughput (lo, veth*, br-* left out
+         *     by default), the highest temperature per sensor name, power supplies and batteries, and the
+         *     GPUs. Rate values (CPU, disk and network throughput) are absent on the first sample
+         *     ("collecting"). `capabilities` says what this machine has (GPU, battery, mains supply,
+         *     temperature sensors, memory pressure, swap); `sampler` is the sampler's own health.
+         *
+         *     Every GPU has a `state`: `ok` (metrics), `no_metrics` (recognised, nothing readable, such as
+         *     Intel integrated graphics), `driver_error` (an NVIDIA card whose nvidia-smi fails or is
+         *     missing; `message` is the first line of the error), `stale` (the long-running nvidia-smi gave
+         *     no output for 15 s; it is restarted with backoff up to 5 minutes). Without any card
+         *     `gpu_detected` is false and `gpus` is empty. NVIDIA processes using GPU memory are attributed
+         *     to managed units every 30 s (`processes[].unit`; empty for other processes).
+         *
+         *     On systems other than Linux `supported` is false and nothing else is filled in.
+         */
+        get: operations["getHost"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/host/series": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Curves of the host resources
+         * @description `range` picks the window and with it the granularity: `1h` from the 5-second samples kept
+         *     in memory (lost on a panel restart), `6h` and `24h` from the one-minute aggregates kept in
+         *     SQLite for 7 days, `7d` from those minutes aggregated to 10 minutes at query time.
+         *     Aggregated points carry the mean in `values` and, for gauges, the maximum in `max`; rates
+         *     store the mean only.
+         *
+         *     `times` (Unix seconds, oldest first) is shared by every series. Where the panel was not
+         *     sampling (a restart, a stop) a point whose values are all null marks the gap: draw a
+         *     break, never a line across, and never interpolate. A null in one series alone means that
+         *     value was not available then (a rate's first sample, a disk that was not mounted).
+         *
+         *     Series keys are a metric, optionally with a label in braces: `cpu.total`, `cpu.core{0}`,
+         *     `mem.available`, `disk.used{/mnt/data}`, `diskio.read{nvme0n1}`, `net.rx{enp2s0f1}`,
+         *     `temp{coretemp}`, `power.ac`, `battery.capacity{BAT0}`, `gpu.util{nvidia0}`. Each series
+         *     states its `unit` and `interval`. `metrics` selects categories (comma-separated): cpu,
+         *     cpu_cores, load, mem, swap, disk, diskio, net, temp, power, gpu; default all.
+         */
+        get: operations["getHostSeries"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/host/top": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Managed services by resource usage
+         * @description Managed units ranked by `cpu` (percent of one core: 100 = one core busy), `mem` (bytes of
+         *     memory) or `gpu_mem` (bytes of GPU memory, NVIDIA processes attributed to units), largest
+         *     first, at most `limit` (default 5). `total` is the host's own usage in the same unit (CPU:
+         *     total percentage x cores; memory: total - available; GPU memory: the cards' used memory);
+         *     `other` is total minus every unit's usage, at least 0 ("其它（未托管）"). Units the caller
+         *     may not see count as other. CPU and memory come from the per-unit resource sampler.
+         */
+        get: operations["getHostTop"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -2191,10 +2291,10 @@ export interface components {
             confirm_never_expires?: boolean;
         };
         /**
-         * @description A permission of the vocabulary (ADR-0014 section 1), "resource:action". The vocabulary is versioned (`EffectivePermissions.version`, 3 since M5); unknown names are refused when a token is created, and the forbidden zone (tokens:manage, policy:manage, automation:resume, approvals:decide, agents:manage) can be held by no token or agent.
+         * @description A permission of the vocabulary (ADR-0014 section 1), "resource:action". The vocabulary is versioned (`EffectivePermissions.version`, 4 since SPEC-0008); unknown names are refused when a token is created, and the forbidden zone (tokens:manage, policy:manage, automation:resume, approvals:decide, agents:manage) can be held by no token or agent.
          * @enum {string}
          */
-        Permission: "units:read" | "logs:read" | "units:control" | "units:stop" | "units:edit" | "units:delete" | "inbox:manage" | "groups:write" | "access_path:close" | "jobs:read" | "boots:read" | "alerts:read" | "alerts:ack" | "alerts:rules" | "audit:read" | "tokens:manage" | "policy:manage" | "automation:resume" | "approvals:decide" | "automation:pause" | "agents:manage";
+        Permission: "units:read" | "logs:read" | "units:control" | "units:stop" | "units:edit" | "units:delete" | "inbox:manage" | "groups:write" | "access_path:close" | "jobs:read" | "boots:read" | "alerts:read" | "alerts:ack" | "alerts:rules" | "audit:read" | "tokens:manage" | "policy:manage" | "automation:resume" | "approvals:decide" | "automation:pause" | "agents:manage" | "host:read";
         /** @description The resource scope of a statement; exactly one of all, providers or units. */
         PermissionResources: {
             /** @description Every unit. */
@@ -2808,10 +2908,15 @@ export interface components {
             severity: components["schemas"]["Severity"];
             /** @description How long the condition must hold before the alert fires ("2m0s"; "0s" at once). */
             for: string;
-            /** @description disk_usage: mounts, warning_percent, critical_percent; access_path_degraded: ignore_proxies. */
+            /** @description disk_usage: mounts, warning_percent, critical_percent; access_path_degraded: ignore_proxies; host_memory_low: warning_available_percent, critical_available_percent; host_cpu_saturated: percent; gpu_overheat: warning_celsius, critical_celsius; power_on_battery: battery_low_percent. */
             params?: {
                 [key: string]: unknown;
             };
+            /**
+             * @description Set when the hardware the rule watches is absent (no GPU, only GPUs without metrics, no battery, not Linux): the rule raises nothing ("不适用"). Computed, never configured.
+             * @enum {string}
+             */
+            not_applicable?: "no_gpu" | "no_gpu_metrics" | "no_battery" | "unsupported_platform";
         };
         AlertRuleUpdate: {
             enabled?: boolean;
@@ -2929,6 +3034,201 @@ export interface components {
             /** @description Why the channel cannot be used (as unavailable_reason). */
             reason?: string;
             duration_ms: number;
+        };
+        HostSnapshot: {
+            /** @description False on systems other than Linux. */
+            supported: boolean;
+            /** @example 5s */
+            interval: string;
+            /**
+             * Format: date-time
+             * @description The latest sample; absent before the first.
+             */
+            time?: string;
+            capabilities: components["schemas"]["HostCapabilities"];
+            cpu?: components["schemas"]["HostCPU"];
+            memory?: components["schemas"]["HostMemory"];
+            disks: components["schemas"]["HostDisk"][];
+            disk_io: components["schemas"]["HostDiskIO"][];
+            network: components["schemas"]["HostNetIf"][];
+            temperatures: components["schemas"]["HostTemperature"][];
+            power: components["schemas"]["HostPower"];
+            gpu_detected: boolean;
+            gpus: components["schemas"]["HostGPU"][];
+            sampler: components["schemas"]["HostSamplerHealth"];
+        };
+        HostCapabilities: {
+            gpu: boolean;
+            battery: boolean;
+            /** @description The machine reports a mains supply. */
+            ac: boolean;
+            temperatures: boolean;
+            memory_pressure: boolean;
+            swap: boolean;
+        };
+        /** @description Percentages since the previous sample; absent on the first sample ("collecting"). */
+        HostCPU: {
+            cores: number;
+            total_percent?: number;
+            /** @description user + nice. */
+            user_percent?: number;
+            /** @description system + irq + softirq. */
+            system_percent?: number;
+            iowait_percent?: number;
+            steal_percent?: number;
+            per_core_percent?: number[];
+            load?: components["schemas"]["HostLoad"];
+        };
+        HostLoad: {
+            one: number;
+            five: number;
+            fifteen: number;
+        };
+        HostMemory: {
+            total_bytes: number;
+            /** @description MemAvailable. */
+            available_bytes: number;
+            /** @description total - available. */
+            used_bytes: number;
+            /** @description Page cache and buffers (much of it is available). */
+            cached_bytes: number;
+            swap_total_bytes: number;
+            swap_used_bytes: number;
+            /** @description "some avg60" of /proc/pressure/memory; absent without it. */
+            pressure_some_avg60?: number;
+        };
+        HostDisk: {
+            mount: string;
+            device: string;
+            fstype: string;
+            total_bytes: number;
+            used_bytes: number;
+            /** @description Used / (used + available), like df. */
+            percent: number;
+        };
+        HostDiskIO: {
+            /** @description A physical disk (partitions are counted in their disk; loop */
+            device: string;
+            read_bytes_per_second?: number;
+            write_bytes_per_second?: number;
+            busy_percent?: number;
+        };
+        HostNetIf: {
+            interface: string;
+            rx_bytes_per_second?: number;
+            tx_bytes_per_second?: number;
+        };
+        HostTemperature: {
+            /** @description The hwmon name (coretemp */
+            sensor: string;
+            /** @description The highest reading of the sensors with this name. */
+            celsius: number;
+        };
+        HostPower: {
+            /** @description Absent when the machine reports no mains supply. */
+            ac_online?: boolean;
+            batteries: components["schemas"]["HostBattery"][];
+        };
+        HostBattery: {
+            name: string;
+            capacity_percent?: number;
+            /** @enum {string} */
+            status: "charging" | "discharging" | "full" | "not_charging" | "unknown";
+            /** @description Until empty while discharging */
+            seconds_remaining?: number;
+        };
+        HostGPU: {
+            /** @description nvidia<index> or the DRM card name (card1). */
+            id: string;
+            /** @description nvidia, amd, intel, or the PCI vendor id. */
+            vendor: string;
+            name: string;
+            /** @enum {string} */
+            state: "ok" | "no_metrics" | "driver_error" | "stale";
+            /** @description The first line of the error (driver_error */
+            message?: string;
+            utilization_percent?: number;
+            memory_used_bytes?: number;
+            memory_total_bytes?: number;
+            temperature_celsius?: number;
+            power_watts?: number;
+            power_limit_watts?: number;
+            fan_percent?: number;
+            processes?: components["schemas"]["HostGPUProcess"][];
+        };
+        HostGPUProcess: {
+            pid: number;
+            memory_bytes: number;
+            /** @description The managed unit the process belongs to; absent for other processes. */
+            unit?: string;
+        };
+        HostSamplerHealth: {
+            /** @enum {string} */
+            state: "starting" | "ok" | "degraded" | "unsupported";
+            /** Format: date-time */
+            last_sample_at?: string;
+            last_duration_ms: number;
+            samples: number;
+            errors: {
+                source: string;
+                message: string;
+            }[];
+            nvidia_smi?: {
+                path: string;
+                running: boolean;
+                restarts: number;
+                /** Format: date-time */
+                last_output_at?: string;
+                /** Format: date-time */
+                next_start_at?: string;
+            };
+        };
+        HostSeries: {
+            /** @example net.rx{enp2s0f1} */
+            key: string;
+            /** @example net.rx */
+            metric: string;
+            /** @example enp2s0f1 */
+            label?: string;
+            /** @enum {string} */
+            unit: "percent" | "bytes" | "bytes_per_second" | "celsius" | "watts" | "load" | "bool";
+            /** @enum {string} */
+            kind: "gauge" | "rate";
+            /** @example 1m */
+            interval: string;
+            /** @description Aligned with times; the mean for aggregated points; null is no value. */
+            values: (number | null)[];
+            /** @description Gauges from aggregated ranges only (6h, 24h, 7d), the maximum of each point. */
+            max?: (number | null)[];
+        };
+        HostSeriesResult: {
+            /** @enum {string} */
+            range: "1h" | "6h" | "24h" | "7d";
+            /** @description 5s, 1m or 10m. */
+            interval: string;
+            /** Format: date-time */
+            from: string;
+            /** Format: date-time */
+            to: string;
+            /** @description Unix seconds */
+            times: number[];
+            series: components["schemas"]["HostSeries"][];
+        };
+        HostTop: {
+            /** @enum {string} */
+            by: "cpu" | "mem" | "gpu_mem";
+            /** @enum {string} */
+            unit: "percent" | "bytes";
+            /** @description The host's usage in the same unit; absent while unknown. */
+            total?: number;
+            items: {
+                /** @description Unit id. */
+                unit: string;
+                title: string;
+                value: number;
+            }[];
+            /** @description Total minus every unit's usage */
+            other: number;
         };
     };
     responses: {
@@ -5177,6 +5477,85 @@ export interface operations {
             401: components["responses"]["Error"];
             403: components["responses"]["Error"];
             404: components["responses"]["Error"];
+        };
+    };
+    getHost: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The current snapshot. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HostSnapshot"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            503: components["responses"]["Error"];
+        };
+    };
+    getHostSeries: {
+        parameters: {
+            query?: {
+                /** @description How far back to look (default `1h`). */
+                range?: "1h" | "6h" | "24h" | "7d";
+                /** @description Comma-separated categories (default all). */
+                metrics?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The curves. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HostSeriesResult"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            503: components["responses"]["Error"];
+        };
+    };
+    getHostTop: {
+        parameters: {
+            query: {
+                by: "cpu" | "mem" | "gpu_mem";
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The ranking. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HostTop"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            503: components["responses"]["Error"];
         };
     };
 }

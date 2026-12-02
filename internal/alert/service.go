@@ -89,7 +89,13 @@ func (m *Manager) Rules() RulesView {
 	if probs == nil {
 		probs = []string{}
 	}
-	return RulesView{Items: slices.Clone(m.snapRules), Problems: probs}
+	items := slices.Clone(m.snapRules)
+	for i := range items {
+		if hr, ok := m.evals[items[i].Kind].(*hostRule); ok {
+			items[i].NotApplicable = hr.notApplicable()
+		}
+	}
+	return RulesView{Items: items, Problems: probs}
 }
 
 // PutRule changes a built-in rule (enabled, severity, for, params) and

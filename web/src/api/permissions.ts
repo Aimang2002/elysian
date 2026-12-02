@@ -28,6 +28,7 @@ export const PERMISSIONS: readonly PermissionName[] = [
   'approvals:decide',
   'automation:pause',
   'agents:manage',
+  'host:read',
 ]
 
 /** The forbidden zone: no token or agent may hold these (ADR-0014 section 1). */
@@ -44,7 +45,7 @@ export const FORBIDDEN: readonly PermissionName[] = [
  * The admin template holds everything outside the forbidden zone.
  */
 export const TEMPLATES = {
-  read: ['units:read', 'logs:read', 'jobs:read', 'boots:read', 'alerts:read', 'audit:read'],
+  read: ['units:read', 'logs:read', 'jobs:read', 'boots:read', 'alerts:read', 'audit:read', 'host:read'],
   operate: [
     'units:read',
     'logs:read',
@@ -52,6 +53,7 @@ export const TEMPLATES = {
     'boots:read',
     'alerts:read',
     'audit:read',
+    'host:read',
     'units:control',
     'units:stop',
     'groups:write',
@@ -74,6 +76,7 @@ export const TEMPLATES = {
     'alerts:rules',
     'audit:read',
     'automation:pause',
+    'host:read',
   ],
 } as const satisfies Record<string, readonly PermissionName[]>
 

@@ -63,6 +63,15 @@ func BuiltinRules(home string) []core.AlertRule {
 			Params: map[string]any{"mounts": mounts, "warning_percent": 90.0, "critical_percent": 95.0}},
 		{ID: RuleAccessPathDegraded, Severity: core.SeverityCritical, For: d(2 * time.Minute),
 			Params: map[string]any{"ignore_proxies": []any{}}},
+		// SPEC-0008 3.4: the host itself.
+		{ID: RuleHostMemoryLow, Severity: core.SeverityWarning, For: d(5 * time.Minute),
+			Params: map[string]any{"warning_available_percent": 10.0, "critical_available_percent": 5.0}},
+		{ID: RuleHostCPUSaturated, Severity: core.SeverityWarning, For: d(10 * time.Minute),
+			Params: map[string]any{"percent": 95.0}},
+		{ID: RuleGPUOverheat, Severity: core.SeverityWarning, For: d(2 * time.Minute),
+			Params: map[string]any{"warning_celsius": 85.0, "critical_celsius": 92.0}},
+		{ID: RulePowerOnBattery, Severity: core.SeverityCritical, For: d(30 * time.Second),
+			Params: map[string]any{"battery_low_percent": 20.0}},
 	}
 	for i := range out {
 		out[i].Kind, out[i].Builtin, out[i].Enabled = out[i].ID, true, true
@@ -179,6 +188,8 @@ func validateParams(rule string, p map[string]any) error {
 		if _, ok := paramStrings(p, "ignore_proxies"); !ok {
 			return core.NewError(core.CodeInvalidArgument, "ignore_proxies must be a list of proxy names")
 		}
+	default:
+		return validateHostParams(rule, p)
 	}
 	return nil
 }

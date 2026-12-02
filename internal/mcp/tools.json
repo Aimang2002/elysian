@@ -904,7 +904,7 @@
                 "unit.stop": null
               },
               "permission": {
-                "description": "A permission of the vocabulary (ADR-0014 section 1), \"resource:action\". The vocabulary is versioned (`EffectivePermissions.version`, 3 since M5); unknown names are refused when a token is created, and the forbidden zone (tokens:manage, policy:manage, automation:resume, approvals:decide, agents:manage) can be held by no token or agent.",
+                "description": "A permission of the vocabulary (ADR-0014 section 1), \"resource:action\". The vocabulary is versioned (`EffectivePermissions.version`, 4 since SPEC-0008); unknown names are refused when a token is created, and the forbidden zone (tokens:manage, policy:manage, automation:resume, approvals:decide, agents:manage) can be held by no token or agent.",
                 "enum": [
                   "units:read",
                   "logs:read",
@@ -926,7 +926,8 @@
                   "automation:resume",
                   "approvals:decide",
                   "automation:pause",
-                  "agents:manage"
+                  "agents:manage",
+                  "host:read"
                 ],
                 "type": "string"
               },
@@ -1044,6 +1045,81 @@
         "required": [
           "boot_id"
         ],
+        "type": "object"
+      }
+    },
+    {
+      "name": "get_host",
+      "description": "Current resources of the host\n\nThe machine the panel runs on (SPEC-0008), sampled every `interval` (5 s): CPU (total and\nuser/system/iowait/steal, per core, load), memory (available, used = total - available,\ncache, swap, pressure `some avg60` when the kernel has it), every real file system, every\nphysical disk's throughput, every network interface's throughput (lo, veth*, br-* left out\nby default), the highest temperature per sensor name, power supplies and batteries, and the\nGPUs. Rate values (CPU, disk and network throughput) are absent on the first sample\n(\"collecting\"). `capabilities` says what this machine has (GPU, battery, mains supply,\ntemperature sensors, memory pressure, swap); `sampler` is the sampler's own health.\n\nEvery GPU has a `state`: `ok` (metrics), `no_metrics` (recognised, nothing readable, such as\nIntel integrated graphics), `driver_error` (an NVIDIA card whose nvidia-smi fails or is\nmissing; `message` is the first line of the error), `stale` (the long-running nvidia-smi gave\nno output for 15 s; it is restarted with backoff up to 5 minutes). Without any card\n`gpu_detected` is false and `gpus` is empty. NVIDIA processes using GPU memory are attributed\nto managed units every 30 s (`processes[].unit`; empty for other processes).\n\nOn systems other than Linux `supported` is false and nothing else is filled in.\n\nRisk R0, permission host:read.",
+      "method": "GET",
+      "path": "/host",
+      "permission": "host:read",
+      "risk": "R0",
+      "input_schema": {
+        "properties": {},
+        "type": "object"
+      }
+    },
+    {
+      "name": "get_host_series",
+      "description": "Curves of the host resources\n\n`range` picks the window and with it the granularity: `1h` from the 5-second samples kept\nin memory (lost on a panel restart), `6h` and `24h` from the one-minute aggregates kept in\nSQLite for 7 days, `7d` from those minutes aggregated to 10 minutes at query time.\nAggregated points carry the mean in `values` and, for gauges, the maximum in `max`; rates\nstore the mean only.\n\n`times` (Unix seconds, oldest first) is shared by every series. Where the panel was not\nsampling (a restart, a stop) a point whose values are all null marks the gap: draw a\nbreak, never a line across, and never interpolate. A null in one series alone means that\nvalue was not available then (a rate's first sample, a disk that was not mounted).\n\nSeries keys are a metric, optionally with a label in braces: `cpu.total`, `cpu.core{0}`,\n`mem.available`, `disk.used{/mnt/data}`, `diskio.read{nvme0n1}`, `net.rx{enp2s0f1}`,\n`temp{coretemp}`, `power.ac`, `battery.capacity{BAT0}`, `gpu.util{nvidia0}`. Each series\nstates its `unit` and `interval`. `metrics` selects categories (comma-separated): cpu,\ncpu_cores, load, mem, swap, disk, diskio, net, temp, power, gpu; default all.\n\nRisk R0, permission host:read.",
+      "method": "GET",
+      "path": "/host/series",
+      "permission": "host:read",
+      "risk": "R0",
+      "query_params": [
+        "range",
+        "metrics"
+      ],
+      "input_schema": {
+        "properties": {
+          "metrics": {
+            "description": "Comma-separated categories (default all).",
+            "example": "cpu,mem,gpu",
+            "type": "string"
+          },
+          "range": {
+            "description": "How far back to look (default `1h`).",
+            "enum": [
+              "1h",
+              "6h",
+              "24h",
+              "7d"
+            ],
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    {
+      "name": "get_host_top",
+      "description": "Managed services by resource usage\n\nManaged units ranked by `cpu` (percent of one core: 100 = one core busy), `mem` (bytes of\nmemory) or `gpu_mem` (bytes of GPU memory, NVIDIA processes attributed to units), largest\nfirst, at most `limit` (default 5). `total` is the host's own usage in the same unit (CPU:\ntotal percentage x cores; memory: total - available; GPU memory: the cards' used memory);\n`other` is total minus every unit's usage, at least 0 (\"其它（未托管）\"). Units the caller\nmay not see count as other. CPU and memory come from the per-unit resource sampler.\n\nRisk R0, permission host:read.",
+      "method": "GET",
+      "path": "/host/top",
+      "permission": "host:read",
+      "risk": "R0",
+      "query_params": [
+        "by",
+        "limit"
+      ],
+      "input_schema": {
+        "properties": {
+          "by": {
+            "enum": [
+              "cpu",
+              "mem",
+              "gpu_mem"
+            ],
+            "type": "string"
+          },
+          "limit": {
+            "default": 5,
+            "maximum": 100,
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
         "type": "object"
       }
     },

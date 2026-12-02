@@ -23,6 +23,10 @@ var RuleTitles = map[string]string{
 	RuleDiskUsage:           "磁盘使用率",
 	RuleAccessPathDegraded:  "接入通道断开",
 	RuleBootReport:          "开机报告",
+	RuleHostMemoryLow:       "内存不足",
+	RuleHostCPUSaturated:    "CPU 持续满载",
+	RuleGPUOverheat:         "GPU 过热",
+	RulePowerOnBattery:      "断电（电池供电）",
 }
 
 func ruleTitle(rule string) string {
@@ -50,6 +54,8 @@ const (
 	notifyReminder
 	notifyEscalated
 	notifyRecovery
+	// notifyWorsened: the condition got worse without a severity change.
+	notifyWorsened
 )
 
 const timeLayout = "2006-01-02 15:04:05"
@@ -83,6 +89,9 @@ func (m *Manager) targetTitle(a core.Alert) string {
 		}
 		return a.Unit.Name
 	}
+	if isHostRule(a.RuleID) {
+		return m.hostTargetTitle(a)
+	}
 	switch a.RuleID {
 	case RuleProviderUnavailable:
 		return "来源 " + a.Target
@@ -97,6 +106,10 @@ func (m *Manager) targetTitle(a core.Alert) string {
 	return a.Target
 }
 
+// ResourcesPath is the web path of the resources page, linked from the
+// host rules' notifications.
+const ResourcesPath = "/resources"
+
 // link is the panel link of an alert (empty without public_url).
 func link(publicURL string, a core.Alert) string {
 	if publicURL == "" {
@@ -105,6 +118,9 @@ func link(publicURL string, a core.Alert) string {
 	base := strings.TrimRight(publicURL, "/")
 	if !a.Unit.IsZero() {
 		return base + "/units/" + a.Unit.String()
+	}
+	if isHostRule(a.RuleID) {
+		return base + ResourcesPath // the resources page (SPEC-0008 3.4)
 	}
 	return base + "/alerts/" + a.ID
 }
@@ -125,10 +141,17 @@ func (m *Manager) alertMessage(a core.Alert, kind notifyKind, now time.Time, pub
 		reason += fmt.Sprintf("\n已持续 %s", humanDuration(now.Sub(a.StartsAt)))
 	case notifyEscalated:
 		title += "（升级）"
+	case notifyWorsened:
+		title += "（加重）"
 	case notifyRecovery:
 		title = fmt.Sprintf("✅ 已恢复 · %s · %s", m.targetTitle(a), ruleTitle(a.RuleID))
 		reason = fmt.Sprintf("持续 %s；原因：%s", humanDuration(a.ResolvedAt.Sub(a.StartsAt)), a.Summary)
 		when = a.ResolvedAt
+	}
+	if kind != notifyRecovery && isHostRule(a.RuleID) {
+		if extra := m.hostDetails(a); extra != "" {
+			reason += "\n" + extra
+		}
 	}
 	msg := core.Message{Title: title, Body: reason + "\n" + when.In(loc).Format(timeLayout), Severity: a.Severity, Time: now,
 		Labels: map[string]string{"alert_id": a.ID, "rule": a.RuleID, "target": a.Target, "state": string(a.State)}}

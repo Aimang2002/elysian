@@ -4,6 +4,30 @@
 
 ## 未发布
 
+### 修复（SPEC-0008 第二批验收）
+
+- 装了 NVIDIA 驱动但没有卡时（`nvidia-smi` 说 `No devices were found`，退出码 6）不再显示一块"驱动出错"的 GPU；伪造的 `nvidia-smi` 增加 `none` 模式，`fake-host ctl set` 按夹具切换（云主机、AMD、Intel 夹具不再显示 GTX 1050）。
+- 资源页所有区块用同一种左对齐卡片头；交换区改为容量条（按用量填满，90% 起变黄）；温度取整；排行里过长的服务名用省略号截断，数值不换行。
+- 总览的资源小卡片按告警规则里设置的阈值变黄。
+
+### 新增（SPEC-0008 第二批：资源页与总览摘要）
+
+- **`10 资源`**（`/resources`）：时间范围 1 小时 / 6 小时 / 24 小时 / 7 天；CPU（用户、系统、等待 IO 堆叠，负载，每核迷你曲线）、内存（已用、缓存、可用堆叠，总量虚线，交换区，内存压力）、GPU（按状态：曲线与读数、按服务的显存；`no_metrics` 一行灰字；`driver_error`、`stale` 黄色提示带错误首行；没有 GPU 时"未检测到 GPU"）、磁盘（容量条按告警阈值变色、读写速率）、网络（收发）、温度与电源（24 小时最高温度、电池、最近一次断电）、托管服务按 CPU、内存、显存的排行加"其它（未托管）"。速率类第一次采样前显示"采集中"，曲线在空档处断开；非 Linux 整页提示。打开期间订阅 `host.sample` 实时追加。
+- **总览顶部**一行资源小卡片：CPU、内存、GPU（检测到时）、磁盘、电源（有电池时），点进资源页对应区块。
+- **设置 → 告警规则**：四条主机规则的中文名和阈值可改，硬件不存在时显示"不适用（原因）"。
+- 新图表组件 `HostChart`（多序列、堆叠、虚线参考线、图例）和序列色令牌 3、4。
+- `host:read` 加进 `read`、`operate` 令牌模板（因此 viewer、operator 角色也能看资源页）；按模板创建、没改过的旧令牌和 AI 代理在启动时自动补上，记审计 `grants.migrate`。
+
+### 新增（SPEC-0008 第一批：主机资源的采集、存储、接口与告警）
+
+- **`internal/host`**：每 5 秒读 `/proc`、`/sys`（根目录可配置）：CPU 总使用率与 user/system/iowait/steal、每核、负载；内存、交换区、内存压力；真实文件系统的容量；物理盘的读写速率与繁忙度；网卡收发速率（默认排除 `lo`、`veth*`、`br-*`，`host.net_exclude` 可改）；每个传感器名的最高温度；交流电与电池（电量、状态、剩余时间）。速率第一次只做基线，计数器回退或网卡重新出现时不出负数。
+- **GPU**：`GPUCollector` 按 NVIDIA、AMD、其它探测。NVIDIA 用一个常驻的 `nvidia-smi -lms`（15 秒无输出判 `stale` 并退避重启，最长 5 分钟），每 30 秒查一次占用显存的进程并归到托管服务（主进程的子孙、systemd 的 control group、容器的 cgroup：新的可选接口 `ProcessOwner`）；状态 `ok`、`no_metrics`、`driver_error`、`stale`。
+- **存储**：5 秒样本在内存里保留 1 小时；每分钟的平均值和最大值写进 SQLite（迁移 8，表 `host_minutes`），保留 7 天，每小时清理。
+- **接口**：`GET /host`、`GET /host/series?range=1h|6h|24h|7d&metrics=…`（空档插 `null`，不插值）、`GET /host/top?by=cpu|mem|gpu_mem`（加"其它（未托管）"）；新权限 `host:read`（词表版本 4），两个 AI 代理模板都有它；MCP 多出 `get_host`、`get_host_series`、`get_host_top`。
+- **临时事件 `host.sample`**：只发给 `type` 里点名要它的 SSE 连接，没有编号、不落库。
+- **告警**：内置规则 `host_memory_low`（可用低于 10% 持续 5 分钟，低于 5% 升为 critical）、`host_cpu_saturated`（1 分钟平均高于 95% 持续 10 分钟）、`gpu_overheat`（每块卡单独，85 / 92 °C，2 分钟）、`power_on_battery`（断电 30 秒，critical；电量低于 20% 时再通知一次）；硬件不存在时 `not_applicable`。通知附资源页链接和占用最多的三个托管服务加"其它"。
+- **夹具**：`testdata/host/` 的 `owner`（所有者服务器的结构，已脱敏）、`cloud`、`nvidia2`、`amd`、`intel`，伪造的 `nvidia-smi`（正常、两块卡、驱动出错、卡住）；`cmd/fake-host`（`make fake-host`）让开发实例的夹具动起来并切换各种状态。测试和开发实例从不读真实硬件，也不运行真实的 `nvidia-smi`。
+
 ### 修复（SPEC-0007 上线中发现）
 
 - `ops mcp` 在客户端关闭 stdin 后不退出：等待权限监视协程时没有先取消它（f246f2c）。

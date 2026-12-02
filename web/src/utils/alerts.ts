@@ -30,6 +30,14 @@ export function alertTarget(a: Alert, units: Record<string, UnitView | undefined
       return t('alerts.target.manager')
     case 'disk_usage':
       return t('alerts.target.disk', { path: a.target })
+    case 'host_memory_low':
+      return t('alerts.target.memory')
+    case 'host_cpu_saturated':
+      return t('alerts.target.cpu')
+    case 'power_on_battery':
+      return t('alerts.target.power')
+    case 'gpu_overheat':
+      return t('alerts.target.gpu', { id: a.target })
   }
   return a.target
 }

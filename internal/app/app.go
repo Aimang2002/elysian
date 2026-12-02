@@ -31,6 +31,7 @@ import (
 	"github.com/Aimang2002/operations/internal/core"
 	"github.com/Aimang2002/operations/internal/discovery"
 	"github.com/Aimang2002/operations/internal/events"
+	"github.com/Aimang2002/operations/internal/host"
 	"github.com/Aimang2002/operations/internal/jobs"
 	"github.com/Aimang2002/operations/internal/logs"
 	"github.com/Aimang2002/operations/internal/notify"
@@ -121,8 +122,10 @@ type App struct {
 	Boot       *boot.Tracker
 	Auth       *auth.Service
 	Stats      *stats.Sampler
-	Alerts     *alert.Manager
-	API        *api.Server
+	// Host samples the machine itself (SPEC-0008).
+	Host   *host.Service
+	Alerts *alert.Manager
+	API    *api.Server
 	// BootSession is the current boot; NewBoot reports whether this
 	// manager start is the first one of the boot.
 	BootSession core.BootSession
@@ -239,6 +242,9 @@ func New(ctx context.Context, cfg config.Config, opts Options) (_ *App, err erro
 	if err := a.migrateTokens(ctx); err != nil {
 		return nil, err
 	}
+	if err := a.migrateHostRead(ctx); err != nil {
+		return nil, err
+	}
 	// Notification channels and alert rules (M4); responders arrive with
 	// automatic remediation (M5).
 	a.Notifiers = notify.NewRegistry(nil)
@@ -301,6 +307,7 @@ func New(ctx context.Context, cfg config.Config, opts Options) (_ *App, err erro
 	_ = a.Jobs.RegisterObjectExecutor(core.ActionUnignore, a.Discovery.ExecUnignore)
 	a.Stats = stats.New(stats.Options{Units: a.Units, Providers: a.Providers, Clock: opts.Clock, Logger: opts.Logger,
 		Interval: cfg.Stats.Interval.D(), Keep: cfg.Stats.Keep})
+	a.Host = a.newHost()
 	a.Alerts = a.newAlerts()
 	for _, e := range a.Alerts.Evaluators() {
 		_ = a.AlertEvaluators.Register(e.Kind(), e)
@@ -315,6 +322,7 @@ func New(ctx context.Context, cfg config.Config, opts Options) (_ *App, err erro
 		Policy: a.Policy, Auth: a.Auth, Stats: a.Stats, Discovery: a.Discovery, Ready: a.ready, Static: webui.Handler(),
 		AccessPathLevel: a.AccessPathLevel,
 		Boot:            a.Boot, DevMode: opts.DevMode, Alerts: a.Alerts, Automation: a.Automation, Redactor: redactor,
+		Host: a.Host,
 	})
 	if err != nil {
 		return nil, err
@@ -331,6 +339,24 @@ func New(ctx context.Context, cfg config.Config, opts Options) (_ *App, err erro
 // exited cleanly ("stopped"); "running" found at start-up means the
 // previous run ended without a clean shutdown (crash, kill -9, power loss).
 func (a *App) managerStateFile() string { return filepath.Join(a.Config.RunDir(), "manager.state") }
+
+// newHost assembles the host resource sampler (SPEC-0008).
+func (a *App) newHost() *host.Service {
+	hc := a.Config.Host
+	attr := &host.Attributor{ProcRoot: hc.ProcRoot, Units: a.Units.List, Providers: a.Providers}
+	return host.New(host.Options{
+		ProcRoot: hc.ProcRoot, SysRoot: hc.SysRoot, NvidiaSMI: hc.NvidiaSMI, NetExclude: hc.NetExclude, StatfsFile: hc.StatfsFile,
+		Interval: hc.Interval.D(), Store: a.State, Bus: a.Bus, Clock: a.Clock, Logger: a.Log, Attribute: attr.Attribute,
+		Units: func() []host.UnitUsage {
+			latest := a.Stats.Latest(3 * a.Stats.Interval())
+			out := make([]host.UnitUsage, 0, len(latest))
+			for id, st := range latest {
+				out = append(out, host.UnitUsage{Unit: id.String(), CPUPercent: st.CPUPercent, RSSBytes: st.RSSBytes})
+			}
+			return out
+		},
+	})
+}
 
 // newAlerts assembles the alerting manager (SPEC-0006).
 func (a *App) newAlerts() *alert.Manager {
@@ -357,6 +383,9 @@ func (a *App) newAlerts() *alert.Manager {
 	}
 	if o.Disk == nil {
 		o.Disk = a.Stats
+	}
+	if o.Host == nil {
+		o.Host = a.Host
 	}
 	if o.Providers == nil {
 		o.Providers = func() map[string]string {
@@ -399,6 +428,27 @@ func (a *App) migrateTokens(ctx context.Context) error {
 			Details: map[string]any{"token_id": t.ID, "token_name": t.Name, "scopes": t.Scopes, "template": t.Template, "permissions_version": core.PermissionsVersion}}
 		if err := a.State.AppendAudit(ctx, entry); err != nil {
 			return fmt.Errorf("audit token migration: %w", err)
+		}
+	}
+	return nil
+}
+
+// migrateHostRead appends host:read to the stored grants of tokens and
+// agents made from a template that now holds it (SPEC-0008), and records
+// each change in the audit.
+func (a *App) migrateHostRead(ctx context.Context) error {
+	done, err := a.Auth.MigrateHostRead(ctx)
+	if err != nil {
+		return fmt.Errorf("migrate grants to host:read: %w", err)
+	}
+	for _, g := range done {
+		a.Log.Info("grant widened with a new permission", "kind", g.Kind, "id", g.ID, "name", g.Name, "template", g.Template, "permission", g.Permission)
+		entry := core.AuditEntry{Time: a.Clock.Now(), Principal: core.SystemPrincipal("migration"), Action: "grants.migrate",
+			Decision: core.EffectAllow, Result: "migrated",
+			Details: map[string]any{"kind": string(g.Kind), "id": g.ID, "name": g.Name, "template": g.Template,
+				"added": string(g.Permission), "permissions_version": core.PermissionsVersion}}
+		if err := a.State.AppendAudit(ctx, entry); err != nil {
+			return fmt.Errorf("audit grant migration: %w", err)
 		}
 	}
 	return nil
@@ -463,10 +513,14 @@ func (a *App) Run(ctx context.Context) error {
 		}
 	}
 	a.writeManagerState("running")
-	wg.Add(7)
+	wg.Add(8)
 	go func() {
 		defer wg.Done()
 		a.Stats.Run(ctx)
+	}()
+	go func() {
+		defer wg.Done()
+		a.Host.Run(ctx)
 	}()
 	go func() {
 		defer wg.Done()
