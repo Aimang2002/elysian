@@ -8,7 +8,8 @@
  * rem, so the whole page follows the browser's font size; at the default
  * 16px root every value equals the old pixel value (1rem = 16px, so 13px is
  * 0.8125rem). Breakpoints are in em (767px = 47.9375em). Only 1-2px borders,
- * hairlines, shadow offsets and focus rings stay in px.
+ * hairlines, shadow offsets and focus rings stay in px; scripts/check-px.mjs
+ * enforces this.
  *
  * Night is the default; day is chosen by data-theme="light", or, while
  * <html> has no data-theme, by prefers-color-scheme.

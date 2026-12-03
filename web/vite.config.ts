@@ -36,7 +36,7 @@ export default defineConfig({
   },
   test: {
     environment: 'node',
-    include: ['src/**/*.test.ts'],
+    include: ['src/**/*.test.ts', 'scripts/**/*.test.mjs'],
     // Tests read the design tokens as text (src/styles/tokens.test.ts).
     css: { include: [/styles\/tokens\.css/] },
   },

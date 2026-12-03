@@ -15,7 +15,8 @@
     "format": "prettier --write .",
     "test": "vitest run",
     "gen": "openapi-typescript ../api/openapi.yaml -o src/api/schema.d.ts",
-    "gen:check": "node scripts/check-generated.mjs"
+    "gen:check": "node scripts/check-generated.mjs",
+    "check:px": "node scripts/check-px.mjs"
   },
   "dependencies": {
     "@fontsource/jetbrains-mono": "^5.3.0",

@@ -55,9 +55,9 @@ web-gen:
 web-fixtures:
 	OPS_UPDATE_FIXTURES=1 $(GO) test -count=1 -run TestFrontendSchemaFixture ./internal/api
 
-## web-check: generated types up to date, vue-tsc, eslint + prettier, vitest
+## web-check: generated types up to date, vue-tsc, eslint + prettier, no px sizes (SPEC-0010), vitest
 web-check:
-	$(WEB_ENV) pnpm install --frozen-lockfile && pnpm run gen:check && pnpm run typecheck && pnpm run lint && pnpm run test
+	$(WEB_ENV) pnpm install --frozen-lockfile && pnpm run gen:check && pnpm run typecheck && pnpm run lint && pnpm run check:px && pnpm run test
 
 ## check: everything CI would run
 check: lint build depcheck test web-check
