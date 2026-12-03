@@ -149,7 +149,7 @@
 
 - 换算按 16px = 1rem 精确换算（13px 是 `0.8125rem`，不四舍五入成 `0.81rem`），所以默认字号下的效果与改之前完全一样。
 - 只接受数字的接口（uPlot 的画布字号和坐标轴留白、Naive UI 表格的列宽和 `scroll-x`、虚拟列表的行高）用 `utils/rem.ts` 的 `remPx()` 把 `rem` 按当前根字号换成像素；按旧的像素单位传尺寸的组件属性（`StatusDot`、`Sparkline`、`OrbitLogo` 的 `size` / `width` / `height`）在组件里换成 `rem`。
-- Naive UI 内部的尺寸只通过 `styles/theme.ts` 的主题变量设置（字号、控件高度、圆角都写 `rem`），不改它的源码。`NSpace` 的 `size` 仍是数字：它把字符串按像素解析，写 `rem` 会出错。
+- Naive UI 内部的尺寸只通过 `styles/theme.ts` 的主题变量设置，不改它的源码：字号、控件高度、圆角写 `rem`；按钮、输入框、下拉框、标签、开关、复选框、单选按钮、表格这几个组件的全部尺寸变量（内边距、高度、宽度、图标大小、间距）由 `remSizes()` 从 Naive UI 自己的主题值换算成 `rem` 覆盖（默认字号下数值不变），边框和阴影保持像素。`NSpace` 的 `size` 仍是数字：它把字符串按像素解析，写 `rem` 会出错。
 - `web/scripts/check-px.mjs`（`pnpm check:px`，`make check` 里会跑）在 `web/src` 里发现用像素写的宽、高、字号、间距、位置、圆角或断点就报错；允许的例外写在脚本开头：0–2px 的值、上表"保持像素"的属性、测试文件、生成的接口类型和注释。
 
 ---

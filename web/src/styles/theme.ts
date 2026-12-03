@@ -4,7 +4,20 @@
 // colour strings and cannot take CSS variables; styles/tokens.test.ts fails
 // when the two drift apart. This file and tokens.css are the only places
 // where colour literals are allowed.
-import type { GlobalThemeOverrides } from 'naive-ui'
+import {
+  buttonDark,
+  checkboxDark,
+  commonDark,
+  commonLight,
+  dataTableDark,
+  inputDark,
+  internalSelectionDark,
+  radioDark,
+  switchDark,
+  tagDark,
+  type GlobalThemeOverrides,
+  type ThemeCommonVars,
+} from 'naive-ui'
 
 export type ThemeMode = 'dark' | 'light'
 
@@ -148,7 +161,7 @@ export function themeOverrides(mode: ThemeMode): GlobalThemeOverrides {
   // Sizes in rem like tokens.css (SPEC-0010): Naive UI uses these strings as
   // CSS values, so its controls follow the browser's font size too.
   const radius = '0.375rem'
-  return {
+  const o: GlobalThemeOverrides = {
     common: {
       fontFamily: FONT_SANS,
       fontFamilyMono: FONT_MONO,
@@ -335,4 +348,62 @@ export function themeOverrides(mode: ThemeMode): GlobalThemeOverrides {
     Tabs: { tabTextColorLine: p['text-2'], tabTextColorActiveLine: p.text, barColor: p.accent },
     Alert: { borderRadius: radius },
   }
+  return withRemSizes(mode, o)
+}
+
+/** Theme variables that are sizes: paddings, heights, widths, font and icon sizes, margins, radii. */
+const SIZE_VAR = /padding|height|width|size|margin|gap|radius|offset/i
+/** Borders (but not radii) and shadows stay in px. */
+const NOT_SIZE_VAR = /border(?!radius)|shadow/i
+
+/**
+ * The size variables of a Naive UI component theme with every px value above
+ * 2px written in rem (16px = 1rem, so identical at the default font size).
+ */
+export function remSizes(vars: object): Record<string, string> {
+  const out: Record<string, string> = {}
+  for (const [k, v] of Object.entries(vars)) {
+    if (typeof v !== 'string' || !SIZE_VAR.test(k) || NOT_SIZE_VAR.test(k) || !/\dpx/.test(v)) continue
+    out[k] = v.replace(/(\d*\.?\d+)px/g, (m: string, n: string) =>
+      Number(n) <= 2 ? m : `${Number(n) / 16}rem`,
+    )
+  }
+  return out
+}
+
+interface ComponentTheme {
+  self?: (vars: ThemeCommonVars) => object
+}
+
+/**
+ * Naive UI's own sizes (button and input padding, tag height, switch and
+ * checkbox size, table cell padding ...) are px in its themes, so they would
+ * not follow the browser's font size (SPEC-0010). For the controls the panel
+ * uses, every size variable is overridden with the same value in rem,
+ * computed from Naive UI's theme with our common overrides, as Naive UI does;
+ * our own overrides win.
+ */
+function withRemSizes(mode: ThemeMode, o: GlobalThemeOverrides): GlobalThemeOverrides {
+  const common = { ...(mode === 'dark' ? commonDark : commonLight), ...o.common } as ThemeCommonVars
+  const sized = (theme: ComponentTheme, own: object | undefined) => ({
+    ...remSizes(theme.self?.(common) ?? {}),
+    ...own,
+  })
+  return {
+    ...o,
+    Button: sized(buttonDark, o.Button),
+    Input: sized(inputDark, o.Input),
+    Select: {
+      ...o.Select,
+      peers: {
+        ...o.Select?.peers,
+        InternalSelection: sized(internalSelectionDark, o.Select?.peers?.InternalSelection),
+      },
+    },
+    Tag: sized(tagDark, o.Tag),
+    Switch: sized(switchDark, o.Switch),
+    Checkbox: sized(checkboxDark, o.Checkbox),
+    Radio: sized(radioDark, o.Radio),
+    DataTable: sized(dataTableDark, o.DataTable),
+  } as GlobalThemeOverrides
 }
