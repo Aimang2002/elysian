@@ -1,19 +1,23 @@
 <script setup lang="ts">
 // Jobs, newest first, in a card; a row opens the job, and expands to its steps.
-import { NButton, NDataTable, NTag, type DataTableColumns } from 'naive-ui'
-import { computed, h, onMounted } from 'vue'
+import { NDataTable, NTag, type DataTableColumns } from 'naive-ui'
+import { computed, h, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { RouterLink } from 'vue-router'
 
 import type { Job, JobState } from '@/api/types'
+import NewRecords from '@/components/NewRecords.vue'
+import Pager from '@/components/Pager.vue'
 import StateView from '@/components/StateView.vue'
 import { usePhone } from '@/composables/useNarrow'
+import { usePager } from '@/composables/usePager'
 import { navCrumb } from '@/shell/nav'
 import { useJobsStore } from '@/stores/jobs'
 import Card from '@/ui/Card.vue'
 import PageHead from '@/ui/PageHead.vue'
 import { formatTime, unitName } from '@/utils/format'
 import { jobActionLabel, jobErrorText, jobReason } from '@/utils/messages'
+import { remPx } from '@/utils/rem'
 
 const store = useJobsStore()
 const phone = usePhone()
@@ -68,7 +72,7 @@ const columns = computed<DataTableColumns<Job>>(() => [
   {
     title: t('jobs.created'),
     key: 'created_at',
-    width: 170,
+    width: remPx(10.625),
     render: (j) =>
       h(RouterLink, { to: { name: 'job', params: { id: j.id } }, 'data-job-link': j.id }, () =>
         formatTime(j.created_at),
@@ -77,7 +81,7 @@ const columns = computed<DataTableColumns<Job>>(() => [
   {
     title: t('jobs.action'),
     key: 'action',
-    width: 130,
+    width: remPx(8.125),
     // The raw action name is for the tooltip (and the job's own page).
     render: (j) => h('span', { title: j.action }, jobLabel(j)),
   },
@@ -101,7 +105,7 @@ const columns = computed<DataTableColumns<Job>>(() => [
   {
     title: t('jobs.state'),
     key: 'state',
-    width: 100,
+    width: remPx(6.25),
     render: (j) =>
       h(NTag, { size: 'small', type: stateType[j.state], bordered: false }, () =>
         t(`jobs.states.${j.state}`),
@@ -109,7 +113,15 @@ const columns = computed<DataTableColumns<Job>>(() => [
   },
 ])
 
-onMounted(() => void store.load())
+const { page, size, offset, go, setSize, clamp } = usePager('jobs')
+watch(
+  [offset, size],
+  async ([o, s]) => {
+    await store.load(o, s)
+    clamp(store.total)
+  },
+  { immediate: true },
+)
 </script>
 
 <template>
@@ -122,6 +134,7 @@ onMounted(() => void store.load())
       :empty-text="t('jobs.empty')"
       @retry="store.load()"
     >
+      <NewRecords :count="store.newCount" @first="go(1)" />
       <Card v-if="phone" class="lines" data-jobs-lines>
         <RouterLink
           v-for="j in store.items"
@@ -150,9 +163,7 @@ onMounted(() => void store.load())
           table-layout="fixed"
         />
       </Card>
-      <NButton v-if="store.nextCursor" class="more" @click="store.loadMore()">{{
-        t('common.loadMore')
-      }}</NButton>
+      <Pager :total="store.total" :page="page" :size="size" @go="go" @size="setSize" />
     </StateView>
   </div>
 </template>
@@ -164,16 +175,13 @@ onMounted(() => void store.load())
   gap: var(--card-gap);
   min-width: 0;
 }
-.more {
-  align-self: flex-start;
-}
 .line {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
-  gap: 4px 10px;
+  gap: 0.25rem 0.625rem;
   align-items: center;
-  min-height: 56px;
-  padding: 10px 16px;
+  min-height: 3.5rem;
+  padding: 0.625rem 1rem;
   border-top: 1px solid var(--line);
   color: var(--text);
   text-decoration: none;
@@ -201,12 +209,12 @@ onMounted(() => void store.load())
   text-overflow: ellipsis;
 }
 .table :deep(.n-data-table-th) {
-  height: 40px;
+  height: 2.5rem;
   font-size: var(--fs-xs);
   white-space: nowrap;
 }
 .table :deep(.n-data-table-td) {
-  padding: 10px 12px;
+  padding: 0.625rem 0.75rem;
 }
 :deep(.targets .names) {
   overflow: hidden;
@@ -221,7 +229,7 @@ onMounted(() => void store.load())
   white-space: nowrap;
 }
 :deep(.step) {
-  margin: 4px 0;
+  margin: 0.25rem 0;
 }
 :deep(.err) {
   margin-top: 2px;

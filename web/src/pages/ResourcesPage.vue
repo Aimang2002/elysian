@@ -429,7 +429,7 @@ const sampler = computed(() => snap.value?.sampler)
                 ]"
                 unit="bytes_per_second"
                 :range="range"
-                :height="150"
+                size="sm"
                 :empty-text="emptyText"
                 :label="aria(t('resources.disk.ioAria', { dev }))"
               />
@@ -462,7 +462,7 @@ const sampler = computed(() => snap.value?.sampler)
                 ]"
                 unit="bytes_per_second"
                 :range="range"
-                :height="150"
+                size="sm"
                 :empty-text="emptyText"
                 :label="aria(t('resources.net.aria', { iface: i }))"
               />
@@ -569,29 +569,29 @@ const sampler = computed(() => snap.value?.sampler)
 .resources {
   display: flex;
   flex-direction: column;
-  gap: var(--gap, 16px);
+  gap: var(--gap, 1rem);
 }
 .stack {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 1rem;
 }
 .stack > :deep(section),
 .stack > section {
-  scroll-margin-top: calc(var(--topbar-h, 56px) + 16px);
+  scroll-margin-top: calc(var(--topbar-h, 3.5rem) + 1rem);
 }
 .rate {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 4px 8px;
+  gap: 0.25rem 0.5rem;
 }
 .rate-label {
   font-size: var(--fs-xs);
   color: var(--text-3);
 }
 .rate-pick {
-  width: 132px;
+  width: 8.25rem;
 }
 .rate-hint {
   font-size: var(--fs-xs);
@@ -601,13 +601,13 @@ const sampler = computed(() => snap.value?.sampler)
 .range {
   display: flex;
   gap: 2px;
-  padding: 3px;
+  padding: 0.1875rem;
   border: 1px solid var(--line-2);
   border-radius: var(--r-md);
 }
 .seg {
-  height: 28px;
-  padding: 0 12px;
+  height: 1.75rem;
+  padding: 0 0.75rem;
   border: 0;
   border-radius: var(--r-sm);
   background: transparent;
@@ -627,28 +627,28 @@ const sampler = computed(() => snap.value?.sampler)
 .whole {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  padding: 28px 20px;
+  gap: 0.375rem;
+  padding: 1.75rem 1.25rem;
   text-align: center;
   color: var(--text-2);
 }
 .nowrow {
   display: flex;
   align-items: baseline;
-  gap: 8px;
+  gap: 0.5rem;
   margin: 0;
-  padding: 14px 18px 0;
+  padding: 0.875rem 1.125rem 0;
 }
 .nowrow b {
-  font-size: 20px;
+  font-size: var(--fs-lg);
 }
 .head-now {
   display: flex;
   align-items: baseline;
-  gap: 8px;
+  gap: 0.5rem;
 }
 .head-now b {
-  font-size: 20px;
+  font-size: var(--fs-lg);
 }
 .muted {
   font-size: var(--fs-xs);
@@ -656,14 +656,14 @@ const sampler = computed(() => snap.value?.sampler)
 }
 .split {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(150px, 200px);
-  gap: 12px 20px;
-  padding: 14px 18px;
+  grid-template-columns: minmax(0, 1fr) minmax(9.375rem, 12.5rem);
+  gap: 0.75rem 1.25rem;
+  padding: 0.875rem 1.125rem;
 }
 .side {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 0.375rem;
   margin: 0;
 }
 .side-title {
@@ -673,7 +673,7 @@ const sampler = computed(() => snap.value?.sampler)
 .kv {
   display: flex;
   justify-content: space-between;
-  gap: 12px;
+  gap: 0.75rem;
   font-size: var(--fs-sm);
 }
 .kv span {
@@ -687,20 +687,20 @@ const sampler = computed(() => snap.value?.sampler)
 }
 .cores {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
-  gap: 6px 18px;
+  grid-template-columns: repeat(auto-fill, minmax(12.5rem, 1fr));
+  gap: 0.375rem 1.125rem;
   margin: 0;
-  padding: 0 18px 14px;
+  padding: 0 1.125rem 0.875rem;
   list-style: none;
 }
 .cores li {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 0.5rem;
   font-size: var(--fs-xs);
 }
 .core-name {
-  width: 48px;
+  width: 3rem;
   color: var(--text-3);
 }
 .core-now {
@@ -713,39 +713,39 @@ const sampler = computed(() => snap.value?.sampler)
 }
 .line {
   margin: 0;
-  padding: 16px 18px;
+  padding: 1rem 1.125rem;
   font-size: var(--fs-sm);
   color: var(--text-3);
 }
 .bars {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 0.625rem;
   margin: 0;
-  padding: 14px 18px;
+  padding: 0.875rem 1.125rem;
   list-style: none;
 }
 .bar-head {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
-  gap: 4px 10px;
-  margin-bottom: 4px;
+  gap: 0.25rem 0.625rem;
+  margin-bottom: 0.25rem;
   font-size: var(--fs-sm);
 }
 .bar-val {
   margin-left: auto;
 }
 .bar {
-  height: 8px;
-  border-radius: 4px;
+  height: 0.5rem;
+  border-radius: 0.25rem;
   background: var(--line);
   overflow: hidden;
 }
 .fill {
   display: block;
   height: 100%;
-  border-radius: 4px;
+  border-radius: 0.25rem;
   background: var(--accent);
 }
 .fill.t-warn {
@@ -756,19 +756,19 @@ const sampler = computed(() => snap.value?.sampler)
 }
 .grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(26.25rem, 100%), 1fr));
   border-top: 1px solid var(--line);
 }
 .cell {
   min-width: 0;
-  padding: 14px 18px;
+  padding: 0.875rem 1.125rem;
 }
 .cell-title {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
-  gap: 2px 10px;
-  margin: 0 0 8px;
+  gap: 2px 0.625rem;
+  margin: 0 0 0.5rem;
   font-size: var(--fs-sm);
   font-weight: 600;
 }
@@ -779,14 +779,14 @@ const sampler = computed(() => snap.value?.sampler)
 }
 .two {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr));
-  gap: 16px 24px;
-  padding: 14px 18px;
+  grid-template-columns: repeat(auto-fit, minmax(min(20rem, 100%), 1fr));
+  gap: 1rem 1.5rem;
+  padding: 0.875rem 1.125rem;
 }
 .col {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 0.375rem;
   min-width: 0;
 }
 .kvt {
@@ -796,7 +796,7 @@ const sampler = computed(() => snap.value?.sampler)
 }
 .kvt th,
 .kvt td {
-  padding: 4px 0;
+  padding: 0.25rem 0;
   text-align: left;
   border-bottom: 1px solid var(--line);
 }
@@ -807,9 +807,9 @@ const sampler = computed(() => snap.value?.sampler)
 }
 .tops {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr));
-  gap: 12px 24px;
-  padding: 14px 18px;
+  grid-template-columns: repeat(auto-fit, minmax(min(15rem, 100%), 1fr));
+  gap: 0.75rem 1.5rem;
+  padding: 0.875rem 1.125rem;
 }
 .top ol {
   margin: 0;
@@ -819,8 +819,8 @@ const sampler = computed(() => snap.value?.sampler)
 .top li {
   display: flex;
   justify-content: space-between;
-  gap: 12px;
-  padding: 5px 0;
+  gap: 0.75rem;
+  padding: 0.3125rem 0;
   border-bottom: 1px solid var(--line);
   font-size: var(--fs-sm);
 }
@@ -837,25 +837,25 @@ const sampler = computed(() => snap.value?.sampler)
 .top .other {
   color: var(--text-3);
 }
-@media (max-width: 767px) {
+@media (max-width: 47.9375em) {
   .split {
     grid-template-columns: minmax(0, 1fr);
-    padding: 12px 16px;
+    padding: 0.75rem 1rem;
   }
   .cores,
   .bars,
   .two,
   .tops {
-    padding-inline: 16px;
+    padding-inline: 1rem;
   }
   .cell {
-    padding: 12px 16px;
+    padding: 0.75rem 1rem;
   }
   .rate {
     flex: 1 1 100%;
   }
   .rate-pick {
-    width: 140px;
+    width: 8.75rem;
   }
   .range {
     flex: 1;
@@ -867,7 +867,7 @@ const sampler = computed(() => snap.value?.sampler)
        width, so "24 小时" cannot push "7 天" off the screen. */
     flex: 1 1 0;
     min-width: 0;
-    height: 36px;
+    height: 2.25rem;
     padding: 0 2px;
     white-space: nowrap;
   }

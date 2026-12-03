@@ -75,7 +75,7 @@ func listUnits(ctx context.Context, c *client.Client) ([]unitView, error) {
 			Items      []unitView `json:"items"`
 			NextCursor string     `json:"next_cursor"`
 		}
-		path := "/units?limit=500"
+		path := "/units?limit=200"
 		if cursor != "" {
 			path += "&cursor=" + url.QueryEscape(cursor)
 		}

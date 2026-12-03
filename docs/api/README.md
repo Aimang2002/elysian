@@ -16,7 +16,7 @@
 | 错误 | `{ "error": { "code", "message", "hint", "details" } }`，`code` 是稳定的枚举 |
 | 变更操作 | 返回 `202` 和 Job；支持 `dry_run`、`Idempotency-Key`、`reason` |
 | 幂等 | 同一主体、同一 `Idempotency-Key`、同一请求（24 小时内）→ 与第一次相同的响应（同一个 Job），先于任何预检；同一键用于不同请求 → `idempotency_key_reused` |
-| 分页 | 游标分页：`limit` + `cursor`，响应带 `next_cursor` |
+| 分页 | `limit`（默认 50，最大 200）加 `cursor` 或 `offset` 二选一（SPEC-0010）：`cursor` 是上一页的 `next_cursor`，一页接一页往后翻（AI、命令行、脚本照常用）；`offset` 跳过前面若干条，用来直接跳到某一页；两个同时给返回 400 `invalid_argument`。响应带 `total`（按当前筛选条件计算的总条数），游标方式还有 `next_cursor`。服务列表、收件箱、告警详情的时间线不带任何分页参数时返回全部（与以前一样）；`/audit/jobs` 按记录分页、`total` 是记录数；收件箱的 `count` 始终是全部对象数 |
 | 实时 | SSE；支持 `Last-Event-ID` |
 | 认证 | 浏览器用会话 Cookie；程序用 `Authorization: Bearer <令牌>` |
 | 风险标注 | 每个操作带 `x-ops-risk`（R0 至 R3），见 [AI 接入与安全](../architecture/ai-access.md) |

@@ -8,6 +8,7 @@ import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import type { Tone } from '@/status/present'
+import { remOf } from '@/utils/rem'
 
 const props = withDefaults(
   defineProps<{
@@ -15,7 +16,7 @@ const props = withDefaults(
     values?: ReadonlyArray<number | null> | null
     /** `accent` for rows that are fine; a status tone for rows in that state. */
     tone?: 'accent' | Tone
-    /** Size in px: 96x24, on a phone 56x20. */
+    /** Size in the old pixel units (16 = 1rem; drawn in rem): 96x24, on a phone 56x20. */
     width?: number
     height?: number
   }>(),
@@ -73,6 +74,7 @@ const label = computed(() =>
     :class="`spark-${colour}`"
     :width="width"
     :height="height"
+    :style="{ width: remOf(width), height: remOf(height) }"
     :viewBox="`0 0 ${width} ${height}`"
     role="img"
     :aria-label="label"

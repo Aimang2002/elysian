@@ -371,6 +371,13 @@ func (s *Server) pathTargets(r *http.Request) []core.PolicyTarget {
 // visible returns whether the request's principal may read a unit (its
 // resource scope covers it): read endpoints filter by it instead of
 // failing (SPEC-0005 3.3).
+// seesAll: the principal may read every unit (people and the system), so
+// lists need no per-item visibility filter and can page in SQL.
+func (s *Server) seesAll(r *http.Request) bool {
+	k := infoFrom(r.Context()).principal.Kind
+	return k == core.PrincipalUser || k == core.PrincipalSystem
+}
+
 func (s *Server) visible(r *http.Request) func(core.UnitID) bool {
 	p := infoFrom(r.Context()).principal
 	if p.Kind == core.PrincipalUser || p.Kind == core.PrincipalSystem {

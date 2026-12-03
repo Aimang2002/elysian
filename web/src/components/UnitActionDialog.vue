@@ -53,7 +53,7 @@ const restoreHint = computed(() => (restoreIn.value ? t('access.restoreHint') : 
     :show="ask !== null"
     preset="card"
     :title="ask === 'stop' ? t('boot.stopTitle', { unit: name }) : t('boot.startTitle', { unit: name })"
-    style="max-width: 440px"
+    style="max-width: 27.5rem"
     @close="emit('cancel')"
     @mask-click="emit('cancel')"
     @esc="emit('cancel')"
@@ -134,20 +134,20 @@ const restoreHint = computed(() => (restoreIn.value ? t('access.restoreHint') : 
 }
 .dep {
   display: flex;
-  margin-top: 8px;
+  margin-top: 0.5rem;
 }
 .restore {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
-  margin-top: 12px;
+  gap: 0.5rem;
+  margin-top: 0.75rem;
 }
 .restore .label {
   font-size: var(--fs-sm);
 }
 .restore .select {
-  width: 160px;
+  width: 10rem;
 }
 .restore .hint {
   flex-basis: 100%;

@@ -31,7 +31,7 @@ const label = computed(() => t('alerts.markerTitle', { n: list.value.length }))
     :aria-label="label"
     role="img"
     data-alert-marker
-    ><svg viewBox="0 0 16 16" width="11" height="11" aria-hidden="true">
+    ><svg viewBox="0 0 16 16" width="11" height="11" class="bell" aria-hidden="true">
       <path
         d="M8 1.5a4.5 4.5 0 0 0-4.5 4.5v2.6L2 11h12l-1.5-2.4V6A4.5 4.5 0 0 0 8 1.5Zm-1.8 11a1.8 1.8 0 0 0 3.6 0Z"
         fill="currentColor"
@@ -41,13 +41,17 @@ const label = computed(() => t('alerts.markerTitle', { n: list.value.length }))
 </template>
 
 <style scoped>
+.bell {
+  width: 0.6875rem;
+  height: 0.6875rem;
+}
 .mark {
   display: inline-flex;
   flex: none;
   align-items: center;
   gap: 2px;
-  height: 18px;
-  padding: 0 5px;
+  height: 1.125rem;
+  padding: 0 0.3125rem;
   border: 1px solid var(--line-2);
   border-radius: var(--r-pill);
   vertical-align: middle;

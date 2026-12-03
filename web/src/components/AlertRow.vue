@@ -66,10 +66,10 @@ const lasted = computed(() =>
 <style scoped>
 .row {
   display: grid;
-  grid-template-columns: 10px minmax(0, 1fr) auto;
+  grid-template-columns: 0.625rem minmax(0, 1fr) auto;
   align-items: center;
-  gap: 4px 14px;
-  padding: 14px 20px;
+  gap: 0.25rem 0.875rem;
+  padding: 0.875rem 1.25rem;
   border-top: 1px solid var(--line);
   color: var(--text);
   text-decoration: none;
@@ -92,15 +92,15 @@ const lasted = computed(() =>
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
-  gap: 4px 10px;
+  gap: 0.25rem 0.625rem;
 }
 .title {
   font-weight: 600;
 }
 .chip {
-  padding: 1px 8px;
+  padding: 1px 0.5rem;
   border: 1px solid var(--line-2);
-  border-radius: 999px;
+  border-radius: var(--r-pill);
   font-size: var(--fs-xs);
   color: var(--text-2);
 }
@@ -146,17 +146,17 @@ const lasted = computed(() =>
   font-size: var(--fs-xs);
   color: var(--text-3);
 }
-@media (max-width: 767px) {
+@media (max-width: 47.9375em) {
   .row {
-    grid-template-columns: 10px minmax(0, 1fr);
-    padding: 12px 16px;
+    grid-template-columns: 0.625rem minmax(0, 1fr);
+    padding: 0.75rem 1rem;
   }
   .side {
     grid-column: 2;
     flex-direction: row;
     flex-wrap: wrap;
     align-items: baseline;
-    gap: 4px 10px;
+    gap: 0.25rem 0.625rem;
     text-align: left;
   }
   .reason {
@@ -164,7 +164,7 @@ const lasted = computed(() =>
   }
   .dot {
     align-self: start;
-    margin-top: 7px;
+    margin-top: 0.4375rem;
   }
 }
 </style>

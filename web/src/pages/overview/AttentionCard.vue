@@ -29,7 +29,7 @@ const { t } = useI18n()
 </template>
 
 <style scoped>
-@media (max-width: 767px) {
+@media (max-width: 47.9375em) {
   /* The phone keeps the head to the title and the one button. */
   .by-severity {
     display: none;

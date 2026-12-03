@@ -63,11 +63,11 @@ function onKey(e: KeyboardEvent): void {
 .confirm {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 0.625rem;
   width: max-content;
-  max-width: min(320px, calc(100vw - 32px));
-  margin-top: 6px;
-  padding: 12px 14px;
+  max-width: min(20rem, calc(100vw - 2rem));
+  margin-top: 0.375rem;
+  padding: 0.75rem 0.875rem;
   border: 1px solid var(--line-2);
   border-radius: var(--r-md);
   background: var(--pop);
@@ -82,6 +82,6 @@ function onKey(e: KeyboardEvent): void {
 .buttons {
   display: flex;
   justify-content: flex-end;
-  gap: 8px;
+  gap: 0.5rem;
 }
 </style>

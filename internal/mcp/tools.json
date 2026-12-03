@@ -972,7 +972,7 @@
     },
     {
       "name": "get_alert",
-      "description": "Get one alert with its timeline\n\nThe timeline: pending, fired, each channel notified (or failed, skipped, held for the morning digest), suppressed or silenced, acknowledged, resolved.\n\nRisk R0, permission alerts:read.",
+      "description": "Get one alert with its timeline\n\nThe timeline: pending, fired, each channel notified (or failed, skipped, held for the morning digest), suppressed or silenced, acknowledged, resolved. Without `limit`, `offset` or `cursor` the whole timeline; with them one page of it, `total` is its length.\n\nRisk R0, permission alerts:read.",
       "method": "GET",
       "path": "/alerts/{alert_id}",
       "permission": "alerts:read",
@@ -980,10 +980,31 @@
       "path_params": [
         "alert_id"
       ],
+      "query_params": [
+        "limit",
+        "cursor",
+        "offset"
+      ],
       "input_schema": {
         "properties": {
           "alert_id": {
             "type": "string"
+          },
+          "cursor": {
+            "description": "Opaque cursor from a previous next_cursor (not with offset).",
+            "type": "string"
+          },
+          "limit": {
+            "default": 50,
+            "description": "Page size.",
+            "maximum": 200,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "offset": {
+            "description": "Number of matching items to skip (page by number; not with cursor).",
+            "minimum": 0,
+            "type": "integer"
           }
         },
         "required": [
@@ -1442,18 +1463,25 @@
         "unit",
         "rule",
         "limit",
-        "cursor"
+        "cursor",
+        "offset"
       ],
       "input_schema": {
         "properties": {
           "cursor": {
-            "description": "Opaque cursor from a previous next_cursor.",
+            "description": "Opaque cursor from a previous next_cursor (not with offset).",
             "type": "string"
           },
           "limit": {
-            "default": 100,
-            "maximum": 500,
+            "default": 50,
+            "description": "Page size.",
+            "maximum": 200,
             "minimum": 1,
+            "type": "integer"
+          },
+          "offset": {
+            "description": "Number of matching items to skip (page by number; not with cursor).",
+            "minimum": 0,
             "type": "integer"
           },
           "rule": {
@@ -1486,18 +1514,25 @@
       "query_params": [
         "state",
         "limit",
-        "cursor"
+        "cursor",
+        "offset"
       ],
       "input_schema": {
         "properties": {
           "cursor": {
-            "description": "Opaque cursor from a previous next_cursor.",
+            "description": "Opaque cursor from a previous next_cursor (not with offset).",
             "type": "string"
           },
           "limit": {
-            "default": 100,
-            "maximum": 500,
+            "default": 50,
+            "description": "Page size.",
+            "maximum": 200,
             "minimum": 1,
+            "type": "integer"
+          },
+          "offset": {
+            "description": "Number of matching items to skip (page by number; not with cursor).",
+            "minimum": 0,
             "type": "integer"
           },
           "state": {
@@ -1521,7 +1556,8 @@
         "job_id",
         "chain",
         "limit",
-        "cursor"
+        "cursor",
+        "offset"
       ],
       "input_schema": {
         "properties": {
@@ -1530,7 +1566,7 @@
             "type": "string"
           },
           "cursor": {
-            "description": "Opaque cursor from a previous next_cursor.",
+            "description": "Opaque cursor from a previous next_cursor (not with offset).",
             "type": "string"
           },
           "job_id": {
@@ -1538,9 +1574,15 @@
             "type": "string"
           },
           "limit": {
-            "default": 100,
-            "maximum": 500,
+            "default": 50,
+            "description": "Page size.",
+            "maximum": 200,
             "minimum": 1,
+            "type": "integer"
+          },
+          "offset": {
+            "description": "Number of matching items to skip (page by number; not with cursor).",
+            "minimum": 0,
             "type": "integer"
           },
           "principal": {
@@ -1565,18 +1607,25 @@
         "principal",
         "unit",
         "limit",
-        "cursor"
+        "cursor",
+        "offset"
       ],
       "input_schema": {
         "properties": {
           "cursor": {
-            "description": "Opaque cursor from a previous next_cursor.",
+            "description": "Opaque cursor from a previous next_cursor (not with offset).",
             "type": "string"
           },
           "limit": {
-            "default": 100,
-            "maximum": 500,
+            "default": 50,
+            "description": "Page size.",
+            "maximum": 200,
             "minimum": 1,
+            "type": "integer"
+          },
+          "offset": {
+            "description": "Number of matching items to skip (page by number; not with cursor).",
+            "minimum": 0,
             "type": "integer"
           },
           "principal": {
@@ -1598,18 +1647,25 @@
       "risk": "R0",
       "query_params": [
         "limit",
-        "cursor"
+        "cursor",
+        "offset"
       ],
       "input_schema": {
         "properties": {
           "cursor": {
-            "description": "Opaque cursor from a previous next_cursor.",
+            "description": "Opaque cursor from a previous next_cursor (not with offset).",
             "type": "string"
           },
           "limit": {
-            "default": 100,
-            "maximum": 500,
+            "default": 50,
+            "description": "Page size.",
+            "maximum": 200,
             "minimum": 1,
+            "type": "integer"
+          },
+          "offset": {
+            "description": "Number of matching items to skip (page by number; not with cursor).",
+            "minimum": 0,
             "type": "integer"
           }
         },
@@ -1618,20 +1674,39 @@
     },
     {
       "name": "list_discovered",
-      "description": "The inbox of unmanaged objects\n\nObjects found by discovering providers (docker: every container, exited ones included;\nsystemd: the user's own service units, those whose unit file is in\n~/.config/systemd/user, never templates, system units or the panel's own unit)\nthat are neither managed (no unit references them: same provider, same `ref`) nor\nignored. `providers` says for each discovering provider whether it could be asked;\nan unavailable provider carries the same reason_code as unit status\n(docker_unavailable or systemd_unavailable with params.cause), so clients can say why\nthe list is empty.\nWith `include_ignored=true` the response also lists the ignore list.\n\nRisk R0, permission units:read.",
+      "description": "The inbox of unmanaged objects\n\nObjects found by discovering providers (docker: every container, exited ones included;\nsystemd: the user's own service units, those whose unit file is in\n~/.config/systemd/user, never templates, system units or the panel's own unit)\nthat are neither managed (no unit references them: same provider, same `ref`) nor\nignored. `providers` says for each discovering provider whether it could be asked;\nan unavailable provider carries the same reason_code as unit status\n(docker_unavailable or systemd_unavailable with params.cause), so clients can say why\nthe list is empty.\nWith `include_ignored=true` the response also lists the ignore list.\nWithout `limit`, `offset` or `cursor` every object is returned; with them `items` is one\npage, while `count` and `total` stay the number of all objects.\n\nRisk R0, permission units:read.",
       "method": "GET",
       "path": "/discovered",
       "permission": "units:read",
       "risk": "R0",
       "query_params": [
         "provider",
-        "include_ignored"
+        "include_ignored",
+        "limit",
+        "cursor",
+        "offset"
       ],
       "input_schema": {
         "properties": {
+          "cursor": {
+            "description": "Opaque cursor from a previous next_cursor (not with offset).",
+            "type": "string"
+          },
           "include_ignored": {
             "default": false,
             "type": "boolean"
+          },
+          "limit": {
+            "default": 50,
+            "description": "Page size.",
+            "maximum": 200,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "offset": {
+            "description": "Number of matching items to skip (page by number; not with cursor).",
+            "minimum": 0,
+            "type": "integer"
           },
           "provider": {
             "type": "string"
@@ -1663,18 +1738,25 @@
         "unit",
         "state",
         "limit",
-        "cursor"
+        "cursor",
+        "offset"
       ],
       "input_schema": {
         "properties": {
           "cursor": {
-            "description": "Opaque cursor from a previous next_cursor.",
+            "description": "Opaque cursor from a previous next_cursor (not with offset).",
             "type": "string"
           },
           "limit": {
-            "default": 100,
-            "maximum": 500,
+            "default": 50,
+            "description": "Page size.",
+            "maximum": 200,
             "minimum": 1,
+            "type": "integer"
+          },
+          "offset": {
+            "description": "Number of matching items to skip (page by number; not with cursor).",
+            "minimum": 0,
             "type": "integer"
           },
           "state": {
@@ -1755,18 +1837,25 @@
       "query_params": [
         "type",
         "limit",
-        "cursor"
+        "cursor",
+        "offset"
       ],
       "input_schema": {
         "properties": {
           "cursor": {
-            "description": "Opaque cursor from a previous next_cursor.",
+            "description": "Opaque cursor from a previous next_cursor (not with offset).",
             "type": "string"
           },
           "limit": {
-            "default": 100,
-            "maximum": 500,
+            "default": 50,
+            "description": "Page size.",
+            "maximum": 200,
             "minimum": 1,
+            "type": "integer"
+          },
+          "offset": {
+            "description": "Number of matching items to skip (page by number; not with cursor).",
+            "minimum": 0,
             "type": "integer"
           },
           "type": {
@@ -1799,25 +1888,32 @@
         "sync",
         "q",
         "limit",
-        "cursor"
+        "cursor",
+        "offset"
       ],
       "input_schema": {
         "properties": {
           "cursor": {
-            "description": "Opaque cursor from a previous next_cursor.",
+            "description": "Opaque cursor from a previous next_cursor (not with offset).",
             "type": "string"
           },
           "group": {
             "type": "string"
           },
           "limit": {
-            "default": 100,
-            "maximum": 500,
+            "default": 50,
+            "description": "Page size.",
+            "maximum": 200,
             "minimum": 1,
             "type": "integer"
           },
           "node": {
             "type": "string"
+          },
+          "offset": {
+            "description": "Number of matching items to skip (page by number; not with cursor).",
+            "minimum": 0,
+            "type": "integer"
           },
           "provider": {
             "type": "string"

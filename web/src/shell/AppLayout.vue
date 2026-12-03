@@ -54,21 +54,21 @@ const units = useUnitsStore()
   min-width: 0;
 }
 .outage {
-  padding: 10px 16px;
+  padding: 0.625rem 1rem;
   border: 1px solid var(--warn-line);
   border-radius: var(--r-md);
   background: var(--warn-soft);
   color: var(--text);
   font-size: var(--fs-sm);
 }
-@media (max-width: 767px) {
+@media (max-width: 47.9375em) {
   .body {
     display: block;
     /* Room for the floating tab bar. */
-    padding: 18px var(--page-pad) 104px;
+    padding: 1.125rem var(--page-pad) 6.5rem;
   }
   .main {
-    gap: 14px;
+    gap: 0.875rem;
   }
 }
 </style>

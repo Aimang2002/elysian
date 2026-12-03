@@ -466,7 +466,7 @@ func (s *Server) listNodes(w http.ResponseWriter, _ *http.Request) error {
 
 func (s *Server) listUnits(w http.ResponseWriter, r *http.Request) error {
 	q := r.URL.Query()
-	limit, err := limitParam(r, 100, 500)
+	p, err := pageParams(r)
 	if err != nil {
 		return err
 	}
@@ -475,12 +475,8 @@ func (s *Server) listUnits(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	text := strings.ToLower(q.Get("q"))
-	items := []unitView{}
-	next := ""
+	matched := []registry.View{}
 	for _, v := range s.visibleUnits(r) {
-		if after != "" && v.ID.String() <= after {
-			continue
-		}
 		switch {
 		case q.Get("node") != "" && v.ID.Node != q.Get("node"),
 			q.Get("provider") != "" && v.ID.Provider != q.Get("provider"),
@@ -490,13 +486,28 @@ func (s *Server) listUnits(w http.ResponseWriter, r *http.Request) error {
 			text != "" && !strings.Contains(strings.ToLower(v.ID.Name+" "+v.Unit.Metadata.Title), text):
 			continue
 		}
-		if len(items) == limit {
-			next = encodeCursor(items[len(items)-1].ID.String())
-			break
+		matched = append(matched, v)
+	}
+	// Without paging parameters: every unit, as before SPEC-0010.
+	page, next := matched, ""
+	switch {
+	case p.ByOffset:
+		page = window(matched, p.Offset, p.Limit)
+	case p.Given:
+		start := 0
+		for start < len(matched) && after != "" && matched[start].ID.String() <= after {
+			start++
 		}
+		page = window(matched, start, p.Limit)
+		if start+p.Limit < len(matched) {
+			next = encodeCursor(page[len(page)-1].ID.String())
+		}
+	}
+	items := make([]unitView, 0, len(page))
+	for _, v := range page {
 		items = append(items, s.withAccess(r, v))
 	}
-	resp := map[string]any{"items": items}
+	resp := map[string]any{"items": items, "total": len(matched)}
 	if next != "" {
 		resp["next_cursor"] = next
 	}
@@ -921,10 +932,11 @@ func (s *Server) unitFilter(r *http.Request) (core.UnitID, error) {
 }
 
 func (s *Server) listJobs(w http.ResponseWriter, r *http.Request) error {
-	limit, err := limitParam(r, 100, 500)
+	p, err := pageParams(r)
 	if err != nil {
 		return err
 	}
+	limit := p.Limit
 	unit, err := s.unitFilter(r)
 	if err != nil {
 		return err
@@ -932,6 +944,53 @@ func (s *Server) listJobs(w http.ResponseWriter, r *http.Request) error {
 	q := core.JobQuery{Unit: unit, Limit: limit}
 	for _, st := range splitList(r.URL.Query().Get("state")) {
 		q.States = append(q.States, core.JobState(st))
+	}
+	// A job is listed when the principal may read every unit it touched.
+	see := s.visible(r)
+	jobVisible := func(j *core.Job) bool {
+		ok := true
+		for _, t := range j.Targets {
+			ok = ok && see(t)
+		}
+		for _, o := range j.Objects {
+			ok = ok && see(core.UnitID{Node: s.d.Units.Node(), Provider: o.Provider, Name: o.Name})
+		}
+		return ok
+	}
+	// total: a COUNT for people; for others, the visible ones of all.
+	var total int
+	var all []*core.Job
+	if s.seesAll(r) {
+		if total, err = s.d.State.CountJobs(r.Context(), q); err != nil {
+			return err
+		}
+	} else {
+		every, err := s.d.Jobs.List(r.Context(), core.JobQuery{Unit: unit, States: q.States, Limit: maxScan})
+		if err != nil {
+			return err
+		}
+		for _, j := range every {
+			if jobVisible(j) {
+				all = append(all, j)
+			}
+		}
+		total = len(all)
+	}
+	if p.ByOffset {
+		items := []*core.Job{}
+		if s.seesAll(r) {
+			q.Offset = p.Offset
+			if items, err = s.d.Jobs.List(r.Context(), q); err != nil {
+				return err
+			}
+		} else {
+			items = window(all, p.Offset, limit)
+		}
+		if items == nil {
+			items = []*core.Job{}
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"items": items, "total": total})
+		return nil
 	}
 	cur, err := decodeCursor(r)
 	if err != nil {
@@ -952,23 +1011,13 @@ func (s *Server) listJobs(w http.ResponseWriter, r *http.Request) error {
 	if items == nil {
 		items = []*core.Job{}
 	}
-	// A job is listed when the principal may read every unit it touched.
-	see := s.visible(r)
 	kept := items[:0:0]
 	for _, j := range items {
-		ok := true
-		for _, t := range j.Targets {
-			ok = ok && see(t)
-		}
-		for _, o := range j.Objects {
-			ok = ok && see(core.UnitID{Node: s.d.Units.Node(), Provider: o.Provider, Name: o.Name})
-		}
-		if ok {
+		if jobVisible(j) {
 			kept = append(kept, j)
 		}
 	}
-	items = kept
-	resp := map[string]any{"items": items}
+	resp := map[string]any{"items": kept, "total": total}
 	if len(items) == limit {
 		last := items[len(items)-1]
 		resp["next_cursor"] = encodeCursor(last.CreatedAt.UTC().Format(time.RFC3339Nano) + "|" + last.ID)
@@ -1003,17 +1052,22 @@ func (s *Server) unitEvents(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	limit, err := limitParam(r, 100, 500)
+	p, err := pageParams(r)
 	if err != nil {
 		return err
 	}
+	limit := p.Limit
 	before, err := int64Cursor(r)
 	if err != nil {
 		return err
 	}
-	q := core.EventQuery{Unit: v.ID, Desc: true, BeforeID: uint64(before), Limit: limit}
+	q := core.EventQuery{Unit: v.ID, Desc: true, BeforeID: uint64(before), Limit: limit, Offset: p.Offset}
 	for _, t := range splitList(r.URL.Query().Get("type")) {
 		q.Types = append(q.Types, core.EventType(t))
+	}
+	total, err := s.d.State.CountEvents(r.Context(), q)
+	if err != nil {
+		return err
 	}
 	items, err := s.d.State.ListEvents(r.Context(), q)
 	if err != nil {
@@ -1025,8 +1079,8 @@ func (s *Server) unitEvents(w http.ResponseWriter, r *http.Request) error {
 	for i := range items {
 		items[i] = s.redactEvent(items[i])
 	}
-	resp := map[string]any{"items": items}
-	if len(items) == limit {
+	resp := map[string]any{"items": items, "total": total}
+	if !p.ByOffset && len(items) == limit {
 		resp["next_cursor"] = encodeCursor(strconv.FormatUint(items[len(items)-1].ID, 10))
 	}
 	writeJSON(w, http.StatusOK, resp)
@@ -1034,10 +1088,11 @@ func (s *Server) unitEvents(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (s *Server) listAudit(w http.ResponseWriter, r *http.Request) error {
-	limit, err := limitParam(r, 100, 500)
+	p, err := pageParams(r)
 	if err != nil {
 		return err
 	}
+	limit := p.Limit
 	before, err := int64Cursor(r)
 	if err != nil {
 		return err
@@ -1046,8 +1101,13 @@ func (s *Server) listAudit(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	items, err := s.d.State.ListAudit(r.Context(), core.AuditQuery{PrincipalID: r.URL.Query().Get("principal"), Unit: unit, JobID: r.URL.Query().Get("job_id"),
-		Chain: r.URL.Query().Get("chain"), BeforeID: before, Limit: limit})
+	aq := core.AuditQuery{PrincipalID: r.URL.Query().Get("principal"), Unit: unit, JobID: r.URL.Query().Get("job_id"),
+		Chain: r.URL.Query().Get("chain"), BeforeID: before, Limit: limit, Offset: p.Offset}
+	total, err := s.d.State.CountAudit(r.Context(), aq)
+	if err != nil {
+		return err
+	}
+	items, err := s.d.State.ListAudit(r.Context(), aq)
 	if err != nil {
 		return err
 	}
@@ -1075,8 +1135,8 @@ func (s *Server) listAudit(w http.ResponseWriter, r *http.Request) error {
 		}
 		views = append(views, v)
 	}
-	resp := map[string]any{"items": views}
-	if len(items) == limit {
+	resp := map[string]any{"items": views, "total": total}
+	if !p.ByOffset && len(items) == limit {
 		resp["next_cursor"] = encodeCursor(strconv.FormatInt(items[len(items)-1].ID, 10))
 	}
 	writeJSON(w, http.StatusOK, resp)
@@ -1090,31 +1150,27 @@ type auditView struct {
 }
 
 func (s *Server) listBoots(w http.ResponseWriter, r *http.Request) error {
-	limit, err := limitParam(r, 50, 500)
+	p, err := pageParams(r)
 	if err != nil {
 		return err
 	}
-	offset, err := int64Cursor(r)
+	// One session per boot: few enough to page in memory.
+	all, err := s.d.State.ListBoots(r.Context(), maxScan)
 	if err != nil {
 		return err
 	}
-	all, err := s.d.State.ListBoots(r.Context(), int(offset)+limit+1)
+	items, next, err := offsetPage(r, p, all)
 	if err != nil {
 		return err
 	}
-	items := []core.BootSession{}
-	if int(offset) < len(all) {
-		items = all[offset:]
-	}
+	items = append([]core.BootSession{}, items...)
 	for i := range items {
 		withProgress(&items[i])
 	}
-	resp := map[string]any{}
-	if len(items) > limit {
-		items = items[:limit]
-		resp["next_cursor"] = encodeCursor(strconv.FormatInt(offset+int64(limit), 10))
+	resp := map[string]any{"items": items, "total": len(all)}
+	if next != "" {
+		resp["next_cursor"] = next
 	}
-	resp["items"] = items
 	writeJSON(w, http.StatusOK, resp)
 	return nil
 }

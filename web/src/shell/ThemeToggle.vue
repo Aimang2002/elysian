@@ -20,7 +20,7 @@ const { isDark, toggle } = useTheme()
     data-theme-toggle
     @click="toggle"
   >
-    <NIcon :component="isDark ? SunnyOutline : MoonOutline" :size="16" />
+    <NIcon :component="isDark ? SunnyOutline : MoonOutline" size="1rem" />
   </button>
 </template>
 
@@ -29,8 +29,8 @@ const { isDark, toggle } = useTheme()
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 32px;
-  height: 32px;
+  width: 2rem;
+  height: 2rem;
   padding: 0;
   border: 1px solid var(--line-2);
   border-radius: var(--r-sm);
@@ -45,10 +45,10 @@ const { isDark, toggle } = useTheme()
   color: var(--text);
   background: var(--hover);
 }
-@media (max-width: 767px) {
+@media (max-width: 47.9375em) {
   .toggle {
-    width: 36px;
-    height: 36px;
+    width: 2.25rem;
+    height: 2.25rem;
   }
 }
 </style>

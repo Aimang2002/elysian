@@ -2,13 +2,15 @@
 // 08 待审批 (SPEC-0007 3.7): approval tickets, pending first by default,
 // with a state filter. A row opens the ticket; deciding happens there,
 // next to the plan. Live through approval.* events.
-import { NButton } from 'naive-ui'
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { RouterLink } from 'vue-router'
 
 import type { Approval } from '@/api/types'
+import NewRecords from '@/components/NewRecords.vue'
+import Pager from '@/components/Pager.vue'
 import StateView from '@/components/StateView.vue'
+import { usePager } from '@/composables/usePager'
 import { navCrumb } from '@/shell/nav'
 import { useApprovalsStore } from '@/stores/approvals'
 import { useAutomationStore } from '@/stores/automation'
@@ -28,9 +30,23 @@ const clock = setInterval(() => (now.value = Date.now()), 15_000)
 onBeforeUnmount(() => clearInterval(clock))
 
 const filters = ['pending', 'approved', 'rejected', 'expired', 'invalidated', ''] as const
+const { page, size, offset, go, setSize, reset, clamp } = usePager('approvals')
+/** A new filter starts at page 1. */
 function choose(f: string): void {
-  if (f !== store.filter) void store.setFilter(f)
+  if (f === store.filter) return
+  store.filter = f
+  store.loaded = false
+  if (page.value !== 1) reset()
+  else void store.load(0, size.value)
 }
+watch(
+  [offset, size],
+  async ([o, s]) => {
+    await store.load(o, s)
+    clamp(store.total)
+  },
+  { immediate: true },
+)
 const summary = computed(() =>
   store.pending > 0 ? t('approvals.summary', { n: store.pending }) : t('approvals.summaryNone'),
 )
@@ -43,8 +59,6 @@ function when(a: Approval): string {
   }
   return formatPoint(a.decided_at ?? a.expires_at, t, now.value)
 }
-
-onMounted(() => void store.load())
 </script>
 
 <template>
@@ -74,6 +88,7 @@ onMounted(() => void store.load())
       :empty-text="t(`approvals.empty.${store.filter || 'all'}`)"
       @retry="store.load()"
     >
+      <NewRecords :count="store.newCount" @first="go(1)" />
       <Card :tone="store.filter === 'pending' ? 'warn' : 'default'" data-approval-list>
         <CardHead
           code="APPROVALS"
@@ -81,7 +96,7 @@ onMounted(() => void store.load())
           :tone="store.filter === 'pending' ? 'warn' : 'default'"
           compact
         >
-          <span class="count mono">{{ store.items.length }}</span>
+          <span class="count mono">{{ store.total }}</span>
         </CardHead>
         <RouterLink
           v-for="a in store.items"
@@ -110,9 +125,7 @@ onMounted(() => void store.load())
           </span>
         </RouterLink>
       </Card>
-      <NButton v-if="store.nextCursor" class="more" @click="store.loadMore()">{{
-        t('common.loadMore')
-      }}</NButton>
+      <Pager :total="store.total" :page="page" :size="size" @go="go" @size="setSize" />
     </StateView>
   </div>
 </template>
@@ -132,12 +145,12 @@ onMounted(() => void store.load())
 .chips {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 0.5rem;
   min-width: 0;
 }
 .chip {
-  height: 30px;
-  padding: 0 12px;
+  height: 1.875rem;
+  padding: 0 0.75rem;
   border: 1px solid var(--line-2);
   border-radius: var(--r-pill);
   background: transparent;
@@ -163,21 +176,18 @@ onMounted(() => void store.load())
   color: var(--text);
   font-weight: 600;
 }
-@media (max-width: 767px) {
+@media (max-width: 47.9375em) {
   .chip {
-    height: 36px;
+    height: 2.25rem;
   }
-}
-.more {
-  align-self: flex-start;
 }
 .row {
   display: grid;
-  grid-template-columns: 8px minmax(0, 1fr) auto;
-  gap: 14px;
+  grid-template-columns: 0.5rem minmax(0, 1fr) auto;
+  gap: 0.875rem;
   align-items: center;
-  min-height: 60px;
-  padding: 12px 20px;
+  min-height: 3.75rem;
+  padding: 0.75rem 1.25rem;
   border-top: 1px solid var(--line);
   color: var(--text);
   text-decoration: none;
@@ -196,7 +206,7 @@ onMounted(() => void store.load())
 .main {
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 0.1875rem;
   min-width: 0;
 }
 .what {
@@ -216,7 +226,7 @@ onMounted(() => void store.load())
   display: flex;
   flex-direction: column;
   align-items: flex-end;
-  gap: 3px;
+  gap: 0.1875rem;
   font-size: var(--fs-xs);
   white-space: nowrap;
 }
@@ -227,22 +237,22 @@ onMounted(() => void store.load())
   color: var(--text-3);
   font-variant-numeric: tabular-nums;
 }
-@media (max-width: 767px) {
+@media (max-width: 47.9375em) {
   .row {
-    grid-template-columns: 8px minmax(0, 1fr);
-    gap: 6px 12px;
-    padding: 12px 16px;
+    grid-template-columns: 0.5rem minmax(0, 1fr);
+    gap: 0.375rem 0.75rem;
+    padding: 0.75rem 1rem;
   }
   .dot {
     align-self: start;
-    margin-top: 6px;
+    margin-top: 0.375rem;
   }
   .side {
     grid-column: 2;
     flex-direction: row;
     flex-wrap: wrap;
     align-items: center;
-    gap: 4px 10px;
+    gap: 0.25rem 0.625rem;
   }
   .who {
     white-space: normal;

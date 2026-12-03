@@ -6,21 +6,32 @@ import type { Job } from '@/api/types'
 
 import { useUnitsStore } from './units'
 
+/**
+ * The jobs list, one page at a time (SPEC-0010): `offset` and `limit` are
+ * the page shown. Live job events reload page 1; on another page they only
+ * count the new jobs (`newCount`), so the page does not move under the user.
+ */
 export const useJobsStore = defineStore('jobs', () => {
   const items = ref<Job[]>([])
-  const nextCursor = ref<string | undefined>()
+  const total = ref(0)
+  const newCount = ref(0)
+  const offset = ref(0)
+  const limit = ref(50)
   const loading = ref(false)
   const loaded = ref(false)
   const error = ref<unknown>(null)
   let unsubscribe: (() => void) | null = null
   let timer: ReturnType<typeof setTimeout> | null = null
 
-  async function load(): Promise<void> {
+  async function load(o = offset.value, l = limit.value): Promise<void> {
+    offset.value = o
+    limit.value = l
     loading.value = true
     try {
-      const page = await api.listJobs()
+      const page = await api.listJobs({ offset: o, limit: l })
       items.value = page.items
-      nextCursor.value = page.next_cursor
+      total.value = page.total
+      newCount.value = 0
       loaded.value = true
       error.value = null
     } catch (e) {
@@ -30,11 +41,14 @@ export const useJobsStore = defineStore('jobs', () => {
     }
   }
 
-  async function loadMore(): Promise<void> {
-    if (!nextCursor.value) return
-    const page = await api.listJobs(nextCursor.value)
-    items.value = [...items.value, ...page.items]
-    nextCursor.value = page.next_cursor
+  /** On a later page: how many jobs arrived since it was loaded. */
+  async function countNew(): Promise<void> {
+    try {
+      const page = await api.listJobs({ offset: 0, limit: 1 })
+      newCount.value = Math.max(0, page.total - total.value)
+    } catch {
+      // The next event tries again.
+    }
   }
 
   const byId = ref<Record<string, Job>>({})
@@ -56,7 +70,7 @@ export const useJobsStore = defineStore('jobs', () => {
       if (ev.job_id && byId.value[ev.job_id]) void fetchJob(ev.job_id).catch(() => {})
       if (!loaded.value) return
       if (timer) clearTimeout(timer)
-      timer = setTimeout(() => void load(), 200)
+      timer = setTimeout(() => void (offset.value === 0 ? load() : countNew()), 200)
     })
   }
 
@@ -65,5 +79,19 @@ export const useJobsStore = defineStore('jobs', () => {
     unsubscribe = null
   }
 
-  return { items, nextCursor, loading, loaded, error, byId, load, loadMore, fetchJob, watchLive, unwatch }
+  return {
+    items,
+    total,
+    newCount,
+    offset,
+    limit,
+    loading,
+    loaded,
+    error,
+    byId,
+    load,
+    fetchJob,
+    watchLive,
+    unwatch,
+  }
 })

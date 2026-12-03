@@ -1,10 +1,13 @@
 <script setup lang="ts">
-import { NButton, NTimeline, NTimelineItem } from 'naive-ui'
-import { computed, onMounted } from 'vue'
+import { NTimeline, NTimelineItem } from 'naive-ui'
+import { computed, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import type { OpsEvent } from '@/api/types'
+import NewRecords from '@/components/NewRecords.vue'
+import Pager from '@/components/Pager.vue'
 import StateView from '@/components/StateView.vue'
+import { usePager } from '@/composables/usePager'
 import { useTimelineStore } from '@/stores/timeline'
 import { formatTime } from '@/utils/format'
 import { jobActionLabel, statusReasonText } from '@/utils/messages'
@@ -87,7 +90,15 @@ function describe(ev: OpsEvent): { text: string; type: ItemType } {
 
 const items = computed(() => (tl.value?.items ?? []).filter(shown))
 
-onMounted(() => void store.load(props.unitId))
+const { page, size, offset, go, setSize, clamp } = usePager('events')
+watch(
+  [() => props.unitId, offset, size],
+  async ([id, o, s]) => {
+    await store.load(id, o, s)
+    clamp(store.byUnit[id]?.total ?? 0)
+  },
+  { immediate: true },
+)
 </script>
 
 <template>
@@ -96,8 +107,9 @@ onMounted(() => void store.load(props.unitId))
     :error="tl?.error"
     :empty="tl && items.length === 0"
     :empty-text="t('events.empty')"
-    @retry="store.load(unitId)"
+    @retry="store.load(unitId, offset, size)"
   >
+    <NewRecords v-if="tl" :count="tl.newCount" class="new" @first="go(1)" />
     <NTimeline v-if="tl">
       <NTimelineItem
         v-for="ev in items"
@@ -109,8 +121,6 @@ onMounted(() => void store.load(props.unitId))
         :data-event-type="ev.type"
       />
     </NTimeline>
-    <NButton v-if="tl?.nextCursor" size="small" @click="store.loadMore(unitId)">{{
-      t('common.loadMore')
-    }}</NButton>
+    <Pager v-if="tl" :total="tl.total" :page="page" :size="size" @go="go" @size="setSize" />
   </StateView>
 </template>

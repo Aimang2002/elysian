@@ -27,8 +27,8 @@ const code = '404'
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 10px;
-  padding: 28px 24px;
+  gap: 0.625rem;
+  padding: 1.75rem 1.5rem;
 }
 .title {
   margin: 0;

@@ -86,7 +86,7 @@ func (s *Store) ListApprovals(ctx context.Context, q core.ApprovalQuery) ([]core
 		query += " WHERE " + strings.Join(where, " AND ")
 	}
 	limit := q.Limit
-	if limit <= 0 {
+	if limit <= 0 || limit > maxListLimit {
 		limit = 100
 	}
 	query += fmt.Sprintf(" ORDER BY created_at DESC, id DESC LIMIT %d", limit)

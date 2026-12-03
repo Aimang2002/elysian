@@ -344,7 +344,7 @@ watch(
       :show="preflight !== null"
       preset="card"
       :title="t('edit.preflightTitle')"
-      style="max-width: 560px"
+      style="max-width: 35rem"
       @close="preflight = null"
     >
       <div data-preflight>
@@ -396,7 +396,7 @@ watch(
 }
 .templates {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr));
   gap: var(--card-gap);
 }
 .pick {
@@ -409,8 +409,8 @@ watch(
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 6px;
-  padding: 16px 18px;
+  gap: 0.375rem;
+  padding: 1rem 1.125rem;
   border: 1px solid var(--line-2);
   border-radius: var(--r-lg);
   background: var(--card);
@@ -431,14 +431,14 @@ watch(
   color: var(--text-3);
 }
 .yaml-body {
-  padding: 14px 16px;
+  padding: 0.875rem 1rem;
 }
 .yaml {
   font-size: var(--fs-sm);
 }
 .problem {
   margin: 0;
-  padding: 12px 20px;
+  padding: 0.75rem 1.25rem;
   font-size: var(--fs-sm);
   color: var(--danger);
 }
@@ -446,23 +446,23 @@ div.problem {
   color: var(--text);
 }
 .errlist {
-  margin: 4px 0 0;
-  padding-left: 18px;
+  margin: 0.25rem 0 0;
+  padding-left: 1.125rem;
 }
 .errlist li > * + * {
-  margin-left: 6px;
+  margin-left: 0.375rem;
 }
 /* Mode switch and save stay reachable while the form scrolls: pinned to the
    bottom of the window on desktop, to the top under the bar on a phone. */
 .actionbar {
   position: sticky;
-  bottom: 16px;
+  bottom: 1rem;
   z-index: 5;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  padding: 10px 14px;
+  gap: 0.5rem;
+  padding: 0.625rem 0.875rem;
   border: 1px solid var(--line-2);
   border-radius: var(--r-lg);
   background: var(--glass);
@@ -473,26 +473,26 @@ div.problem {
     background: var(--pop);
   }
 }
-@media (max-width: 767px) {
+@media (max-width: 47.9375em) {
   .edit > :first-child {
     order: -2;
   }
   .actionbar {
     order: -1;
-    top: calc(var(--topbar-h) + 8px);
+    top: calc(var(--topbar-h) + 0.5rem);
     bottom: auto;
-    padding: 8px 10px;
+    padding: 0.5rem 0.625rem;
   }
   .actionbar :deep(.n-button) {
-    height: 36px;
+    height: 2.25rem;
   }
 }
 .sub {
-  margin: 8px 0 4px;
+  margin: 0.5rem 0 0.25rem;
   font-size: var(--fs-md);
 }
 .list {
   margin: 0;
-  padding-left: 18px;
+  padding-left: 1.125rem;
 }
 </style>

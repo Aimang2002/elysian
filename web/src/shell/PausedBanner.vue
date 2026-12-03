@@ -57,8 +57,8 @@ async function resume(): Promise<void> {
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 10px 16px;
-  padding: 12px 16px;
+  gap: 0.625rem 1rem;
+  padding: 0.75rem 1rem;
   border: 1px solid var(--danger-line);
   border-radius: var(--r-md);
   background: var(--danger-soft);
@@ -67,7 +67,7 @@ async function resume(): Promise<void> {
 }
 .text {
   display: flex;
-  flex: 1 1 320px;
+  flex: 1 1 20rem;
   flex-direction: column;
   gap: 2px;
   min-width: 0;
@@ -80,10 +80,10 @@ async function resume(): Promise<void> {
   color: var(--text-2);
   overflow-wrap: anywhere;
 }
-@media (max-width: 767px) {
+@media (max-width: 47.9375em) {
   .resume {
     width: 100%;
-    height: 40px;
+    height: 2.5rem;
   }
 }
 </style>

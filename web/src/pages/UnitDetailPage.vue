@@ -155,7 +155,7 @@ watch(
             rel="noopener noreferrer"
             class="link"
           >
-            <NIcon :component="OpenOutline" :size="14" aria-hidden="true" />
+            <NIcon :component="OpenOutline" size="0.875rem" aria-hidden="true" />
             {{ l.title || l.url }}
           </a>
         </div>
@@ -190,7 +190,7 @@ watch(
           :show="askDelete"
           preset="card"
           :title="unit.delete_stops === false ? t('edit.unregisterTitle') : t('edit.deleteTitle')"
-          style="max-width: 440px"
+          style="max-width: 27.5rem"
           @close="askDelete = false"
         >
           <p data-delete-text>
@@ -225,50 +225,50 @@ watch(
   display: inline-flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 4px 8px;
+  gap: 0.25rem 0.5rem;
 }
 .links {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px 14px;
-  margin-top: -8px;
+  gap: 0.25rem 0.875rem;
+  margin-top: -0.5rem;
 }
 .link {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 0.25rem;
   font-size: var(--fs-sm);
 }
 .notes {
-  padding: 12px 20px;
+  padding: 0.75rem 1.25rem;
   font-size: var(--fs-sm);
   color: var(--text-2);
 }
 .restart {
-  padding: 10px 20px;
+  padding: 0.625rem 1.25rem;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 0.75rem;
   flex-wrap: wrap;
 }
 .grid {
   display: grid;
-  grid-template-columns: minmax(0, 2fr) minmax(260px, 1fr);
+  grid-template-columns: minmax(0, 2fr) minmax(16.25rem, 1fr);
   gap: var(--card-gap);
   align-items: start;
 }
 .source-body {
-  padding: 4px 18px 14px;
+  padding: 0.25rem 1.125rem 0.875rem;
 }
-@media (max-width: 899px) {
+@media (max-width: 56.1875em) {
   .grid {
     grid-template-columns: minmax(0, 1fr);
   }
 }
-@media (max-width: 767px) {
+@media (max-width: 47.9375em) {
   .detail {
-    gap: 14px;
+    gap: 0.875rem;
   }
 }
 </style>

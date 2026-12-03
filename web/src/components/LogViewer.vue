@@ -10,6 +10,7 @@ import { useI18n } from 'vue-i18n'
 import { useLogsStore } from '@/stores/logs'
 import type { LogLine } from '@/api/types'
 import { ansiClasses, parseAnsi, stripAnsi, type AnsiSegment } from '@/utils/ansi'
+import { remPx } from '@/utils/rem'
 
 const props = defineProps<{ unitId: string }>()
 const store = useLogsStore()
@@ -94,7 +95,14 @@ onBeforeUnmount(() => store.stop(props.unitId))
         <span v-if="st.unavailable?.detail" class="detail mono">{{ st.unavailable.detail }}</span>
       </div>
       <div v-else-if="rows.length === 0" class="empty">{{ t('logs.empty') }}</div>
-      <NVirtualList v-else ref="list" class="viewport mono" :items="rows" :item-size="22" key-field="key">
+      <NVirtualList
+        v-else
+        ref="list"
+        class="viewport mono"
+        :items="rows"
+        :item-size="remPx(1.375)"
+        key-field="key"
+      >
         <template #default="{ item }">
           <div v-if="item.gap" class="line gap" data-log-gap>{{ t('logs.gap') }}</div>
           <div v-else class="line" :class="{ err: item.error }" :data-log-error="item.error ? '' : undefined">
@@ -120,12 +128,12 @@ onBeforeUnmount(() => store.stop(props.unitId))
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
-  padding: 8px 12px;
+  gap: 0.5rem;
+  padding: 0.5rem 0.75rem;
   border-bottom: 1px solid var(--line);
 }
 .filter {
-  width: 200px;
+  width: 12.5rem;
 }
 .count {
   font-size: var(--fs-xs);
@@ -134,7 +142,7 @@ onBeforeUnmount(() => store.stop(props.unitId))
 .follow {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 0.375rem;
   margin-left: auto;
   font-size: var(--fs-sm);
   color: var(--text-2);
@@ -144,8 +152,8 @@ onBeforeUnmount(() => store.stop(props.unitId))
   color: var(--terminal-text);
 }
 .viewport {
-  height: 320px;
-  font-size: 12.5px;
+  height: 20rem;
+  font-size: 0.78125rem;
   background: transparent;
 }
 .viewport :deep(.n-scrollbar-rail) {
@@ -153,10 +161,10 @@ onBeforeUnmount(() => store.stop(props.unitId))
 }
 .line {
   display: flex;
-  gap: 14px;
-  height: 22px;
-  padding: 0 16px;
-  line-height: 22px;
+  gap: 0.875rem;
+  height: 1.375rem;
+  padding: 0 1rem;
+  line-height: 1.375rem;
   white-space: pre;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -175,8 +183,8 @@ onBeforeUnmount(() => store.stop(props.unitId))
 }
 .unavailable {
   flex-direction: column;
-  gap: 6px;
-  padding: 0 24px;
+  gap: 0.375rem;
+  padding: 0 1.5rem;
   text-align: center;
 }
 .unavailable .detail {
@@ -193,11 +201,11 @@ onBeforeUnmount(() => store.stop(props.unitId))
   display: flex;
   align-items: center;
   justify-content: center;
-  height: 320px;
+  height: 20rem;
   color: var(--terminal-dim);
   font-size: var(--fs-sm);
 }
-@media (max-width: 767px) {
+@media (max-width: 47.9375em) {
   .filter {
     width: 100%;
   }

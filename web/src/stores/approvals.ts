@@ -15,7 +15,11 @@ import { useUnitsStore } from './units'
 export const useApprovalsStore = defineStore('approvals', () => {
   const pending = ref(0)
   const items = ref<Approval[]>([])
-  const nextCursor = ref<string | undefined>()
+  /** Tickets with the current filter; the page shown is offset/limit (SPEC-0010). */
+  const total = ref(0)
+  const newCount = ref(0)
+  const offset = ref(0)
+  const limit = ref(50)
   /** The state filter of the list ('' is every state). */
   const filter = ref<string>('pending')
   const loaded = ref(false)
@@ -37,12 +41,15 @@ export const useApprovalsStore = defineStore('approvals', () => {
   }
 
   /** The list with the current filter. */
-  async function load(): Promise<void> {
+  async function load(o = offset.value, l = limit.value): Promise<void> {
+    offset.value = o
+    limit.value = l
     loading.value = true
     try {
-      const page = await api.listApprovals({ state: filter.value || undefined, limit: 50 })
+      const page = await api.listApprovals({ state: filter.value || undefined, offset: o, limit: l })
       items.value = page.items
-      nextCursor.value = page.next_cursor
+      total.value = page.total
+      newCount.value = 0
       pending.value = page.counts.pending
       error.value = null
       loaded.value = true
@@ -53,21 +60,21 @@ export const useApprovalsStore = defineStore('approvals', () => {
     }
   }
 
-  async function loadMore(): Promise<void> {
-    if (!nextCursor.value) return
-    const page = await api.listApprovals({
-      state: filter.value || undefined,
-      limit: 50,
-      cursor: nextCursor.value,
-    })
-    items.value = [...items.value, ...page.items]
-    nextCursor.value = page.next_cursor
+  /** On a later page: how many tickets arrived since it was loaded. */
+  async function countNew(): Promise<void> {
+    try {
+      const page = await api.listApprovals({ state: filter.value || undefined, offset: 0, limit: 1 })
+      newCount.value = Math.max(0, page.total - total.value)
+      pending.value = page.counts.pending
+    } catch {
+      // The next event tries again.
+    }
   }
 
   async function setFilter(state: string): Promise<void> {
     filter.value = state
     loaded.value = false
-    await load()
+    await load(0)
   }
 
   async function fetchOne(id: string): Promise<void> {
@@ -96,7 +103,7 @@ export const useApprovalsStore = defineStore('approvals', () => {
     if (timer) clearTimeout(timer)
     timer = setTimeout(() => {
       void loadCount()
-      if (loaded.value) void load()
+      if (loaded.value) void (offset.value === 0 ? load() : countNew())
     }, 200)
     if (id && byId.value[id]) void fetchOne(id).catch(() => {})
   }
@@ -135,7 +142,10 @@ export const useApprovalsStore = defineStore('approvals', () => {
   return {
     pending,
     items,
-    nextCursor,
+    total,
+    newCount,
+    offset,
+    limit,
     filter,
     loaded,
     loading,
@@ -143,7 +153,6 @@ export const useApprovalsStore = defineStore('approvals', () => {
     byId,
     loadCount,
     load,
-    loadMore,
     setFilter,
     fetchOne,
     approve,

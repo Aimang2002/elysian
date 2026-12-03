@@ -42,7 +42,12 @@ function stateText(u: UnitView): string {
 <template>
   <Card tone="warn" aria-labelledby="access-title" data-access-board :data-access-level="level">
     <CardHead code="ACCESS" tone="warn" :title="t('access.title')" title-id="access-title">
-      <NIcon :component="LockClosedOutline" :size="15" :aria-label="t('access.locked')" data-access-lock />
+      <NIcon
+        :component="LockClosedOutline"
+        size="0.9375rem"
+        :aria-label="t('access.locked')"
+        data-access-lock
+      />
       <span class="level" data-access-level-label>{{ t(`access.levels.${level}`) }}</span>
     </CardHead>
     <p class="hint">{{ t('access.hint') }}</p>
@@ -77,7 +82,7 @@ function stateText(u: UnitView): string {
 <style scoped>
 .hint {
   margin: 0;
-  padding: 0 20px 8px;
+  padding: 0 1.25rem 0.5rem;
   font-size: var(--fs-xs);
   color: var(--text-3);
 }
@@ -87,10 +92,10 @@ function stateText(u: UnitView): string {
 }
 .row {
   display: grid;
-  grid-template-columns: 8px 1fr auto auto;
+  grid-template-columns: 0.5rem 1fr auto auto;
   align-items: center;
-  gap: 12px;
-  padding: 10px 20px;
+  gap: 0.75rem;
+  padding: 0.625rem 1.25rem;
   border-top: 1px solid var(--line);
 }
 .who {
@@ -119,11 +124,11 @@ function stateText(u: UnitView): string {
   color: var(--text-3);
 }
 .foot {
-  padding-top: 6px;
+  padding-top: 0.375rem;
 }
-@media (max-width: 767px) {
+@media (max-width: 47.9375em) {
   .row {
-    grid-template-columns: 8px 1fr auto;
+    grid-template-columns: 0.5rem 1fr auto;
   }
   .state {
     grid-column: 2 / -1;

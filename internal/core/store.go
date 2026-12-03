@@ -80,12 +80,18 @@ type EventQuery struct {
 	BeforeID uint64
 	Desc     bool
 	Limit    int
+	// Offset skips that many matching events (page by number, SPEC-0010);
+	// it is used instead of AfterID/BeforeID, never with them.
+	Offset int
 }
 
 // EventLog persists events.
 type EventLog interface {
 	AppendEvents(ctx context.Context, events []Event) error
 	ListEvents(ctx context.Context, q EventQuery) ([]Event, error)
+	// CountEvents counts the events matching q's Unit and Types; the
+	// paging fields (AfterID, BeforeID, Offset, Limit) are ignored.
+	CountEvents(ctx context.Context, q EventQuery) (int, error)
 	LastEventID(ctx context.Context) (uint64, error)
 }
 
@@ -97,6 +103,9 @@ type JobQuery struct {
 	BeforeCreated time.Time
 	BeforeID      string
 	Limit         int
+	// Offset skips that many matching jobs (page by number, SPEC-0010);
+	// it is used instead of BeforeCreated/BeforeID, never with them.
+	Offset int
 }
 
 // IdempotencyRecord binds an idempotency key to the job it created.
@@ -113,6 +122,9 @@ type JobStore interface {
 	SaveJob(ctx context.Context, j *Job) error
 	GetJob(ctx context.Context, id string) (*Job, error)
 	ListJobs(ctx context.Context, q JobQuery) ([]*Job, error)
+	// CountJobs counts the jobs matching q's Unit and States; the paging
+	// fields are ignored.
+	CountJobs(ctx context.Context, q JobQuery) (int, error)
 	// ReserveIdempotencyKey atomically stores rec unless a live record for
 	// the same principal and key exists, in which case that record is
 	// returned with created=false.
@@ -150,12 +162,18 @@ type AuditQuery struct {
 	Chain    string
 	BeforeID int64
 	Limit    int
+	// Offset skips that many matching records (page by number,
+	// SPEC-0010); it is used instead of BeforeID, never with it.
+	Offset int
 }
 
 // AuditLog persists audit records.
 type AuditLog interface {
 	AppendAudit(ctx context.Context, e AuditEntry) error
 	ListAudit(ctx context.Context, q AuditQuery) ([]AuditEntry, error)
+	// CountAudit counts the records matching q's filters; the paging
+	// fields (BeforeID, Offset, Limit) are ignored.
+	CountAudit(ctx context.Context, q AuditQuery) (int, error)
 }
 
 // BootUnit records how a unit came up during a boot session.

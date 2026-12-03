@@ -14,7 +14,16 @@ import { useI18n } from 'vue-i18n'
 import { useTheme } from '@/theme/useTheme'
 import { HOST_TICKS, axisValue, formatValue, stack, type HostRange, type HostUnit } from '@/utils/host'
 
-import { clock, isolatedIndices, niceMax, timeSplits } from './chart'
+import {
+  CHART_HEIGHT,
+  CHART_HEIGHT_PX,
+  canvasPx,
+  clock,
+  isolatedIndices,
+  niceMax,
+  timeSplits,
+  type ChartSize,
+} from './chart'
 
 export interface ChartLine {
   key: string
@@ -34,11 +43,12 @@ const props = withDefaults(
     label: string
     range?: HostRange
     stacked?: boolean
-    height?: number
+    /** Height: a --chart-h token (clamp of rem and window height). */
+    size?: ChartSize
     /** What to say while there is no value at all ("采集中", "暂无数据"). */
     emptyText?: string
   }>(),
-  { range: '1h', stacked: false, height: 200, emptyText: '' },
+  { range: '1h', stacked: false, size: 'md', emptyText: '' },
 )
 const { t } = useI18n()
 const { mode } = useTheme()
@@ -113,8 +123,14 @@ function yMax(max: number): number {
   return props.unit === 'percent' && max <= 100 ? Math.min(top, 100) : top
 }
 
+/** The plot's height in px: its box (sized by the --chart-h tokens), before layout the default. */
+function plotHeight(): number {
+  const h = Math.floor(host.value?.clientHeight ?? 0)
+  return h > 0 ? h : CHART_HEIGHT_PX[props.size]
+}
+
 function options(width: number): uPlot.Options {
-  const font = '11px "JetBrains Mono", ui-monospace, monospace'
+  const font = `${canvasPx(0.6875)}px "JetBrains Mono", ui-monospace, monospace`
   const lines = props.lines
   const series: uPlot.Series[] = [{}]
   lines.forEach((l, i) => {
@@ -150,9 +166,9 @@ function options(width: number): uPlot.Options {
   const step = HOST_TICKS[props.range].step
   return {
     width,
-    height: props.height,
+    height: plotHeight(),
     legend: { show: false },
-    padding: [12, 8, 0, 0],
+    padding: [canvasPx(0.75), canvasPx(0.5), 0, 0],
     cursor: {
       x: true,
       y: false,
@@ -170,8 +186,8 @@ function options(width: number): uPlot.Options {
         stroke: () => colors.text!,
         grid: { show: false },
         ticks: { show: false },
-        size: 26,
-        gap: 4,
+        size: canvasPx(1.625),
+        gap: canvasPx(0.25),
         splits: (_u, _i, min, max) =>
           timeSplits(min, max, step, new Date(min * 1000).getTimezoneOffset() * -60),
         values: (_u, splits) =>
@@ -182,8 +198,8 @@ function options(width: number): uPlot.Options {
         stroke: () => colors.text!,
         grid: { stroke: () => colors.grid!, width: 1 },
         ticks: { show: false },
-        size: 54,
-        gap: 6,
+        size: canvasPx(3.375),
+        gap: canvasPx(0.375),
         splits: (_u, _i, _min, max) => [0, max / 4, max / 2, (max * 3) / 4, max],
         values: (_u, splits) => splits.map((s) => axisValue(s, props.unit)),
       },
@@ -272,7 +288,8 @@ onMounted(() => {
     observer = new ResizeObserver((entries) => {
       const w = Math.floor(entries[0]?.contentRect.width ?? 0)
       if (w <= 0) return
-      if (plot) plot.setSize({ width: w, height: props.height })
+      const h = Math.floor(entries[0]?.contentRect.height ?? 0)
+      if (plot) plot.setSize({ width: w, height: h > 0 ? h : plotHeight() })
       else build()
     })
     observer.observe(host.value)
@@ -325,8 +342,8 @@ onBeforeUnmount(() => {
         <span class="swatch" :class="l.color === 'ref' ? 'ref' : `c${l.color}`" />{{ l.label }}
       </li>
     </ul>
-    <div v-show="hasData" ref="host" class="plot" :style="{ height: `${height}px` }" />
-    <p v-if="!hasData" class="nodata" :style="{ minHeight: `${height}px` }" data-chart-empty>
+    <div v-show="hasData" ref="host" class="plot" :style="{ height: CHART_HEIGHT[size] }" />
+    <p v-if="!hasData" class="nodata" :style="{ minHeight: CHART_HEIGHT[size] }" data-chart-empty>
       {{ emptyText || t('chart.noData') }}
     </p>
     <div
@@ -356,8 +373,8 @@ onBeforeUnmount(() => {
 .legend {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px 14px;
-  margin: 0 0 6px;
+  gap: 0.25rem 0.875rem;
+  margin: 0 0 0.375rem;
   padding: 0;
   list-style: none;
   font-size: var(--fs-xs);
@@ -366,11 +383,11 @@ onBeforeUnmount(() => {
 .legend li {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 0.375rem;
 }
 .swatch {
-  width: 12px;
-  height: 3px;
+  width: 0.75rem;
+  height: 0.1875rem;
   border-radius: 2px;
 }
 .swatch.c1 {
@@ -394,7 +411,7 @@ onBeforeUnmount(() => {
   align-items: center;
   justify-content: center;
   margin: 0;
-  padding: 0 16px;
+  padding: 0 1rem;
   text-align: center;
   font-size: var(--fs-sm);
   color: var(--text-3);
@@ -459,7 +476,7 @@ onBeforeUnmount(() => {
   display: flex;
   flex-direction: column;
   gap: 2px;
-  padding: 6px 10px;
+  padding: 0.375rem 0.625rem;
   border: 1px solid var(--line-2);
   border-radius: var(--r-md);
   background: var(--pop);
@@ -468,10 +485,10 @@ onBeforeUnmount(() => {
   font-size: var(--fs-xs);
   white-space: nowrap;
   pointer-events: none;
-  transform: translate(12px, -110%);
+  transform: translate(0.75rem, -110%);
 }
 .tip.flip {
-  transform: translate(calc(-100% - 12px), -110%);
+  transform: translate(calc(-100% - 0.75rem), -110%);
 }
 .tip-time {
   color: var(--text-3);
@@ -480,11 +497,11 @@ onBeforeUnmount(() => {
 .tip-row {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 0.375rem;
 }
 .dot {
-  width: 8px;
-  height: 8px;
+  width: 0.5rem;
+  height: 0.5rem;
   border-radius: 50%;
 }
 .tip-label {
@@ -492,7 +509,7 @@ onBeforeUnmount(() => {
 }
 .tip-value {
   margin-left: auto;
-  padding-left: 10px;
+  padding-left: 0.625rem;
   font-family: var(--font-mono);
   font-weight: 600;
 }

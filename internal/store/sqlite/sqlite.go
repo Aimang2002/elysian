@@ -20,6 +20,11 @@ import (
 	_ "modernc.org/sqlite" // database/sql driver "sqlite"
 )
 
+// maxListLimit bounds one list query. The API pages by at most 200
+// (SPEC-0010); callers that need every row to filter them (visibility)
+// ask for up to this many.
+const maxListLimit = 100000
+
 // Store is the SQLite state store. It is safe for concurrent use.
 type Store struct {
 	db    *sql.DB
@@ -175,13 +180,10 @@ func (s *Store) AppendEvents(ctx context.Context, events []core.Event) error {
 }
 
 // ListEvents implements core.EventLog. Events are returned in id order.
-func (s *Store) ListEvents(ctx context.Context, q core.EventQuery) ([]core.Event, error) {
-	where := []string{"id > ?"}
-	args := []any{int64(q.AfterID)}
-	if q.BeforeID > 0 {
-		where = append(where, "id < ?")
-		args = append(args, int64(q.BeforeID))
-	}
+// eventFilter is the WHERE part of an event query for its Unit and Types.
+func eventFilter(q core.EventQuery) ([]string, []any) {
+	var where []string
+	var args []any
 	if !q.Unit.IsZero() {
 		where = append(where, "unit = ?")
 		args = append(args, q.Unit.String())
@@ -194,16 +196,42 @@ func (s *Store) ListEvents(ctx context.Context, q core.EventQuery) ([]core.Event
 		}
 		where = append(where, "type IN ("+strings.Join(ph, ",")+")")
 	}
+	return where, args
+}
+
+// CountEvents implements core.EventLog.
+func (s *Store) CountEvents(ctx context.Context, q core.EventQuery) (int, error) {
+	where, args := eventFilter(q)
+	sqlq := `SELECT COUNT(*) FROM events`
+	if len(where) > 0 {
+		sqlq += " WHERE " + strings.Join(where, " AND ")
+	}
+	var n int
+	if err := s.db.QueryRowContext(ctx, sqlq, args...).Scan(&n); err != nil {
+		return 0, fmt.Errorf("count events: %w", err)
+	}
+	return n, nil
+}
+
+func (s *Store) ListEvents(ctx context.Context, q core.EventQuery) ([]core.Event, error) {
+	where := []string{"id > ?"}
+	args := []any{int64(q.AfterID)}
+	if q.BeforeID > 0 {
+		where = append(where, "id < ?")
+		args = append(args, int64(q.BeforeID))
+	}
+	fw, fa := eventFilter(q)
+	where, args = append(where, fw...), append(args, fa...)
 	limit := q.Limit
 	if limit <= 0 || limit > 10000 {
 		limit = 1000
 	}
-	args = append(args, limit)
+	args = append(args, limit, max(q.Offset, 0))
 	order := "ASC"
 	if q.Desc {
 		order = "DESC"
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT id, type, version, time, unit, job_id, actor, data FROM events WHERE `+strings.Join(where, " AND ")+` ORDER BY id `+order+` LIMIT ?`, args...)
+	rows, err := s.db.QueryContext(ctx, `SELECT id, type, version, time, unit, job_id, actor, data FROM events WHERE `+strings.Join(where, " AND ")+` ORDER BY id `+order+` LIMIT ? OFFSET ?`, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list events: %w", err)
 	}
@@ -289,7 +317,8 @@ func (s *Store) GetJob(ctx context.Context, id string) (*core.Job, error) {
 }
 
 // ListJobs implements core.JobStore, newest first.
-func (s *Store) ListJobs(ctx context.Context, q core.JobQuery) ([]*core.Job, error) {
+// jobFilter is the WHERE part of a job query for its Unit and States.
+func jobFilter(q core.JobQuery) ([]string, []any) {
 	var where []string
 	var args []any
 	if !q.Unit.IsZero() {
@@ -304,6 +333,25 @@ func (s *Store) ListJobs(ctx context.Context, q core.JobQuery) ([]*core.Job, err
 		}
 		where = append(where, "state IN ("+strings.Join(ph, ",")+")")
 	}
+	return where, args
+}
+
+// CountJobs implements core.JobStore.
+func (s *Store) CountJobs(ctx context.Context, q core.JobQuery) (int, error) {
+	where, args := jobFilter(q)
+	sqlq := `SELECT COUNT(*) FROM jobs`
+	if len(where) > 0 {
+		sqlq += " WHERE " + strings.Join(where, " AND ")
+	}
+	var n int
+	if err := s.db.QueryRowContext(ctx, sqlq, args...).Scan(&n); err != nil {
+		return 0, fmt.Errorf("count jobs: %w", err)
+	}
+	return n, nil
+}
+
+func (s *Store) ListJobs(ctx context.Context, q core.JobQuery) ([]*core.Job, error) {
+	where, args := jobFilter(q)
 	if !q.BeforeCreated.IsZero() {
 		where = append(where, "(created_at < ? OR (created_at = ? AND id < ?))")
 		c := ts(q.BeforeCreated)
@@ -314,11 +362,11 @@ func (s *Store) ListJobs(ctx context.Context, q core.JobQuery) ([]*core.Job, err
 		sqlq += " WHERE " + strings.Join(where, " AND ")
 	}
 	limit := q.Limit
-	if limit <= 0 || limit > 1000 {
+	if limit <= 0 || limit > maxListLimit {
 		limit = 100
 	}
-	sqlq += " ORDER BY created_at DESC, id DESC LIMIT ?"
-	args = append(args, limit)
+	sqlq += " ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?"
+	args = append(args, limit, max(q.Offset, 0))
 	rows, err := s.db.QueryContext(ctx, sqlq, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list jobs: %w", err)
@@ -422,7 +470,38 @@ func (s *Store) AppendAudit(ctx context.Context, e core.AuditEntry) error {
 }
 
 // ListAudit implements core.AuditLog, newest first.
+// CountAudit implements core.AuditLog.
+func (s *Store) CountAudit(ctx context.Context, q core.AuditQuery) (int, error) {
+	q.BeforeID = 0
+	where, args := auditFilter(q)
+	sqlq := `SELECT COUNT(*) FROM audit`
+	if len(where) > 0 {
+		sqlq += " WHERE " + strings.Join(where, " AND ")
+	}
+	var n int
+	if err := s.db.QueryRowContext(ctx, sqlq, args...).Scan(&n); err != nil {
+		return 0, fmt.Errorf("count audit: %w", err)
+	}
+	return n, nil
+}
+
 func (s *Store) ListAudit(ctx context.Context, q core.AuditQuery) ([]core.AuditEntry, error) {
+	where, args := auditFilter(q)
+	sqlq := `SELECT id, time, principal_kind, principal_id, principal_name, action, targets, reason, decision, result, job_id, request_id, details, chain FROM audit`
+	if len(where) > 0 {
+		sqlq += " WHERE " + strings.Join(where, " AND ")
+	}
+	limit := q.Limit
+	if limit <= 0 || limit > maxListLimit {
+		limit = 100
+	}
+	sqlq += " ORDER BY id DESC LIMIT ? OFFSET ?"
+	args = append(args, limit, max(q.Offset, 0))
+	return s.scanAudit(ctx, sqlq, args)
+}
+
+// auditFilter is the WHERE part of an audit query (filters and BeforeID).
+func auditFilter(q core.AuditQuery) ([]string, []any) {
 	var where []string
 	var args []any
 	if q.PrincipalID != "" {
@@ -448,16 +527,10 @@ func (s *Store) ListAudit(ctx context.Context, q core.AuditQuery) ([]core.AuditE
 		esc := strings.NewReplacer(`\`, `\\`, "%", `\%`, "_", `\_`).Replace(q.Chain)
 		args = append(args, "%|"+esc+"|%", q.Chain)
 	}
-	sqlq := `SELECT id, time, principal_kind, principal_id, principal_name, action, targets, reason, decision, result, job_id, request_id, details, chain FROM audit`
-	if len(where) > 0 {
-		sqlq += " WHERE " + strings.Join(where, " AND ")
-	}
-	limit := q.Limit
-	if limit <= 0 || limit > 1000 {
-		limit = 100
-	}
-	sqlq += " ORDER BY id DESC LIMIT ?"
-	args = append(args, limit)
+	return where, args
+}
+
+func (s *Store) scanAudit(ctx context.Context, sqlq string, args []any) ([]core.AuditEntry, error) {
 	rows, err := s.db.QueryContext(ctx, sqlq, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list audit: %w", err)
@@ -628,7 +701,7 @@ func (s *Store) LatestBoot(ctx context.Context) (*core.BootSession, error) {
 
 // ListBoots implements core.BootStore, newest first.
 func (s *Store) ListBoots(ctx context.Context, limit int) ([]core.BootSession, error) {
-	if limit <= 0 || limit > 1000 {
+	if limit <= 0 || limit > maxListLimit {
 		limit = 50
 	}
 	return s.scanBoots(ctx, `SELECT id, started_at, detected_at, settled_at, extra FROM boots ORDER BY detected_at DESC LIMIT ?`, limit)

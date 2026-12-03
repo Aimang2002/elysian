@@ -135,15 +135,15 @@ async function submit(): Promise<void> {
 
 <style scoped>
 .adopt-dialog {
-  width: min(92vw, 480px);
+  width: min(92vw, 30rem);
 }
 .note {
-  margin: -8px 0 12px;
-  font-size: 13px;
+  margin: -0.5rem 0 0.75rem;
+  font-size: var(--fs-sm);
 }
 .footer {
   display: flex;
   justify-content: flex-end;
-  gap: 8px;
+  gap: 0.5rem;
 }
 </style>

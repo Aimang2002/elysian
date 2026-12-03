@@ -95,6 +95,7 @@ func (m *memLog) AppendEvents(_ context.Context, evs []core.Event) error {
 }
 func (m *memLog) ListEvents(context.Context, core.EventQuery) ([]core.Event, error) { return nil, nil }
 func (m *memLog) LastEventID(context.Context) (uint64, error)                       { return 0, nil }
+func (m *memLog) CountEvents(context.Context, core.EventQuery) (int, error)         { return 0, nil }
 
 func TestRecorderPersistsAndFlushesOnStop(t *testing.T) {
 	b := NewBus(core.SystemClock{}, 0, nil)

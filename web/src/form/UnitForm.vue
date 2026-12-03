@@ -71,12 +71,12 @@ const leftovers = computed(() => unclaimed(props.errors, claimed.value))
   margin-bottom: var(--card-gap);
 }
 .leftovers-body {
-  padding: 12px 20px;
+  padding: 0.75rem 1.25rem;
   font-size: var(--fs-sm);
 }
 .leftovers ul {
-  margin: 4px 0 0;
-  padding-left: 18px;
+  margin: 0.25rem 0 0;
+  padding-left: 1.125rem;
   font-size: var(--fs-xs);
 }
 </style>

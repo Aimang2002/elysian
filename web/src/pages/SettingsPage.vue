@@ -32,6 +32,7 @@ import ConfirmPop from '@/ui/ConfirmPop.vue'
 import PageHead from '@/ui/PageHead.vue'
 import { errorMessage } from '@/utils/errors'
 import { formatTime } from '@/utils/format'
+import { remPx } from '@/utils/rem'
 
 const tokens = useTokensStore()
 const session = useSessionStore()
@@ -97,19 +98,19 @@ const columns = computed<DataTableColumns<Token>>(() => [
   {
     title: t('settings.tokenName'),
     key: 'name',
-    minWidth: 180,
+    minWidth: remPx(11.25),
     render: (tok) => [
       tok.name,
       ...(tok.kind === 'agent'
         ? [
-            h(NTag, { size: 'tiny', type: 'info', bordered: false, style: 'margin-left:6px' }, () =>
+            h(NTag, { size: 'tiny', type: 'info', bordered: false, style: 'margin-left:0.375rem' }, () =>
               t('settings.tokenKinds.agent'),
             ),
           ]
         : []),
       ...(tok.revoked_at
         ? [
-            h(NTag, { size: 'tiny', type: 'error', bordered: false, style: 'margin-left:6px' }, () =>
+            h(NTag, { size: 'tiny', type: 'error', bordered: false, style: 'margin-left:0.375rem' }, () =>
               t('settings.revoked'),
             ),
           ]
@@ -119,19 +120,19 @@ const columns = computed<DataTableColumns<Token>>(() => [
   {
     title: t('settings.template'),
     key: 'template',
-    width: 110,
+    width: remPx(6.875),
     render: (tok) => templateLabel(tok),
   },
   {
     title: t('settings.scope'),
     key: 'scope',
-    minWidth: 160,
+    minWidth: remPx(10),
     render: (tok) => scopeSummary(tok),
   },
   {
     title: t('settings.expiresAt'),
     key: 'expires_at',
-    width: 180,
+    width: remPx(11.25),
     render: (tok) => {
       if (tok.expires_at) return formatTime(tok.expires_at)
       return h(NTag, { size: 'tiny', type: 'warning', bordered: false }, () => t('settings.expirySuggested'))
@@ -140,7 +141,7 @@ const columns = computed<DataTableColumns<Token>>(() => [
   {
     title: t('settings.lastUsed'),
     key: 'last_used_at',
-    minWidth: 190,
+    minWidth: remPx(11.875),
     render: (tok) => {
       if (!tok.last_used_at) return t('time.never')
       const at = formatTime(tok.last_used_at)
@@ -150,13 +151,13 @@ const columns = computed<DataTableColumns<Token>>(() => [
   {
     title: t('settings.format'),
     key: 'format',
-    width: 100,
+    width: remPx(6.25),
     render: (tok) => t(`settings.formats.${tok.format}`),
   },
   {
     title: '',
     key: 'actions',
-    width: 90,
+    width: remPx(5.625),
     align: 'right',
     render: (tok) =>
       tok.revoked_at
@@ -245,7 +246,7 @@ onMounted(() => void tokens.load())
             :row-key="(tok: Token) => tok.id"
             size="small"
             :bordered="false"
-            :scroll-x="1080"
+            :scroll-x="remPx(67.5)"
           />
         </div>
       </StateView>
@@ -287,7 +288,7 @@ onMounted(() => void tokens.load())
       :show="secret !== null"
       preset="card"
       :title="t('settings.secretTitle')"
-      :style="{ width: 'min(520px, calc(100vw - 32px))' }"
+      :style="{ width: 'min(32.5rem, calc(100vw - 2rem))' }"
       @close="secret = null"
     >
       <p class="warn-note">{{ t('settings.secretHint') }}</p>
@@ -310,7 +311,7 @@ onMounted(() => void tokens.load())
   min-width: 0;
 }
 .pad {
-  padding: 14px 20px 18px;
+  padding: 0.875rem 1.25rem 1.125rem;
 }
 .hint {
   margin: 0;
@@ -318,32 +319,32 @@ onMounted(() => void tokens.load())
   color: var(--text-3);
 }
 .table {
-  padding: 0 8px 8px;
+  padding: 0 0.5rem 0.5rem;
 }
 .table :deep(.n-data-table-th) {
-  height: 40px;
+  height: 2.5rem;
   font-size: var(--fs-xs);
   white-space: nowrap;
 }
 .pw-form {
-  max-width: 360px;
+  max-width: 22.5rem;
 }
 .error {
-  margin: 0 0 12px;
+  margin: 0 0 0.75rem;
   font-size: var(--fs-sm);
   color: var(--danger);
 }
 .warn-note {
-  margin: 0 0 12px;
-  padding: 10px 12px;
+  margin: 0 0 0.75rem;
+  padding: 0.625rem 0.75rem;
   border: 1px solid var(--warn-line);
   border-radius: var(--r-md);
   background: var(--warn-soft);
   font-size: var(--fs-sm);
 }
-@media (max-width: 767px) {
+@media (max-width: 47.9375em) {
   .pad {
-    padding: 12px 16px 16px;
+    padding: 0.75rem 1rem 1rem;
   }
 }
 </style>

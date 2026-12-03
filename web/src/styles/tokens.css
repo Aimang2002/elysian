@@ -4,6 +4,13 @@
  * (styles/tokens.test.ts) keeps the two in step and fails on a colour
  * literal anywhere else under web/src (.vue and .ts files).
  *
+ * Sizes are relative (SPEC-0010): type, spacing, radii and control sizes in
+ * rem, so the whole page follows the browser's font size; at the default
+ * 16px root every value equals the old pixel value (1rem = 16px, so 13px is
+ * 0.8125rem). Breakpoints are in em (767px = 47.9375em). Only 1-2px borders,
+ * hairlines, shadow offsets and focus rings stay in px; scripts/check-px.mjs
+ * enforces this.
+ *
  * Night is the default; day is chosen by data-theme="light", or, while
  * <html> has no data-theme, by prefers-color-scheme.
  */
@@ -14,36 +21,42 @@
     -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei UI',
     'Microsoft YaHei', sans-serif;
   --font-mono: 'JetBrains Mono', ui-monospace, monospace;
-  --fs-mono-xs: 10.5px;
-  --fs-eyebrow: 11px;
-  --fs-xs: 12px;
-  --fs-sm: 13px;
-  --fs-md: 14px;
-  --fs-lg: 20px;
-  --fs-xl: 24px;
-  --fs-readout: 32px;
+  --fs-mono-xs: 0.65625rem; /* 10.5px */
+  --fs-eyebrow: 0.6875rem; /* 11px */
+  --fs-xs: 0.75rem; /* 12px */
+  --fs-sm: 0.8125rem; /* 13px */
+  --fs-md: 0.875rem; /* 14px */
+  --fs-lg: 1.25rem; /* 20px */
+  --fs-xl: 1.5rem; /* 24px */
+  --fs-readout: 2rem; /* 32px */
 
   /* Size, spacing, radius */
-  --space: 4px;
-  --page-pad: 24px;
-  --card-gap: 20px;
-  --r-sm: 6px;
-  --r-md: 10px;
-  --r-lg: 14px;
-  --r-pill: 999px;
-  --control-h: 36px;
-  --topbar-h: 56px;
-  --sidebar-w: 232px;
-  --content-max: 1340px;
+  --space: 0.25rem; /* 4px */
+  --page-pad: 1.5rem; /* 24px */
+  --card-gap: 1.25rem; /* 20px */
+  --r-sm: 0.375rem; /* 6px */
+  --r-md: 0.625rem; /* 10px */
+  --r-lg: 0.875rem; /* 14px */
+  --r-pill: 62.4375rem; /* 999px */
+  --control-h: 2.25rem; /* 36px */
+  --topbar-h: 3.5rem; /* 56px */
+  --sidebar-w: 14.5rem; /* 232px */
+  --content-max: 83.75rem; /* 1340px */
+  /* Chart heights (clamp: min, preferred, max). Windows up to 1000px tall
+     get the old pixel height; taller windows get taller charts, up to 1.6
+     times that. */
+  --chart-h: clamp(12.5rem, 20vh, 20rem); /* 200px */
+  --chart-h-sm: clamp(9.375rem, 15vh, 15rem); /* 150px */
+  --chart-h-xs: clamp(8.75rem, 14vh, 14rem); /* 140px */
   --ease: 140ms ease-out;
 }
 
-/* Phone: 52px top bar, 40px controls, 16px page padding. */
-@media (max-width: 767px) {
+/* Phone (below 768px): 52px top bar, 40px controls, 16px page padding. */
+@media (max-width: 47.9375em) {
   :root {
-    --page-pad: 16px;
-    --control-h: 40px;
-    --topbar-h: 52px;
+    --page-pad: 1rem;
+    --control-h: 2.5rem;
+    --topbar-h: 3.25rem;
   }
 }
 

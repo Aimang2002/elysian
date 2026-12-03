@@ -1,31 +1,36 @@
 <script setup lang="ts">
 // Every boot session, newest first, with its conclusion.
-import { NButton, NDataTable, NTag, type DataTableColumns } from 'naive-ui'
-import { computed, h, onMounted, ref } from 'vue'
+import { NDataTable, NTag, type DataTableColumns } from 'naive-ui'
+import { computed, h, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { RouterLink } from 'vue-router'
 
 import { api } from '@/api/client'
 import type { BootSession } from '@/api/types'
+import Pager from '@/components/Pager.vue'
 import StateView from '@/components/StateView.vue'
 import { usePhone } from '@/composables/useNarrow'
+import { usePager } from '@/composables/usePager'
 import { navCrumb } from '@/shell/nav'
 import Card from '@/ui/Card.vue'
 import PageHead from '@/ui/PageHead.vue'
 import { formatDuration, formatTime } from '@/utils/format'
+import { remPx } from '@/utils/rem'
 
 const { t } = useI18n()
 const narrow = usePhone()
 const items = ref<BootSession[]>([])
-const next = ref<string | undefined>()
+const total = ref(0)
+const { page, size, offset, go, setSize, clamp } = usePager('boots')
 const loading = ref(true)
 const error = ref<unknown>(null)
 
 async function load(): Promise<void> {
   try {
-    const page = await api.listBoots()
-    items.value = page.items
-    next.value = page.next_cursor
+    const res = await api.listBoots({ offset: offset.value, limit: size.value })
+    items.value = res.items
+    total.value = res.total
+    clamp(res.total)
     error.value = null
   } catch (e) {
     error.value = e
@@ -33,11 +38,7 @@ async function load(): Promise<void> {
     loading.value = false
   }
 }
-async function more(): Promise<void> {
-  const page = await api.listBoots(next.value)
-  items.value = [...items.value, ...page.items]
-  next.value = page.next_cursor
-}
+watch([offset, size], () => void load())
 
 function result(b: BootSession): { text: string; tone: 'success' | 'error' | 'info' | 'default' } {
   if (!b.settled_at) {
@@ -57,14 +58,16 @@ const columns = computed<DataTableColumns<BootSession>>(() => [
   {
     title: t('bootRec.started'),
     key: 'started_at',
-    width: 220,
+    width: remPx(13.75),
     render: (b) =>
       h('span', { class: 'when' }, [
         h(RouterLink, { to: { name: 'boot', params: { id: b.id } }, 'data-boot-link': b.id }, () =>
           formatTime(b.started_at),
         ),
         b.simulated
-          ? h(NTag, { size: 'tiny', bordered: false, style: 'margin-left:6px' }, () => t('bootRec.simulated'))
+          ? h(NTag, { size: 'tiny', bordered: false, style: 'margin-left:0.375rem' }, () =>
+              t('bootRec.simulated'),
+            )
           : null,
       ]),
   },
@@ -113,7 +116,7 @@ onMounted(load)
           :bordered="false"
         />
       </Card>
-      <NButton v-if="next" class="more" @click="more">{{ t('common.loadMore') }}</NButton>
+      <Pager :total="total" :page="page" :size="size" @go="go" @size="setSize" />
     </StateView>
   </div>
 </template>
@@ -125,24 +128,21 @@ onMounted(load)
   gap: var(--card-gap);
   min-width: 0;
 }
-.more {
-  align-self: flex-start;
-}
 .table :deep(.n-data-table-th) {
-  height: 40px;
+  height: 2.5rem;
   font-size: var(--fs-xs);
 }
 .table :deep(.n-data-table-td) {
-  height: 52px;
-  padding: 8px 12px;
+  height: 3.25rem;
+  padding: 0.5rem 0.75rem;
 }
 .line {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px 10px;
-  min-height: 56px;
-  padding: 10px 16px;
+  gap: 0.375rem 0.625rem;
+  min-height: 3.5rem;
+  padding: 0.625rem 1rem;
   border-top: 1px solid var(--line);
   color: var(--text);
   text-decoration: none;

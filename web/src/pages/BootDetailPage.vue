@@ -177,7 +177,7 @@ onBeforeUnmount(() => stop?.())
 }
 .verdict-text {
   margin: 0;
-  padding: 16px 20px;
+  padding: 1rem 1.25rem;
   font-size: var(--fs-md);
   font-weight: 600;
 }
@@ -187,10 +187,10 @@ onBeforeUnmount(() => stop?.())
   color: var(--text-3);
 }
 .job {
-  margin-right: 8px;
+  margin-right: 0.5rem;
 }
 .row {
-  padding: 12px 20px;
+  padding: 0.75rem 1.25rem;
   border-bottom: 1px solid var(--line);
 }
 .row:last-child {
@@ -200,7 +200,7 @@ onBeforeUnmount(() => stop?.())
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: 0.5rem;
 }
 .name {
   color: var(--text);
@@ -214,16 +214,16 @@ onBeforeUnmount(() => stop?.())
 }
 .track {
   position: relative;
-  height: 6px;
-  margin-top: 8px;
-  border-radius: 3px;
+  height: 0.375rem;
+  margin-top: 0.5rem;
+  border-radius: 0.1875rem;
   background: var(--line);
 }
 .bar {
   position: absolute;
   top: 0;
   bottom: 0;
-  border-radius: 3px;
+  border-radius: 0.1875rem;
 }
 .bar-ready {
   background: var(--ok);
@@ -235,11 +235,11 @@ onBeforeUnmount(() => stop?.())
   background: var(--danger);
 }
 .reason {
-  margin-top: 4px;
+  margin-top: 0.25rem;
   font-size: var(--fs-xs);
 }
 .technical {
-  margin-top: 4px;
+  margin-top: 0.25rem;
 }
 .tech-text {
   margin: 0;
@@ -247,9 +247,9 @@ onBeforeUnmount(() => stop?.())
   white-space: pre-wrap;
   word-break: break-all;
 }
-@media (max-width: 767px) {
+@media (max-width: 47.9375em) {
   .row {
-    padding: 12px 16px;
+    padding: 0.75rem 1rem;
   }
   .times {
     margin-left: 0;

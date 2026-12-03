@@ -5,7 +5,7 @@
 // at the bottom. Updated by discovered.changed, never polled.
 import { NButton, NCheckbox, NCollapse, NCollapseItem, NDataTable, NTag, useMessage } from 'naive-ui'
 import type { DataTableColumns } from 'naive-ui'
-import { computed, h, onMounted, ref } from 'vue'
+import { computed, h, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute } from 'vue-router'
 
@@ -13,8 +13,10 @@ import { api } from '@/api/client'
 import type { Discovered } from '@/api/types'
 import AdoptDialog from '@/components/AdoptDialog.vue'
 import ObjectJobDialog from '@/components/ObjectJobDialog.vue'
+import Pager from '@/components/Pager.vue'
 import StateView from '@/components/StateView.vue'
 import { useNarrow, usePhone } from '@/composables/useNarrow'
+import { usePager } from '@/composables/usePager'
 import { navCrumb } from '@/shell/nav'
 import { useDiscoveryStore } from '@/stores/discovery'
 import Card from '@/ui/Card.vue'
@@ -23,18 +25,29 @@ import { errorMessage } from '@/utils/errors'
 import { formatTime } from '@/utils/format'
 import { statusReasonText } from '@/utils/messages'
 import { phaseTone } from '@/status/present'
+import { remPx } from '@/utils/rem'
 
 const store = useDiscoveryStore()
 // Phones get cards (like the unit list); below 1280px only the main
 // attribute columns are shown (the rest stay in the tooltip-free detail).
 const narrow = usePhone()
-const compact = useNarrow('(max-width: 1279px)')
+const compact = useNarrow('(max-width: 79.9375em)')
 const message = useMessage()
 const route = useRoute()
 const { t, te } = useI18n()
 
 const provider = computed(() => (typeof route.query.provider === 'string' ? route.query.provider : ''))
 const rows = computed(() => store.items.filter((d) => !provider.value || d.provider === provider.value))
+// Pages of the inbox (SPEC-0010): the store holds every object (the API
+// returns them all without paging parameters), so the list is paged here.
+const { page, size, offset, go, setSize, clamp } = usePager('inbox')
+const pageRows = computed(() => rows.value.slice(offset.value, offset.value + size.value))
+watch(
+  () => rows.value.length,
+  (n) => {
+    if (store.inbox) clamp(n)
+  },
+)
 const key = (d: { provider: string; name: string }) => `${d.provider}/${d.name}`
 
 // Attribute columns: the union of the keys present, known ones first.
@@ -71,11 +84,17 @@ function toggle(d: Discovered, on: boolean): void {
   else s.delete(key(d))
   selected.value = s
 }
+// "Select all" is the page shown; a selection made on other pages stays.
 const allSelected = computed(
-  () => rows.value.length > 0 && rows.value.every((d) => selected.value.has(key(d))),
+  () => pageRows.value.length > 0 && pageRows.value.every((d) => selected.value.has(key(d))),
 )
 function toggleAll(on: boolean): void {
-  selected.value = on ? new Set(rows.value.map(key)) : new Set()
+  const s = new Set(selected.value)
+  for (const d of pageRows.value) {
+    if (on) s.add(key(d))
+    else s.delete(key(d))
+  }
+  selected.value = s
 }
 
 const adopting = ref<Discovered | null>(null)
@@ -117,7 +136,7 @@ async function unignore(d: { provider: string; name: string }): Promise<void> {
 const columns = computed<DataTableColumns<Discovered>>(() => [
   {
     key: 'select',
-    width: 40,
+    width: remPx(2.5),
     title: () =>
       h(NCheckbox, {
         checked: allSelected.value,
@@ -134,11 +153,11 @@ const columns = computed<DataTableColumns<Discovered>>(() => [
   {
     key: 'name',
     title: t('inbox.name'),
-    minWidth: 200,
+    minWidth: remPx(12.5),
     // Below 1280px names wrap onto (at most) two lines instead of being
     // cut; the column then keeps its full width rather than giving it to
     // the attribute columns.
-    ...(compact.value ? { width: 220 } : {}),
+    ...(compact.value ? { width: remPx(13.75) } : {}),
     ellipsis: compact.value ? false : { tooltip: true },
     render: (d) =>
       h(
@@ -151,11 +170,11 @@ const columns = computed<DataTableColumns<Discovered>>(() => [
         d.name,
       ),
   },
-  { key: 'provider', title: t('inbox.source'), width: 76, render: (d) => providerLabel(d.provider) },
+  { key: 'provider', title: t('inbox.source'), width: remPx(4.75), render: (d) => providerLabel(d.provider) },
   {
     key: 'phase',
     title: t('inbox.state'),
-    width: 84,
+    width: remPx(5.25),
     render: (d) =>
       h(
         'span',
@@ -174,7 +193,7 @@ const columns = computed<DataTableColumns<Discovered>>(() => [
   {
     key: 'actions',
     title: '',
-    width: 172,
+    width: remPx(10.75),
     fixed: 'right' as const,
     render: (d) =>
       h('div', { class: 'row-actions' }, [
@@ -238,7 +257,7 @@ onMounted(() => void store.load())
     >
       <!-- Phones: one line per object (name, state, main attributes, actions). -->
       <Card v-if="narrow" class="cards">
-        <div v-for="d in rows" :key="key(d)" class="card" :data-inbox-card="d.name">
+        <div v-for="d in pageRows" :key="key(d)" class="card" :data-inbox-card="d.name">
           <div class="card-head">
             <NCheckbox
               :checked="selected.has(key(d))"
@@ -265,7 +284,7 @@ onMounted(() => void store.load())
       <Card v-else class="table">
         <NDataTable
           :columns="columns"
-          :data="rows"
+          :data="pageRows"
           :row-key="key"
           size="small"
           :scroll-x="scrollX"
@@ -273,6 +292,7 @@ onMounted(() => void store.load())
           class="inbox-table"
         />
       </Card>
+      <Pager :total="rows.length" :page="page" :size="size" @go="go" @size="setSize" />
     </StateView>
     <p v-if="store.inbox && rows.length === 0 && !store.unavailable.length" class="tone-muted">
       {{ t('inbox.emptyHint') }}
@@ -320,7 +340,7 @@ onMounted(() => void store.load())
   min-width: 0;
 }
 .notice {
-  padding: 14px 20px;
+  padding: 0.875rem 1.25rem;
   font-size: var(--fs-sm);
 }
 .notice p {
@@ -329,22 +349,22 @@ onMounted(() => void store.load())
 .batch-bar {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 0.5rem;
 }
 :deep(.row-actions) {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 0.5rem;
   white-space: nowrap;
 }
 .table :deep(.n-data-table-th) {
-  height: 40px;
+  height: 2.5rem;
   font-size: var(--fs-xs);
   white-space: nowrap;
 }
 .table :deep(.n-data-table-td) {
-  height: 52px;
-  padding: 8px 12px;
+  height: 3.25rem;
+  padding: 0.5rem 0.75rem;
   word-break: normal;
   overflow-wrap: normal;
 }
@@ -367,7 +387,7 @@ onMounted(() => void store.load())
   white-space: nowrap;
 }
 .card {
-  padding: 12px 16px;
+  padding: 0.75rem 1rem;
   border-top: 1px solid var(--line);
 }
 .card:first-child {
@@ -376,7 +396,7 @@ onMounted(() => void store.load())
 .card-head {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 0.5rem;
 }
 .card-head .one-line {
   flex: 1;
@@ -387,8 +407,8 @@ onMounted(() => void store.load())
 }
 .card-attr {
   display: flex;
-  gap: 8px;
-  margin-top: 4px;
+  gap: 0.5rem;
+  margin-top: 0.25rem;
   font-size: var(--fs-sm);
 }
 .card-attr .label {
@@ -397,25 +417,25 @@ onMounted(() => void store.load())
 }
 .card-actions {
   display: flex;
-  gap: 8px;
-  margin-top: 10px;
+  gap: 0.5rem;
+  margin-top: 0.625rem;
 }
 .card-actions > * {
   flex: 1;
-  height: 40px;
+  height: 2.5rem;
 }
 .small {
   font-size: var(--fs-xs);
 }
 .ignored {
-  padding: 0 12px;
+  padding: 0 0.75rem;
 }
 .ignored-row {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
-  padding: 6px 0;
+  gap: 0.5rem;
+  padding: 0.375rem 0;
 }
 .spacer {
   flex: 1;

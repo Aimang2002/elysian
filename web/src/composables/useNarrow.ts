@@ -1,7 +1,7 @@
 import { onBeforeUnmount, ref, type Ref } from 'vue'
 
 /** True on phone-width screens. */
-export function useNarrow(query = '(max-width: 720px)') {
+export function useNarrow(query = '(max-width: 45em)') {
   const mql = typeof window !== 'undefined' ? window.matchMedia(query) : null
   const narrow = ref(mql?.matches ?? false)
   const onChange = (e: MediaQueryListEvent) => (narrow.value = e.matches)
@@ -19,7 +19,7 @@ let phoneRef: Ref<boolean> | null = null
 export function usePhone(): Ref<boolean> {
   if (!phoneRef) {
     const mql =
-      typeof window !== 'undefined' && window.matchMedia ? window.matchMedia('(max-width: 767px)') : null
+      typeof window !== 'undefined' && window.matchMedia ? window.matchMedia('(max-width: 47.9375em)') : null
     phoneRef = ref(mql?.matches ?? false)
     mql?.addEventListener('change', (e) => {
       if (phoneRef) phoneRef.value = e.matches

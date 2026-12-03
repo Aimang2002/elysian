@@ -292,7 +292,7 @@ async function saveRoutes(): Promise<void> {
       :show="editing !== null"
       preset="card"
       :title="t('notify.editTitle')"
-      :style="{ width: 'min(520px, calc(100vw - 32px))' }"
+      :style="{ width: 'min(32.5rem, calc(100vw - 2rem))' }"
       @close="editing = null"
     >
       <NForm v-if="editing" label-placement="top" @submit.prevent>
@@ -342,34 +342,34 @@ async function saveRoutes(): Promise<void> {
 <style scoped>
 .pad {
   margin: 0;
-  padding: 12px 20px;
+  padding: 0.75rem 1.25rem;
 }
 .hint {
   font-size: var(--fs-sm);
   color: var(--text-3);
 }
 .note {
-  margin: 0 20px 12px;
+  margin: 0 1.25rem 0.75rem;
 }
 .channel {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 8px 16px;
-  padding: 12px 20px;
+  gap: 0.5rem 1rem;
+  padding: 0.75rem 1.25rem;
   border-top: 1px solid var(--line);
 }
 .who {
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 0.1875rem;
   min-width: 0;
 }
 .cname {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: 0.5rem;
   font-weight: 600;
 }
 .ctype {
@@ -381,7 +381,7 @@ async function saveRoutes(): Promise<void> {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 4px 10px;
+  gap: 0.25rem 0.625rem;
   font-size: var(--fs-sm);
 }
 .tone-ok {
@@ -404,7 +404,7 @@ async function saveRoutes(): Promise<void> {
 }
 .acts {
   display: flex;
-  gap: 6px;
+  gap: 0.375rem;
 }
 .row-end {
   display: flex;
@@ -412,7 +412,7 @@ async function saveRoutes(): Promise<void> {
   border-top: 1px solid var(--line);
 }
 .meta {
-  max-width: 640px;
+  max-width: 40rem;
 }
 .sub {
   border-top: 1px solid var(--line);
@@ -421,10 +421,10 @@ async function saveRoutes(): Promise<void> {
 }
 .route {
   display: grid;
-  grid-template-columns: 140px minmax(0, 1fr) minmax(200px, 320px);
+  grid-template-columns: 8.75rem minmax(0, 1fr) minmax(12.5rem, 20rem);
   align-items: center;
-  gap: 8px 16px;
-  padding: 10px 20px;
+  gap: 0.5rem 1rem;
+  padding: 0.625rem 1.25rem;
   border-top: 1px solid var(--line);
 }
 .rmatch {
@@ -435,38 +435,38 @@ async function saveRoutes(): Promise<void> {
   display: flex;
   flex-wrap: wrap;
   align-items: flex-end;
-  gap: 10px 16px;
+  gap: 0.625rem 1rem;
   border-top: 1px solid var(--line);
 }
 .ctl {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 0.25rem;
   font-size: var(--fs-sm);
 }
 .ctl:first-child {
   flex-direction: row;
   align-items: center;
-  gap: 8px;
+  gap: 0.5rem;
 }
 .lbl {
   font-size: var(--fs-xs);
   color: var(--text-3);
 }
 .hhmm {
-  width: 80px;
+  width: 5rem;
 }
 .save {
   margin-left: auto;
 }
-@media (max-width: 767px) {
+@media (max-width: 47.9375em) {
   .pad,
   .channel,
   .route {
-    padding-inline: 16px;
+    padding-inline: 1rem;
   }
   .note {
-    margin-inline: 16px;
+    margin-inline: 1rem;
   }
   .route {
     grid-template-columns: minmax(0, 1fr);

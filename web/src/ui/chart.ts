@@ -1,3 +1,5 @@
+import { remPx } from '@/utils/rem'
+
 // Pure helpers of MetricChart: scale, tick positions and number formats.
 
 /** The time ranges of the resource charts. */
@@ -61,4 +63,22 @@ export function fmt(v: number): string {
 /** A value with its unit: `2.4%`, `412 MB`. */
 export function withUnit(v: number, unit: '%' | 'MB'): string {
   return unit === '%' ? `${fmt(v)}%` : `${fmt(v)} MB`
+}
+
+/** Chart heights: the tokens in tokens.css (clamp of rem and vh). */
+export type ChartSize = 'md' | 'sm' | 'xs'
+export const CHART_HEIGHT: Record<ChartSize, string> = {
+  md: 'var(--chart-h)',
+  sm: 'var(--chart-h-sm)',
+  xs: 'var(--chart-h-xs)',
+}
+/** The same heights at the default 16px root on a window up to 1000px tall: used before layout. */
+export const CHART_HEIGHT_PX: Record<ChartSize, number> = { md: 200, sm: 150, xs: 140 }
+
+/**
+ * Canvas sizes in whole pixels for a rem length: uPlot draws on a canvas and
+ * takes numbers, so its font and axis room follow the root font size here.
+ */
+export function canvasPx(rem: number): number {
+  return Math.round(remPx(rem))
 }

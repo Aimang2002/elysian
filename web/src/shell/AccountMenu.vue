@@ -38,9 +38,9 @@ async function onSelect(key: string): Promise<void> {
 
 <style scoped>
 .account {
-  height: 32px;
-  max-width: 160px;
-  padding: 0 12px;
+  height: 2rem;
+  max-width: 10rem;
+  padding: 0 0.75rem;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

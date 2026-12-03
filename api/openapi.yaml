@@ -15,7 +15,11 @@ info:
       The same principal, key and request return the first response (the same job)
       before any other check; the key with a different request fails with idempotency_key_reused.
     - Operations marked `x-ops-status: planned` are documented but not implemented yet.
-    - Lists use cursor pagination: `limit` + `cursor`, responses carry `next_cursor`.
+    - Lists page with `limit` (default 50, at most 200) and either `cursor` (the `next_cursor`
+      of the previous page, one page after another) or `offset` (skip that many, to jump to
+      any page; SPEC-0010); both together is invalid_argument. Responses carry `total`, the
+      number of items matching the filters, and in cursor mode `next_cursor` while more follow.
+      Units, the inbox and an alert's timeline return everything when no paging parameter is given.
     - Every operation carries `x-ops-risk`: R0 read-only, R1 reversible and small,
       R2 impactful, R3 dangerous, `forbidden` never allowed to AI agents.
     - Every operation carries `x-ops-permission`: the permission it needs (ADR-0014,
@@ -254,6 +258,7 @@ paths:
         - {name: q, in: query, description: Substring of name or title., schema: {type: string}}
         - {$ref: "#/components/parameters/Limit"}
         - {$ref: "#/components/parameters/Cursor"}
+        - {$ref: "#/components/parameters/Offset"}
       responses:
         "200":
           description: A page of units.
@@ -261,10 +266,12 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [items]
+                required: [items, total]
                 properties:
                   items: {type: array, items: {$ref: "#/components/schemas/UnitView"}}
+                  total: {type: integer, description: Items matching the filters.}
                   next_cursor: {type: string}
+        "400": {$ref: "#/components/responses/Error"}
         "401": {$ref: "#/components/responses/Error"}
     post:
       operationId: createUnit
@@ -706,12 +713,14 @@ paths:
         - {name: type, in: query, description: Comma-separated event types., schema: {type: string}}
         - {$ref: "#/components/parameters/Limit"}
         - {$ref: "#/components/parameters/Cursor"}
+        - {$ref: "#/components/parameters/Offset"}
       responses:
         "200":
           description: A page of events.
           content:
             application/json:
               schema: {$ref: "#/components/schemas/EventPage"}
+        "400": {$ref: "#/components/responses/Error"}
         "401": {$ref: "#/components/responses/Error"}
         "404": {$ref: "#/components/responses/Error"}
   /units/{node}/{provider}/{name}/stats:
@@ -840,6 +849,7 @@ paths:
         - {name: state, in: query, description: Comma-separated job states., schema: {type: string}}
         - {$ref: "#/components/parameters/Limit"}
         - {$ref: "#/components/parameters/Cursor"}
+        - {$ref: "#/components/parameters/Offset"}
       responses:
         "200":
           description: A page of jobs.
@@ -847,10 +857,12 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [items]
+                required: [items, total]
                 properties:
                   items: {type: array, items: {$ref: "#/components/schemas/Job"}}
+                  total: {type: integer, description: Items matching the filters.}
                   next_cursor: {type: string}
+        "400": {$ref: "#/components/responses/Error"}
         "401": {$ref: "#/components/responses/Error"}
   /jobs/{job_id}:
     get:
@@ -983,6 +995,7 @@ paths:
       parameters:
         - {$ref: "#/components/parameters/Limit"}
         - {$ref: "#/components/parameters/Cursor"}
+        - {$ref: "#/components/parameters/Offset"}
       responses:
         "200":
           description: A page of boot sessions.
@@ -990,10 +1003,12 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [items]
+                required: [items, total]
                 properties:
                   items: {type: array, items: {$ref: "#/components/schemas/BootSession"}}
+                  total: {type: integer, description: Items matching the filters.}
                   next_cursor: {type: string}
+        "400": {$ref: "#/components/responses/Error"}
         "401": {$ref: "#/components/responses/Error"}
   /boots/{boot_id}:
     get:
@@ -1050,6 +1065,7 @@ paths:
         - {name: chain, in: query, description: 'A member of the principal chain ("agent:a_1", "user:u_1"): everything done by it or through it.', schema: {type: string}}
         - {$ref: "#/components/parameters/Limit"}
         - {$ref: "#/components/parameters/Cursor"}
+        - {$ref: "#/components/parameters/Offset"}
       responses:
         "200":
           description: A page of audit entries.
@@ -1057,10 +1073,12 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [items]
+                required: [items, total]
                 properties:
                   items: {type: array, items: {$ref: "#/components/schemas/AuditEntry"}}
+                  total: {type: integer, description: Items matching the filters.}
                   next_cursor: {type: string}
+        "400": {$ref: "#/components/responses/Error"}
         "401": {$ref: "#/components/responses/Error"}
   /audit/jobs:
     get:
@@ -1079,6 +1097,7 @@ paths:
         - {name: unit, in: query, schema: {type: string}}
         - {$ref: "#/components/parameters/Limit"}
         - {$ref: "#/components/parameters/Cursor"}
+        - {$ref: "#/components/parameters/Offset"}
       responses:
         "200":
           description: A page of groups.
@@ -1086,10 +1105,12 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [groups]
+                required: [groups, total]
                 properties:
                   groups: {type: array, items: {$ref: "#/components/schemas/AuditJobGroup"}}
+                  total: {type: integer, description: Records matching the filters (pages count records, not groups).}
                   next_cursor: {type: string}
+        "400": {$ref: "#/components/responses/Error"}
         "401": {$ref: "#/components/responses/Error"}
   /discovered:
     get:
@@ -1106,17 +1127,23 @@ paths:
         (docker_unavailable or systemd_unavailable with params.cause), so clients can say why
         the list is empty.
         With `include_ignored=true` the response also lists the ignore list.
+        Without `limit`, `offset` or `cursor` every object is returned; with them `items` is one
+        page, while `count` and `total` stay the number of all objects.
       x-ops-risk: R0
       x-ops-permission: units:read
       parameters:
         - {name: provider, in: query, schema: {type: string}}
         - {name: include_ignored, in: query, schema: {type: boolean, default: false}}
+        - {$ref: "#/components/parameters/Limit"}
+        - {$ref: "#/components/parameters/Cursor"}
+        - {$ref: "#/components/parameters/Offset"}
       responses:
         "200":
           description: The inbox.
           content:
             application/json:
               schema: {$ref: "#/components/schemas/DiscoveredList"}
+        "400": {$ref: "#/components/responses/Error"}
         "401": {$ref: "#/components/responses/Error"}
   /discovered/{provider}/{name}/adopt:
     post:
@@ -1261,6 +1288,7 @@ paths:
         - {name: rule, in: query, description: Comma-separated rule names., schema: {type: string}}
         - {$ref: "#/components/parameters/Limit"}
         - {$ref: "#/components/parameters/Cursor"}
+        - {$ref: "#/components/parameters/Offset"}
       responses:
         "200":
           description: A page of alerts.
@@ -1268,9 +1296,10 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [items, counts]
+                required: [items, counts, total]
                 properties:
                   items: {type: array, items: {$ref: "#/components/schemas/Alert"}}
+                  total: {type: integer, description: Items matching the filters.}
                   counts: {$ref: "#/components/schemas/AlertCounts"}
                   next_cursor: {type: string}
         "400": {$ref: "#/components/responses/Error"}
@@ -1281,11 +1310,17 @@ paths:
       operationId: getAlert
       tags: [alerts]
       summary: Get one alert with its timeline
-      description: "The timeline: pending, fired, each channel notified (or failed, skipped, held for the morning digest), suppressed or silenced, acknowledged, resolved."
+      description: >-
+        The timeline: pending, fired, each channel notified (or failed, skipped, held for the
+        morning digest), suppressed or silenced, acknowledged, resolved. Without `limit`, `offset`
+        or `cursor` the whole timeline; with them one page of it, `total` is its length.
       x-ops-risk: R0
       x-ops-permission: alerts:read
       parameters:
         - {name: alert_id, in: path, required: true, schema: {type: string}}
+        - {$ref: "#/components/parameters/Limit"}
+        - {$ref: "#/components/parameters/Cursor"}
+        - {$ref: "#/components/parameters/Offset"}
       responses:
         "200":
           description: The alert.
@@ -1293,10 +1328,13 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [alert, timeline]
+                required: [alert, timeline, total]
                 properties:
                   alert: {$ref: "#/components/schemas/Alert"}
                   timeline: {type: array, items: {$ref: "#/components/schemas/AlertTimelineEntry"}}
+                  total: {type: integer, description: Entries in the whole timeline.}
+                  next_cursor: {type: string}
+        "400": {$ref: "#/components/responses/Error"}
         "401": {$ref: "#/components/responses/Error"}
         "403": {$ref: "#/components/responses/Error"}
         "404": {$ref: "#/components/responses/Error"}
@@ -1639,6 +1677,7 @@ paths:
         - {name: state, in: query, description: Comma-separated approval states., schema: {type: string}}
         - {$ref: "#/components/parameters/Limit"}
         - {$ref: "#/components/parameters/Cursor"}
+        - {$ref: "#/components/parameters/Offset"}
       responses:
         "200":
           description: A page of tickets.
@@ -1646,9 +1685,10 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [items, counts]
+                required: [items, counts, total]
                 properties:
                   items: {type: array, items: {$ref: "#/components/schemas/Approval"}}
+                  total: {type: integer, description: Items matching the filters.}
                   counts:
                     type: object
                     required: [pending]
@@ -2155,8 +2195,9 @@ components:
     Node: {name: node, in: path, required: true, schema: {type: string}}
     Provider: {name: provider, in: path, required: true, schema: {type: string}}
     Name: {name: name, in: path, required: true, schema: {type: string}}
-    Limit: {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 500, default: 100}}
-    Cursor: {name: cursor, in: query, description: Opaque cursor from a previous next_cursor., schema: {type: string}}
+    Limit: {name: limit, in: query, description: Page size., schema: {type: integer, minimum: 1, maximum: 200, default: 50}}
+    Cursor: {name: cursor, in: query, description: Opaque cursor from a previous next_cursor (not with offset)., schema: {type: string}}
+    Offset: {name: offset, in: query, description: Number of matching items to skip (page by number; not with cursor)., schema: {type: integer, minimum: 0}}
     DryRun:
       name: dry_run
       in: query
@@ -2507,11 +2548,13 @@ components:
         reason_params: {type: object, additionalProperties: {type: string}}
     DiscoveredList:
       type: object
-      required: [items, providers, count]
+      required: [items, providers, count, total]
       properties:
         items: {type: array, items: {$ref: "#/components/schemas/Discovered"}}
         providers: {type: array, items: {$ref: "#/components/schemas/DiscoveryProvider"}}
-        count: {type: integer}
+        count: {type: integer, description: Every object in the inbox (not only this page).}
+        total: {type: integer, description: The same as count (the paging convention).}
+        next_cursor: {type: string}
         ignored: {type: array, items: {$ref: "#/components/schemas/IgnoredObject"}, description: Only with include_ignored=true.}
     AdoptRequest:
       type: object
@@ -2773,10 +2816,11 @@ components:
         data: {type: object, additionalProperties: true}
     EventPage:
       type: object
-      required: [items]
+      required: [items, total]
       properties:
         items: {type: array, items: {$ref: "#/components/schemas/Event"}}
-        next_cursor: {type: string}
+        total: {type: integer, description: Events matching the filters.}
+        next_cursor: {type: string, description: "Cursor mode only: present while older events follow."}
     LogLine:
       type: object
       required: [time, text]

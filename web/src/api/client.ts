@@ -14,6 +14,7 @@ import type {
   OpsEvent,
   Overview,
   Page,
+  PageQuery,
   Sparklines,
   StatsSample,
   Token,
@@ -89,15 +90,10 @@ export const api = {
   changePassword: (current_password: string, new_password: string) =>
     request<void>('POST', '/auth/password', { body: { current_password, new_password } }),
 
+  /** Every unit: without paging parameters the API returns them all. */
   async listUnits(): Promise<UnitView[]> {
-    const all: UnitView[] = []
-    let cursor: string | undefined
-    do {
-      const page: Page<UnitView> = await request('GET', '/units', { query: { limit: 500, cursor } })
-      all.push(...page.items)
-      cursor = page.next_cursor
-    } while (cursor)
-    return all
+    const page: Page<UnitView> = await request('GET', '/units')
+    return page.items
   },
   getUnit: (id: string) => request<UnitView>('GET', unitPath(id)),
   unitAction: (id: string, action: UnitAction, o: ActionOptions = {}) =>
@@ -164,8 +160,8 @@ export const api = {
   putGroup: (name: string, doc: GroupDoc) =>
     request<GroupDoc>('PUT', `/groups/${encodeURIComponent(name)}`, { body: doc }),
   deleteGroup: (name: string) => request<void>('DELETE', `/groups/${encodeURIComponent(name)}`),
-  unitEvents: (id: string, cursor?: string, limit = 50) =>
-    request<Page<OpsEvent>>('GET', `${unitPath(id)}/events`, { query: { cursor, limit } }),
+  unitEvents: (id: string, q: PageQuery = {}) =>
+    request<Page<OpsEvent>>('GET', `${unitPath(id)}/events`, { query: { ...q } }),
   unitLogs: (id: string, tail = 200) =>
     request<{ lines: LogLine[] }>('GET', `${unitPath(id)}/logs`, { query: { tail } }),
   unitStats: (id: string, range?: '15m' | '1h' | '6h' | '24h') =>
@@ -174,10 +170,9 @@ export const api = {
     }),
 
   overview: () => request<Overview>('GET', '/overview'),
-  listJobs: (cursor?: string, limit = 50) => request<Page<Job>>('GET', '/jobs', { query: { cursor, limit } }),
+  listJobs: (q: PageQuery = {}) => request<Page<Job>>('GET', '/jobs', { query: { ...q } }),
   getJob: (id: string) => request<Job>('GET', `/jobs/${encodeURIComponent(id)}`),
-  listBoots: (cursor?: string, limit = 20) =>
-    request<Page<BootSession>>('GET', '/boots', { query: { cursor, limit } }),
+  listBoots: (q: PageQuery = {}) => request<Page<BootSession>>('GET', '/boots', { query: { ...q } }),
   getBoot: (id: string) => request<BootSession>('GET', `/boots/${encodeURIComponent(id)}`),
   simulateBoot: () => request<BootSession>('POST', '/dev/simulate-boot'),
 
@@ -193,8 +188,12 @@ export const api = {
     request<Job>('POST', '/discovered/ignore', { body: { items: objects.map((object) => ({ object })) } }),
 
   listAlerts: (q: AlertQuery = {}) => request<AlertPage>('GET', '/alerts', { query: { ...q } }),
-  getAlert: (id: string) =>
-    request<{ alert: Alert; timeline: AlertTimelineEntry[] }>('GET', `/alerts/${encodeURIComponent(id)}`),
+  getAlert: (id: string, q: PageQuery = {}) =>
+    request<{ alert: Alert; timeline: AlertTimelineEntry[]; total: number }>(
+      'GET',
+      `/alerts/${encodeURIComponent(id)}`,
+      { query: { ...q } },
+    ),
   ackAlert: (id: string) => request<Alert>('POST', `/alerts/${encodeURIComponent(id)}/ack`),
   listAlertRules: () => request<{ items: AlertRule[]; problems: string[] }>('GET', '/alert-rules'),
   putAlertRule: (name: string, body: AlertRuleUpdate) =>
@@ -209,7 +208,7 @@ export const api = {
   testChannel: (name: string) =>
     request<ChannelTestResult>('POST', `/notify/channels/${encodeURIComponent(name)}/test`),
 
-  listApprovals: (q: { state?: string; cursor?: string; limit?: number } = {}) =>
+  listApprovals: (q: { state?: string; cursor?: string } & PageQuery = {}) =>
     request<ApprovalPage>('GET', '/approvals', { query: { ...q } }),
   getApproval: (id: string) => request<ApprovalDetail>('GET', `/approvals/${encodeURIComponent(id)}`),
   approve: (id: string, comment?: string) =>
@@ -233,7 +232,7 @@ export const api = {
     }),
   revokeAgentCredential: (name: string) =>
     request<void>('DELETE', `/agents/${encodeURIComponent(name)}/credential`),
-  listAudit: (q: { chain?: string; cursor?: string; limit?: number } = {}) =>
+  listAudit: (q: { chain?: string; cursor?: string } & PageQuery = {}) =>
     request<Page<AuditEntry>>('GET', '/audit', { query: { ...q } }),
 
   listRunbooks: () => request<{ items: Runbook[] }>('GET', '/runbooks'),

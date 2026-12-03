@@ -83,9 +83,9 @@ const rows = computed<Fact[]>(() => {
 <style scoped>
 .reason {
   display: grid;
-  grid-template-columns: 84px minmax(0, 1fr);
-  gap: 10px;
-  padding: 11px 0;
+  grid-template-columns: 5.25rem minmax(0, 1fr);
+  gap: 0.625rem;
+  padding: 0.6875rem 0;
   border-bottom: 1px solid var(--line);
   font-size: var(--fs-sm);
 }
@@ -97,7 +97,7 @@ const rows = computed<Fact[]>(() => {
   overflow-wrap: anywhere;
 }
 .tech {
-  margin-top: 4px;
+  margin-top: 0.25rem;
 }
 .tech-text {
   margin: 0;

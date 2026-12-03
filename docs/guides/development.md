@@ -29,7 +29,7 @@
 | `make depcheck` | 依赖方向检查（`internal/archtest`）：`core` 不导入仓库内其它包；Provider 之间互不导入；扩展点实现不导入应用层 |
 | `make web` | 安装前端依赖（`pnpm install --frozen-lockfile`）并构建到 `internal/webui/dist` |
 | `make web-gen` | 从 `api/openapi.yaml` 重新生成 `web/src/api/schema.d.ts` |
-| `make web-check` | 生成的类型是否最新、`vue-tsc` 类型检查、eslint + prettier、vitest |
+| `make web-check` | 生成的类型是否最新、`vue-tsc` 类型检查、eslint + prettier、像素检查（`pnpm check:px`）、vitest |
 | `make web-fixtures` | 重新生成 `web/src/test/fixtures/schemas.json`（后端实际返回的通用 Schema 与 Provider 信息，前端测试用）；改了 Schema 或模板后运行，`TestFrontendSchemaFixture` 会在它过期时失败 |
 | `make check` | 提交前必须通过：lint、build（含前端）、depcheck、test、web-check。需要不走缓存时用 `make check TESTFLAGS="-race -count=1"` |
 | `make mcp-gen` | 从 `api/openapi.yaml` 重新生成 MCP 工具表 `internal/mcp/tools.json`；改了接口后运行，`TestCatalog` 会在它过期时失败 |
@@ -369,6 +369,8 @@ npm 镜像配置在用户级 `~/.npmrc`，仓库里不提交 `.npmrc`。
 
 - 所有颜色、字号、间距、圆角是 `src/styles/tokens.css` 里的 CSS 变量（夜间是默认，白天由 `<html data-theme="light">` 或系统设置选中）。`src/styles/theme.ts` 重复同一组颜色并生成 Naive UI 的 `themeOverrides`（Naive UI 要真实的颜色串，不能用 `var()`），`styles/tokens.test.ts` 在两处不一致时失败。**组件里不写颜色字面量**（十六进制、`rgb()`、`rgba()`），测试会拦住；要新颜色，先在设计规范里加令牌，再加到这两个文件。
 - 主题：`src/theme/useTheme.ts`。首次访问跟随系统，点击切换后写入 `localStorage`（键 `ops.theme`，值 `dark` / `light`）并设置 `<html data-theme>`。`index.html` 里有一小段内联脚本在应用加载前做同样的事，所以没有闪烁；改了其中一处要同步另一处（`resolve()`）。这段脚本靠 CSP 里它的 SHA-256 哈希放行（`internal/webui` 从构建出的 `index.html` 现算，改脚本不需要手动更新哈希；不要放开 `unsafe-inline`）。
+- **尺寸用相对单位**（SPEC-0010，设计规范 2.6）：字号、间距、圆角、控件高度用 `tokens.css` 里的 `rem` 令牌或直接写 `rem`（按 16px = 1rem 精确换算），布局宽度用 `%`、`fr`、`min()`、`clamp()`、`vw`，断点用 `em`（`767px` 写 `47.9375em`），图表高度用 `--chart-h` 令牌。只接受数字的接口用 `utils/rem.ts` 的 `remPx()`；它在页面加载时按根字号换算一次，所以运行中改了浏览器字号，表格列宽要刷新页面才跟上（CSS 部分立即生效）。Naive UI 组件的尺寸变量在 `styles/theme.ts` 用 `remSizes()` 换成 `rem`，新用到一个 Naive UI 组件时把它加进 `withRemSizes()`。
+- **像素检查**：`cd web && pnpm check:px`（`make web-check` / `make check` 都会跑）扫描 `src` 下的 `.vue`、`.css`、`.ts`，发现用像素写的宽、高、字号、间距、位置、圆角或断点时列出文件和行号并失败。允许的例外写在 `scripts/check-px.mjs` 开头：0–2px 的值（边框、分隔线、一像素的微调）；边框（圆角除外）、`outline` 和 `outline-offset`、阴影（含 `--shadow-*` 令牌）、`filter` / `backdrop-filter` 的模糊半径、SVG 笔画、文字装饰；测试文件（`*.test.ts`，断言的是浏览器算出的像素）、`src/api/schema.d.ts`；注释。脚本拼出的像素（指针坐标 `${x}px`、提示框位置）不是字面量，不检查。脚本自己的测试是 `scripts/check-px.test.mjs`。
 - 字体：`src/styles/fonts.css`（由 `fonts.ts` 导入）为 `@fontsource/jetbrains-mono` 的 400/500/600 拉丁子集写了 `@font-face`，只用 woff2 文件（包自带的样式表还会带上旧的 woff，体积翻倍）；正文用系统字体。
 - Vite 压缩 CSS 时会重写 `-webkit-` 前缀：给 `backdrop-filter` 只写不带前缀的那一行，工具会按目标浏览器补前缀（两行都手写时，压缩后只剩带前缀的一行，Chrome 上玻璃模糊就丢了）。
 
@@ -389,6 +391,12 @@ npm 镜像配置在用户级 `~/.npmrc`，仓库里不提交 `.npmrc`。
 - `pages/UnitDetailPage.vue` 只组合 `PageHead`、`pages/detail/` 下的 `HeadActions`、`ReadoutStrip`、`MetricsCard`、`LogsCard` 和面板注册表里的来源专属面板（放在 `Card` 里）。来源专属面板用 `ui/FactList.vue` 画"标签 / 值"行。
 - 服务列表的表格行和手机上的行：`components/ListRowActions.vue`（一个主操作加"更多"）和 `components/UnitLine.vue`（与总览板块行是同一个组件）。
 - 日志区是 `components/LogViewer.vue`（深色终端面板，`--terminal-bg`、`--terminal-text`、`--terminal-dim`），暂停和"FOLLOW"指示在 `LogsCard` 的卡片头里。
+
+### 列表分页（SPEC-0010）
+
+- 长列表用 `components/Pager.vue` 和 `composables/usePager.ts`：`const { page, size, offset, go, setSize, reset, clamp } = usePager('列表名')`，`watch([offset, size], …)` 时按 `offset` / `size` 向接口要一页（接口的 `offset`、`limit`、`total`），加载后 `clamp(total)`；筛选条件变化时 `reset(新的 query)` 回到第 1 页。不要再写"加载更多"。
+- 有实时更新的列表：第 1 页时照常刷新，别的页只用 `offset=0&limit=1` 取一次 `total`，与当前页加载时的 `total` 相减得到新记录数，交给 `components/NewRecords.vue`。
+- 冒烟测试（`app.smoke.test.ts` 的 `paging (SPEC-0010)`）通过 `paged` 钩子给每个列表喂一份长数据，覆盖翻页、跳页、地址栏、后退和实时提示。
 
 ### 页面写法与共用样式
 

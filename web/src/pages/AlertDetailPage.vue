@@ -11,7 +11,10 @@ import { RouterLink } from 'vue-router'
 
 import { api } from '@/api/client'
 import type { Alert, AlertTimelineEntry, SilenceMatch } from '@/api/types'
+import NewRecords from '@/components/NewRecords.vue'
+import Pager from '@/components/Pager.vue'
 import StateView from '@/components/StateView.vue'
+import { usePager } from '@/composables/usePager'
 import { unitRoute } from '@/router'
 import { navCrumb } from '@/shell/nav'
 import { useAlertsStore } from '@/stores/alerts'
@@ -36,6 +39,9 @@ const alerts = useAlertsStore()
 
 const alert = ref<Alert | null>(null)
 const timeline = ref<AlertTimelineEntry[]>([])
+const timelineTotal = ref(0)
+const timelineNew = ref(0)
+const { page, size, offset, go, setSize, clamp } = usePager('alert-timeline')
 const loading = ref(false)
 const error = ref<unknown>(null)
 const busy = ref(false)
@@ -46,9 +52,12 @@ onBeforeUnmount(() => clearInterval(clock))
 async function load(): Promise<void> {
   loading.value = true
   try {
-    const r = await api.getAlert(props.id)
+    const r = await api.getAlert(props.id, { offset: offset.value, limit: size.value })
     alert.value = r.alert
     timeline.value = r.timeline
+    timelineTotal.value = r.total
+    timelineNew.value = 0
+    clamp(r.total)
     error.value = null
   } catch (e) {
     error.value = e
@@ -58,7 +67,21 @@ async function load(): Promise<void> {
 }
 onMounted(load)
 watch(() => props.id, load)
-watch(() => alerts.version, load)
+watch([offset, size], load)
+// Live: page 1 reloads; a later page only counts the new entries.
+watch(
+  () => alerts.version,
+  async () => {
+    if (page.value === 1) return load()
+    try {
+      const r = await api.getAlert(props.id, { offset: 0, limit: 1 })
+      alert.value = r.alert
+      timelineNew.value = Math.max(0, r.total - timelineTotal.value)
+    } catch {
+      // The next event tries again.
+    }
+  },
+)
 
 const target = computed(() => (alert.value ? alertTarget(alert.value, units.units, t) : ''))
 const title = computed(() =>
@@ -267,6 +290,7 @@ function entryTone(e: AlertTimelineEntry) {
         <Card data-alert-timeline>
           <CardHead code="TIMELINE" :title="t('alerts.detail.timeline')" compact />
           <p v-if="timeline.length === 0" class="pad tone-muted">{{ t('alerts.detail.timelineEmpty') }}</p>
+          <NewRecords :count="timelineNew" class="new" @first="go(1)" />
           <ol class="timeline">
             <li v-for="e in timeline" :key="`${e.id}-${e.kind}`" class="entry" :data-entry="e.kind">
               <StatusDot :tone="entryTone(e)" :size="7" class="edot" />
@@ -275,6 +299,7 @@ function entryTone(e: AlertTimelineEntry) {
               <span v-if="entryDetail(e)" class="edetail">{{ entryDetail(e) }}</span>
             </li>
           </ol>
+          <Pager :total="timelineTotal" :page="page" :size="size" @go="go" @size="setSize" />
         </Card>
       </template>
     </StateView>
@@ -283,7 +308,7 @@ function entryTone(e: AlertTimelineEntry) {
       v-model:show="showCustom"
       preset="card"
       :title="t('alerts.ops.customTitle')"
-      :style="{ width: 'min(460px, calc(100vw - 32px))' }"
+      :style="{ width: 'min(28.75rem, calc(100vw - 2rem))' }"
     >
       <p class="scope">{{ t('alerts.ops.scopeHint') }}</p>
       <NForm @submit.prevent>
@@ -323,16 +348,16 @@ function entryTone(e: AlertTimelineEntry) {
 }
 .pad {
   margin: 0;
-  padding: 14px 20px 18px;
+  padding: 0.875rem 1.25rem 1.125rem;
 }
 .hint {
-  padding-bottom: 6px;
+  padding-bottom: 0.375rem;
   font-size: var(--fs-sm);
   color: var(--text-3);
 }
 .reason {
-  margin: 12px 0 0;
-  padding: 10px 12px;
+  margin: 0.75rem 0 0;
+  padding: 0.625rem 0.75rem;
   border: 1px solid var(--line);
   border-radius: var(--r-md);
   font-family: var(--font-sans);
@@ -343,15 +368,15 @@ function entryTone(e: AlertTimelineEntry) {
 }
 .timeline {
   margin: 0;
-  padding: 4px 20px 16px;
+  padding: 0.25rem 1.25rem 1rem;
   list-style: none;
 }
 .entry {
   display: grid;
-  grid-template-columns: 12px 150px minmax(0, 1fr);
+  grid-template-columns: 0.75rem 9.375rem minmax(0, 1fr);
   align-items: baseline;
-  gap: 2px 12px;
-  padding: 8px 0;
+  gap: 2px 0.75rem;
+  padding: 0.5rem 0;
   border-top: 1px solid var(--line);
 }
 .entry:first-child {
@@ -374,19 +399,19 @@ function entryTone(e: AlertTimelineEntry) {
   overflow-wrap: anywhere;
 }
 .scope {
-  margin: 0 0 12px;
+  margin: 0 0 0.75rem;
   font-size: var(--fs-sm);
   color: var(--text-2);
 }
-@media (max-width: 767px) {
+@media (max-width: 47.9375em) {
   .pad {
-    padding-inline: 16px;
+    padding-inline: 1rem;
   }
   .timeline {
-    padding-inline: 16px;
+    padding-inline: 1rem;
   }
   .entry {
-    grid-template-columns: 12px minmax(0, 1fr);
+    grid-template-columns: 0.75rem minmax(0, 1fr);
   }
   .etime {
     grid-column: 2;

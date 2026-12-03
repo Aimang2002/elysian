@@ -36,7 +36,7 @@ const p = computed(() =>
 .badge {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
+  gap: 0.4375rem;
   font-size: var(--fs-sm);
   white-space: nowrap;
 }

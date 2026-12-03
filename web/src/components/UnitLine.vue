@@ -60,10 +60,10 @@ const fill = computed(() => (pr.value.group === 'attention' ? pr.value.tone : nu
 <style scoped>
 .line {
   display: grid;
-  grid-template-columns: 8px minmax(0, 1fr) 96px minmax(64px, auto);
+  grid-template-columns: 0.5rem minmax(0, 1fr) 6rem minmax(4rem, auto);
   align-items: center;
-  gap: 14px;
-  padding: 12px 20px;
+  gap: 0.875rem;
+  padding: 0.75rem 1.25rem;
   border-top: 1px solid var(--line);
   color: var(--text);
   text-decoration: none;
@@ -118,12 +118,12 @@ const fill = computed(() => (pr.value.group === 'attention' ? pr.value.tone : nu
 .state-unknown {
   color: var(--text-3);
 }
-@media (max-width: 767px) {
+@media (max-width: 47.9375em) {
   .line {
-    grid-template-columns: 8px minmax(0, 1fr) 56px auto;
-    gap: 12px;
-    min-height: 56px;
-    padding: 8px 16px;
+    grid-template-columns: 0.5rem minmax(0, 1fr) 3.5rem auto;
+    gap: 0.75rem;
+    min-height: 3.5rem;
+    padding: 0.5rem 1rem;
   }
 }
 </style>

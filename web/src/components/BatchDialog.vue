@@ -130,7 +130,7 @@ watch([withDependencies, withDependents], () => {
     :show="show"
     preset="card"
     :title="title ?? t(`batch.title.${action}`)"
-    style="max-width: 600px"
+    style="max-width: 37.5rem"
     :mask-closable="!submitting"
     @update:show="(v: boolean) => emit('update:show', v)"
   >
@@ -222,63 +222,63 @@ watch([withDependencies, withDependents], () => {
 .center {
   display: flex;
   justify-content: center;
-  padding: 16px;
+  padding: 1rem;
 }
 .block {
-  margin-bottom: 12px;
+  margin-bottom: 0.75rem;
 }
 .intro {
-  margin: 0 0 10px;
+  margin: 0 0 0.625rem;
 }
 .dep-option {
-  margin-bottom: 10px;
+  margin-bottom: 0.625rem;
 }
 .layer {
-  margin-bottom: 10px;
+  margin-bottom: 0.625rem;
 }
 .layer-head {
-  font-size: 12px;
-  margin-bottom: 4px;
+  font-size: var(--fs-xs);
+  margin-bottom: 0.25rem;
 }
 .step {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
-  padding: 3px 0;
+  gap: 0.375rem;
+  padding: 0.1875rem 0;
 }
 .reason {
-  font-size: 12.5px;
+  font-size: 0.78125rem;
 }
 .err {
   flex-basis: 100%;
-  font-size: 12px;
-  padding-left: 4px;
+  font-size: var(--fs-xs);
+  padding-left: 0.25rem;
 }
 .protected {
-  margin-top: 12px;
-  padding: 10px;
-  border-radius: 8px;
+  margin-top: 0.75rem;
+  padding: 0.625rem;
+  border-radius: 0.5rem;
   background: var(--warn-soft);
 }
 .protected p {
-  margin: 0 0 8px;
+  margin: 0 0 0.5rem;
 }
 .confirm-row {
   display: grid;
-  grid-template-columns: minmax(80px, auto) 1fr;
+  grid-template-columns: minmax(5rem, auto) 1fr;
   align-items: center;
-  gap: 8px;
-  margin-bottom: 6px;
+  gap: 0.5rem;
+  margin-bottom: 0.375rem;
 }
 .summary {
-  margin-top: 12px;
+  margin-top: 0.75rem;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 0.375rem;
 }
 .failed {
   margin: 0;
-  padding-left: 18px;
+  padding-left: 1.125rem;
 }
 </style>

@@ -74,12 +74,12 @@ const readouts = computed(() => {
 }
 .verdict {
   display: flex;
-  flex: 1 1 320px;
+  flex: 1 1 20rem;
   flex-direction: column;
   justify-content: center;
-  gap: 10px;
+  gap: 0.625rem;
   min-width: 0;
-  padding: 22px 24px;
+  padding: 1.375rem 1.5rem;
 }
 .eyebrow {
   letter-spacing: 0.24em;
@@ -95,7 +95,7 @@ const readouts = computed(() => {
 }
 .alerts {
   align-self: flex-start;
-  padding: 2px 10px;
+  padding: 2px 0.625rem;
   border: 1px solid var(--danger-line);
   border-radius: var(--r-pill);
   background: var(--danger-soft);
@@ -109,14 +109,14 @@ const readouts = computed(() => {
 }
 .readouts {
   display: grid;
-  flex: 2 1 420px;
+  flex: 2 1 26.25rem;
   grid-template-columns: repeat(var(--cols, 4), minmax(0, 1fr));
 }
-@media (max-width: 767px) {
+@media (max-width: 47.9375em) {
   .verdict {
     flex-basis: 100%;
-    gap: 6px;
-    padding: 16px 16px 14px;
+    gap: 0.375rem;
+    padding: 1rem 1rem 0.875rem;
   }
   .eyebrow {
     font-size: var(--fs-mono-xs);

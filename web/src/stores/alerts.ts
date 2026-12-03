@@ -42,7 +42,7 @@ export const useAlertsStore = defineStore('alerts', () => {
   async function load(): Promise<void> {
     loading.value = true
     try {
-      const page = await api.listAlerts({ state: 'active', limit: 500 })
+      const page = await api.listAlerts({ state: 'active', limit: 200 })
       active.value = page.items
       counts.value = page.counts
       error.value = null
