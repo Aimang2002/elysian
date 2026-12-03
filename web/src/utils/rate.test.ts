@@ -4,7 +4,15 @@ import { describe, expect, it } from 'vitest'
 
 import type { HostSeriesResult, HostSnapshot } from '@/api/types'
 
-import { intervalMs, isRefreshRate, overlaySnapshot, rateFromSeconds, rateParam, rateText, tail } from './host'
+import {
+  intervalMs,
+  isRefreshRate,
+  overlaySnapshot,
+  rateFromSeconds,
+  rateParam,
+  rateText,
+  tail,
+} from './host'
 
 const t = (key: string, named: Record<string, unknown>) => `${key}:${String(named.n)}`
 
@@ -29,7 +37,14 @@ describe('refresh rates', () => {
     expect(rateFromSeconds(Number.NaN)).toBeNull()
   })
   it('writes host_interval and reads the API intervals', () => {
-    expect([100, 300, 1000, 1500, 7000, 60000].map(rateParam)).toEqual(['100ms', '300ms', '1s', '1.5s', '7s', '60s'])
+    expect([100, 300, 1000, 1500, 7000, 60000].map(rateParam)).toEqual([
+      '100ms',
+      '300ms',
+      '1s',
+      '1.5s',
+      '7s',
+      '60s',
+    ])
     expect(intervalMs('5s')).toBe(5000)
     expect(intervalMs('1m0s')).toBe(60000)
     expect(intervalMs('250ms')).toBe(250)
