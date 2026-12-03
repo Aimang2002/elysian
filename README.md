@@ -84,3 +84,7 @@ docs/           文档
 ## 开发方式
 
 本项目文档先行：先写规格，批准后再实现。详见 [CONTRIBUTING.md](CONTRIBUTING.md)。
+
+## 许可证
+
+[MIT](LICENSE)
