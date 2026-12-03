@@ -11,7 +11,10 @@ import { RouterLink } from 'vue-router'
 
 import { api } from '@/api/client'
 import type { Alert, AlertTimelineEntry, SilenceMatch } from '@/api/types'
+import NewRecords from '@/components/NewRecords.vue'
+import Pager from '@/components/Pager.vue'
 import StateView from '@/components/StateView.vue'
+import { usePager } from '@/composables/usePager'
 import { unitRoute } from '@/router'
 import { navCrumb } from '@/shell/nav'
 import { useAlertsStore } from '@/stores/alerts'
@@ -36,6 +39,9 @@ const alerts = useAlertsStore()
 
 const alert = ref<Alert | null>(null)
 const timeline = ref<AlertTimelineEntry[]>([])
+const timelineTotal = ref(0)
+const timelineNew = ref(0)
+const { page, size, offset, go, setSize, clamp } = usePager('alert-timeline')
 const loading = ref(false)
 const error = ref<unknown>(null)
 const busy = ref(false)
@@ -46,9 +52,12 @@ onBeforeUnmount(() => clearInterval(clock))
 async function load(): Promise<void> {
   loading.value = true
   try {
-    const r = await api.getAlert(props.id)
+    const r = await api.getAlert(props.id, { offset: offset.value, limit: size.value })
     alert.value = r.alert
     timeline.value = r.timeline
+    timelineTotal.value = r.total
+    timelineNew.value = 0
+    clamp(r.total)
     error.value = null
   } catch (e) {
     error.value = e
@@ -58,7 +67,21 @@ async function load(): Promise<void> {
 }
 onMounted(load)
 watch(() => props.id, load)
-watch(() => alerts.version, load)
+watch([offset, size], load)
+// Live: page 1 reloads; a later page only counts the new entries.
+watch(
+  () => alerts.version,
+  async () => {
+    if (page.value === 1) return load()
+    try {
+      const r = await api.getAlert(props.id, { offset: 0, limit: 1 })
+      alert.value = r.alert
+      timelineNew.value = Math.max(0, r.total - timelineTotal.value)
+    } catch {
+      // The next event tries again.
+    }
+  },
+)
 
 const target = computed(() => (alert.value ? alertTarget(alert.value, units.units, t) : ''))
 const title = computed(() =>
@@ -267,6 +290,7 @@ function entryTone(e: AlertTimelineEntry) {
         <Card data-alert-timeline>
           <CardHead code="TIMELINE" :title="t('alerts.detail.timeline')" compact />
           <p v-if="timeline.length === 0" class="pad tone-muted">{{ t('alerts.detail.timelineEmpty') }}</p>
+          <NewRecords :count="timelineNew" class="new" @first="go(1)" />
           <ol class="timeline">
             <li v-for="e in timeline" :key="`${e.id}-${e.kind}`" class="entry" :data-entry="e.kind">
               <StatusDot :tone="entryTone(e)" :size="7" class="edot" />
@@ -275,6 +299,7 @@ function entryTone(e: AlertTimelineEntry) {
               <span v-if="entryDetail(e)" class="edetail">{{ entryDetail(e) }}</span>
             </li>
           </ol>
+          <Pager :total="timelineTotal" :page="page" :size="size" @go="go" @size="setSize" />
         </Card>
       </template>
     </StateView>

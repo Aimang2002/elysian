@@ -6,12 +6,15 @@
 import { NButton, NRadioButton, NRadioGroup, useMessage } from 'naive-ui'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { RouterLink } from 'vue-router'
+import { RouterLink, useRoute, useRouter } from 'vue-router'
 
 import { api } from '@/api/client'
 import type { Alert, Severity, Silence } from '@/api/types'
 import AlertRow from '@/components/AlertRow.vue'
+import NewRecords from '@/components/NewRecords.vue'
+import Pager from '@/components/Pager.vue'
 import StateView from '@/components/StateView.vue'
+import { usePager } from '@/composables/usePager'
 import { navCrumb } from '@/shell/nav'
 import { useAlertsStore } from '@/stores/alerts'
 import Card from '@/ui/Card.vue'
@@ -25,7 +28,10 @@ import { formatPoint } from '@/utils/format'
 const { t, te } = useI18n()
 const store = useAlertsStore()
 const message = useMessage()
-const tab = ref<'active' | 'history'>('active')
+const route = useRoute()
+const router = useRouter()
+// The history tab is in the address bar (?tab=history) with its page.
+const tab = ref<'active' | 'history'>(route.query.tab === 'history' ? 'history' : 'active')
 const now = ref(Date.now())
 const clock = setInterval(() => (now.value = Date.now()), 30_000)
 onBeforeUnmount(() => clearInterval(clock))
@@ -52,21 +58,21 @@ const summary = computed(() => {
 
 // --- history ---------------------------------------------------------------
 const history = ref<Alert[]>([])
-const historyCursor = ref<string | undefined>()
+const historyTotal = ref(0)
+const historyNew = ref(0)
+const { page, size, offset, go, setSize, clamp } = usePager('alerts-history')
 const historyLoading = ref(false)
 const historyError = ref<unknown>(null)
 const historyLoaded = ref(false)
 
-async function loadHistory(more = false): Promise<void> {
+async function loadHistory(): Promise<void> {
   historyLoading.value = true
   try {
-    const page = await api.listAlerts({
-      state: 'resolved',
-      limit: 50,
-      cursor: more ? historyCursor.value : undefined,
-    })
-    history.value = more ? [...history.value, ...page.items] : page.items
-    historyCursor.value = page.next_cursor
+    const res = await api.listAlerts({ state: 'resolved', offset: offset.value, limit: size.value })
+    history.value = res.items
+    historyTotal.value = res.total
+    historyNew.value = 0
+    clamp(res.total)
     historyError.value = null
     historyLoaded.value = true
   } catch (e) {
@@ -119,14 +125,32 @@ function matchText(s: Silence): string {
   return parts.join(' · ')
 }
 
-watch(tab, (v) => {
-  if (v === 'history' && !historyLoaded.value) void loadHistory()
+/** On a later page: how many alerts resolved since it was loaded. */
+async function countNewHistory(): Promise<void> {
+  try {
+    const res = await api.listAlerts({ state: 'resolved', offset: 0, limit: 1 })
+    historyNew.value = Math.max(0, res.total - historyTotal.value)
+  } catch {
+    // The next event tries again.
+  }
+}
+watch(
+  tab,
+  (v) => {
+    if (v === 'history' && !historyLoaded.value) void loadHistory()
+    if ((route.query.tab === 'history') !== (v === 'history'))
+      void router.replace({ query: { tab: v === 'history' ? 'history' : undefined } })
+  },
+  { immediate: true },
+)
+watch([offset, size], () => {
+  if (tab.value === 'history') void loadHistory()
 })
 watch(
   () => store.version,
   () => {
     void loadSilences()
-    if (historyLoaded.value) void loadHistory()
+    if (historyLoaded.value) void (page.value === 1 ? loadHistory() : countNewHistory())
   },
 )
 onMounted(() => {
@@ -191,12 +215,11 @@ onMounted(() => {
         :empty-text="t('alerts.historyEmpty')"
         @retry="loadHistory()"
       >
+        <NewRecords :count="historyNew" class="new" @first="go(1)" />
         <div class="rows">
           <AlertRow v-for="a in history" :key="a.id" :alert="a" :now="now" />
         </div>
-        <div v-if="historyCursor" class="more">
-          <NButton :loading="historyLoading" @click="loadHistory(true)">{{ t('common.loadMore') }}</NButton>
-        </div>
+        <Pager :total="historyTotal" :page="page" :size="size" @go="go" @size="setSize" />
       </StateView>
     </Card>
 
@@ -236,12 +259,6 @@ onMounted(() => {
   margin: 0;
   font-size: var(--fs-sm);
   color: var(--text-3);
-}
-.more {
-  display: flex;
-  justify-content: center;
-  padding: 0.75rem;
-  border-top: 1px solid var(--line);
 }
 .pad {
   margin: 0;

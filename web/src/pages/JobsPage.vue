@@ -1,13 +1,16 @@
 <script setup lang="ts">
 // Jobs, newest first, in a card; a row opens the job, and expands to its steps.
-import { NButton, NDataTable, NTag, type DataTableColumns } from 'naive-ui'
-import { computed, h, onMounted } from 'vue'
+import { NDataTable, NTag, type DataTableColumns } from 'naive-ui'
+import { computed, h, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { RouterLink } from 'vue-router'
 
 import type { Job, JobState } from '@/api/types'
+import NewRecords from '@/components/NewRecords.vue'
+import Pager from '@/components/Pager.vue'
 import StateView from '@/components/StateView.vue'
 import { usePhone } from '@/composables/useNarrow'
+import { usePager } from '@/composables/usePager'
 import { navCrumb } from '@/shell/nav'
 import { useJobsStore } from '@/stores/jobs'
 import Card from '@/ui/Card.vue'
@@ -110,7 +113,15 @@ const columns = computed<DataTableColumns<Job>>(() => [
   },
 ])
 
-onMounted(() => void store.load())
+const { page, size, offset, go, setSize, clamp } = usePager('jobs')
+watch(
+  [offset, size],
+  async ([o, s]) => {
+    await store.load(o, s)
+    clamp(store.total)
+  },
+  { immediate: true },
+)
 </script>
 
 <template>
@@ -123,6 +134,7 @@ onMounted(() => void store.load())
       :empty-text="t('jobs.empty')"
       @retry="store.load()"
     >
+      <NewRecords :count="store.newCount" @first="go(1)" />
       <Card v-if="phone" class="lines" data-jobs-lines>
         <RouterLink
           v-for="j in store.items"
@@ -151,9 +163,7 @@ onMounted(() => void store.load())
           table-layout="fixed"
         />
       </Card>
-      <NButton v-if="store.nextCursor" class="more" @click="store.loadMore()">{{
-        t('common.loadMore')
-      }}</NButton>
+      <Pager :total="store.total" :page="page" :size="size" @go="go" @size="setSize" />
     </StateView>
   </div>
 </template>
@@ -164,9 +174,6 @@ onMounted(() => void store.load())
   flex-direction: column;
   gap: var(--card-gap);
   min-width: 0;
-}
-.more {
-  align-self: flex-start;
 }
 .line {
   display: grid;

@@ -100,6 +100,7 @@ export interface AgentList {
 export interface ApprovalPage {
   items: Approval[]
   counts: { pending: number }
+  total: number
   next_cursor?: string
 }
 
@@ -107,6 +108,7 @@ export interface ApprovalPage {
 export interface AlertPage {
   items: Alert[]
   counts: AlertCounts
+  total: number
   next_cursor?: string
 }
 
@@ -116,6 +118,13 @@ export interface AlertQuery {
   unit?: string
   rule?: string
   cursor?: string
+  offset?: number
+  limit?: number
+}
+
+/** One page by number (SPEC-0010): skip `offset` items, take `limit`. */
+export interface PageQuery {
+  offset?: number
   limit?: number
 }
 
@@ -138,5 +147,7 @@ export type UnitDoc = { [key: string]: unknown }
 
 export interface Page<T> {
   items: T[]
+  /** Items matching the filters (SPEC-0010). */
+  total: number
   next_cursor?: string
 }

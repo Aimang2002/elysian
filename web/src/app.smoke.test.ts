@@ -699,11 +699,23 @@ const auditEntries = [
   },
 ]
 
+// Paging tests (SPEC-0010) serve their own long lists through this hook.
+let paged: ((path: string, q: URLSearchParams, method: string) => Response | undefined) | null = null
+function pageOf<T>(all: T[], q: URLSearchParams, extra: Record<string, unknown> = {}): Response {
+  const offset = Number(q.get('offset') ?? 0)
+  const limit = Number(q.get('limit') ?? 50)
+  return jsonResponse(200, { items: all.slice(offset, offset + limit), total: all.length, ...extra })
+}
+
 async function fakeFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
   const url = String(input)
   const method = init?.method ?? 'GET'
   requests.push({ method, url, body: typeof init?.body === 'string' ? init.body : undefined })
   const path = url.replace(/^https?:\/\/[^/]+/, '').split('?')[0]
+  if (paged) {
+    const r = paged(path ?? '', new URL(url, 'http://ops.local').searchParams, method)
+    if (r) return r
+  }
   if (path === '/api/v1/auth/me')
     return jsonResponse(200, {
       principal: { kind: 'user', id: 'u1', name: 'admin', role: 'admin' },
@@ -743,6 +755,7 @@ async function fakeFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
   if (path === '/api/v1/alerts')
     return jsonResponse(200, {
       items: url.includes('state=resolved') ? [] : alerts,
+      total: url.includes('state=resolved') ? 0 : alerts.length,
       counts: {
         pending: 0,
         firing: alerts.filter((a) => a.state === 'firing').length,
@@ -774,6 +787,7 @@ async function fakeFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
           actor: 'system:alert/unit_down',
         },
       ],
+      total: 5,
     })
   if (path === '/api/v1/alerts/al_web/ack' && method === 'POST') {
     alerts[0] = { ...alerts[0]!, state: 'acknowledged', acknowledged_by: 'user:u1' }
@@ -787,7 +801,7 @@ async function fakeFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
         starts_at: '2026-11-30T10:00:00Z',
         ends_at: '2026-11-30T11:00:00Z',
       })
-    return jsonResponse(200, { items: [] })
+    return jsonResponse(200, { items: [], total: 0 })
   }
   if (path === '/api/v1/alert-rules')
     return jsonResponse(200, {
@@ -940,8 +954,10 @@ async function fakeFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
   }
   if (path === '/api/v1/units')
     return jsonResponse(200, { items: listDocker ? [...units, ...dockerUnits] : units })
-  if (path === `/api/v1/units/${broken.id}/events`) return jsonResponse(200, { items: brokenEvents })
-  if (path?.startsWith('/api/v1/units/') && path.endsWith('/events')) return jsonResponse(200, { items: [] })
+  if (path === `/api/v1/units/${broken.id}/events`)
+    return jsonResponse(200, { items: brokenEvents, total: brokenEvents.length })
+  if (path?.startsWith('/api/v1/units/') && path.endsWith('/events'))
+    return jsonResponse(200, { items: [], total: 0 })
   if (path?.startsWith('/api/v1/units/local/docker/') && method === 'DELETE')
     return jsonResponse(202, job('queued', { action: 'unit.delete' }))
   const du = dockerUnits.find((u) => path === `/api/v1/units/${u.id}`)
@@ -994,7 +1010,7 @@ async function fakeFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
       ...JSON.parse(String(init?.body ?? '{}')),
     })
   if (path?.startsWith('/api/v1/groups/') && method === 'DELETE') return new Response(null, { status: 204 })
-  if (path === '/api/v1/boots') return jsonResponse(200, { items: [boots.bad()] })
+  if (path === '/api/v1/boots') return jsonResponse(200, { items: [boots.bad()], total: 1 })
   if (path === '/api/v1/boots/b1') return jsonResponse(200, boots.bad())
   if (path === '/api/v1/dev/simulate-boot') return jsonResponse(202, boots.progress())
   if (path === '/api/v1/jobs/j1')
@@ -1064,7 +1080,7 @@ async function fakeFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
     const pending = approvalsOn && ticketState.state === 'pending' ? 1 : 0
     const all = approvalsOn ? [ticketState] : []
     const items = url.includes('state=pending') ? all.filter((a) => a.state === 'pending') : all
-    return jsonResponse(200, { items, counts: { pending } })
+    return jsonResponse(200, { items, counts: { pending }, total: items.length })
   }
   if (path === '/api/v1/approvals/apr_1') return jsonResponse(200, { approval: ticketState })
   if (path === '/api/v1/approvals/apr_1/approve' && method === 'POST') {
@@ -1105,6 +1121,7 @@ async function fakeFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
   if (path === '/api/v1/audit')
     return jsonResponse(200, {
       items: url.includes('chain=') && !url.includes('agent%3Aa_1') ? [] : auditEntries,
+      total: url.includes('chain=') && !url.includes('agent%3Aa_1') ? 0 : auditEntries.length,
     })
   if (path === '/api/v1/jobs')
     return jsonResponse(200, {
@@ -1117,8 +1134,9 @@ async function fakeFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
           reason_code: 'auto_repair',
         }),
       ],
+      total: 1,
     })
-  if (path?.endsWith('/events')) return jsonResponse(200, { items: [] })
+  if (path?.endsWith('/events')) return jsonResponse(200, { items: [], total: 0 })
   return jsonResponse(404, { error: { code: 'not_found', message: path } })
 }
 
@@ -2991,6 +3009,246 @@ describe('app shell', () => {
   })
 
   it('reported no errors on the resources page', () => {
+    expect(errors).toEqual([])
+  })
+})
+
+describe('paging (SPEC-0010)', () => {
+  const stream = () =>
+    FakeEventSource.instances.filter((s) => s.url.startsWith('/api/v1/events/stream') && !s.closed).at(-1)!
+  let evId = 50_000
+  const emit = (type: string, extra: Record<string, unknown> = {}) =>
+    stream().emit(type, { id: ++evId, type, version: 1, time: new Date().toISOString(), ...extra })
+  const summary = () => root.querySelector('[data-pager-summary]')?.textContent?.trim()
+  const query = () =>
+    window.location.search ? new URLSearchParams(window.location.search) : new URLSearchParams()
+  /** The query of the last GET of an API path. */
+  const lastGet = (api: string) => {
+    const r = [...requests].reverse().find((x) => x.method === 'GET' && x.url.split('?')[0]!.endsWith(api))
+    return new URL(r!.url, 'http://ops.local').searchParams
+  }
+  async function click(sel: string): Promise<void> {
+    root.querySelector<HTMLButtonElement>(sel)!.click()
+    await settle()
+  }
+  async function jump(n: number): Promise<void> {
+    const input = root.querySelector<HTMLInputElement>('[data-pager-jump] input')!
+    input.value = String(n)
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+    await nextTick()
+    root
+      .querySelector('[data-pager] form')!
+      .dispatchEvent(new Event('submit', { cancelable: true, bubbles: true }))
+    await settle()
+  }
+
+  /**
+   * The common walk: page 1 of 3 at 50 a page, next, jump to 3, Back to 2
+   * (the address bar and the request follow), then 20 a page from the URL.
+   */
+  async function walk(path: string, api: string | null, total: number): Promise<void> {
+    const { router } = await import('@/router')
+    await router.push(path)
+    await settle()
+    expect(summary()).toBe(`共 ${total} 条 · 第 1 / ${Math.ceil(total / 50)} 页`)
+    await click('[data-pager-next]')
+    expect(query().get('page')).toBe('2')
+    if (api) expect(lastGet(api).get('offset')).toBe('50')
+    expect(summary()).toContain('第 2 /')
+    await jump(3)
+    expect(query().get('page')).toBe('3')
+    if (api) expect(lastGet(api).get('offset')).toBe('100')
+    router.back()
+    await new Promise((r) => setTimeout(r, 50))
+    await settle()
+    expect(query().get('page')).toBe('2')
+    if (api) expect(lastGet(api).get('offset')).toBe('50')
+    await router.push(path + (path.includes('?') ? '&' : '?') + 'size=20')
+    await settle()
+    expect(summary()).toBe(`共 ${total} 条 · 第 1 / ${Math.ceil(total / 20)} 页`)
+    if (api) expect(lastGet(api).get('limit')).toBe('20')
+  }
+
+  /** On page 2 new records only show the notice; it leads back to page 1. */
+  async function liveOnPage2(path: string, add: () => void, fire: () => void, n: number): Promise<void> {
+    const { router } = await import('@/router')
+    await router.push(path + (path.includes('?') ? '&' : '?') + 'page=2')
+    await settle()
+    const before = root.textContent
+    add()
+    fire()
+    await new Promise((r) => setTimeout(r, 300))
+    await settle()
+    expect(root.querySelector('[data-new-records]')!.textContent).toContain(
+      `有 ${n} 条新记录，回到第 1 页查看`,
+    )
+    expect(summary()).toContain('第 2 /')
+    expect(before).toBeTruthy()
+    await click('[data-new-records]')
+    expect(query().get('page')).toBeNull()
+    expect(summary()).toContain('第 1 /')
+    expect(root.querySelector('[data-new-records]')).toBeNull()
+  }
+
+  it('pages the jobs, with live jobs only counted on later pages', async () => {
+    const all = Array.from({ length: 120 }, (_, i) =>
+      job('succeeded', {
+        id: `jp${i}`,
+        action: 'unit.start',
+        created_at: new Date(Date.now() - i * 1000).toISOString(),
+      }),
+    )
+    paged = (path, q) => (path === '/api/v1/jobs' ? pageOf(all, q) : undefined)
+    await walk('/jobs', '/jobs', 120)
+    expect(root.textContent).not.toContain('加载更多')
+    await liveOnPage2(
+      '/jobs',
+      () => all.unshift(job('running', { id: 'jp_new1' }), job('running', { id: 'jp_new2' })),
+      () => emit('job.started', { job_id: 'jp_new2' }),
+      2,
+    )
+    paged = null
+  })
+
+  it('pages the audit log and starts again at page 1 when the chain filter changes', async () => {
+    const all = Array.from({ length: 120 }, (_, i) => ({
+      ...auditEntries[0]!,
+      id: 1000 - i,
+      job_id: undefined,
+    }))
+    paged = (path, q) =>
+      path === '/api/v1/audit' ? pageOf(q.get('chain') ? all.slice(0, 30) : all, q) : undefined
+    await walk('/audit', '/audit', 120)
+    const { router } = await import('@/router')
+    await router.push('/audit?page=2')
+    await settle()
+    const input = root.querySelector<HTMLInputElement>('[data-audit-chain] input')!
+    input.value = 'agent:a_1'
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+    await settle()
+    root.querySelector<HTMLButtonElement>('[data-audit-apply]')!.click()
+    await settle()
+    expect(query().get('page')).toBeNull()
+    expect(query().get('chain')).toBe('agent:a_1')
+    expect(lastGet('/audit').get('offset')).toBe('0')
+    // 30 fit on one page: no pager.
+    expect(root.querySelector('[data-pager]')).toBeNull()
+    paged = null
+  })
+
+  it('pages the approval tickets, live tickets only counted on later pages, and a filter resets the page', async () => {
+    const all = Array.from({ length: 120 }, (_, i) => ({ ...ticket, id: `apr_p${i}`, state: 'pending' }))
+    paged = (path, q) =>
+      path === '/api/v1/approvals'
+        ? pageOf(q.get('state') === 'rejected' ? [] : all, q, { counts: { pending: all.length } })
+        : undefined
+    await walk('/approvals', '/approvals', 120)
+    await liveOnPage2(
+      '/approvals',
+      () => all.unshift({ ...ticket, id: 'apr_new', state: 'pending' }),
+      () => emit('approval.created', { data: { id: 'apr_new' } }),
+      1,
+    )
+    const { router } = await import('@/router')
+    await router.push('/approvals?page=2')
+    await settle()
+    await click('[data-filter="rejected"]')
+    expect(query().get('page')).toBeNull()
+    expect(lastGet('/approvals').get('state')).toBe('rejected')
+    paged = null
+  })
+
+  it('pages the resolved alerts, from the address bar', async () => {
+    const all = Array.from({ length: 120 }, (_, i) => ({
+      ...alerts[0]!,
+      id: `al_p${i}`,
+      state: 'resolved',
+      resolved_at: '2026-11-30T11:00:00Z',
+    }))
+    paged = (path, q) =>
+      path === '/api/v1/alerts' && q.get('state') === 'resolved'
+        ? pageOf(all, q, { counts: { pending: 0, firing: 1, acknowledged: 0, unacknowledged: 1 } })
+        : undefined
+    await walk('/alerts?tab=history', '/alerts', 120)
+    await liveOnPage2(
+      '/alerts?tab=history',
+      () =>
+        all.unshift({ ...alerts[0]!, id: 'al_new', state: 'resolved', resolved_at: '2026-11-30T12:00:00Z' }),
+      () => emit('alert.resolved', { data: { id: 'al_new' } }),
+      1,
+    )
+    paged = null
+  })
+
+  it('pages the boot records', async () => {
+    const all = Array.from({ length: 120 }, (_, i) => ({ ...boots.quiet(), id: `bp${i}` }))
+    paged = (path, q) => (path === '/api/v1/boots' ? pageOf(all, q) : undefined)
+    await walk('/boots', '/boots', 120)
+    paged = null
+  })
+
+  it('pages a unit event timeline, new events only counted on later pages', async () => {
+    const ev = (i: number) => ({
+      id: 9000 - i,
+      type: 'unit.phase_changed',
+      version: 1,
+      time: '2026-01-01T00:00:00Z',
+      unit: 'local/process/web',
+      data: { from: 'running', to: 'stopped' },
+    })
+    const all = Array.from({ length: 120 }, (_, i) => ev(i))
+    paged = (path, q) => (path === '/api/v1/units/local/process/web/events' ? pageOf(all, q) : undefined)
+    const { router } = await import('@/router')
+    await router.push('/units/local/process/web')
+    await settle()
+    root.querySelector<HTMLElement>('[data-tab="events"]')?.click()
+    await settle()
+    if (!root.querySelector('[data-pager]')) {
+      // The tab bar may be a radio group: switch through its value.
+      const tab = [...root.querySelectorAll<HTMLElement>('button, [role="radio"], label')].find(
+        (x) => x.textContent?.trim() === '事件',
+      )
+      tab?.click()
+      await settle()
+    }
+    expect(summary()).toBe('共 120 条 · 第 1 / 3 页')
+    await click('[data-pager-next]')
+    expect(query().get('page')).toBe('2')
+    expect(lastGet('/events').get('offset')).toBe('50')
+    emit('unit.phase_changed', { unit: 'local/process/web', data: { from: 'stopped', to: 'running' } })
+    await settle()
+    expect(root.querySelector('[data-new-records]')!.textContent).toContain('有 1 条新记录')
+    await click('[data-new-records]')
+    expect(query().get('page')).toBeNull()
+    paged = null
+  })
+
+  it('pages the inbox in the browser, keeping a selection across pages', async () => {
+    const items = Array.from({ length: 45 }, (_, i) => ({ ...inbox.items[0]!, name: `box${i}` }))
+    paged = (path) =>
+      path === '/api/v1/discovered' ? jsonResponse(200, { ...inbox, items, count: 45, total: 45 }) : undefined
+    const { router } = await import('@/router')
+    await router.push('/inbox?size=20')
+    await settle()
+    expect(summary()).toBe('共 45 条 · 第 1 / 3 页')
+    expect(root.querySelectorAll('[data-inbox-row]')).toHaveLength(20)
+    await click('[data-pager-last]')
+    expect(query().get('page')).toBe('3')
+    expect(root.querySelectorAll('[data-inbox-row]')).toHaveLength(5)
+    paged = null
+  })
+
+  it('shows no pager on a list that fits on one page (the units list)', async () => {
+    const { router } = await import('@/router')
+    await router.push('/units?size=20')
+    await settle()
+    expect(root.querySelector('[data-unit-table], [data-unit-lines]')).not.toBeNull()
+    expect(root.querySelector('[data-pager]')).toBeNull()
+    await router.push('/')
+    await settle()
+  })
+
+  it('reported no errors while paging', () => {
     expect(errors).toEqual([])
   })
 })

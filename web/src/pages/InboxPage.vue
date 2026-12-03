@@ -5,7 +5,7 @@
 // at the bottom. Updated by discovered.changed, never polled.
 import { NButton, NCheckbox, NCollapse, NCollapseItem, NDataTable, NTag, useMessage } from 'naive-ui'
 import type { DataTableColumns } from 'naive-ui'
-import { computed, h, onMounted, ref } from 'vue'
+import { computed, h, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute } from 'vue-router'
 
@@ -13,8 +13,10 @@ import { api } from '@/api/client'
 import type { Discovered } from '@/api/types'
 import AdoptDialog from '@/components/AdoptDialog.vue'
 import ObjectJobDialog from '@/components/ObjectJobDialog.vue'
+import Pager from '@/components/Pager.vue'
 import StateView from '@/components/StateView.vue'
 import { useNarrow, usePhone } from '@/composables/useNarrow'
+import { usePager } from '@/composables/usePager'
 import { navCrumb } from '@/shell/nav'
 import { useDiscoveryStore } from '@/stores/discovery'
 import Card from '@/ui/Card.vue'
@@ -36,6 +38,16 @@ const { t, te } = useI18n()
 
 const provider = computed(() => (typeof route.query.provider === 'string' ? route.query.provider : ''))
 const rows = computed(() => store.items.filter((d) => !provider.value || d.provider === provider.value))
+// Pages of the inbox (SPEC-0010): the store holds every object (the API
+// returns them all without paging parameters), so the list is paged here.
+const { page, size, offset, go, setSize, clamp } = usePager('inbox')
+const pageRows = computed(() => rows.value.slice(offset.value, offset.value + size.value))
+watch(
+  () => rows.value.length,
+  (n) => {
+    if (store.inbox) clamp(n)
+  },
+)
 const key = (d: { provider: string; name: string }) => `${d.provider}/${d.name}`
 
 // Attribute columns: the union of the keys present, known ones first.
@@ -72,11 +84,17 @@ function toggle(d: Discovered, on: boolean): void {
   else s.delete(key(d))
   selected.value = s
 }
+// "Select all" is the page shown; a selection made on other pages stays.
 const allSelected = computed(
-  () => rows.value.length > 0 && rows.value.every((d) => selected.value.has(key(d))),
+  () => pageRows.value.length > 0 && pageRows.value.every((d) => selected.value.has(key(d))),
 )
 function toggleAll(on: boolean): void {
-  selected.value = on ? new Set(rows.value.map(key)) : new Set()
+  const s = new Set(selected.value)
+  for (const d of pageRows.value) {
+    if (on) s.add(key(d))
+    else s.delete(key(d))
+  }
+  selected.value = s
 }
 
 const adopting = ref<Discovered | null>(null)
@@ -239,7 +257,7 @@ onMounted(() => void store.load())
     >
       <!-- Phones: one line per object (name, state, main attributes, actions). -->
       <Card v-if="narrow" class="cards">
-        <div v-for="d in rows" :key="key(d)" class="card" :data-inbox-card="d.name">
+        <div v-for="d in pageRows" :key="key(d)" class="card" :data-inbox-card="d.name">
           <div class="card-head">
             <NCheckbox
               :checked="selected.has(key(d))"
@@ -266,7 +284,7 @@ onMounted(() => void store.load())
       <Card v-else class="table">
         <NDataTable
           :columns="columns"
-          :data="rows"
+          :data="pageRows"
           :row-key="key"
           size="small"
           :scroll-x="scrollX"
@@ -274,6 +292,7 @@ onMounted(() => void store.load())
           class="inbox-table"
         />
       </Card>
+      <Pager :total="rows.length" :page="page" :size="size" @go="go" @size="setSize" />
     </StateView>
     <p v-if="store.inbox && rows.length === 0 && !store.unavailable.length" class="tone-muted">
       {{ t('inbox.emptyHint') }}

@@ -392,6 +392,12 @@ npm 镜像配置在用户级 `~/.npmrc`，仓库里不提交 `.npmrc`。
 - 服务列表的表格行和手机上的行：`components/ListRowActions.vue`（一个主操作加"更多"）和 `components/UnitLine.vue`（与总览板块行是同一个组件）。
 - 日志区是 `components/LogViewer.vue`（深色终端面板，`--terminal-bg`、`--terminal-text`、`--terminal-dim`），暂停和"FOLLOW"指示在 `LogsCard` 的卡片头里。
 
+### 列表分页（SPEC-0010）
+
+- 长列表用 `components/Pager.vue` 和 `composables/usePager.ts`：`const { page, size, offset, go, setSize, reset, clamp } = usePager('列表名')`，`watch([offset, size], …)` 时按 `offset` / `size` 向接口要一页（接口的 `offset`、`limit`、`total`），加载后 `clamp(total)`；筛选条件变化时 `reset(新的 query)` 回到第 1 页。不要再写"加载更多"。
+- 有实时更新的列表：第 1 页时照常刷新，别的页只用 `offset=0&limit=1` 取一次 `total`，与当前页加载时的 `total` 相减得到新记录数，交给 `components/NewRecords.vue`。
+- 冒烟测试（`app.smoke.test.ts` 的 `paging (SPEC-0010)`）通过 `paged` 钩子给每个列表喂一份长数据，覆盖翻页、跳页、地址栏、后退和实时提示。
+
 ### 页面写法与共用样式
 
 - 没有全局的"旧样式"文件：颜色、字号、间距、圆角都是令牌（`styles/tokens.css`），基础样式在 `styles/base.css`（页面、焦点环、减少动效、`.mono`，以及按含义着色的 `.tone-ok` / `.tone-warn` / `.tone-danger` / `.tone-muted`），终端的 ANSI 调色板在 `styles/terminal.css`（颜色是 `--ansi-0` … `--ansi-15` 令牌，深色面板在两种主题下都用同一套）。组件自己的样式写在组件里，只用令牌。

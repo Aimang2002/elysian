@@ -3,13 +3,15 @@
 // of the principal chain ("what did this AI do"), with the statements
 // that decided, the plan hash and the approver of each record.
 import { NButton, NInput, NTag } from 'naive-ui'
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 
 import { api } from '@/api/client'
 import type { Agent, AuditEntry } from '@/api/types'
+import Pager from '@/components/Pager.vue'
 import StateView from '@/components/StateView.vue'
+import { usePager } from '@/composables/usePager'
 import { navCrumb } from '@/shell/nav'
 import { useSessionStore } from '@/stores/session'
 import Card from '@/ui/Card.vue'
@@ -23,23 +25,26 @@ const route = useRoute()
 const router = useRouter()
 const session = useSessionStore()
 const items = ref<AuditEntry[]>([])
-const cursor = ref<string | undefined>()
+const total = ref(0)
 const loading = ref(false)
 const loaded = ref(false)
 const error = ref<unknown>(null)
 const chain = ref(typeof route.query.chain === 'string' ? route.query.chain : '')
 const agents = ref<Agent[]>([])
 
-async function load(more = false): Promise<void> {
+const { page, size, offset, go, setSize, reset, clamp } = usePager('audit')
+
+async function load(): Promise<void> {
   loading.value = true
   try {
-    const page = await api.listAudit({
+    const res = await api.listAudit({
       chain: chain.value.trim() || undefined,
-      cursor: more ? cursor.value : undefined,
-      limit: 50,
+      offset: offset.value,
+      limit: size.value,
     })
-    items.value = more ? [...items.value, ...page.items] : page.items
-    cursor.value = page.next_cursor
+    items.value = res.items
+    total.value = res.total
+    clamp(res.total)
     error.value = null
     loaded.value = true
   } catch (e) {
@@ -49,11 +54,17 @@ async function load(more = false): Promise<void> {
   }
 }
 
+/** A new chain filter starts at page 1. */
 function apply(value: string): void {
   chain.value = value
-  void router.replace({ query: value ? { chain: value } : {} })
-  void load()
+  const query = { ...route.query, chain: value || undefined }
+  if (page.value !== 1) reset(query)
+  else {
+    void router.replace({ query })
+    void load()
+  }
 }
+watch([offset, size], () => void load())
 
 const chainOf = (e: AuditEntry): string[] => e.principal.chain ?? [`${e.principal.kind}:${e.principal.id}`]
 /** "user:admin" for "user:u_6f14…": the display name from the record (or the agent list), the id on hover. */
@@ -192,9 +203,7 @@ onMounted(async () => {
           </dl>
         </details>
       </Card>
-      <NButton v-if="cursor" class="more" :loading="loading" @click="load(true)">{{
-        t('common.loadMore')
-      }}</NButton>
+      <Pager :total="total" :page="page" :size="size" @go="go" @size="setSize" />
     </StateView>
   </div>
 </template>
@@ -239,9 +248,6 @@ onMounted(async () => {
   border-color: var(--accent-line);
   background: var(--accent-soft);
   color: var(--text);
-}
-.more {
-  align-self: flex-start;
 }
 .entry {
   border-top: 1px solid var(--line);

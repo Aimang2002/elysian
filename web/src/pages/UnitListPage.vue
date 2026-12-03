@@ -13,10 +13,12 @@ import type { BatchAction, UnitView } from '@/api/types'
 import BatchDialog from '@/components/BatchDialog.vue'
 import BootToggle from '@/components/BootToggle.vue'
 import ListRowActions from '@/components/ListRowActions.vue'
+import Pager from '@/components/Pager.vue'
 import StateView from '@/components/StateView.vue'
 import SyncBadge from '@/components/SyncBadge.vue'
 import UnitLine from '@/components/UnitLine.vue'
 import { useNarrow } from '@/composables/useNarrow'
+import { usePager } from '@/composables/usePager'
 import { navCrumb } from '@/shell/nav'
 import { unitRoute } from '@/router'
 import { rowMeta } from '@/status/describe'
@@ -54,6 +56,7 @@ watch(
     provider.value = typeof query.provider === 'string' ? query.provider : null
   },
 )
+// A filter change starts at page 1 (the page size stays).
 watch([sync, group, q, provider], () => {
   void router.replace({
     query: {
@@ -61,6 +64,7 @@ watch([sync, group, q, provider], () => {
       group: group.value ?? undefined,
       q: q.value || undefined,
       provider: provider.value ?? undefined,
+      size: route.query.size ?? undefined,
     },
   })
 })
@@ -109,6 +113,17 @@ onBeforeUnmount(() => stopPolling?.())
 const now = ref(Date.now())
 const clock = setInterval(() => (now.value = Date.now()), 30_000)
 onBeforeUnmount(() => clearInterval(clock))
+
+// Pages of the filtered list (SPEC-0010). The units store holds every unit
+// and stays live, so the list is paged here, not by the API.
+const { page, size, offset, go, setSize, clamp } = usePager('units')
+const pageRows = computed(() => rows.value.slice(offset.value, offset.value + size.value))
+watch(
+  () => rows.value.length,
+  (n) => {
+    if (store.loaded) clamp(n)
+  },
+)
 
 // Multi-select and batch operations (wide layout).
 const checked = ref<string[]>([])
@@ -302,7 +317,7 @@ const columns = computed<DataTableColumns<UnitView>>(() => [
       </div>
       <Card v-if="narrow" class="lines" :class="{ stale: store.stale }" data-unit-lines>
         <UnitLine
-          v-for="u in rows"
+          v-for="u in pageRows"
           :key="u.id"
           :unit="u"
           :spark="sparklines.byUnit[u.id] ?? null"
@@ -313,7 +328,7 @@ const columns = computed<DataTableColumns<UnitView>>(() => [
       <Card v-else class="table" :class="{ stale: store.stale }" data-unit-table>
         <NDataTable
           :columns="columns"
-          :data="rows"
+          :data="pageRows"
           :row-key="(u: UnitView) => u.id"
           size="small"
           :scroll-x="remPx(61.25)"
@@ -322,6 +337,7 @@ const columns = computed<DataTableColumns<UnitView>>(() => [
           @update:checked-row-keys="(keys: Array<string | number>) => (checked = keys.map(String))"
         />
       </Card>
+      <Pager :total="rows.length" :page="page" :size="size" @go="go" @size="setSize" />
     </StateView>
     <BatchDialog
       v-if="batchAction"
