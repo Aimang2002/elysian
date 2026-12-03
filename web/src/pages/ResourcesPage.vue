@@ -6,7 +6,7 @@
 // rate (SPEC-0009, 100 ms to 1 minute, this browser's choice) sets how
 // often the current values change and how the live range (the last 2
 // minutes) is drawn.
-import { NSelect } from 'naive-ui'
+import { NInputNumber } from 'naive-ui'
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { RouterLink, useRoute } from 'vue-router'
@@ -25,7 +25,8 @@ import Sparkline from '@/ui/Sparkline.vue'
 import { formatPoint, formatSpan } from '@/utils/format'
 import {
   HOST_RANGES,
-  REFRESH_RATES,
+  MAX_RATE,
+  MIN_RATE,
   buckets,
   formatBytes,
   formatValue,
@@ -35,6 +36,7 @@ import {
   maxSince,
   memoryStack,
   num,
+  rateFromSeconds,
   rateText,
   valuesOf,
   type HostRange,
@@ -71,13 +73,15 @@ const rangeText = (x: HostRange) => t(`resources.range.${x}`)
 const aria = (what: string) => t('resources.aria', { what, range: rangeText(range.value) })
 
 // --- refresh rate (SPEC-0009) ----------------------------------------------------
-const rateOptions = computed(() => REFRESH_RATES.map((ms) => ({ label: rateText(t, ms), value: ms })))
-const setRate = (v: number | null) => {
-  if (v !== null) host.setRate(v)
+// The owner types it in seconds (0.1–60); it applies on Enter or when the field loses focus.
+const rateSeconds = computed(() => host.rate / 1000)
+const setRateSeconds = (v: number | null) => {
+  const ms = rateFromSeconds(v)
+  if (ms !== null) host.setRate(ms)
 }
 /** The fast rates say about how much they keep sending. */
 const bandwidthHint = computed(() =>
-  host.rate <= 250 && host.bandwidth !== null
+  host.rate < 500 && host.bandwidth !== null
     ? t('resources.rate.bandwidth', { v: formatBytes(host.bandwidth) })
     : '',
 )
@@ -198,16 +202,22 @@ const sampler = computed(() => snap.value?.sampler)
       <template #actions>
         <div class="rate" data-host-rate>
           <span class="rate-label" aria-hidden="true">{{ t('resources.rate.label') }}</span>
-          <NSelect
-            :value="host.rate"
-            :options="rateOptions"
+          <NInputNumber
+            :value="rateSeconds"
+            :min="MIN_RATE / 1000"
+            :max="MAX_RATE / 1000"
+            :step="0.1"
+            :precision="1"
+            :update-value-on-input="false"
             size="small"
             class="rate-pick"
-            :consistent-menu-width="false"
-            :aria-label="t('resources.rate.aria')"
-            data-host-rate-select
-            @update:value="setRate"
-          />
+            :input-props="{ 'aria-label': t('resources.rate.aria'), inputmode: 'decimal' }"
+            :title="t('resources.rate.range')"
+            data-host-rate-input
+            @update:value="setRateSeconds"
+          >
+            <template #suffix>{{ t('resources.rate.unit') }}</template>
+          </NInputNumber>
           <span v-if="bandwidthHint" class="rate-hint" data-host-bandwidth>{{ bandwidthHint }}</span>
         </div>
         <div class="range" role="group" :aria-label="t('resources.rangeLabel')" data-host-range>
@@ -581,7 +591,7 @@ const sampler = computed(() => snap.value?.sampler)
   color: var(--text-3);
 }
 .rate-pick {
-  width: 104px;
+  width: 132px;
 }
 .rate-hint {
   font-size: var(--fs-xs);
@@ -845,7 +855,7 @@ const sampler = computed(() => snap.value?.sampler)
     flex: 1 1 100%;
   }
   .rate-pick {
-    width: 120px;
+    width: 140px;
   }
   .range {
     flex: 1;
