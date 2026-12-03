@@ -8,17 +8,17 @@
 
 <style scoped>
 .colophon {
-  padding-top: 16px;
+  padding-top: 1rem;
   font-family: var(--font-mono);
   font-size: var(--fs-mono-xs);
   letter-spacing: 0.2em;
   color: var(--text-3);
 }
-@media (max-width: 767px) {
+@media (max-width: 47.9375em) {
   .colophon {
-    padding-top: 6px;
+    padding-top: 0.375rem;
     text-align: center;
-    font-size: 10px;
+    font-size: 0.625rem;
   }
 }
 </style>

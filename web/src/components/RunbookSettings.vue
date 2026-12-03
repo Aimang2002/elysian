@@ -129,7 +129,7 @@ watch(
 }
 .hint {
   margin: 0;
-  padding: 14px 20px;
+  padding: 0.875rem 1.25rem;
   font-size: var(--fs-sm);
   color: var(--text-3);
 }
@@ -137,14 +137,14 @@ watch(
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
-  padding: 14px 20px;
+  gap: 1rem;
+  padding: 0.875rem 1.25rem;
   border-top: 1px solid var(--line);
 }
 .main {
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 0.1875rem;
   min-width: 0;
 }
 .name {
@@ -163,16 +163,16 @@ watch(
   display: flex;
   flex: none;
   align-items: center;
-  gap: 8px;
+  gap: 0.5rem;
   font-size: var(--fs-sm);
 }
 .state {
   color: var(--text-2);
 }
-@media (max-width: 767px) {
+@media (max-width: 47.9375em) {
   .hint,
   .row {
-    padding-inline: 16px;
+    padding-inline: 1rem;
   }
   .row {
     align-items: flex-start;

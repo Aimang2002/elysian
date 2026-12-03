@@ -77,7 +77,7 @@ function main(kind: ActionKind): void {
     </NButton>
     <NDropdown :options="options" trigger="click" placement="bottom-end" @select="pick">
       <button type="button" class="more" :aria-label="t('detail.moreActions')" data-row-more>
-        <NIcon :component="EllipsisHorizontal" :size="18" />
+        <NIcon :component="EllipsisHorizontal" size="1.125rem" />
       </button>
     </NDropdown>
     <UnitActionDialog
@@ -98,14 +98,14 @@ function main(kind: ActionKind): void {
   display: flex;
   align-items: center;
   justify-content: flex-end;
-  gap: 6px;
+  gap: 0.375rem;
 }
 .more {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 30px;
-  height: 30px;
+  width: 1.875rem;
+  height: 1.875rem;
   padding: 0;
   border: 1px solid var(--line-2);
   border-radius: var(--r-sm);

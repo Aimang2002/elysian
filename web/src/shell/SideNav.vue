@@ -67,9 +67,9 @@ const badges = computed<Partial<Record<NavName, number>>>(() => ({
   display: flex;
   flex: none;
   flex-direction: column;
-  gap: 4px;
+  gap: 0.25rem;
   width: var(--sidebar-w);
-  padding: 12px;
+  padding: 0.75rem;
   border: 1px solid var(--line);
   border-radius: var(--r-lg);
   background: var(--glass);
@@ -81,7 +81,7 @@ const badges = computed<Partial<Record<NavName, number>>>(() => ({
   }
 }
 .group {
-  padding: 10px 12px 4px;
+  padding: 0.625rem 0.75rem 0.25rem;
   font-size: var(--fs-xs);
   font-weight: 500;
   color: var(--text-3);
@@ -90,9 +90,9 @@ const badges = computed<Partial<Record<NavName, number>>>(() => ({
   position: relative;
   display: flex;
   align-items: center;
-  gap: 8px;
-  min-height: 36px;
-  padding: 0 12px;
+  gap: 0.5rem;
+  min-height: 2.25rem;
+  padding: 0 0.75rem;
   border-radius: var(--r-sm);
   color: var(--text-2);
   text-decoration: none;
@@ -109,7 +109,7 @@ const badges = computed<Partial<Record<NavName, number>>>(() => ({
   color: var(--text);
 }
 .code {
-  min-width: 27px;
+  min-width: 1.6875rem;
   font-family: var(--font-mono);
   font-size: var(--fs-eyebrow);
   letter-spacing: 0.06em;
@@ -125,9 +125,9 @@ const badges = computed<Partial<Record<NavName, number>>>(() => ({
   display: flex;
   align-items: center;
   justify-content: center;
-  min-width: 18px;
-  height: 18px;
-  padding: 0 5px;
+  min-width: 1.125rem;
+  height: 1.125rem;
+  padding: 0 0.3125rem;
   border-radius: var(--r-pill);
   background: var(--warn);
   color: var(--on-warn);
@@ -136,8 +136,8 @@ const badges = computed<Partial<Record<NavName, number>>>(() => ({
   line-height: 1;
 }
 .foot {
-  margin-top: 20px;
-  padding: 12px 12px 4px;
+  margin-top: 1.25rem;
+  padding: 0.75rem 0.75rem 0.25rem;
   border-top: 1px solid var(--line);
   font-family: var(--font-mono);
   font-size: var(--fs-mono-xs);
@@ -147,15 +147,15 @@ const badges = computed<Partial<Record<NavName, number>>>(() => ({
 }
 
 /* 768-1199px: codes only, names as tooltips, badges as dots. */
-@media (min-width: 768px) and (max-width: 1199px) {
+@media (min-width: 48em) and (max-width: 74.9375em) {
   .side {
-    width: 64px;
-    padding: 12px 8px;
+    width: 4rem;
+    padding: 0.75rem 0.5rem;
     align-items: stretch;
   }
   .group {
     height: 1px;
-    margin: 8px 8px 4px;
+    margin: 0.5rem 0.5rem 0.25rem;
     padding: 0;
     overflow: hidden;
     font-size: 0;
@@ -173,10 +173,10 @@ const badges = computed<Partial<Record<NavName, number>>>(() => ({
   }
   .label {
     position: absolute;
-    left: calc(100% + 10px);
+    left: calc(100% + 0.625rem);
     top: 50%;
     z-index: 5;
-    padding: 6px 10px;
+    padding: 0.375rem 0.625rem;
     transform: translateY(-50%);
     border: 1px solid var(--line-2);
     border-radius: var(--r-sm);
@@ -197,11 +197,11 @@ const badges = computed<Partial<Record<NavName, number>>>(() => ({
   }
   .badge {
     position: absolute;
-    top: 6px;
-    right: 8px;
+    top: 0.375rem;
+    right: 0.5rem;
     min-width: 0;
-    width: 8px;
-    height: 8px;
+    width: 0.5rem;
+    height: 0.5rem;
     padding: 0;
     overflow: hidden;
     font-size: 0;
@@ -210,7 +210,7 @@ const badges = computed<Partial<Record<NavName, number>>>(() => ({
     display: none;
   }
 }
-@media (max-width: 767px) {
+@media (max-width: 47.9375em) {
   .side {
     display: none;
   }

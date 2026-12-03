@@ -369,6 +369,7 @@ npm 镜像配置在用户级 `~/.npmrc`，仓库里不提交 `.npmrc`。
 
 - 所有颜色、字号、间距、圆角是 `src/styles/tokens.css` 里的 CSS 变量（夜间是默认，白天由 `<html data-theme="light">` 或系统设置选中）。`src/styles/theme.ts` 重复同一组颜色并生成 Naive UI 的 `themeOverrides`（Naive UI 要真实的颜色串，不能用 `var()`），`styles/tokens.test.ts` 在两处不一致时失败。**组件里不写颜色字面量**（十六进制、`rgb()`、`rgba()`），测试会拦住；要新颜色，先在设计规范里加令牌，再加到这两个文件。
 - 主题：`src/theme/useTheme.ts`。首次访问跟随系统，点击切换后写入 `localStorage`（键 `ops.theme`，值 `dark` / `light`）并设置 `<html data-theme>`。`index.html` 里有一小段内联脚本在应用加载前做同样的事，所以没有闪烁；改了其中一处要同步另一处（`resolve()`）。这段脚本靠 CSP 里它的 SHA-256 哈希放行（`internal/webui` 从构建出的 `index.html` 现算，改脚本不需要手动更新哈希；不要放开 `unsafe-inline`）。
+- **尺寸用相对单位**（SPEC-0010，设计规范 2.6）：字号、间距、圆角、控件高度用 `tokens.css` 里的 `rem` 令牌或直接写 `rem`（按 16px = 1rem 精确换算），布局宽度用 `%`、`fr`、`min()`、`clamp()`、`vw`，断点用 `em`（`767px` 写 `47.9375em`），图表高度用 `--chart-h` 令牌。只接受数字的接口用 `utils/rem.ts` 的 `remPx()`。
 - 字体：`src/styles/fonts.css`（由 `fonts.ts` 导入）为 `@fontsource/jetbrains-mono` 的 400/500/600 拉丁子集写了 `@font-face`，只用 woff2 文件（包自带的样式表还会带上旧的 woff，体积翻倍）；正文用系统字体。
 - Vite 压缩 CSS 时会重写 `-webkit-` 前缀：给 `backdrop-filter` 只写不带前缀的那一行，工具会按目标浏览器补前缀（两行都手写时，压缩后只剩带前缀的一行，Chrome 上玻璃模糊就丢了）。
 

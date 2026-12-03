@@ -240,19 +240,19 @@ onMounted(() => {
 .more {
   display: flex;
   justify-content: center;
-  padding: 12px;
+  padding: 0.75rem;
   border-top: 1px solid var(--line);
 }
 .pad {
   margin: 0;
-  padding: 14px 20px 18px;
+  padding: 0.875rem 1.25rem 1.125rem;
 }
 .silence {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  padding: 12px 20px;
+  gap: 0.75rem;
+  padding: 0.75rem 1.25rem;
   border-top: 1px solid var(--line);
 }
 .stext {
@@ -267,10 +267,10 @@ onMounted(() => {
   font-size: var(--fs-xs);
   color: var(--text-3);
 }
-@media (max-width: 767px) {
+@media (max-width: 47.9375em) {
   .pad,
   .silence {
-    padding-inline: 16px;
+    padding-inline: 1rem;
   }
 }
 </style>

@@ -167,7 +167,12 @@ onMounted(load)
           @dragover.prevent
           @drop.prevent="onDrop(i)"
         >
-          <NIcon :component="ReorderThreeOutline" class="handle tone-muted" :size="18" aria-hidden="true" />
+          <NIcon
+            :component="ReorderThreeOutline"
+            class="handle tone-muted"
+            size="1.125rem"
+            aria-hidden="true"
+          />
           <div class="info">
             <div>
               <strong>{{ g.title || g.name }}</strong>
@@ -225,7 +230,7 @@ onMounted(load)
       :show="editing !== null"
       preset="card"
       :title="editing?.isNew ? t('groups.create') : t('groups.edit')"
-      style="max-width: 460px"
+      style="max-width: 28.75rem"
       @update:show="(v: boolean) => !v && (editing = null)"
     >
       <NForm v-if="editing" label-placement="top" data-group-form @submit.prevent="save">
@@ -262,7 +267,7 @@ onMounted(load)
       :show="deleting !== null"
       preset="card"
       :title="t('groups.delete')"
-      style="max-width: 420px"
+      style="max-width: 26.25rem"
       @update:show="(v: boolean) => !v && (deleting = null)"
     >
       <p data-group-delete-dialog>
@@ -287,7 +292,7 @@ onMounted(load)
 
 <style scoped>
 .hint {
-  margin: 0 0 10px;
+  margin: 0 0 0.625rem;
 }
 .error {
   margin: 0;
@@ -295,21 +300,21 @@ onMounted(load)
   color: var(--danger);
 }
 .small {
-  font-size: 12.5px;
+  font-size: 0.78125rem;
 }
 .list {
   list-style: none;
-  margin: 0 0 12px;
+  margin: 0 0 0.75rem;
   padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 0.375rem;
 }
 .row {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 8px 10px;
+  gap: 0.625rem;
+  padding: 0.5rem 0.625rem;
   border: 1px solid var(--line-2);
   border-radius: var(--r-md);
   background: var(--hover);
@@ -325,20 +330,20 @@ onMounted(load)
   min-width: 0;
 }
 .name {
-  margin: 0 8px;
-  font-size: 12px;
+  margin: 0 0.5rem;
+  font-size: var(--fs-xs);
 }
 .undefined {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
-  margin-bottom: 12px;
+  gap: 0.375rem;
+  margin-bottom: 0.75rem;
 }
 .undef {
   cursor: pointer;
 }
-@media (max-width: 640px) {
+@media (max-width: 40em) {
   .row {
     flex-wrap: wrap;
   }

@@ -55,7 +55,7 @@ const nodeLine = computed(() => {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
+  gap: 1rem;
   height: var(--topbar-h);
   padding: 0 var(--page-pad);
   background: var(--glass);
@@ -70,7 +70,7 @@ const nodeLine = computed(() => {
 .brand {
   display: flex;
   align-items: center;
-  gap: 14px;
+  gap: 0.875rem;
   min-width: 0;
   color: var(--text);
   text-decoration: none;
@@ -85,13 +85,13 @@ const nodeLine = computed(() => {
 }
 .word {
   font-family: var(--font-mono);
-  font-size: 13px;
+  font-size: var(--fs-sm);
   font-weight: 600;
   letter-spacing: 0.28em;
 }
 .node {
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: 0.625rem;
   letter-spacing: 0.22em;
   color: var(--text-3);
   white-space: nowrap;
@@ -99,30 +99,30 @@ const nodeLine = computed(() => {
 .tools {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 0.625rem;
 }
 .clock {
   font-family: var(--font-mono);
   font-size: var(--fs-xs);
   color: var(--text-3);
 }
-@media (max-width: 767px) {
+@media (max-width: 47.9375em) {
   .top {
-    gap: 10px;
+    gap: 0.625rem;
   }
   .brand {
-    gap: 10px;
+    gap: 0.625rem;
   }
   .logo {
-    width: 26px;
-    height: 26px;
+    width: 1.625rem;
+    height: 1.625rem;
   }
   .word {
-    font-size: 12px;
+    font-size: var(--fs-xs);
     letter-spacing: 0.26em;
   }
   .node {
-    font-size: 9.5px;
+    font-size: 0.59375rem;
     letter-spacing: 0.2em;
   }
   .clock,
@@ -130,7 +130,7 @@ const nodeLine = computed(() => {
     display: none;
   }
   .tools {
-    gap: 8px;
+    gap: 0.5rem;
   }
 }
 </style>

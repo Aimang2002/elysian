@@ -99,17 +99,17 @@ defineExpose({ focusLogs })
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 4px 12px;
-  padding: 8px 12px;
+  gap: 0.25rem 0.75rem;
+  padding: 0.5rem 0.75rem;
   border-bottom: 1px solid var(--line);
 }
 .tabs {
   display: flex;
-  gap: 4px;
+  gap: 0.25rem;
 }
 .tab {
-  height: 30px;
-  padding: 0 12px;
+  height: 1.875rem;
+  padding: 0 0.75rem;
   border: 0;
   border-radius: var(--r-sm);
   background: transparent;
@@ -126,7 +126,7 @@ defineExpose({ focusLogs })
 .live {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 0.625rem;
   margin-left: auto;
 }
 .indicator {
@@ -144,8 +144,8 @@ defineExpose({ focusLogs })
   color: var(--text-3);
 }
 .pause {
-  height: 28px;
-  padding: 0 12px;
+  height: 1.75rem;
+  padding: 0 0.75rem;
   border: 1px solid var(--line-strong);
   border-radius: var(--r-sm);
   background: transparent;
@@ -155,19 +155,19 @@ defineExpose({ focusLogs })
   cursor: pointer;
 }
 .pad {
-  padding: 14px 16px;
+  padding: 0.875rem 1rem;
 }
 .hint {
-  margin: 0 0 8px;
+  margin: 0 0 0.5rem;
   font-size: var(--fs-sm);
   color: var(--text-3);
 }
-@media (max-width: 767px) {
+@media (max-width: 47.9375em) {
   .tab {
-    height: 36px;
+    height: 2.25rem;
   }
   .pause {
-    height: 36px;
+    height: 2.25rem;
   }
 }
 </style>

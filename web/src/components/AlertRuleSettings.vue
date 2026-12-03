@@ -214,14 +214,14 @@ async function save(r: AlertRule): Promise<void> {
 
 <style scoped>
 .problem {
-  margin: 0 20px 12px;
+  margin: 0 1.25rem 0.75rem;
 }
 .rule {
   display: grid;
-  grid-template-columns: minmax(160px, 220px) minmax(0, 1fr);
+  grid-template-columns: minmax(10rem, 13.75rem) minmax(0, 1fr);
   align-items: center;
-  gap: 8px 16px;
-  padding: 12px 20px;
+  gap: 0.5rem 1rem;
+  padding: 0.75rem 1.25rem;
   border-top: 1px solid var(--line);
 }
 .head {
@@ -245,39 +245,39 @@ async function save(r: AlertRule): Promise<void> {
   display: flex;
   flex-wrap: wrap;
   align-items: flex-end;
-  gap: 8px 14px;
+  gap: 0.5rem 0.875rem;
 }
 .ctl {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 0.25rem;
 }
 .lbl {
   font-size: var(--fs-xs);
   color: var(--text-3);
 }
 .sel {
-  width: 108px;
+  width: 6.75rem;
 }
 .for {
-  width: 90px;
+  width: 5.625rem;
 }
 .pct {
-  width: 100px;
+  width: 6.25rem;
 }
 .wide {
-  flex: 1 1 180px;
+  flex: 1 1 11.25rem;
 }
 .save {
   margin-left: auto;
 }
-@media (max-width: 767px) {
+@media (max-width: 47.9375em) {
   .rule {
     grid-template-columns: minmax(0, 1fr);
-    padding: 12px 16px;
+    padding: 0.75rem 1rem;
   }
   .problem {
-    margin-inline: 16px;
+    margin-inline: 1rem;
   }
 }
 </style>

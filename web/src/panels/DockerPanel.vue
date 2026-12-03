@@ -99,7 +99,7 @@ async function sync(): Promise<void> {
       :show="ask !== null"
       preset="card"
       :title="ask === 'boot-push' ? t('docker.push') : t('docker.pull')"
-      style="max-width: 460px"
+      style="max-width: 28.75rem"
       @close="ask = null"
     >
       <p data-boot-sync-dialog>{{ askText }}</p>
@@ -117,15 +117,15 @@ async function sync(): Promise<void> {
 
 <style scoped>
 .block {
-  margin-bottom: 12px;
+  margin-bottom: 0.75rem;
 }
 .actions {
-  margin-top: 8px;
+  margin-top: 0.5rem;
 }
 .small {
-  font-size: 12.5px;
+  font-size: 0.78125rem;
 }
 .note {
-  margin: 12px 0 0;
+  margin: 0.75rem 0 0;
 }
 </style>

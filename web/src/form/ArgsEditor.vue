@@ -84,17 +84,17 @@ function move(i: number, d: number): void {
 .args {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 0.25rem;
   width: 100%;
 }
 .arg {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 0.25rem;
 }
 .idx {
-  width: 18px;
+  width: 1.125rem;
   text-align: right;
-  font-size: 12px;
+  font-size: var(--fs-xs);
 }
 </style>

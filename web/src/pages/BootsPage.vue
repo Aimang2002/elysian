@@ -13,6 +13,7 @@ import { navCrumb } from '@/shell/nav'
 import Card from '@/ui/Card.vue'
 import PageHead from '@/ui/PageHead.vue'
 import { formatDuration, formatTime } from '@/utils/format'
+import { remPx } from '@/utils/rem'
 
 const { t } = useI18n()
 const narrow = usePhone()
@@ -57,14 +58,16 @@ const columns = computed<DataTableColumns<BootSession>>(() => [
   {
     title: t('bootRec.started'),
     key: 'started_at',
-    width: 220,
+    width: remPx(13.75),
     render: (b) =>
       h('span', { class: 'when' }, [
         h(RouterLink, { to: { name: 'boot', params: { id: b.id } }, 'data-boot-link': b.id }, () =>
           formatTime(b.started_at),
         ),
         b.simulated
-          ? h(NTag, { size: 'tiny', bordered: false, style: 'margin-left:6px' }, () => t('bootRec.simulated'))
+          ? h(NTag, { size: 'tiny', bordered: false, style: 'margin-left:0.375rem' }, () =>
+              t('bootRec.simulated'),
+            )
           : null,
       ]),
   },
@@ -129,20 +132,20 @@ onMounted(load)
   align-self: flex-start;
 }
 .table :deep(.n-data-table-th) {
-  height: 40px;
+  height: 2.5rem;
   font-size: var(--fs-xs);
 }
 .table :deep(.n-data-table-td) {
-  height: 52px;
-  padding: 8px 12px;
+  height: 3.25rem;
+  padding: 0.5rem 0.75rem;
 }
 .line {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px 10px;
-  min-height: 56px;
-  padding: 10px 16px;
+  gap: 0.375rem 0.625rem;
+  min-height: 3.5rem;
+  padding: 0.625rem 1rem;
   border-top: 1px solid var(--line);
   color: var(--text);
   text-decoration: none;

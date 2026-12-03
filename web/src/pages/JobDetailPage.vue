@@ -182,27 +182,27 @@ watch(() => props.id, load)
   font-size: var(--fs-sm);
 }
 .body {
-  padding: 4px 20px 8px;
+  padding: 0.25rem 1.25rem 0.5rem;
 }
 .pad {
-  padding: 4px 20px 14px;
+  padding: 0.25rem 1.25rem 0.875rem;
 }
 .error-text {
   margin: 0;
-  padding: 14px 20px;
+  padding: 0.875rem 1.25rem;
   color: var(--danger);
 }
 .list {
   margin: 0;
-  padding: 12px 20px 14px 38px;
+  padding: 0.75rem 1.25rem 0.875rem 2.375rem;
   font-size: var(--fs-sm);
 }
 .step {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
-  padding: 10px 20px;
+  gap: 0.5rem;
+  padding: 0.625rem 1.25rem;
   border-bottom: 1px solid var(--line);
   font-size: var(--fs-sm);
 }
@@ -210,7 +210,7 @@ watch(() => props.id, load)
   border-bottom: 0;
 }
 .layer {
-  width: 18px;
+  width: 1.125rem;
 }
 .time {
   font-size: var(--fs-xs);

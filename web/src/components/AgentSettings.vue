@@ -206,7 +206,7 @@ onMounted(() => {
       v-model:show="showCreate"
       preset="card"
       :title="t('agents.create')"
-      :style="{ width: 'min(520px, calc(100vw - 32px))' }"
+      :style="{ width: 'min(32.5rem, calc(100vw - 2rem))' }"
     >
       <div class="form" data-agent-form>
         <label class="field">
@@ -247,7 +247,7 @@ onMounted(() => {
       :show="shown !== null"
       preset="card"
       :title="t('agents.secretTitle', { name: shown?.name ?? '' })"
-      :style="{ width: 'min(620px, calc(100vw - 32px))' }"
+      :style="{ width: 'min(38.75rem, calc(100vw - 2rem))' }"
       @close="shown = null"
     >
       <div v-if="shown" class="secret" data-agent-secret>
@@ -291,8 +291,8 @@ onMounted(() => {
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  padding: 14px 20px;
+  gap: 0.75rem;
+  padding: 0.875rem 1.25rem;
 }
 .hint {
   margin: 0;
@@ -300,28 +300,28 @@ onMounted(() => {
   color: var(--text-3);
 }
 .agents > .hint {
-  padding: 0 20px 16px;
+  padding: 0 1.25rem 1rem;
 }
 .row {
   display: grid;
-  grid-template-columns: minmax(160px, 1fr) minmax(0, 2fr) auto;
-  gap: 12px 20px;
+  grid-template-columns: minmax(10rem, 1fr) minmax(0, 2fr) auto;
+  gap: 0.75rem 1.25rem;
   align-items: center;
-  padding: 14px 20px;
+  padding: 0.875rem 1.25rem;
   border-top: 1px solid var(--line);
 }
 .main {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
-  gap: 4px 8px;
+  gap: 0.25rem 0.5rem;
   min-width: 0;
 }
 .name {
   font-weight: 600;
 }
 .tag {
-  padding: 1px 8px;
+  padding: 1px 0.5rem;
   border: 1px solid var(--line-2);
   border-radius: var(--r-pill);
   font-size: var(--fs-xs);
@@ -336,7 +336,7 @@ onMounted(() => {
 .facts {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 8px 16px;
+  gap: 0.5rem 1rem;
   margin: 0;
 }
 .facts dt {
@@ -352,24 +352,24 @@ onMounted(() => {
   display: flex;
   flex-wrap: wrap;
   justify-content: flex-end;
-  gap: 8px;
+  gap: 0.5rem;
 }
 .form,
 .secret {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 0.75rem;
 }
 .field {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 0.375rem;
   font-size: var(--fs-sm);
 }
 .buttons {
   display: flex;
   justify-content: flex-end;
-  gap: 10px;
+  gap: 0.625rem;
 }
 .error {
   margin: 0;
@@ -378,27 +378,27 @@ onMounted(() => {
 }
 .warn-note {
   margin: 0;
-  padding: 10px 12px;
+  padding: 0.625rem 0.75rem;
   border: 1px solid var(--warn-line);
   border-radius: var(--r-md);
   background: var(--warn-soft);
   font-size: var(--fs-sm);
 }
 .sub {
-  margin: 6px 0 0;
+  margin: 0.375rem 0 0;
   font-size: var(--fs-sm);
   font-weight: 600;
 }
 .code-row {
   display: flex;
   align-items: flex-start;
-  gap: 8px;
+  gap: 0.5rem;
 }
 .code {
   flex: 1 1 auto;
   min-width: 0;
   margin: 0;
-  padding: 8px 10px;
+  padding: 0.5rem 0.625rem;
   border-radius: var(--r-sm);
   background: var(--terminal-bg);
   color: var(--terminal-text);
@@ -407,7 +407,7 @@ onMounted(() => {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
-@media (max-width: 1199px) {
+@media (max-width: 74.9375em) {
   .row {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -415,13 +415,13 @@ onMounted(() => {
     justify-content: flex-start;
   }
 }
-@media (max-width: 767px) {
+@media (max-width: 47.9375em) {
   .head,
   .row {
-    padding-inline: 16px;
+    padding-inline: 1rem;
   }
   .agents > .hint {
-    padding-inline: 16px;
+    padding-inline: 1rem;
   }
   .facts {
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);

@@ -135,7 +135,7 @@ const stateText = computed(() =>
           ]"
           unit="percent"
           :range="range"
-          :height="140"
+          size="xs"
           :empty-text="emptyText"
           :label="t('resources.gpu.utilAria', { name: title })"
         />
@@ -157,7 +157,7 @@ const stateText = computed(() =>
           ]"
           unit="bytes"
           :range="range"
-          :height="140"
+          size="xs"
           :empty-text="emptyText"
           :label="t('resources.gpu.memAria', { name: title })"
         />
@@ -182,15 +182,15 @@ const stateText = computed(() =>
 <style scoped>
 .gpu {
   min-width: 0;
-  padding: 16px 18px;
+  padding: 1rem 1.125rem;
   border-top: 1px solid var(--line);
 }
 .head {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
-  gap: 4px 10px;
-  margin-bottom: 10px;
+  gap: 0.25rem 0.625rem;
+  margin-bottom: 0.625rem;
 }
 .name {
   margin: 0;
@@ -221,7 +221,7 @@ const stateText = computed(() =>
 .warn {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 0.25rem;
 }
 .msg {
   font-size: var(--fs-xs);
@@ -230,8 +230,8 @@ const stateText = computed(() =>
 .readouts {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px 24px;
-  margin: 0 0 10px;
+  gap: 0.5rem 1.5rem;
+  margin: 0 0 0.625rem;
 }
 .ro dt {
   font-size: var(--fs-xs);
@@ -244,11 +244,11 @@ const stateText = computed(() =>
 }
 .charts {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr));
-  gap: 12px 18px;
+  grid-template-columns: repeat(auto-fit, minmax(min(20rem, 100%), 1fr));
+  gap: 0.75rem 1.125rem;
 }
 .sub {
-  margin: 12px 0 6px;
+  margin: 0.75rem 0 0.375rem;
   font-size: var(--fs-sm);
   font-weight: 600;
 }
@@ -260,8 +260,8 @@ const stateText = computed(() =>
 .services li {
   display: flex;
   justify-content: space-between;
-  gap: 12px;
-  padding: 4px 0;
+  gap: 0.75rem;
+  padding: 0.25rem 0;
   border-bottom: 1px solid var(--line);
   font-size: var(--fs-sm);
 }
@@ -278,9 +278,9 @@ const stateText = computed(() =>
 .other {
   color: var(--text-3);
 }
-@media (max-width: 767px) {
+@media (max-width: 47.9375em) {
   .gpu {
-    padding: 14px 16px;
+    padding: 0.875rem 1rem;
   }
 }
 </style>

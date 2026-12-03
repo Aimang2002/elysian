@@ -78,7 +78,7 @@ async function logout(): Promise<void> {
   display: flex;
   flex-direction: column;
   gap: 2px;
-  padding: 10px 12px calc(16px + env(safe-area-inset-bottom, 0px));
+  padding: 0.625rem 0.75rem calc(1rem + env(safe-area-inset-bottom, 0px));
   border-top: 1px solid var(--line-2);
   border-radius: var(--r-lg) var(--r-lg) 0 0;
   background: var(--pop);
@@ -86,9 +86,9 @@ async function logout(): Promise<void> {
 }
 .grab {
   align-self: center;
-  width: 36px;
-  height: 4px;
-  margin-bottom: 8px;
+  width: 2.25rem;
+  height: 0.25rem;
+  margin-bottom: 0.5rem;
   border-radius: var(--r-pill);
   background: var(--line-strong);
 }
@@ -97,9 +97,9 @@ async function logout(): Promise<void> {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  min-height: 52px;
-  padding: 0 12px;
+  gap: 0.75rem;
+  min-height: 3.25rem;
+  padding: 0 0.75rem;
   border-radius: var(--r-md);
   color: var(--text-2);
   text-decoration: none;
@@ -115,7 +115,7 @@ async function logout(): Promise<void> {
   flex-grow: 1;
 }
 .code {
-  min-width: 27px;
+  min-width: 1.6875rem;
   font-family: var(--font-mono);
   font-size: var(--fs-eyebrow);
   letter-spacing: 0.06em;
@@ -128,9 +128,9 @@ async function logout(): Promise<void> {
   display: flex;
   align-items: center;
   justify-content: center;
-  min-width: 18px;
-  height: 18px;
-  padding: 0 5px;
+  min-width: 1.125rem;
+  height: 1.125rem;
+  padding: 0 0.3125rem;
   border-radius: var(--r-pill);
   background: var(--warn);
   color: var(--on-warn);
@@ -139,14 +139,14 @@ async function logout(): Promise<void> {
   line-height: 1;
 }
 .account {
-  margin-top: 6px;
+  margin-top: 0.375rem;
   border-top: 1px solid var(--line);
   border-radius: 0;
 }
 .who {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 0.5rem;
   min-width: 0;
 }
 .name {
@@ -156,8 +156,8 @@ async function logout(): Promise<void> {
   font-size: var(--fs-sm);
 }
 .logout {
-  height: 44px;
-  padding: 0 16px;
+  height: 2.75rem;
+  padding: 0 1rem;
   border: 1px solid var(--line-strong);
   border-radius: var(--r-sm);
   background: transparent;

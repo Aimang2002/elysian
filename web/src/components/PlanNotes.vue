@@ -43,8 +43,8 @@ const warnings = computed(() => props.job?.plan?.warnings ?? [])
 .plan-notes {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  margin: 10px 0 0;
+  gap: 0.5rem;
+  margin: 0.625rem 0 0;
 }
 .added {
   margin: 0;

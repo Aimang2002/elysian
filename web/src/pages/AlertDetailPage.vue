@@ -283,7 +283,7 @@ function entryTone(e: AlertTimelineEntry) {
       v-model:show="showCustom"
       preset="card"
       :title="t('alerts.ops.customTitle')"
-      :style="{ width: 'min(460px, calc(100vw - 32px))' }"
+      :style="{ width: 'min(28.75rem, calc(100vw - 2rem))' }"
     >
       <p class="scope">{{ t('alerts.ops.scopeHint') }}</p>
       <NForm @submit.prevent>
@@ -323,16 +323,16 @@ function entryTone(e: AlertTimelineEntry) {
 }
 .pad {
   margin: 0;
-  padding: 14px 20px 18px;
+  padding: 0.875rem 1.25rem 1.125rem;
 }
 .hint {
-  padding-bottom: 6px;
+  padding-bottom: 0.375rem;
   font-size: var(--fs-sm);
   color: var(--text-3);
 }
 .reason {
-  margin: 12px 0 0;
-  padding: 10px 12px;
+  margin: 0.75rem 0 0;
+  padding: 0.625rem 0.75rem;
   border: 1px solid var(--line);
   border-radius: var(--r-md);
   font-family: var(--font-sans);
@@ -343,15 +343,15 @@ function entryTone(e: AlertTimelineEntry) {
 }
 .timeline {
   margin: 0;
-  padding: 4px 20px 16px;
+  padding: 0.25rem 1.25rem 1rem;
   list-style: none;
 }
 .entry {
   display: grid;
-  grid-template-columns: 12px 150px minmax(0, 1fr);
+  grid-template-columns: 0.75rem 9.375rem minmax(0, 1fr);
   align-items: baseline;
-  gap: 2px 12px;
-  padding: 8px 0;
+  gap: 2px 0.75rem;
+  padding: 0.5rem 0;
   border-top: 1px solid var(--line);
 }
 .entry:first-child {
@@ -374,19 +374,19 @@ function entryTone(e: AlertTimelineEntry) {
   overflow-wrap: anywhere;
 }
 .scope {
-  margin: 0 0 12px;
+  margin: 0 0 0.75rem;
   font-size: var(--fs-sm);
   color: var(--text-2);
 }
-@media (max-width: 767px) {
+@media (max-width: 47.9375em) {
   .pad {
-    padding-inline: 16px;
+    padding-inline: 1rem;
   }
   .timeline {
-    padding-inline: 16px;
+    padding-inline: 1rem;
   }
   .entry {
-    grid-template-columns: 12px minmax(0, 1fr);
+    grid-template-columns: 0.75rem minmax(0, 1fr);
   }
   .etime {
     grid-column: 2;

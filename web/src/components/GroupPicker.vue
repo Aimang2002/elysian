@@ -44,7 +44,7 @@ const options = computed(() => [
   width: 100%;
 }
 .hint {
-  font-size: 12px;
-  margin-top: 4px;
+  font-size: var(--fs-xs);
+  margin-top: 0.25rem;
 }
 </style>

@@ -102,9 +102,9 @@ const enabled = computed(() => props.unit.unit.spec.enabled === true)
 .cell {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 0.375rem;
   min-width: 0;
-  padding: 12px 16px;
+  padding: 0.75rem 1rem;
   border-right: 1px solid var(--line);
   border-bottom: 1px solid var(--line);
 }
@@ -116,12 +116,12 @@ const enabled = computed(() => props.unit.unit.spec.enabled === true)
   border-bottom: 0;
   border-right: 0;
 }
-@container strip (min-width: 600px) {
+@container strip (min-width: 37.5rem) {
   .cells {
     grid-template-columns: repeat(5, minmax(0, 1fr));
   }
   .cell {
-    padding: 14px 16px;
+    padding: 0.875rem 1rem;
     border-bottom: 0;
     border-right: 1px solid var(--line);
   }
@@ -134,23 +134,23 @@ const enabled = computed(() => props.unit.unit.spec.enabled === true)
   }
 }
 .value {
-  font-size: 18px;
+  font-size: 1.125rem;
   font-weight: 600;
   line-height: 1.3;
 }
 .value.mono {
-  font-size: 16px;
+  font-size: 1rem;
 }
 .boot {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px 10px;
-  font-size: 16px;
+  gap: 0.375rem 0.625rem;
+  font-size: 1rem;
   white-space: nowrap;
 }
 .sub {
-  min-height: 18px;
+  min-height: 1.125rem;
   font-size: var(--fs-xs);
   color: var(--text-3);
 }

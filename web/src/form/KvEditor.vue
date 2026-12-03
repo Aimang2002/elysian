@@ -85,12 +85,12 @@ function set(i: number, field: keyof Row, v: string): void {
 .kv {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 0.25rem;
   width: 100%;
 }
 .row {
   display: flex;
-  gap: 4px;
+  gap: 0.25rem;
   align-items: center;
 }
 .key {

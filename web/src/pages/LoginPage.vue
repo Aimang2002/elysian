@@ -93,17 +93,17 @@ async function submit(): Promise<void> {
   align-items: center;
   justify-content: center;
   min-height: 100vh;
-  padding: 16px;
+  padding: 1rem;
 }
 .corner {
   position: absolute;
-  top: 16px;
-  right: 16px;
+  top: 1rem;
+  right: 1rem;
 }
 .glass {
   width: 100%;
-  max-width: 380px;
-  padding: 28px 28px 24px;
+  max-width: 23.75rem;
+  padding: 1.75rem 1.75rem 1.5rem;
   border: 1px solid var(--line-2);
   border-radius: var(--r-lg);
   background: var(--glass);
@@ -117,8 +117,8 @@ async function submit(): Promise<void> {
 .brand {
   display: flex;
   align-items: center;
-  gap: 14px;
-  margin-bottom: 22px;
+  gap: 0.875rem;
+  margin-bottom: 1.375rem;
 }
 .names {
   display: flex;
@@ -127,7 +127,7 @@ async function submit(): Promise<void> {
 }
 .word {
   font-family: var(--font-mono);
-  font-size: 15px;
+  font-size: 0.9375rem;
   font-weight: 600;
   letter-spacing: 0.28em;
 }
@@ -136,13 +136,13 @@ async function submit(): Promise<void> {
   color: var(--text-3);
 }
 .failure {
-  margin: 0 0 12px;
+  margin: 0 0 0.75rem;
   font-size: var(--fs-sm);
   color: var(--danger);
 }
-@media (max-width: 767px) {
+@media (max-width: 47.9375em) {
   .glass {
-    padding: 22px 18px 20px;
+    padding: 1.375rem 1.125rem 1.25rem;
   }
 }
 </style>

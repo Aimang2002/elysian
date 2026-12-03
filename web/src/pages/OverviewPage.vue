@@ -322,7 +322,7 @@ const colophon = computed(() => {
       :show="askSimulate"
       preset="card"
       :title="t('bootRec.simulate')"
-      style="max-width: 460px"
+      style="max-width: 28.75rem"
       @update:show="(v: boolean) => (askSimulate = v)"
     >
       <p data-simulate-dialog>{{ t('bootRec.simulateConfirm') }}</p>
@@ -356,7 +356,7 @@ const colophon = computed(() => {
 }
 .boards {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(440px, 100%), 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(27.5rem, 100%), 1fr));
   gap: var(--card-gap);
 }
 .boot-text {
@@ -381,17 +381,17 @@ const colophon = computed(() => {
 }
 .problems {
   margin: 0;
-  padding: 12px 20px 14px 38px;
+  padding: 0.75rem 1.25rem 0.875rem 2.375rem;
   font-size: var(--fs-xs);
   color: var(--text-2);
 }
-@media (max-width: 767px) {
+@media (max-width: 47.9375em) {
   .overview,
   .stack {
-    gap: 14px;
+    gap: 0.875rem;
   }
   .boards {
-    gap: 14px;
+    gap: 0.875rem;
   }
 }
 </style>

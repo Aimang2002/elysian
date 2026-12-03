@@ -132,12 +132,12 @@ onMounted(() => void store.load())
 .chips {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 0.5rem;
   min-width: 0;
 }
 .chip {
-  height: 30px;
-  padding: 0 12px;
+  height: 1.875rem;
+  padding: 0 0.75rem;
   border: 1px solid var(--line-2);
   border-radius: var(--r-pill);
   background: transparent;
@@ -163,9 +163,9 @@ onMounted(() => void store.load())
   color: var(--text);
   font-weight: 600;
 }
-@media (max-width: 767px) {
+@media (max-width: 47.9375em) {
   .chip {
-    height: 36px;
+    height: 2.25rem;
   }
 }
 .more {
@@ -173,11 +173,11 @@ onMounted(() => void store.load())
 }
 .row {
   display: grid;
-  grid-template-columns: 8px minmax(0, 1fr) auto;
-  gap: 14px;
+  grid-template-columns: 0.5rem minmax(0, 1fr) auto;
+  gap: 0.875rem;
   align-items: center;
-  min-height: 60px;
-  padding: 12px 20px;
+  min-height: 3.75rem;
+  padding: 0.75rem 1.25rem;
   border-top: 1px solid var(--line);
   color: var(--text);
   text-decoration: none;
@@ -196,7 +196,7 @@ onMounted(() => void store.load())
 .main {
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 0.1875rem;
   min-width: 0;
 }
 .what {
@@ -216,7 +216,7 @@ onMounted(() => void store.load())
   display: flex;
   flex-direction: column;
   align-items: flex-end;
-  gap: 3px;
+  gap: 0.1875rem;
   font-size: var(--fs-xs);
   white-space: nowrap;
 }
@@ -227,22 +227,22 @@ onMounted(() => void store.load())
   color: var(--text-3);
   font-variant-numeric: tabular-nums;
 }
-@media (max-width: 767px) {
+@media (max-width: 47.9375em) {
   .row {
-    grid-template-columns: 8px minmax(0, 1fr);
-    gap: 6px 12px;
-    padding: 12px 16px;
+    grid-template-columns: 0.5rem minmax(0, 1fr);
+    gap: 0.375rem 0.75rem;
+    padding: 0.75rem 1rem;
   }
   .dot {
     align-self: start;
-    margin-top: 6px;
+    margin-top: 0.375rem;
   }
   .side {
     grid-column: 2;
     flex-direction: row;
     flex-wrap: wrap;
     align-items: center;
-    gap: 4px 10px;
+    gap: 0.25rem 0.625rem;
   }
   .who {
     white-space: normal;

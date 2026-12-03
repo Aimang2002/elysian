@@ -37,9 +37,9 @@ defineProps<{
   display: flex;
   flex-direction: column;
   justify-content: center;
-  gap: 6px;
+  gap: 0.375rem;
   min-width: 0;
-  padding: 18px 20px;
+  padding: 1.125rem 1.25rem;
   color: var(--text);
   text-decoration: none;
   border-left: 1px solid var(--line);
@@ -52,7 +52,7 @@ a.readout:hover {
 .label {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 0.5rem;
   font-size: var(--fs-xs);
   color: var(--text-3);
   white-space: nowrap;
@@ -72,17 +72,17 @@ a.readout:hover {
 .n-dim {
   color: var(--text-3);
 }
-@media (max-width: 767px) {
+@media (max-width: 47.9375em) {
   .readout {
     flex-direction: column-reverse;
     justify-content: flex-end;
-    gap: 4px;
-    padding: 12px 12px 14px;
-    min-height: 44px;
+    gap: 0.25rem;
+    padding: 0.75rem 0.75rem 0.875rem;
+    min-height: 2.75rem;
   }
   .label {
-    gap: 5px;
-    font-size: 11px;
+    gap: 0.3125rem;
+    font-size: var(--fs-eyebrow);
   }
   .long {
     display: none;
@@ -91,7 +91,7 @@ a.readout:hover {
     display: inline;
   }
   .value {
-    font-size: 22px;
+    font-size: 1.375rem;
   }
 }
 </style>

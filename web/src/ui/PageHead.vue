@@ -27,20 +27,20 @@ defineProps<{ crumb?: string; title: string; summary?: string }>()
   flex-wrap: wrap;
   align-items: flex-end;
   justify-content: space-between;
-  gap: 16px;
+  gap: 1rem;
 }
 .text {
   display: flex;
-  flex: 1 1 280px;
+  flex: 1 1 17.5rem;
   flex-direction: column;
-  gap: 4px;
+  gap: 0.25rem;
   min-width: 0;
 }
 .title-row {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
-  gap: 4px 12px;
+  gap: 0.25rem 0.75rem;
 }
 .crumb {
   font-size: var(--fs-xs);
@@ -61,9 +61,9 @@ defineProps<{ crumb?: string; title: string; summary?: string }>()
   flex: none;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: 0.5rem;
 }
-@media (max-width: 767px) {
+@media (max-width: 47.9375em) {
   /* On a phone the actions may not be wider than the page: let them shrink
      and wrap instead of keeping their content width (SPEC-0009 review). */
   .actions {

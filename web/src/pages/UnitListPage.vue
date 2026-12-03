@@ -26,6 +26,7 @@ import { useSparklinesStore } from '@/stores/sparklines'
 import { useUnitsStore } from '@/stores/units'
 import Card from '@/ui/Card.vue'
 import PageHead from '@/ui/PageHead.vue'
+import { remPx } from '@/utils/rem'
 
 const store = useUnitsStore()
 const meta = useMetaStore()
@@ -33,7 +34,7 @@ const sparklines = useSparklinesStore()
 const route = useRoute()
 const router = useRouter()
 const { t, te } = useI18n()
-const narrow = useNarrow('(max-width: 767px)')
+const narrow = useNarrow('(max-width: 47.9375em)')
 
 // The status filter uses the groups of the overview readouts (`present`).
 const syncs: Group[] = ['attention', 'ok', 'busy', 'held', 'unknown']
@@ -122,7 +123,7 @@ const columns = computed<DataTableColumns<UnitView>>(() => [
   {
     title: t('units.status'),
     key: 'sync',
-    width: 168,
+    width: remPx(10.5),
     render: (u) =>
       h('span', { class: 'cell-tags' }, [
         h(SyncBadge, { status: u.status, enabled: u.unit.spec.enabled }),
@@ -139,13 +140,13 @@ const columns = computed<DataTableColumns<UnitView>>(() => [
   {
     title: t('units.name'),
     key: 'name',
-    minWidth: 190,
+    minWidth: remPx(11.875),
     render: (u) =>
       h('span', { class: 'cell-name' }, [
         h(RouterLink, { to: unitRoute(u.id), class: 'link' }, () => [
           u.unit.metadata.title || u.unit.metadata.name,
           u.unit.spec.protected
-            ? h(NTag, { size: 'tiny', round: true, bordered: false, style: 'margin-left:6px' }, () =>
+            ? h(NTag, { size: 'tiny', round: true, bordered: false, style: 'margin-left:0.375rem' }, () =>
                 t('units.protected'),
               )
             : null,
@@ -156,7 +157,7 @@ const columns = computed<DataTableColumns<UnitView>>(() => [
   {
     title: t('units.provider'),
     key: 'provider',
-    width: 84,
+    width: remPx(5.25),
     render: (u: UnitView) =>
       h(
         'span',
@@ -167,15 +168,15 @@ const columns = computed<DataTableColumns<UnitView>>(() => [
   {
     title: t('units.group'),
     key: 'group',
-    width: 110,
+    width: remPx(6.875),
     ellipsis: { tooltip: true },
     render: (u) => u.unit.metadata.group || '',
   },
-  { title: t('boot.enabled'), key: 'enabled', width: 92, render: (u) => h(BootToggle, { unit: u }) },
+  { title: t('boot.enabled'), key: 'enabled', width: remPx(5.75), render: (u) => h(BootToggle, { unit: u }) },
   {
     title: t('units.meta'),
     key: 'meta',
-    minWidth: 180,
+    minWidth: remPx(11.25),
     ellipsis: { tooltip: true },
     render: (u) => rowMeta(u, now.value, t, te),
   },
@@ -183,7 +184,7 @@ const columns = computed<DataTableColumns<UnitView>>(() => [
   {
     title: '',
     key: 'actions',
-    width: 148,
+    width: remPx(9.25),
     fixed: 'right' as const,
     render: (u: UnitView) => h(ListRowActions, { unit: u }),
   },
@@ -315,7 +316,7 @@ const columns = computed<DataTableColumns<UnitView>>(() => [
           :data="rows"
           :row-key="(u: UnitView) => u.id"
           size="small"
-          :scroll-x="980"
+          :scroll-x="remPx(61.25)"
           :bordered="false"
           :checked-row-keys="checked"
           @update:checked-row-keys="(keys: Array<string | number>) => (checked = keys.map(String))"
@@ -342,19 +343,19 @@ const columns = computed<DataTableColumns<UnitView>>(() => [
 .filters {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 0.5rem;
 }
 .f-sync {
-  width: 150px;
+  width: 9.375rem;
 }
 .f-provider {
-  width: 130px;
+  width: 8.125rem;
 }
 .f-group {
-  width: 150px;
+  width: 9.375rem;
 }
 .f-search {
-  width: 240px;
+  width: 15rem;
 }
 .stale {
   opacity: 0.6;
@@ -363,28 +364,28 @@ const columns = computed<DataTableColumns<UnitView>>(() => [
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
-  padding: 8px 14px;
+  gap: 0.5rem;
+  padding: 0.5rem 0.875rem;
   border: 1px solid var(--accent-line);
   border-radius: var(--r-md);
   background: var(--accent-soft);
   font-size: var(--fs-sm);
 }
 .table :deep(.n-data-table-th) {
-  height: 40px;
-  padding: 0 12px;
+  height: 2.5rem;
+  padding: 0 0.75rem;
   font-size: var(--fs-xs);
   white-space: nowrap;
 }
 .table :deep(.n-data-table-td) {
-  height: 56px;
-  padding: 8px 12px;
+  height: 3.5rem;
+  padding: 0.5rem 0.75rem;
 }
 :deep(.cell-tags) {
   display: inline-flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 4px 8px;
+  gap: 0.25rem 0.5rem;
 }
 :deep(.cell-name) {
   display: flex;
@@ -424,9 +425,9 @@ const columns = computed<DataTableColumns<UnitView>>(() => [
   display: inline-flex;
   flex: none;
   align-items: center;
-  gap: 8px;
+  gap: 0.5rem;
   height: var(--control-h);
-  padding: 0 16px;
+  padding: 0 1rem;
   border: 1px solid var(--line-strong);
   border-radius: var(--r-sm);
   background: transparent;
@@ -439,9 +440,9 @@ const columns = computed<DataTableColumns<UnitView>>(() => [
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 18px;
-  height: 18px;
-  padding: 0 5px;
+  min-width: 1.125rem;
+  height: 1.125rem;
+  padding: 0 0.3125rem;
   border-radius: var(--r-pill);
   background: var(--accent);
   color: var(--bg);
@@ -452,8 +453,8 @@ const columns = computed<DataTableColumns<UnitView>>(() => [
 .sheet {
   display: flex;
   flex-direction: column;
-  gap: 14px;
-  padding: 10px 16px calc(20px + env(safe-area-inset-bottom, 0px));
+  gap: 0.875rem;
+  padding: 0.625rem 1rem calc(1.25rem + env(safe-area-inset-bottom, 0px));
   border-top: 1px solid var(--line-2);
   border-radius: var(--r-lg) var(--r-lg) 0 0;
   background: var(--pop);
@@ -461,15 +462,15 @@ const columns = computed<DataTableColumns<UnitView>>(() => [
 }
 .grab {
   align-self: center;
-  width: 36px;
-  height: 4px;
+  width: 2.25rem;
+  height: 0.25rem;
   border-radius: var(--r-pill);
   background: var(--line-strong);
 }
 .field {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 0.375rem;
   font-size: var(--fs-sm);
   color: var(--text-2);
 }

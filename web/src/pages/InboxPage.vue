@@ -23,12 +23,13 @@ import { errorMessage } from '@/utils/errors'
 import { formatTime } from '@/utils/format'
 import { statusReasonText } from '@/utils/messages'
 import { phaseTone } from '@/status/present'
+import { remPx } from '@/utils/rem'
 
 const store = useDiscoveryStore()
 // Phones get cards (like the unit list); below 1280px only the main
 // attribute columns are shown (the rest stay in the tooltip-free detail).
 const narrow = usePhone()
-const compact = useNarrow('(max-width: 1279px)')
+const compact = useNarrow('(max-width: 79.9375em)')
 const message = useMessage()
 const route = useRoute()
 const { t, te } = useI18n()
@@ -117,7 +118,7 @@ async function unignore(d: { provider: string; name: string }): Promise<void> {
 const columns = computed<DataTableColumns<Discovered>>(() => [
   {
     key: 'select',
-    width: 40,
+    width: remPx(2.5),
     title: () =>
       h(NCheckbox, {
         checked: allSelected.value,
@@ -134,11 +135,11 @@ const columns = computed<DataTableColumns<Discovered>>(() => [
   {
     key: 'name',
     title: t('inbox.name'),
-    minWidth: 200,
+    minWidth: remPx(12.5),
     // Below 1280px names wrap onto (at most) two lines instead of being
     // cut; the column then keeps its full width rather than giving it to
     // the attribute columns.
-    ...(compact.value ? { width: 220 } : {}),
+    ...(compact.value ? { width: remPx(13.75) } : {}),
     ellipsis: compact.value ? false : { tooltip: true },
     render: (d) =>
       h(
@@ -151,11 +152,11 @@ const columns = computed<DataTableColumns<Discovered>>(() => [
         d.name,
       ),
   },
-  { key: 'provider', title: t('inbox.source'), width: 76, render: (d) => providerLabel(d.provider) },
+  { key: 'provider', title: t('inbox.source'), width: remPx(4.75), render: (d) => providerLabel(d.provider) },
   {
     key: 'phase',
     title: t('inbox.state'),
-    width: 84,
+    width: remPx(5.25),
     render: (d) =>
       h(
         'span',
@@ -174,7 +175,7 @@ const columns = computed<DataTableColumns<Discovered>>(() => [
   {
     key: 'actions',
     title: '',
-    width: 172,
+    width: remPx(10.75),
     fixed: 'right' as const,
     render: (d) =>
       h('div', { class: 'row-actions' }, [
@@ -320,7 +321,7 @@ onMounted(() => void store.load())
   min-width: 0;
 }
 .notice {
-  padding: 14px 20px;
+  padding: 0.875rem 1.25rem;
   font-size: var(--fs-sm);
 }
 .notice p {
@@ -329,22 +330,22 @@ onMounted(() => void store.load())
 .batch-bar {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 0.5rem;
 }
 :deep(.row-actions) {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 0.5rem;
   white-space: nowrap;
 }
 .table :deep(.n-data-table-th) {
-  height: 40px;
+  height: 2.5rem;
   font-size: var(--fs-xs);
   white-space: nowrap;
 }
 .table :deep(.n-data-table-td) {
-  height: 52px;
-  padding: 8px 12px;
+  height: 3.25rem;
+  padding: 0.5rem 0.75rem;
   word-break: normal;
   overflow-wrap: normal;
 }
@@ -367,7 +368,7 @@ onMounted(() => void store.load())
   white-space: nowrap;
 }
 .card {
-  padding: 12px 16px;
+  padding: 0.75rem 1rem;
   border-top: 1px solid var(--line);
 }
 .card:first-child {
@@ -376,7 +377,7 @@ onMounted(() => void store.load())
 .card-head {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 0.5rem;
 }
 .card-head .one-line {
   flex: 1;
@@ -387,8 +388,8 @@ onMounted(() => void store.load())
 }
 .card-attr {
   display: flex;
-  gap: 8px;
-  margin-top: 4px;
+  gap: 0.5rem;
+  margin-top: 0.25rem;
   font-size: var(--fs-sm);
 }
 .card-attr .label {
@@ -397,25 +398,25 @@ onMounted(() => void store.load())
 }
 .card-actions {
   display: flex;
-  gap: 8px;
-  margin-top: 10px;
+  gap: 0.5rem;
+  margin-top: 0.625rem;
 }
 .card-actions > * {
   flex: 1;
-  height: 40px;
+  height: 2.5rem;
 }
 .small {
   font-size: var(--fs-xs);
 }
 .ignored {
-  padding: 0 12px;
+  padding: 0 0.75rem;
 }
 .ignored-row {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
-  padding: 6px 0;
+  gap: 0.5rem;
+  padding: 0.375rem 0;
 }
 .spacer {
   flex: 1;

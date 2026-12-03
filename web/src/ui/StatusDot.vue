@@ -2,7 +2,9 @@
 // A small round status marker. Colour is never the only signal: the state
 // word always sits next to it.
 import type { Tone } from '@/status/present'
+import { remOf } from '@/utils/rem'
 
+/** `size` is in the old pixel units (16 = 1rem); the dot is sized in rem. */
 withDefaults(defineProps<{ tone: Tone; size?: number }>(), { size: 6 })
 </script>
 
@@ -10,7 +12,7 @@ withDefaults(defineProps<{ tone: Tone; size?: number }>(), { size: 6 })
   <span
     class="dot"
     :class="`dot-${tone}`"
-    :style="{ width: `${size}px`, height: `${size}px` }"
+    :style="{ width: remOf(size), height: remOf(size) }"
     aria-hidden="true"
     :data-tone="tone"
   />

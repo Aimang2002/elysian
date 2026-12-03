@@ -150,8 +150,8 @@ const tiles = computed<Tile[]>(() => {
 <style scoped>
 .hostrow {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
-  gap: 10px;
+  grid-template-columns: repeat(auto-fit, minmax(10.625rem, 1fr));
+  gap: 0.625rem;
 }
 .tile {
   display: grid;
@@ -160,8 +160,8 @@ const tiles = computed<Tile[]>(() => {
     'label spark'
     'value spark'
     'sub sub';
-  gap: 2px 8px;
-  padding: 12px 14px;
+  gap: 2px 0.5rem;
+  padding: 0.75rem 0.875rem;
   border: 1px solid var(--line-2);
   border-radius: var(--r-lg);
   background: var(--card);
@@ -180,7 +180,7 @@ const tiles = computed<Tile[]>(() => {
 }
 .value {
   grid-area: value;
-  font-size: 20px;
+  font-size: var(--fs-lg);
   font-weight: 600;
 }
 .tone-warn .value {
@@ -198,10 +198,10 @@ const tiles = computed<Tile[]>(() => {
   grid-area: spark;
   align-self: center;
 }
-@media (max-width: 767px) {
+@media (max-width: 47.9375em) {
   .hostrow {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 8px;
+    gap: 0.5rem;
   }
 }
 </style>

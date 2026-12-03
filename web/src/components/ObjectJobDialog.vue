@@ -128,34 +128,34 @@ async function run(): Promise<void> {
 
 <style scoped>
 .object-job-dialog {
-  width: min(92vw, 560px);
+  width: min(92vw, 35rem);
 }
 .objects {
   list-style: none;
   padding: 0;
-  margin: 8px 0;
+  margin: 0.5rem 0;
 }
 .objects li {
-  padding: 4px 0;
+  padding: 0.25rem 0;
   border-bottom: 1px solid var(--line);
 }
 .state {
-  margin-left: 8px;
+  margin-left: 0.5rem;
 }
 .err {
-  font-size: 13px;
+  font-size: var(--fs-sm);
   margin-top: 2px;
 }
 .summary {
   display: flex;
-  gap: 12px;
+  gap: 0.75rem;
   align-items: center;
   flex-wrap: wrap;
-  margin: 8px 0;
+  margin: 0.5rem 0;
 }
 .footer {
   display: flex;
   justify-content: flex-end;
-  gap: 8px;
+  gap: 0.5rem;
 }
 </style>

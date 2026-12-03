@@ -30,13 +30,13 @@ withDefaults(
 .head {
   display: flex;
   align-items: center;
-  gap: 12px;
-  min-height: 52px;
-  padding: 0 20px;
+  gap: 0.75rem;
+  min-height: 3.25rem;
+  padding: 0 1.25rem;
   border-bottom: 1px solid var(--line);
 }
 .compact {
-  min-height: 48px;
+  min-height: 3rem;
 }
 .head-warn {
   background: var(--warn-soft);
@@ -54,17 +54,17 @@ withDefaults(
 .right {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 0.625rem;
   margin-left: auto;
   min-width: 0;
   font-size: var(--fs-xs);
   color: var(--text-3);
 }
-@media (max-width: 767px) {
+@media (max-width: 47.9375em) {
   .stack {
     flex-wrap: wrap;
-    padding-bottom: 10px;
-    padding-top: 10px;
+    padding-bottom: 0.625rem;
+    padding-top: 0.625rem;
   }
   .stack .right {
     flex: 1 1 100%;
@@ -72,11 +72,11 @@ withDefaults(
     justify-content: space-between;
   }
   .head {
-    min-height: 46px;
-    padding: 0 16px;
+    min-height: 2.875rem;
+    padding: 0 1rem;
   }
   .compact {
-    min-height: 42px;
+    min-height: 2.625rem;
   }
 }
 </style>

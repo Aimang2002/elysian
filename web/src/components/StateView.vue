@@ -42,7 +42,7 @@ const message = computed(() => (props.error ? errorMessage(props.error, t, te) :
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  padding: 48px 16px;
-  gap: 8px;
+  padding: 3rem 1rem;
+  gap: 0.5rem;
 }
 </style>

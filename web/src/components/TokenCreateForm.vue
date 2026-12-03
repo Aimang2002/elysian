@@ -199,7 +199,7 @@ async function submit(): Promise<void> {
     :show="show"
     preset="card"
     :title="t('settings.createToken')"
-    :style="{ width: 'min(720px, calc(100vw - 32px))' }"
+    :style="{ width: 'min(45rem, calc(100vw - 2rem))' }"
     :bordered="false"
     @update:show="emit('update:show', $event)"
   >
@@ -311,37 +311,37 @@ async function submit(): Promise<void> {
 .token-form {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 0.25rem;
 }
 .stack {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 0.5rem;
   min-width: 0;
 }
 .inline {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 0.5rem;
 }
 .days {
-  width: 120px;
+  width: 7.5rem;
 }
 .template-select {
-  max-width: 280px;
+  max-width: 17.5rem;
 }
 .section {
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding: 14px 0 4px;
+  gap: 0.625rem;
+  padding: 0.875rem 0 0.25rem;
   border-top: 1px solid var(--line);
 }
 .section-head {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
-  gap: 12px;
+  gap: 0.75rem;
 }
 .label {
   font-size: var(--fs-sm);
@@ -364,15 +364,15 @@ async function submit(): Promise<void> {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  min-height: 40px;
-  padding: 4px 0;
+  gap: 0.75rem;
+  min-height: 2.5rem;
+  padding: 0.25rem 0;
   border-bottom: 1px solid var(--line);
 }
 .perm-name {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 0.5rem;
   flex-wrap: wrap;
   font-size: var(--fs-sm);
   min-width: 0;
@@ -382,23 +382,23 @@ async function submit(): Promise<void> {
   color: var(--text-3);
 }
 .perm-select {
-  width: 108px;
+  width: 6.75rem;
   flex: none;
 }
 .scope {
   flex-wrap: wrap;
 }
 .error {
-  margin: 8px 0 0;
+  margin: 0.5rem 0 0;
   font-size: var(--fs-sm);
   color: var(--danger);
 }
-@media (max-width: 560px) {
+@media (max-width: 35em) {
   .perm {
     align-items: flex-start;
     flex-direction: column;
-    gap: 6px;
-    padding: 8px 0;
+    gap: 0.375rem;
+    padding: 0.5rem 0;
   }
   .perm-select {
     width: 100%;

@@ -68,7 +68,7 @@ function onSelect(key: BatchAction): void {
           :title="t('overview.boardActions')"
           :data-board-menu="display.kind"
         >
-          <NIcon :component="EllipsisHorizontal" :size="18" />
+          <NIcon :component="EllipsisHorizontal" size="1.125rem" />
         </button>
       </NDropdown>
     </CardHead>
@@ -88,8 +88,8 @@ function onSelect(key: BatchAction): void {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 28px;
-  height: 28px;
+  width: 1.75rem;
+  height: 1.75rem;
   padding: 0;
   border: 1px solid transparent;
   border-radius: var(--r-sm);

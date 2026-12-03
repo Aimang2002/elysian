@@ -32,7 +32,7 @@ watch(
     :show="store.open"
     preset="card"
     :title="t('action.confirmTitle')"
-    style="max-width: 460px"
+    style="max-width: 28.75rem"
     :mask-closable="false"
     @close="store.answer(null)"
   >

@@ -110,9 +110,9 @@ async function resume(): Promise<void> {
 .light {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
-  height: 28px;
-  padding: 0 10px;
+  gap: 0.4375rem;
+  height: 1.75rem;
+  padding: 0 0.625rem;
   border: 1px solid var(--line-2);
   border-radius: var(--r-pill);
   background: transparent;
@@ -148,11 +148,11 @@ async function resume(): Promise<void> {
 .panel {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  width: 300px;
-  max-width: calc(100vw - 32px);
-  margin-top: 6px;
-  padding: 14px 16px;
+  gap: 0.5rem;
+  width: 18.75rem;
+  max-width: calc(100vw - 2rem);
+  margin-top: 0.375rem;
+  padding: 0.875rem 1rem;
   border: 1px solid var(--line-2);
   border-radius: var(--r-md);
   background: var(--pop);
@@ -168,7 +168,7 @@ async function resume(): Promise<void> {
 .state-line {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 0.5rem;
   margin: 0;
   font-weight: 600;
 }
@@ -183,11 +183,11 @@ async function resume(): Promise<void> {
   font-size: var(--fs-xs);
   color: var(--text-3);
 }
-@media (max-width: 767px) {
+@media (max-width: 47.9375em) {
   .light {
-    height: 26px;
-    gap: 6px;
-    padding: 0 9px;
+    height: 1.625rem;
+    gap: 0.375rem;
+    padding: 0 0.5625rem;
   }
   /* On a phone the pill keeps the dot and the state word. */
   .word {

@@ -33,20 +33,20 @@ const live = computed(() => store.connection === 'live')
 .pill {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
-  height: 28px;
-  padding: 0 10px;
+  gap: 0.4375rem;
+  height: 1.75rem;
+  padding: 0 0.625rem;
   border: 1px solid var(--line-2);
   border-radius: var(--r-pill);
   font-size: var(--fs-xs);
   color: var(--text-2);
   white-space: nowrap;
 }
-@media (max-width: 767px) {
+@media (max-width: 47.9375em) {
   .pill {
-    height: 26px;
-    gap: 6px;
-    padding: 0 9px;
+    height: 1.625rem;
+    gap: 0.375rem;
+    padding: 0 0.5625rem;
   }
 }
 </style>

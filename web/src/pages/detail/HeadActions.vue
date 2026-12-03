@@ -20,7 +20,7 @@ const props = defineProps<{ unit: UnitView }>()
 const emit = defineEmits<{ delete: [] }>()
 const { t } = useI18n()
 const router = useRouter()
-const phone = useNarrow('(max-width: 767px)')
+const phone = useNarrow('(max-width: 47.9375em)')
 const {
   busy,
   ask,
@@ -130,7 +130,7 @@ const danger = {
     </NButton>
     <NDropdown v-if="more.length" :options="more" trigger="click" placement="bottom-end" @select="onMore">
       <button type="button" class="more" :aria-label="t('detail.moreActions')" data-more-actions>
-        <NIcon :component="EllipsisHorizontal" :size="18" />
+        <NIcon :component="EllipsisHorizontal" size="1.125rem" />
       </button>
     </NDropdown>
     <p v-if="unit.access && !closable" class="locked" data-access-locked>
@@ -156,14 +156,14 @@ const danger = {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: 0.5rem;
 }
 .more {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 36px;
-  height: 36px;
+  width: 2.25rem;
+  height: 2.25rem;
   padding: 0;
   border: 1px solid var(--line-strong);
   border-radius: var(--r-sm);
@@ -178,10 +178,10 @@ const danger = {
   color: var(--text);
   background: var(--hover);
 }
-@media (max-width: 767px) {
+@media (max-width: 47.9375em) {
   .more {
-    width: 40px;
-    height: 40px;
+    width: 2.5rem;
+    height: 2.5rem;
   }
 }
 </style>

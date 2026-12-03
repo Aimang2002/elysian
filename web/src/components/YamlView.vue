@@ -18,7 +18,7 @@ const lines = computed(() => toYaml(props.value).trimEnd().split('\n').map(highl
 <style scoped>
 .yaml {
   margin: 0;
-  padding: 12px 14px;
+  padding: 0.75rem 0.875rem;
   border: 1px solid var(--line-2);
   border-radius: var(--r-md);
   background: var(--hover);

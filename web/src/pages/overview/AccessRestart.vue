@@ -48,7 +48,7 @@ async function restart(): Promise<void> {
     :show="unit !== null"
     preset="card"
     :title="t('access.restartTitle', { unit: name })"
-    :style="{ width: 'min(520px, calc(100vw - 32px))' }"
+    :style="{ width: 'min(32.5rem, calc(100vw - 2rem))' }"
     @update:show="(v: boolean) => !v && emit('close')"
   >
     <div class="body" data-access-restart-dialog>
@@ -71,7 +71,7 @@ async function restart(): Promise<void> {
 .body {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 0.75rem;
 }
 .hint {
   margin: 0;

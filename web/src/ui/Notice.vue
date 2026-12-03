@@ -12,7 +12,7 @@ withDefaults(defineProps<{ tone?: 'danger' | 'warn' | 'info' }>(), { tone: 'dang
 
 <style scoped>
 .notice {
-  padding: 10px 14px;
+  padding: 0.625rem 0.875rem;
   border: 1px solid var(--line-2);
   border-radius: var(--r-md);
   font-size: var(--fs-sm);

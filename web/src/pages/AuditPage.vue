@@ -208,18 +208,18 @@ onMounted(async () => {
 }
 .filter {
   display: flex;
-  gap: 10px;
-  padding: 14px 20px;
+  gap: 0.625rem;
+  padding: 0.875rem 1.25rem;
 }
 .chips {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
-  padding: 0 20px 14px;
+  gap: 0.5rem;
+  padding: 0 1.25rem 0.875rem;
 }
 .chip {
-  height: 30px;
-  padding: 0 12px;
+  height: 1.875rem;
+  padding: 0 0.75rem;
   border: 1px solid var(--line-2);
   border-radius: var(--r-pill);
   background: transparent;
@@ -248,10 +248,10 @@ onMounted(async () => {
 }
 .line {
   display: grid;
-  grid-template-columns: 150px minmax(0, 1.2fr) minmax(0, 1.4fr) auto;
-  gap: 6px 16px;
+  grid-template-columns: 9.375rem minmax(0, 1.2fr) minmax(0, 1.4fr) auto;
+  gap: 0.375rem 1rem;
   align-items: center;
-  padding: 12px 20px;
+  padding: 0.75rem 1.25rem;
   cursor: pointer;
   list-style: none;
 }
@@ -290,13 +290,13 @@ onMounted(async () => {
   color: var(--text-2);
 }
 .arrow {
-  margin: 0 4px;
+  margin: 0 0.25rem;
   color: var(--text-3);
 }
 .result {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 0.5rem;
   font-size: var(--fs-xs);
   white-space: nowrap;
 }
@@ -305,10 +305,10 @@ onMounted(async () => {
 }
 .facts {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
-  gap: 8px 16px;
+  grid-template-columns: repeat(auto-fit, minmax(12.5rem, 1fr));
+  gap: 0.5rem 1rem;
   margin: 0;
-  padding: 4px 20px 14px;
+  padding: 0.25rem 1.25rem 0.875rem;
 }
 .facts dt {
   font-size: var(--fs-xs);
@@ -319,7 +319,7 @@ onMounted(async () => {
   font-size: var(--fs-sm);
   overflow-wrap: anywhere;
 }
-@media (max-width: 1199px) {
+@media (max-width: 74.9375em) {
   .line {
     grid-template-columns: minmax(0, 1fr) auto;
   }
@@ -331,14 +331,14 @@ onMounted(async () => {
     white-space: normal;
   }
 }
-@media (max-width: 767px) {
+@media (max-width: 47.9375em) {
   .filter,
   .line,
   .facts {
-    padding-inline: 16px;
+    padding-inline: 1rem;
   }
   .chips {
-    padding-inline: 16px;
+    padding-inline: 1rem;
   }
 }
 </style>

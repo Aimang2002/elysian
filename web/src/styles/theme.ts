@@ -145,15 +145,17 @@ const FONT_SANS =
 /** Naive UI overrides for one theme; the base theme (dark or default) is chosen by the caller. */
 export function themeOverrides(mode: ThemeMode): GlobalThemeOverrides {
   const p = palettes[mode]
-  const radius = '6px'
+  // Sizes in rem like tokens.css (SPEC-0010): Naive UI uses these strings as
+  // CSS values, so its controls follow the browser's font size too.
+  const radius = '0.375rem'
   return {
     common: {
       fontFamily: FONT_SANS,
       fontFamilyMono: FONT_MONO,
-      fontSize: '14px',
-      fontSizeMedium: '14px',
-      fontSizeSmall: '13px',
-      fontSizeTiny: '12px',
+      fontSize: '0.875rem',
+      fontSizeMedium: '0.875rem',
+      fontSizeSmall: '0.8125rem',
+      fontSizeTiny: '0.75rem',
       borderRadius: radius,
       borderRadiusSmall: radius,
       bodyColor: p.bg,
@@ -197,10 +199,10 @@ export function themeOverrides(mode: ThemeMode): GlobalThemeOverrides {
       errorColorSuppl: p.danger,
     },
     Button: {
-      heightTiny: '26px',
-      heightSmall: '30px',
-      heightMedium: '36px',
-      heightLarge: '40px',
+      heightTiny: '1.625rem',
+      heightSmall: '1.875rem',
+      heightMedium: '2.25rem',
+      heightLarge: '2.5rem',
       fontWeight: '500',
       borderRadiusTiny: radius,
       borderRadiusSmall: radius,
@@ -262,8 +264,8 @@ export function themeOverrides(mode: ThemeMode): GlobalThemeOverrides {
       rippleColor: 'transparent',
     },
     Input: {
-      heightMedium: '36px',
-      heightLarge: '40px',
+      heightMedium: '2.25rem',
+      heightLarge: '2.5rem',
       borderRadius: radius,
       border: `1px solid ${p['line-strong']}`,
       borderHover: `1px solid ${p.accent}`,
@@ -278,8 +280,8 @@ export function themeOverrides(mode: ThemeMode): GlobalThemeOverrides {
     Select: {
       peers: {
         InternalSelection: {
-          heightMedium: '36px',
-          heightLarge: '40px',
+          heightMedium: '2.25rem',
+          heightLarge: '2.5rem',
           borderRadius: radius,
           border: `1px solid ${p['line-strong']}`,
           borderHover: `1px solid ${p.accent}`,
@@ -299,11 +301,11 @@ export function themeOverrides(mode: ThemeMode): GlobalThemeOverrides {
       colorModal: p.pop,
       colorEmbedded: p.hover,
       borderColor: p['line-2'],
-      borderRadius: '14px',
-      titleFontSizeMedium: '14px',
+      borderRadius: '0.875rem',
+      titleFontSizeMedium: '0.875rem',
       titleFontWeight: '600',
     },
-    Dialog: { color: p.pop, borderRadius: '14px' },
+    Dialog: { color: p.pop, borderRadius: '0.875rem' },
     Modal: { color: p.pop, boxShadow: p['shadow-pop'] },
     Popover: { color: p.pop, boxShadow: p['shadow-pop'] },
     Dropdown: { color: p.pop, boxShadow: p['shadow-pop'], borderRadius: radius, optionColorHover: p.hover },
@@ -322,13 +324,13 @@ export function themeOverrides(mode: ThemeMode): GlobalThemeOverrides {
       thTextColor: p['text-3'],
       thFontWeight: '500',
       tdTextColor: p.text,
-      borderRadius: '14px',
-      fontSizeSmall: '13px',
-      fontSizeMedium: '14px',
+      borderRadius: '0.875rem',
+      fontSizeSmall: '0.8125rem',
+      fontSizeMedium: '0.875rem',
     },
     Tag: { borderRadius: radius },
     Switch: { railColor: p['line-strong'], railColorActive: p.accent },
-    Checkbox: { color: 'transparent', border: `1px solid ${p['line-strong']}`, borderRadius: '4px' },
+    Checkbox: { color: 'transparent', border: `1px solid ${p['line-strong']}`, borderRadius: '0.25rem' },
     Radio: { buttonBorderColor: p['line-strong'] },
     Tabs: { tabTextColorLine: p['text-2'], tabTextColorActiveLine: p.text, barColor: p.accent },
     Alert: { borderRadius: radius },

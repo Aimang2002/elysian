@@ -69,13 +69,13 @@ const moreBadge = computed(() => alerts.counts.unacknowledged + approvals.pendin
 .tabs {
   position: fixed;
   z-index: 40;
-  left: 12px;
-  right: 12px;
-  bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+  left: 0.75rem;
+  right: 0.75rem;
+  bottom: calc(1rem + env(safe-area-inset-bottom, 0px));
   display: none;
   grid-template-columns: repeat(4, 1fr);
-  height: 62px;
-  padding: 6px;
+  height: 3.875rem;
+  padding: 0.375rem;
   border: 1px solid var(--line-2);
   border-radius: var(--r-lg);
   background: var(--glass);
@@ -86,7 +86,7 @@ const moreBadge = computed(() => alerts.counts.unacknowledged + approvals.pendin
     background: var(--card);
   }
 }
-@media (max-width: 767px) {
+@media (max-width: 47.9375em) {
   .tabs {
     display: grid;
   }
@@ -98,7 +98,7 @@ const moreBadge = computed(() => alerts.counts.unacknowledged + approvals.pendin
   align-items: center;
   justify-content: center;
   gap: 2px;
-  min-height: 44px;
+  min-height: 2.75rem;
   padding: 0;
   border: 0;
   border-radius: var(--r-md);
@@ -118,7 +118,7 @@ const moreBadge = computed(() => alerts.counts.unacknowledged + approvals.pendin
 }
 .code {
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: 0.625rem;
   letter-spacing: 0.06em;
   color: var(--text-3);
 }
@@ -130,18 +130,18 @@ const moreBadge = computed(() => alerts.counts.unacknowledged + approvals.pendin
 }
 .badge {
   position: absolute;
-  top: 4px;
-  right: 14px;
+  top: 0.25rem;
+  right: 0.875rem;
   display: flex;
   align-items: center;
   justify-content: center;
-  min-width: 16px;
-  height: 16px;
-  padding: 0 4px;
+  min-width: 1rem;
+  height: 1rem;
+  padding: 0 0.25rem;
   border-radius: var(--r-pill);
   background: var(--warn);
   color: var(--on-warn);
-  font-size: 11px;
+  font-size: var(--fs-eyebrow);
   font-weight: 600;
   line-height: 1;
 }

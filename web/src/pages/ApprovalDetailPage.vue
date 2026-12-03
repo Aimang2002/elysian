@@ -273,7 +273,7 @@ async function decide(): Promise<void> {
       :show="asking !== null"
       preset="card"
       :title="asking === 'reject' ? t('approvals.rejectTitle') : t('approvals.approveTitle')"
-      style="max-width: 460px"
+      style="max-width: 28.75rem"
       @close="asking = null"
       @mask-click="asking = null"
       @esc="asking = null"
@@ -327,8 +327,8 @@ async function decide(): Promise<void> {
 .decide {
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  padding: 14px 20px 18px;
+  gap: 0.75rem;
+  padding: 0.875rem 1.25rem 1.125rem;
 }
 .text {
   margin: 0;
@@ -338,7 +338,7 @@ async function decide(): Promise<void> {
 .buttons {
   display: flex;
   flex-wrap: wrap;
-  gap: 10px;
+  gap: 0.625rem;
 }
 .buttons.end {
   justify-content: flex-end;
@@ -347,24 +347,24 @@ async function decide(): Promise<void> {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 10px;
+  gap: 0.625rem;
   margin: 0;
-  padding: 14px 20px;
+  padding: 0.875rem 1.25rem;
   font-weight: 600;
 }
 .outcome-sub {
   margin: 0;
-  padding: 0 20px 14px;
+  padding: 0 1.25rem 0.875rem;
   font-size: var(--fs-sm);
   color: var(--text-2);
 }
 .body {
-  padding: 4px 20px 8px;
+  padding: 0.25rem 1.25rem 0.5rem;
 }
 .night,
 .pad {
   margin: 0;
-  padding: 4px 20px 14px;
+  padding: 0.25rem 1.25rem 0.875rem;
   font-size: var(--fs-sm);
   color: var(--text-3);
 }
@@ -376,25 +376,25 @@ async function decide(): Promise<void> {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
-  padding: 10px 20px;
+  gap: 0.5rem;
+  padding: 0.625rem 1.25rem;
   border-top: 1px solid var(--line);
   font-size: var(--fs-sm);
 }
 .layer {
-  width: 18px;
+  width: 1.125rem;
 }
 .warn-line {
   margin: 0;
-  padding: 8px 20px;
+  padding: 0.5rem 1.25rem;
   border-top: 1px solid var(--line);
   font-size: var(--fs-xs);
 }
 .stmt {
   display: grid;
-  grid-template-columns: 36px minmax(0, 1fr);
-  gap: 10px;
-  padding: 12px 20px;
+  grid-template-columns: 2.25rem minmax(0, 1fr);
+  gap: 0.625rem;
+  padding: 0.75rem 1.25rem;
   border-top: 1px solid var(--line);
 }
 .idx {
@@ -404,7 +404,7 @@ async function decide(): Promise<void> {
 .sbody {
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 0.1875rem;
   min-width: 0;
 }
 .perms {
@@ -425,23 +425,23 @@ async function decide(): Promise<void> {
 .dialog {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 0.75rem;
 }
 .dialog p {
   margin: 0;
   font-size: var(--fs-sm);
 }
-@media (max-width: 767px) {
+@media (max-width: 47.9375em) {
   .decide,
   .body,
   .step,
   .stmt,
   .outcome {
-    padding-inline: 16px;
+    padding-inline: 1rem;
   }
   .buttons :deep(.n-button) {
     flex: 1 1 0;
-    height: 40px;
+    height: 2.5rem;
   }
 }
 </style>

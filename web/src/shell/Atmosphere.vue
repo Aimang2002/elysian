@@ -16,9 +16,10 @@ let cleanup: (() => void) | null = null
 
 function paint(): void {
   frame = 0
-  // The spotlight is 180px wide; centre it on the pointer. Only transform
-  // changes, so no layout happens while the pointer moves.
-  if (spot.value) spot.value.style.transform = `translate3d(${x - 90}px, ${y - 90}px, 0)`
+  // Move the spotlight to the pointer (CSS centres it with `translate`, so its
+  // size can be relative). Only transform changes, so no layout happens while
+  // the pointer moves.
+  if (spot.value) spot.value.style.transform = `translate3d(${x}px, ${y}px, 0)`
 }
 
 onMounted(() => {
@@ -89,7 +90,7 @@ onBeforeUnmount(() => cleanup?.())
   background-image:
     linear-gradient(var(--grid) 1px, transparent 1px),
     linear-gradient(90deg, var(--grid) 1px, transparent 1px);
-  background-size: 36px 36px;
+  background-size: 2.25rem 2.25rem;
   -webkit-mask-image: radial-gradient(ellipse 110% 85% at 50% 0%, black 25%, transparent 90%);
   mask-image: radial-gradient(ellipse 110% 85% at 50% 0%, black 25%, transparent 90%);
 }
@@ -98,30 +99,33 @@ onBeforeUnmount(() => cleanup?.())
   border-radius: 50%;
   will-change: transform, opacity;
 }
+/* The glows scale with the window (vmax); the values are the old pixel sizes
+   on a 1440px-wide desktop and, below, on a 390x844 phone. */
 .glow-a {
-  top: -280px;
-  right: -160px;
-  width: 900px;
-  height: 760px;
+  top: -19.44vmax;
+  right: -11.11vmax;
+  width: 62.5vmax;
+  height: 52.78vmax;
   background: radial-gradient(closest-side, var(--glow-a), transparent);
   animation: drift-a 48s ease-in-out infinite alternate;
 }
 .glow-b {
-  top: 420px;
-  left: -260px;
-  width: 820px;
-  height: 680px;
+  top: 29.17vmax;
+  left: -18.06vmax;
+  width: 56.94vmax;
+  height: 47.22vmax;
   background: radial-gradient(closest-side, var(--glow-b), transparent);
   animation: drift-b 48s ease-in-out infinite alternate;
 }
-/* One 48 s cycle: at most 40px of travel and 20% of opacity. */
+/* One 48 s cycle: at most 40px of travel (on a 1440px-wide window) and 20%
+   of opacity. */
 @keyframes drift-a {
   from {
     transform: translate3d(0, 0, 0);
     opacity: 1;
   }
   to {
-    transform: translate3d(-40px, 28px, 0);
+    transform: translate3d(-2.78vmax, 1.94vmax, 0);
     opacity: 0.8;
   }
 }
@@ -131,7 +135,7 @@ onBeforeUnmount(() => cleanup?.())
     opacity: 0.8;
   }
   to {
-    transform: translate3d(36px, -30px, 0);
+    transform: translate3d(2.5vmax, -2.08vmax, 0);
     opacity: 1;
   }
 }
@@ -139,8 +143,9 @@ onBeforeUnmount(() => cleanup?.())
   position: absolute;
   top: 0;
   left: 0;
-  width: 180px;
-  height: 180px;
+  width: 11.25rem;
+  height: 11.25rem;
+  translate: -50% -50%;
   border-radius: 50%;
   background: radial-gradient(closest-side, var(--spot), transparent);
   opacity: 0;
@@ -150,23 +155,23 @@ onBeforeUnmount(() => cleanup?.())
 .spot.on {
   opacity: 1;
 }
-@media (max-width: 767px) {
+@media (max-width: 47.9375em) {
   .grid {
-    background-size: 28px 28px;
+    background-size: 1.75rem 1.75rem;
     -webkit-mask-image: radial-gradient(ellipse 120% 60% at 50% 0%, black 25%, transparent 90%);
     mask-image: radial-gradient(ellipse 120% 60% at 50% 0%, black 25%, transparent 90%);
   }
   .glow-a {
-    top: -200px;
-    right: -180px;
-    width: 460px;
-    height: 420px;
+    top: -23.7vmax;
+    right: -21.33vmax;
+    width: 54.5vmax;
+    height: 49.76vmax;
   }
   .glow-b {
-    top: 520px;
-    left: -220px;
-    width: 440px;
-    height: 420px;
+    top: 61.61vmax;
+    left: -26.07vmax;
+    width: 52.13vmax;
+    height: 49.76vmax;
   }
 }
 @media (prefers-reduced-motion: reduce) {

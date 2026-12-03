@@ -157,13 +157,13 @@ const historyNote = computed(() => {
 .range {
   display: flex;
   gap: 2px;
-  padding: 3px;
+  padding: 0.1875rem;
   border: 1px solid var(--line-2);
   border-radius: var(--r-md);
 }
 .seg {
-  height: 28px;
-  padding: 0 12px;
+  height: 1.75rem;
+  padding: 0 0.75rem;
   border: 0;
   border-radius: var(--r-sm);
   background: transparent;
@@ -183,12 +183,12 @@ const historyNote = computed(() => {
 }
 .table-toggle {
   border: 1px solid var(--line-2);
-  height: 34px;
+  height: 2.125rem;
   flex: none;
 }
 /* Narrow phones: the ranges scroll inside their own track, so 数据表 stays
    whole and the page never scrolls sideways. */
-@media (max-width: 399px) {
+@media (max-width: 24.9375em) {
   .range {
     flex: 1 1 auto;
     min-width: 0;
@@ -204,17 +204,17 @@ const historyNote = computed(() => {
 }
 .history {
   margin: 0;
-  padding: 8px 20px 0;
+  padding: 0.5rem 1.25rem 0;
   font-size: var(--fs-xs);
   color: var(--text-3);
 }
 .charts {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(400px, 100%), 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(25rem, 100%), 1fr));
 }
 .panel {
   min-width: 0;
-  padding: 16px 18px 12px;
+  padding: 1rem 1.125rem 0.75rem;
 }
 .panel + .panel {
   border-left: 1px solid var(--line);
@@ -223,8 +223,8 @@ const historyNote = computed(() => {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
-  gap: 12px;
-  margin-bottom: 8px;
+  gap: 0.75rem;
+  margin-bottom: 0.5rem;
 }
 .panel-title {
   margin: 0;
@@ -234,11 +234,11 @@ const historyNote = computed(() => {
 .now {
   display: flex;
   align-items: baseline;
-  gap: 6px;
+  gap: 0.375rem;
 }
 .now-value {
   font-family: var(--font-mono);
-  font-size: 20px;
+  font-size: var(--fs-lg);
   font-weight: 600;
 }
 .now-label {
@@ -247,13 +247,13 @@ const historyNote = computed(() => {
 }
 .note {
   margin: 0;
-  padding: 28px 20px;
+  padding: 1.75rem 1.25rem;
   text-align: center;
   font-size: var(--fs-sm);
   color: var(--text-3);
 }
 .table-wrap {
-  max-height: 260px;
+  max-height: 16.25rem;
   overflow: auto;
   border-top: 1px solid var(--line);
 }
@@ -265,7 +265,7 @@ table {
 }
 th,
 td {
-  padding: 6px 20px;
+  padding: 0.375rem 1.25rem;
   text-align: left;
   border-bottom: 1px solid var(--line);
 }
@@ -276,9 +276,9 @@ th {
   color: var(--text-3);
   font-weight: 500;
 }
-@media (max-width: 767px) {
+@media (max-width: 47.9375em) {
   .panel {
-    padding: 14px 16px 10px;
+    padding: 0.875rem 1rem 0.625rem;
   }
   .panel + .panel {
     border-left: 0;
@@ -289,8 +289,8 @@ th {
   }
   .seg {
     flex: 1;
-    height: 36px;
-    min-width: 44px;
+    height: 2.25rem;
+    min-width: 2.75rem;
   }
   .table-toggle {
     flex: none;

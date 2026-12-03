@@ -100,7 +100,7 @@ async function toggle(v: boolean): Promise<void> {
     :show="pending !== null"
     preset="card"
     :title="t('boot.settingTitle')"
-    style="max-width: 460px"
+    style="max-width: 28.75rem"
     @close="pending = null"
   >
     <p data-boot-confirm-dialog>{{ confirmText }}</p>
@@ -117,7 +117,7 @@ async function toggle(v: boolean): Promise<void> {
 .boot {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  font-size: 13px;
+  gap: 0.375rem;
+  font-size: var(--fs-sm);
 }
 </style>

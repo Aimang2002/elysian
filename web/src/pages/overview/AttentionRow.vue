@@ -22,7 +22,7 @@ import StatusDot from '@/ui/StatusDot.vue'
 
 const props = defineProps<{ unit: UnitView }>()
 const { t, te } = useI18n()
-const phone = useNarrow('(max-width: 767px)')
+const phone = useNarrow('(max-width: 47.9375em)')
 const { busy, ask, alsoBoot, withDependencies, withDependents, plan, request, run } = useUnitActions(
   () => props.unit,
 )
@@ -107,10 +107,10 @@ const buttons = computed(() =>
 <style scoped>
 .row {
   display: grid;
-  grid-template-columns: 10px minmax(0, 1fr) auto;
+  grid-template-columns: 0.625rem minmax(0, 1fr) auto;
   align-items: center;
-  gap: 4px 14px;
-  padding: 16px 20px;
+  gap: 0.25rem 0.875rem;
+  padding: 1rem 1.25rem;
 }
 .row + .row {
   border-top: 1px solid var(--line);
@@ -128,7 +128,7 @@ const buttons = computed(() =>
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
-  gap: 4px 10px;
+  gap: 0.25rem 0.625rem;
 }
 .title {
   color: var(--text);
@@ -145,8 +145,8 @@ const buttons = computed(() =>
 .chip {
   display: inline-flex;
   align-items: center;
-  height: 20px;
-  padding: 0 6px;
+  height: 1.25rem;
+  padding: 0 0.375rem;
   border: 1px solid var(--line-2);
   border-radius: var(--r-sm);
   font-size: var(--fs-xs);
@@ -159,19 +159,19 @@ const buttons = computed(() =>
 }
 .actions {
   display: flex;
-  gap: 8px;
+  gap: 0.5rem;
 }
-@media (max-width: 767px) {
+@media (max-width: 47.9375em) {
   .row {
-    grid-template-columns: 10px minmax(0, 1fr);
-    gap: 2px 10px;
-    padding: 14px 16px 16px;
+    grid-template-columns: 0.625rem minmax(0, 1fr);
+    gap: 2px 0.625rem;
+    padding: 0.875rem 1rem 1rem;
   }
   .actions {
     grid-column: 1 / -1;
     display: grid;
     grid-template-columns: 1fr 1fr;
-    margin-top: 10px;
+    margin-top: 0.625rem;
   }
   /* One action: a right-aligned button of its own width, not a full-width bar. */
   .actions:has(> :only-child) {
@@ -179,7 +179,7 @@ const buttons = computed(() =>
     justify-content: flex-end;
   }
   .actions > :only-child {
-    min-width: 88px;
+    min-width: 5.5rem;
   }
   .detail {
     display: -webkit-box;
@@ -190,7 +190,7 @@ const buttons = computed(() =>
   }
   .dot {
     align-self: start;
-    margin-top: 7px;
+    margin-top: 0.4375rem;
   }
 }
 </style>

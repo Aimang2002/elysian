@@ -58,7 +58,7 @@ describe('Atmosphere', () => {
     move(500, 600)
     expect(frames).toHaveLength(1)
     frames.shift()!(0)
-    expect(spot().style.transform).toBe('translate3d(410px, 510px, 0)')
+    expect(spot().style.transform).toBe('translate3d(500px, 600px, 0)')
     await nextTick()
     expect(spot().classList.contains('on')).toBe(true)
     // Only the transform changes: no layout properties are written.
