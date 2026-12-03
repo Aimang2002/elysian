@@ -10,7 +10,20 @@ import (
 
 // --- discovery inbox (spec 0003 A9) -------------------------------------------
 
+// discoveredPage is the inbox with paging (SPEC-0010): `count` and
+// `total` are every visible object, `items` the page (everything without
+// paging parameters).
+type discoveredPage struct {
+	discovery.Inbox
+	Total      int    `json:"total"`
+	NextCursor string `json:"next_cursor,omitempty"`
+}
+
 func (s *Server) listDiscovered(w http.ResponseWriter, r *http.Request) error {
+	p, err := pageParams(r)
+	if err != nil {
+		return err
+	}
 	in := s.d.Discovery.Snapshot(r.URL.Query().Get("provider"), boolParam(r, "include_ignored"))
 	see := s.visible(r)
 	items := in.Items[:0:0]
@@ -19,8 +32,14 @@ func (s *Server) listDiscovered(w http.ResponseWriter, r *http.Request) error {
 			items = append(items, d)
 		}
 	}
-	in.Items, in.Count = items, len(items)
-	writeJSON(w, http.StatusOK, in)
+	out := discoveredPage{Inbox: in, Total: len(items)}
+	out.Items, out.Count = items, len(items)
+	if p.Given {
+		if out.Items, out.NextCursor, err = offsetPage(r, p, items); err != nil {
+			return err
+		}
+	}
+	writeJSON(w, http.StatusOK, out)
 	return nil
 }
 

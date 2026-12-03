@@ -172,10 +172,11 @@ func (s *Server) approvalVisible(r *http.Request) func(core.Approval) bool {
 }
 
 func (s *Server) listApprovals(w http.ResponseWriter, r *http.Request) error {
-	limit, err := limitParam(r, 100, 500)
+	p, err := pageParams(r)
 	if err != nil {
 		return err
 	}
+	limit := p.Limit
 	q := core.ApprovalQuery{Limit: limit}
 	for _, st := range splitList(r.URL.Query().Get("state")) {
 		switch core.ApprovalState(st) {
@@ -188,22 +189,38 @@ func (s *Server) listApprovals(w http.ResponseWriter, r *http.Request) error {
 	if q.BeforeID, err = decodeCursor(r); err != nil {
 		return err
 	}
-	items, err := s.d.Jobs.ListApprovals(r.Context(), q)
+	see := s.approvalVisible(r)
+	// Tickets are few: total (and a page by offset) from all the visible ones.
+	every, err := s.d.Jobs.ListApprovals(r.Context(), core.ApprovalQuery{States: q.States, Limit: maxScan})
 	if err != nil {
 		return err
 	}
-	see := s.approvalVisible(r)
-	kept := []core.Approval{}
-	for _, a := range items {
+	all := []core.Approval{}
+	for _, a := range every {
 		if see(a) {
-			kept = append(kept, a)
+			all = append(all, a)
 		}
 	}
 	pending, err := s.d.Jobs.CountPending(r.Context())
 	if err != nil {
 		return err
 	}
-	resp := map[string]any{"items": kept, "counts": map[string]int{"pending": pending}}
+	if p.ByOffset {
+		writeJSON(w, http.StatusOK, map[string]any{"items": window(all, p.Offset, limit), "total": len(all),
+			"counts": map[string]int{"pending": pending}})
+		return nil
+	}
+	items, err := s.d.Jobs.ListApprovals(r.Context(), q)
+	if err != nil {
+		return err
+	}
+	kept := []core.Approval{}
+	for _, a := range items {
+		if see(a) {
+			kept = append(kept, a)
+		}
+	}
+	resp := map[string]any{"items": kept, "total": len(all), "counts": map[string]int{"pending": pending}}
 	if len(items) == limit {
 		resp["next_cursor"] = encodeCursor(items[len(items)-1].ID)
 	}

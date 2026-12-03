@@ -221,9 +221,9 @@ func TestExplainMatchesExecution(t *testing.T) {
 		t.Fatalf("token explaining another principal %d", r.status)
 	}
 	// Explaining writes no audit.
-	before := len(admin.do("GET", "/audit?limit=500", nil, nil).body["items"].([]any))
+	before := len(admin.do("GET", "/audit?limit=200", nil, nil).body["items"].([]any))
 	ai.do("POST", "/policy/explain", map[string]any{"permission": "units:read"}, nil)
-	if after := len(admin.do("GET", "/audit?limit=500", nil, nil).body["items"].([]any)); after != before {
+	if after := len(admin.do("GET", "/audit?limit=200", nil, nil).body["items"].([]any)); after != before {
 		t.Fatalf("explain wrote audit: %d -> %d", before, after)
 	}
 }

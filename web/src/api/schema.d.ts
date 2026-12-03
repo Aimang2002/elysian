@@ -892,6 +892,8 @@ export interface paths {
          *     (docker_unavailable or systemd_unavailable with params.cause), so clients can say why
          *     the list is empty.
          *     With `include_ignored=true` the response also lists the ignore list.
+         *     Without `limit`, `offset` or `cursor` every object is returned; with them `items` is one
+         *     page, while `count` and `total` stay the number of all objects.
          */
         get: operations["listDiscovered"];
         put?: never;
@@ -1044,7 +1046,7 @@ export interface paths {
         };
         /**
          * Get one alert with its timeline
-         * @description The timeline: pending, fired, each channel notified (or failed, skipped, held for the morning digest), suppressed or silenced, acknowledged, resolved.
+         * @description The timeline: pending, fired, each channel notified (or failed, skipped, held for the morning digest), suppressed or silenced, acknowledged, resolved. Without `limit`, `offset` or `cursor` the whole timeline; with them one page of it, `total` is its length.
          */
         get: operations["getAlert"];
         put?: never;
@@ -1946,7 +1948,11 @@ export interface components {
         DiscoveredList: {
             items: components["schemas"]["Discovered"][];
             providers: components["schemas"]["DiscoveryProvider"][];
+            /** @description Every object in the inbox (not only this page). */
             count: number;
+            /** @description The same as count (the paging convention). */
+            total: number;
+            next_cursor?: string;
             /** @description Only with include_ignored=true. */
             ignored?: components["schemas"]["IgnoredObject"][];
         };
@@ -2206,6 +2212,9 @@ export interface components {
         };
         EventPage: {
             items: components["schemas"]["Event"][];
+            /** @description Events matching the filters. */
+            total: number;
+            /** @description Cursor mode only: present while older events follow. */
             next_cursor?: string;
         };
         LogLine: {
@@ -3294,9 +3303,12 @@ export interface components {
         Node: string;
         Provider: string;
         Name: string;
+        /** @description Page size. */
         Limit: number;
-        /** @description Opaque cursor from a previous next_cursor. */
+        /** @description Opaque cursor from a previous next_cursor (not with offset). */
         Cursor: string;
+        /** @description Number of matching items to skip (page by number; not with cursor). */
+        Offset: number;
         /** @description Only plan; nothing is executed or stored. The job comes back with state `planned`, the ordered plan and the policy decision. */
         DryRun: boolean;
         /** @description The `plan.id` of the caller's own dry run of the same change from the last 10 minutes (require_plan). Operations with a JSON body may send it there as `plan_id` instead. */
@@ -3538,9 +3550,12 @@ export interface operations {
                 sync?: components["schemas"]["Sync"];
                 /** @description Substring of name or title. */
                 q?: string;
+                /** @description Page size. */
                 limit?: components["parameters"]["Limit"];
-                /** @description Opaque cursor from a previous next_cursor. */
+                /** @description Opaque cursor from a previous next_cursor (not with offset). */
                 cursor?: components["parameters"]["Cursor"];
+                /** @description Number of matching items to skip (page by number; not with cursor). */
+                offset?: components["parameters"]["Offset"];
             };
             header?: never;
             path?: never;
@@ -3556,10 +3571,13 @@ export interface operations {
                 content: {
                     "application/json": {
                         items: components["schemas"]["UnitView"][];
+                        /** @description Items matching the filters. */
+                        total: number;
                         next_cursor?: string;
                     };
                 };
             };
+            400: components["responses"]["Error"];
             401: components["responses"]["Error"];
         };
     };
@@ -4023,9 +4041,12 @@ export interface operations {
             query?: {
                 /** @description Comma-separated event types. */
                 type?: string;
+                /** @description Page size. */
                 limit?: components["parameters"]["Limit"];
-                /** @description Opaque cursor from a previous next_cursor. */
+                /** @description Opaque cursor from a previous next_cursor (not with offset). */
                 cursor?: components["parameters"]["Cursor"];
+                /** @description Number of matching items to skip (page by number; not with cursor). */
+                offset?: components["parameters"]["Offset"];
             };
             header?: never;
             path: {
@@ -4046,6 +4067,7 @@ export interface operations {
                     "application/json": components["schemas"]["EventPage"];
                 };
             };
+            400: components["responses"]["Error"];
             401: components["responses"]["Error"];
             404: components["responses"]["Error"];
         };
@@ -4145,9 +4167,12 @@ export interface operations {
                 unit?: string;
                 /** @description Comma-separated job states. */
                 state?: string;
+                /** @description Page size. */
                 limit?: components["parameters"]["Limit"];
-                /** @description Opaque cursor from a previous next_cursor. */
+                /** @description Opaque cursor from a previous next_cursor (not with offset). */
                 cursor?: components["parameters"]["Cursor"];
+                /** @description Number of matching items to skip (page by number; not with cursor). */
+                offset?: components["parameters"]["Offset"];
             };
             header?: never;
             path?: never;
@@ -4163,10 +4188,13 @@ export interface operations {
                 content: {
                     "application/json": {
                         items: components["schemas"]["Job"][];
+                        /** @description Items matching the filters. */
+                        total: number;
                         next_cursor?: string;
                     };
                 };
             };
+            400: components["responses"]["Error"];
             401: components["responses"]["Error"];
         };
     };
@@ -4319,9 +4347,12 @@ export interface operations {
     listBoots: {
         parameters: {
             query?: {
+                /** @description Page size. */
                 limit?: components["parameters"]["Limit"];
-                /** @description Opaque cursor from a previous next_cursor. */
+                /** @description Opaque cursor from a previous next_cursor (not with offset). */
                 cursor?: components["parameters"]["Cursor"];
+                /** @description Number of matching items to skip (page by number; not with cursor). */
+                offset?: components["parameters"]["Offset"];
             };
             header?: never;
             path?: never;
@@ -4337,10 +4368,13 @@ export interface operations {
                 content: {
                     "application/json": {
                         items: components["schemas"]["BootSession"][];
+                        /** @description Items matching the filters. */
+                        total: number;
                         next_cursor?: string;
                     };
                 };
             };
+            400: components["responses"]["Error"];
             401: components["responses"]["Error"];
         };
     };
@@ -4402,9 +4436,12 @@ export interface operations {
                 job_id?: string;
                 /** @description A member of the principal chain ("agent:a_1", "user:u_1"): everything done by it or through it. */
                 chain?: string;
+                /** @description Page size. */
                 limit?: components["parameters"]["Limit"];
-                /** @description Opaque cursor from a previous next_cursor. */
+                /** @description Opaque cursor from a previous next_cursor (not with offset). */
                 cursor?: components["parameters"]["Cursor"];
+                /** @description Number of matching items to skip (page by number; not with cursor). */
+                offset?: components["parameters"]["Offset"];
             };
             header?: never;
             path?: never;
@@ -4420,10 +4457,13 @@ export interface operations {
                 content: {
                     "application/json": {
                         items: components["schemas"]["AuditEntry"][];
+                        /** @description Items matching the filters. */
+                        total: number;
                         next_cursor?: string;
                     };
                 };
             };
+            400: components["responses"]["Error"];
             401: components["responses"]["Error"];
         };
     };
@@ -4432,9 +4472,12 @@ export interface operations {
             query?: {
                 principal?: string;
                 unit?: string;
+                /** @description Page size. */
                 limit?: components["parameters"]["Limit"];
-                /** @description Opaque cursor from a previous next_cursor. */
+                /** @description Opaque cursor from a previous next_cursor (not with offset). */
                 cursor?: components["parameters"]["Cursor"];
+                /** @description Number of matching items to skip (page by number; not with cursor). */
+                offset?: components["parameters"]["Offset"];
             };
             header?: never;
             path?: never;
@@ -4450,10 +4493,13 @@ export interface operations {
                 content: {
                     "application/json": {
                         groups: components["schemas"]["AuditJobGroup"][];
+                        /** @description Records matching the filters (pages count records */
+                        total: number;
                         next_cursor?: string;
                     };
                 };
             };
+            400: components["responses"]["Error"];
             401: components["responses"]["Error"];
         };
     };
@@ -4462,6 +4508,12 @@ export interface operations {
             query?: {
                 provider?: string;
                 include_ignored?: boolean;
+                /** @description Page size. */
+                limit?: components["parameters"]["Limit"];
+                /** @description Opaque cursor from a previous next_cursor (not with offset). */
+                cursor?: components["parameters"]["Cursor"];
+                /** @description Number of matching items to skip (page by number; not with cursor). */
+                offset?: components["parameters"]["Offset"];
             };
             header?: never;
             path?: never;
@@ -4478,6 +4530,7 @@ export interface operations {
                     "application/json": components["schemas"]["DiscoveredList"];
                 };
             };
+            400: components["responses"]["Error"];
             401: components["responses"]["Error"];
         };
     };
@@ -4638,9 +4691,12 @@ export interface operations {
                 unit?: string;
                 /** @description Comma-separated rule names. */
                 rule?: string;
+                /** @description Page size. */
                 limit?: components["parameters"]["Limit"];
-                /** @description Opaque cursor from a previous next_cursor. */
+                /** @description Opaque cursor from a previous next_cursor (not with offset). */
                 cursor?: components["parameters"]["Cursor"];
+                /** @description Number of matching items to skip (page by number; not with cursor). */
+                offset?: components["parameters"]["Offset"];
             };
             header?: never;
             path?: never;
@@ -4656,6 +4712,8 @@ export interface operations {
                 content: {
                     "application/json": {
                         items: components["schemas"]["Alert"][];
+                        /** @description Items matching the filters. */
+                        total: number;
                         counts: components["schemas"]["AlertCounts"];
                         next_cursor?: string;
                     };
@@ -4668,7 +4726,14 @@ export interface operations {
     };
     getAlert: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Page size. */
+                limit?: components["parameters"]["Limit"];
+                /** @description Opaque cursor from a previous next_cursor (not with offset). */
+                cursor?: components["parameters"]["Cursor"];
+                /** @description Number of matching items to skip (page by number; not with cursor). */
+                offset?: components["parameters"]["Offset"];
+            };
             header?: never;
             path: {
                 alert_id: string;
@@ -4686,9 +4751,13 @@ export interface operations {
                     "application/json": {
                         alert: components["schemas"]["Alert"];
                         timeline: components["schemas"]["AlertTimelineEntry"][];
+                        /** @description Entries in the whole timeline. */
+                        total: number;
+                        next_cursor?: string;
                     };
                 };
             };
+            400: components["responses"]["Error"];
             401: components["responses"]["Error"];
             403: components["responses"]["Error"];
             404: components["responses"]["Error"];
@@ -5085,9 +5154,12 @@ export interface operations {
             query?: {
                 /** @description Comma-separated approval states. */
                 state?: string;
+                /** @description Page size. */
                 limit?: components["parameters"]["Limit"];
-                /** @description Opaque cursor from a previous next_cursor. */
+                /** @description Opaque cursor from a previous next_cursor (not with offset). */
                 cursor?: components["parameters"]["Cursor"];
+                /** @description Number of matching items to skip (page by number; not with cursor). */
+                offset?: components["parameters"]["Offset"];
             };
             header?: never;
             path?: never;
@@ -5103,6 +5175,8 @@ export interface operations {
                 content: {
                     "application/json": {
                         items: components["schemas"]["Approval"][];
+                        /** @description Items matching the filters. */
+                        total: number;
                         counts: {
                             pending: number;
                         };

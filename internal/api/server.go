@@ -404,6 +404,80 @@ func limitParam(r *http.Request, def, max int) (int, error) {
 	return n, nil
 }
 
+// Paging (SPEC-0010 3.1): every list takes `limit` and either an opaque
+// `cursor` (one page after another, as before) or an `offset` (jump to any
+// page); both at once is invalid. Responses carry `total`, the number of
+// items matching the filters.
+const (
+	pageDefault = 50
+	pageMax     = 200
+	// maxScan bounds the rows read to filter or count a list in memory.
+	maxScan = 100000
+)
+
+// page is the paging of one list request.
+type page struct {
+	Limit int
+	// Offset is the number of matching items to skip; meaningful when
+	// ByOffset.
+	Offset   int
+	ByOffset bool
+	// Given: the request named limit, offset or cursor. The lists that used
+	// to return everything (units, the inbox, an alert's timeline) still do
+	// without them.
+	Given bool
+}
+
+func pageParams(r *http.Request) (page, error) {
+	q := r.URL.Query()
+	p := page{Given: q.Has("limit") || q.Has("offset") || q.Has("cursor")}
+	limit, err := limitParam(r, pageDefault, pageMax)
+	if err != nil {
+		return p, err
+	}
+	p.Limit = limit
+	if q.Has("offset") {
+		if q.Get("cursor") != "" {
+			return p, core.NewError(core.CodeInvalidArgument, "offset and cursor cannot be used together")
+		}
+		n, err := strconv.Atoi(q.Get("offset"))
+		if err != nil || n < 0 {
+			return p, core.NewError(core.CodeInvalidArgument, "offset must be a whole number of at least 0")
+		}
+		p.Offset, p.ByOffset = n, true
+	}
+	return p, nil
+}
+
+// window is items[offset:offset+limit], empty past the end.
+func window[T any](items []T, offset, limit int) []T {
+	if offset >= len(items) {
+		return items[:0]
+	}
+	end := min(offset+limit, len(items))
+	return items[offset:end]
+}
+
+// offsetPage pages an in-memory list by offset or by a cursor that encodes
+// the offset (the cursor these lists always used). It returns the page and
+// the next cursor (cursor mode only, when more follow).
+func offsetPage[T any](r *http.Request, p page, items []T) ([]T, string, error) {
+	off := p.Offset
+	if !p.ByOffset {
+		n, err := int64Cursor(r)
+		if err != nil {
+			return nil, "", err
+		}
+		off = int(n)
+	}
+	out := window(items, off, p.Limit)
+	next := ""
+	if !p.ByOffset && off+p.Limit < len(items) {
+		next = encodeCursor(strconv.Itoa(off + p.Limit))
+	}
+	return out, next, nil
+}
+
 func encodeCursor(s string) string { return base64.RawURLEncoding.EncodeToString([]byte(s)) }
 
 func decodeCursor(r *http.Request) (string, error) {

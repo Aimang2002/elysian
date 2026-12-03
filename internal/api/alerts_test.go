@@ -168,7 +168,7 @@ func TestAlertingAPIAndNoSecretLeaks(t *testing.T) {
 		}
 		check("GET "+p, c.do("GET", p, nil, nil))
 	}
-	check("audit", c.do("GET", "/audit?limit=500", nil, nil))
+	check("audit", c.do("GET", "/audit?limit=200", nil, nil))
 	if r := c.do("DELETE", "/silences/"+silenceID, nil, nil); r.status != 204 {
 		t.Fatalf("delete silence: %d", r.status)
 	}

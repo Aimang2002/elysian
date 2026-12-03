@@ -99,10 +99,11 @@ type auditGroup struct {
 // listAuditByJob merges a page of audit records per job (one change makes
 // an HTTP record plus the job's queued and finished records).
 func (s *Server) listAuditByJob(w http.ResponseWriter, r *http.Request) error {
-	limit, err := limitParam(r, 100, 500)
+	p, err := pageParams(r)
 	if err != nil {
 		return err
 	}
+	limit := p.Limit
 	before, err := int64Cursor(r)
 	if err != nil {
 		return err
@@ -111,7 +112,14 @@ func (s *Server) listAuditByJob(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	items, err := s.d.State.ListAudit(r.Context(), core.AuditQuery{PrincipalID: r.URL.Query().Get("principal"), Unit: unit, BeforeID: before, Limit: limit})
+	// Pages (and total) count records, not groups: a job's group can
+	// continue on the next page.
+	aq := core.AuditQuery{PrincipalID: r.URL.Query().Get("principal"), Unit: unit, BeforeID: before, Limit: limit, Offset: p.Offset}
+	total, err := s.d.State.CountAudit(r.Context(), aq)
+	if err != nil {
+		return err
+	}
+	items, err := s.d.State.ListAudit(r.Context(), aq)
 	if err != nil {
 		return err
 	}
@@ -146,8 +154,8 @@ func (s *Server) listAuditByJob(w http.ResponseWriter, r *http.Request) error {
 	for _, g := range groups {
 		sort.SliceStable(g.Entries, func(i, j int) bool { return g.Entries[i].ID < g.Entries[j].ID })
 	}
-	resp := map[string]any{"groups": groups}
-	if len(items) == limit {
+	resp := map[string]any{"groups": groups, "total": total}
+	if !p.ByOffset && len(items) == limit {
 		resp["next_cursor"] = encodeCursor(strconv.FormatInt(items[len(items)-1].ID, 10))
 	}
 	writeJSON(w, http.StatusOK, resp)

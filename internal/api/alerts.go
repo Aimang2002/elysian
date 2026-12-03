@@ -3,7 +3,6 @@ package api
 import (
 	"net/http"
 	"slices"
-	"strconv"
 	"time"
 
 	"github.com/Aimang2002/operations/internal/alert"
@@ -82,11 +81,7 @@ func (s *Server) listAlerts(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	limit, err := limitParam(r, 100, 500)
-	if err != nil {
-		return err
-	}
-	offset, err := int64Cursor(r)
+	p, err := pageParams(r)
 	if err != nil {
 		return err
 	}
@@ -129,17 +124,14 @@ func (s *Server) listAlerts(w http.ResponseWriter, r *http.Request) error {
 			counts.Acknowledged++
 		}
 	}
-	resp := map[string]any{"counts": counts}
-	if int(offset) < len(items) {
-		items = items[offset:]
-	} else {
-		items = []core.Alert{}
+	pageItems, next, err := offsetPage(r, p, items)
+	if err != nil {
+		return err
 	}
-	if len(items) > limit {
-		items = items[:limit]
-		resp["next_cursor"] = encodeCursor(strconv.FormatInt(offset+int64(limit), 10))
+	resp := map[string]any{"counts": counts, "items": pageItems, "total": len(items)}
+	if next != "" {
+		resp["next_cursor"] = next
 	}
-	resp["items"] = items
 	writeJSON(w, http.StatusOK, resp)
 	return nil
 }
@@ -156,7 +148,25 @@ func (s *Server) getAlert(w http.ResponseWriter, r *http.Request) error {
 	if !s.alertVisible(r)(a) {
 		return core.Errorf(core.CodeNotFound, "alert %q not found", r.PathValue("alert_id"))
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"alert": a, "timeline": tl})
+	p, err := pageParams(r)
+	if err != nil {
+		return err
+	}
+	resp := map[string]any{"alert": a, "total": len(tl)}
+	if p.Given {
+		var next string
+		if tl, next, err = offsetPage(r, p, tl); err != nil {
+			return err
+		}
+		if next != "" {
+			resp["next_cursor"] = next
+		}
+	}
+	if tl == nil {
+		tl = []core.AlertTimelineEntry{}
+	}
+	resp["timeline"] = tl
+	writeJSON(w, http.StatusOK, resp)
 	return nil
 }
 
