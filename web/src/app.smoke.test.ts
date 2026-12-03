@@ -2875,7 +2875,8 @@ describe('app shell', () => {
     await settle()
     // The default is the recording interval: no host_interval.
     expect(hostStreams().at(-1)!.url).not.toContain('host_interval')
-    expect(root.querySelector('[data-host-rate]')!.textContent).toContain('5 秒')
+    expect(root.querySelector<HTMLInputElement>('[data-host-rate-input] input')!.value).toBe('5.0')
+    expect(root.querySelector('[data-host-rate]')!.textContent).toContain('秒')
     expect(root.querySelector('[data-host-summary]')!.textContent).toContain('每 5 秒一次')
     expect(root.querySelector('[data-host-bandwidth]')).toBeNull()
 
@@ -2886,7 +2887,7 @@ describe('app shell', () => {
     expect(fast.url).toContain('host_interval=100ms')
     expect(hostStreams().at(-2)!.closed).toBe(true)
     expect(localStorage.getItem('ops.hostRate')).toBe('100')
-    expect(root.querySelector('[data-host-rate]')!.textContent).toContain('100 毫秒')
+    expect(root.querySelector<HTMLInputElement>('[data-host-rate-input] input')!.value).toBe('0.1')
     fast.open()
     const t0 = Date.now()
     sample(fast, t0 + 1000, {
@@ -2911,7 +2912,7 @@ describe('app shell', () => {
     expect(root.querySelector('[data-iface="enp2s0f1"] [data-net-now]')!.textContent).toContain('2.0 KiB/s')
     expect(root.querySelector('[data-gpu="nvidia0"] [data-gpu-readout="util"]')!.textContent).toContain('88%')
     expect(store.series!.times.length).toBe(20)
-    expect(root.querySelector('[data-host-summary]')!.textContent).toContain('每 100 毫秒一次')
+    expect(root.querySelector('[data-host-summary]')!.textContent).toContain('每 0.1 秒一次')
     // The fast rates say about how much they send.
     expect(root.querySelector('[data-host-bandwidth]')!.textContent).toMatch(/^约 .+\/s$/)
 

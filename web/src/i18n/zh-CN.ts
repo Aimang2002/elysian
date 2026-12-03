@@ -1393,10 +1393,10 @@ export default {
     range: { live: '实时', '1h': '1 小时', '6h': '6 小时', '24h': '24 小时', '7d': '7 天' },
     rate: {
       label: '刷新',
-      aria: '刷新率',
-      ms: '{n} 毫秒',
+      aria: '刷新间隔（秒，0.1–60）',
       s: '{n} 秒',
-      min: '{n} 分钟',
+      unit: '秒',
+      range: '刷新间隔：0.1–60 秒，按回车或点别处生效',
       bandwidth: '约 {v}/s',
     },
     aria: '{what}，{range}',

@@ -4,27 +4,46 @@ import { describe, expect, it } from 'vitest'
 
 import type { HostSeriesResult, HostSnapshot } from '@/api/types'
 
-import { REFRESH_RATES, intervalMs, isRefreshRate, overlaySnapshot, rateParam, rateText, tail } from './host'
+import {
+  intervalMs,
+  isRefreshRate,
+  overlaySnapshot,
+  rateFromSeconds,
+  rateParam,
+  rateText,
+  tail,
+} from './host'
 
 const t = (key: string, named: Record<string, unknown>) => `${key}:${String(named.n)}`
 
 describe('refresh rates', () => {
-  it('has the nine presets from 100 ms to 1 minute, 5 s in the middle', () => {
-    expect(REFRESH_RATES).toEqual([100, 250, 500, 1000, 2000, 5000, 10000, 30000, 60000])
-    expect(isRefreshRate(250)).toBe(true)
-    expect(isRefreshRate(300)).toBe(false)
+  it('takes any rate from 0.1 s to 60 s in steps of 0.1 s', () => {
+    expect(isRefreshRate(100)).toBe(true)
+    expect(isRefreshRate(300)).toBe(true)
+    expect(isRefreshRate(60000)).toBe(true)
+    expect(isRefreshRate(50)).toBe(false)
+    expect(isRefreshRate(60100)).toBe(false)
+    expect(isRefreshRate(150)).toBe(false)
+  })
+  it('reads the seconds the owner types', () => {
+    expect(rateFromSeconds(0.1)).toBe(100)
+    expect(rateFromSeconds(1.5)).toBe(1500)
+    expect(rateFromSeconds(0.25)).toBe(300)
+    expect(rateFromSeconds(0.01)).toBe(100)
+    expect(rateFromSeconds(0)).toBe(100)
+    expect(rateFromSeconds(90)).toBe(60000)
+    expect(rateFromSeconds(7)).toBe(7000)
+    expect(rateFromSeconds(null)).toBeNull()
+    expect(rateFromSeconds(Number.NaN)).toBeNull()
   })
   it('writes host_interval and reads the API intervals', () => {
-    expect(REFRESH_RATES.map(rateParam)).toEqual([
+    expect([100, 300, 1000, 1500, 7000, 60000].map(rateParam)).toEqual([
       '100ms',
-      '250ms',
-      '500ms',
+      '300ms',
       '1s',
-      '2s',
-      '5s',
-      '10s',
-      '30s',
-      '1m',
+      '1.5s',
+      '7s',
+      '60s',
     ])
     expect(intervalMs('5s')).toBe(5000)
     expect(intervalMs('1m0s')).toBe(60000)
@@ -32,10 +51,10 @@ describe('refresh rates', () => {
     expect(intervalMs('nonsense')).toBeNull()
     expect(intervalMs(undefined)).toBeNull()
   })
-  it('names a rate', () => {
-    expect(rateText(t, 100)).toBe('resources.rate.ms:100')
-    expect(rateText(t, 2000)).toBe('resources.rate.s:2')
-    expect(rateText(t, 60000)).toBe('resources.rate.min:1')
+  it('names a rate in seconds', () => {
+    expect(rateText(t, 100)).toBe('resources.rate.s:0.1')
+    expect(rateText(t, 1500)).toBe('resources.rate.s:1.5')
+    expect(rateText(t, 60000)).toBe('resources.rate.s:60')
   })
 })
 

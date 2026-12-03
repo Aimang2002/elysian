@@ -22,27 +22,34 @@ export const HOST_TICKS: Record<HostRange, { step: number; window: number }> = {
 }
 
 /** The refresh rates (ms) of the resources page and the overview (SPEC-0009 3.1). */
-export const REFRESH_RATES = [100, 250, 500, 1000, 2000, 5000, 10000, 30000, 60000] as const
-export type RefreshRate = (typeof REFRESH_RATES)[number]
+/** The owner types the rate in seconds: 0.1 s to 60 s, in steps of 0.1 s (SPEC-0009, revised). */
+export const MIN_RATE = 100
+export const MAX_RATE = 60000
+/** A refresh rate in milliseconds, a multiple of 100 between MIN_RATE and MAX_RATE. */
+export type RefreshRate = number
 /** The default: the recording interval. */
 export const DEFAULT_RATE: RefreshRate = 5000
 
 export function isRefreshRate(v: number): v is RefreshRate {
-  return (REFRESH_RATES as readonly number[]).includes(v)
+  return Number.isInteger(v) && v >= MIN_RATE && v <= MAX_RATE && v % 100 === 0
+}
+
+/** Seconds as typed (0.1-60) to a rate: rounded to 0.1 s and kept within the limits; null when not a number. */
+export function rateFromSeconds(s: number | null | undefined): RefreshRate | null {
+  if (s === null || s === undefined || !Number.isFinite(s)) return null
+  const ms = Math.round(s * 10) * 100
+  return Math.min(MAX_RATE, Math.max(MIN_RATE, ms))
 }
 
 /** A rate as the event stream's host_interval: 100ms, 2s, 1m. */
 export function rateParam(ms: number): string {
   if (ms < 1000) return `${ms}ms`
-  if (ms < 60000) return `${ms / 1000}s`
-  return `${ms / 60000}m`
+  return `${ms / 1000}s`
 }
 
-/** A rate as people read it: 100 毫秒, 5 秒, 1 分钟. */
+/** A rate as people read it, always in seconds: 0.1 秒, 5 秒, 60 秒. */
 export function rateText(t: (key: string, named: Record<string, unknown>) => string, ms: number): string {
-  if (ms < 1000) return t('resources.rate.ms', { n: ms })
-  if (ms < 60000) return t('resources.rate.s', { n: ms / 1000 })
-  return t('resources.rate.min', { n: ms / 60000 })
+  return t('resources.rate.s', { n: Number((ms / 1000).toFixed(1)) })
 }
 
 /** A sampling interval of the API ("5s", "1m0s", "250ms") in ms; null when unreadable. */
