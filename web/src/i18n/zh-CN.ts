@@ -499,7 +499,7 @@ export default {
     empty: '还没有 AI 代理',
     create: '新建代理',
     name: '名称',
-    namePlaceholder: '例如 claude-desktop',
+    namePlaceholder: '例如 laptop-cursor',
     nameRule: '名称只能用小写字母、数字和 -，不超过 63 个字符',
     description: '说明',
     template: '档位',
@@ -527,9 +527,10 @@ export default {
     secretTitle: '代理「{name}」的长期凭证',
     secretHint: '只显示这一次：请立即保存。它只能用来换取会话凭证，不能直接调用接口。',
     saveHint: '在 AI 所在的机器上保存为 {file}（权限 0600），再按下面配置。',
-    snippetRemote: '远程（例如 Mac 上）：命令行',
-    snippetDesktop: '远程：Claude 桌面端的 MCP 配置',
-    desktopHint: 'Claude 桌面端不展开 ~：把 {file} 换成凭证文件的绝对路径，command 换成 hearth 的实际位置。',
+    snippetRemote: '远程（AI 客户端所在的电脑上）：命令和参数',
+    snippetDesktop: '远程：MCP 客户端配置（Claude、Cursor、Gemini CLI 等通用的 mcpServers 写法）',
+    desktopHint:
+      '任何支持 MCP（stdio）的客户端都能用；不同客户端的配置位置见文档里的 AI 接入指南。很多客户端不展开 ~：把 {file} 换成凭证文件的绝对路径，command 换成 hearth 的实际位置。',
     snippetLocal: '服务器本机：以你的身份委托给这个代理（不需要上面的凭证）',
   },
   // The audit page (SPEC-0007 3.7).
