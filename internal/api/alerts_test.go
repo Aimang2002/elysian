@@ -241,7 +241,11 @@ func TestAlertEndpointsPermissions(t *testing.T) {
 	}
 
 	acker := mk(core.PermAlertsRead, core.PermAlertsAck)
-	if r := acker.do("POST", "/silences", map[string]any{"match": map[string]any{"rules": []string{"unit_down"}}, "duration": "1h"}, nil); r.status != 201 {
+	if r := acker.do("POST", "/silences", map[string]any{"match": map[string]any{"units": []string{"local/process/a"}, "rules": []string{"unit_down"}}, "duration": "1h"}, nil); r.status != 201 {
 		t.Fatalf("alerts:ack silences: %d %s", r.status, r.raw)
+	}
+	// Every unit of a rule is more than alerts:ack may silence (SPEC-0013 B5).
+	if r := acker.do("POST", "/silences", map[string]any{"match": map[string]any{"rules": []string{"unit_down"}}, "duration": "1h"}, nil); r.status != 403 {
+		t.Fatalf("alerts:ack silenced a whole rule: %d %s", r.status, r.raw)
 	}
 }
