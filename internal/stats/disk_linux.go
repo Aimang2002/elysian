@@ -5,7 +5,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/Aimang2002/operations/internal/core"
+	"github.com/Aimang2002/hearth/internal/core"
 )
 
 // statDisk measures the file system holding path like df does: used is

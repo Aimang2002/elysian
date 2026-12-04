@@ -10,7 +10,7 @@ import (
 	"sort"
 	"time"
 
-	"github.com/Aimang2002/operations/internal/core"
+	"github.com/Aimang2002/hearth/internal/core"
 )
 
 // AccessResult is one run of an access path unit's access_check (ADR-0013

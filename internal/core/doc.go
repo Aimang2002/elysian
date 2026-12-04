@@ -1,4 +1,4 @@
-// Package core is the domain layer of Operations: units, specs, status,
+// Package core is the domain layer of Hearth: units, specs, status,
 // capabilities, events, jobs, principals, errors and every extension-point
 // interface listed in docs/architecture/overview.md section 16.
 //

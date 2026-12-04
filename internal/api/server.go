@@ -20,18 +20,18 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Aimang2002/operations/internal/alert"
-	"github.com/Aimang2002/operations/internal/auth"
-	"github.com/Aimang2002/operations/internal/config"
-	"github.com/Aimang2002/operations/internal/core"
-	"github.com/Aimang2002/operations/internal/discovery"
-	"github.com/Aimang2002/operations/internal/events"
-	"github.com/Aimang2002/operations/internal/host"
-	"github.com/Aimang2002/operations/internal/jobs"
-	"github.com/Aimang2002/operations/internal/policy"
-	"github.com/Aimang2002/operations/internal/redact"
-	"github.com/Aimang2002/operations/internal/registry"
-	"github.com/Aimang2002/operations/internal/stats"
+	"github.com/Aimang2002/hearth/internal/alert"
+	"github.com/Aimang2002/hearth/internal/auth"
+	"github.com/Aimang2002/hearth/internal/config"
+	"github.com/Aimang2002/hearth/internal/core"
+	"github.com/Aimang2002/hearth/internal/discovery"
+	"github.com/Aimang2002/hearth/internal/events"
+	"github.com/Aimang2002/hearth/internal/host"
+	"github.com/Aimang2002/hearth/internal/jobs"
+	"github.com/Aimang2002/hearth/internal/policy"
+	"github.com/Aimang2002/hearth/internal/redact"
+	"github.com/Aimang2002/hearth/internal/registry"
+	"github.com/Aimang2002/hearth/internal/stats"
 )
 
 // Prefix is the API path prefix.
@@ -69,7 +69,7 @@ type Deps struct {
 	Static http.Handler
 	// Boot simulates boots on dev instances.
 	Boot BootSimulator
-	// DevMode is set only by `ops serve --dev`.
+	// DevMode is set only by `hearth serve --dev`.
 	DevMode bool
 	// AccessPathLevel is policy.access_path (ADR-0013, SPEC-0005 A4).
 	AccessPathLevel core.AccessPathLevel
@@ -168,7 +168,7 @@ func WithPeerUID(ctx context.Context, uid int) context.Context {
 	return context.WithValue(ctx, peerKey{}, uid)
 }
 
-// LocalHandler serves the local channel ($OPS_HOME/run/ops.sock): a
+// LocalHandler serves the local channel ($HEARTH_HOME/run/hearth.sock): a
 // connection from a process of the manager's own uid is the local admin
 // (channel local), anything else is refused. TCP requests never pass
 // through here, whatever their address or headers. Requests still go

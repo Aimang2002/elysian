@@ -14,8 +14,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Aimang2002/operations/internal/core"
-	"github.com/Aimang2002/operations/internal/provider/systemd/systemdtest"
+	"github.com/Aimang2002/hearth/internal/core"
+	"github.com/Aimang2002/hearth/internal/provider/systemd/systemdtest"
 )
 
 func TestMain(m *testing.M) {
@@ -24,8 +24,8 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-// selfCgroup puts the provider inside the user unit ops.service.
-const selfCgroup = "0::/user.slice/user-1000.slice/user@1000.service/app.slice/ops.service\n"
+// selfCgroup puts the provider inside the user unit hearth.service.
+const selfCgroup = "0::/user.slice/user-1000.slice/user@1000.service/app.slice/hearth.service\n"
 
 func options(f *systemdtest.Fake) Options {
 	return Options{UserBus: f.User.Address(), SystemBus: f.System.Address(), Journalctl: f.Journalctl(), CgroupRoot: f.CgroupDir(),
@@ -59,7 +59,7 @@ func userUnit(f *systemdtest.Fake, u systemdtest.Unit) {
 func noSecret(t *testing.T, v any) {
 	t.Helper()
 	b, _ := json.Marshal(v)
-	if strings.Contains(string(b), systemdtest.Secret) || strings.Contains(string(b), "OPS_FAKE_SECRET") {
+	if strings.Contains(string(b), systemdtest.Secret) || strings.Contains(string(b), "HEARTH_FAKE_SECRET") {
 		t.Fatalf("the unit environment leaked: %s", b)
 	}
 }
@@ -83,7 +83,7 @@ func TestValidate(t *testing.T) {
 		{"ok user", raw(map[string]any{"scope": "user", "unit": "bticket-monitor.service"}), "", ""},
 		{"ok system", raw(map[string]any{"scope": "system", "unit": "cron.service"}), "", ""},
 		{"ok instance", raw(map[string]any{"scope": "user", "unit": "tunnel@home.service"}), "", ""},
-		{"ok system unit named like ours", raw(map[string]any{"scope": "system", "unit": "ops.service"}), "", ""},
+		{"ok system unit named like ours", raw(map[string]any{"scope": "system", "unit": "hearth.service"}), "", ""},
 		{"no section", core.RawSpec{Config: map[string]any{}}, "systemd", core.FieldRequired},
 		{"not a mapping", raw("x"), "systemd", core.FieldType},
 		{"no scope", raw(map[string]any{"unit": "a.service"}), "systemd.scope", core.FieldRequired},
@@ -96,7 +96,7 @@ func TestValidate(t *testing.T) {
 		{"leading dash", raw(map[string]any{"scope": "user", "unit": "-x.service"}), "systemd.unit", core.FieldInvalidName},
 		{"slash", raw(map[string]any{"scope": "user", "unit": "../x.service"}), "systemd.unit", core.FieldInvalidName},
 		{"space", raw(map[string]any{"scope": "user", "unit": "a b.service"}), "systemd.unit", core.FieldInvalidName},
-		{"self", raw(map[string]any{"scope": "user", "unit": "ops.service"}), "systemd.unit", core.FieldSelfUnit},
+		{"self", raw(map[string]any{"scope": "user", "unit": "hearth.service"}), "systemd.unit", core.FieldSelfUnit},
 		{"unknown key", raw(map[string]any{"scope": "user", "unit": "a.service", "file": "x"}), "systemd.file", core.FieldUnknown},
 		{"unknown section", raw(map[string]any{"scope": "user", "unit": "a.service"}, "process"), "process", core.FieldUnknown},
 	}
@@ -131,9 +131,9 @@ func TestParseSelfUnit(t *testing.T) {
 		want    unitRef
 		ok      bool
 	}{
-		{"0::/user.slice/user-1000.slice/user@1000.service/app.slice/ops.service\n", unitRef{ScopeUser, "ops.service"}, true},
-		{"0::/user.slice/user-1000.slice/user@1000.service/app.slice/ops.service/sub\n", unitRef{ScopeUser, "ops.service"}, true},
-		{"0::/system.slice/ops.service\n", unitRef{ScopeSystem, "ops.service"}, true},
+		{"0::/user.slice/user-1000.slice/user@1000.service/app.slice/hearth.service\n", unitRef{ScopeUser, "hearth.service"}, true},
+		{"0::/user.slice/user-1000.slice/user@1000.service/app.slice/hearth.service/sub\n", unitRef{ScopeUser, "hearth.service"}, true},
+		{"0::/system.slice/hearth.service\n", unitRef{ScopeSystem, "hearth.service"}, true},
 		{"0::/user.slice/user-1000.slice/user@1000.service/init.scope\n", unitRef{ScopeSystem, "user@1000.service"}, true},
 		{"0::/user.slice/user-1000.slice/session-18.scope\n", unitRef{}, false},
 		{"12:pids:/x\n", unitRef{}, false},
@@ -589,7 +589,7 @@ func TestNoLoadLoop(t *testing.T) {
 func TestDiscover(t *testing.T) {
 	f, p := setup(t)
 	f.Seed()
-	userUnit(f, systemdtest.Unit{Name: "ops.service", ActiveState: "active", UnitFileState: "enabled"}) // the panel itself
+	userUnit(f, systemdtest.Unit{Name: "hearth.service", ActiveState: "active", UnitFileState: "enabled"}) // the panel itself
 	before := len(f.User.Calls())
 	items, err := p.Discover(context.Background())
 	if err != nil {
@@ -605,7 +605,7 @@ func TestDiscover(t *testing.T) {
 			t.Errorf("%s not discovered", want)
 		}
 	}
-	for _, not := range []string{"ops.service", "dbus.service", "gnome-keyring-daemon.service", "inbox-tunnel@.service", "cron.service"} {
+	for _, not := range []string{"hearth.service", "dbus.service", "gnome-keyring-daemon.service", "inbox-tunnel@.service", "cron.service"} {
 		if _, ok := got[not]; ok {
 			t.Errorf("%s discovered", not)
 		}

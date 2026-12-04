@@ -201,7 +201,7 @@ function askRestartAccess(u: UnitView): void {
 
 const colophon = computed(() => {
   const n = meta.nodeLine
-  return ['OPERATIONS', n ? `${n.name} NODE` : '', meta.versionLabel].filter(Boolean).join(' · ')
+  return ['HEARTH', n ? `${n.name} NODE` : '', meta.versionLabel].filter(Boolean).join(' · ')
 })
 </script>
 

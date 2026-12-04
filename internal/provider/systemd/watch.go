@@ -7,7 +7,7 @@ import (
 
 	"github.com/godbus/dbus/v5"
 
-	"github.com/Aimang2002/operations/internal/core"
+	"github.com/Aimang2002/hearth/internal/core"
 )
 
 // Watch implements core.Watcher with one loop per bus.

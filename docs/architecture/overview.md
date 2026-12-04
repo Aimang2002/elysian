@@ -21,7 +21,7 @@
 |---|---|
 | 手动在终端里起 | KleinBot、xray |
 | cron `@reboot` + tmux | Shigure-Kira 前端静态服务 |
-| 现有 Operations 管理器 | frp |
+| 现有 Hearth 管理器 | frp |
 | Docker | napcat、if_napcat、xunlei |
 | systemd 用户级 | bticket-monitor |
 | systemd 系统级 | ddns-go、redis、tomcat9（不归本人管） |
@@ -142,7 +142,7 @@ local/systemd-user/bticket-monitor
 
 ```text
 ┌──────────────────────────────────────────────────────────────┐
-│  客户端：Web（Vue 3）  │  CLI（ops）  │  自动化 / 将来的 AI 接入  │
+│  客户端：Web（Vue 3）  │  CLI（hearth）  │  自动化 / 将来的 AI 接入  │
 └───────────────┬──────────────────────────────────────────────┘
                 │  REST /api/v1  +  SSE 事件流
 ┌───────────────▼──────────────────────────────────────────────┐
@@ -421,7 +421,7 @@ Provider 在启动时向注册表登记。核心对 Provider 的调用都带超�
 4. 全部就绪或超过 `boot.settle_timeout`（默认 5 分钟）时会话结束，结论写入数据库并发布 `boot.settled`；此后结论只读，管理器重启不会重算。
 5. 管理器在开机过程中重启（同一个 boot id）：会话接着跟踪；被中断的 `boot.start` 标为中断，只给还没起来的 Unit 补提交一个 `boot.start`。
 
-开发实例可以模拟一次新的开机（`ops serve --dev` 才有，见开发指南）。`boot.start` 结束后，调和器按 `auto_repair` 修复失败或被跳过的 Unit 时同样遵守依赖（见 7.1 的"等待依赖"）：直接依赖没在运行（或 `condition: healthy` 时没健康）就不提交修复，状态的 `waiting_for` 写明在等谁，依赖就绪后的下一次核对再修复；依赖链按拓扑顺序依次修复。
+开发实例可以模拟一次新的开机（`hearth serve --dev` 才有，见开发指南）。`boot.start` 结束后，调和器按 `auto_repair` 修复失败或被跳过的 Unit 时同样遵守依赖（见 7.1 的"等待依赖"）：直接依赖没在运行（或 `condition: healthy` 时没健康）就不提交修复，状态的 `waiting_for` 写明在等谁，依赖就绪后的下一次核对再修复；依赖链按拓扑顺序依次修复。
 
 ---
 
@@ -472,7 +472,7 @@ host.sample（临时事件）
 
 Notifier 接口 `Send(ctx, Message)`，只负责"把一条消息送到某个渠道"；`NotifierFactory` 按渠道配置创建它。内置 `qq`（OneBot 11 HTTP，复用机器上的 NapCat）、`bark`、`serverchan` 和带 HMAC 签名的 `webhook`（M4）。渠道配置在 `notify.yaml`，密钥只在 `secrets.yaml`（0600），接口从不返回原文。预留邮件、Telegram 等。
 
-什么情况下发、发给谁、如何去重、静默、合并、夜间免打扰，以及开机报告，由告警子系统决定，见 [告警](alerting.md)。服务器整台失联时由 VPS 上的 `ops sentinel` 发通知（告警设计第 8 节）。
+什么情况下发、发给谁、如何去重、静默、合并、夜间免打扰，以及开机报告，由告警子系统决定，见 [告警](alerting.md)。服务器整台失联时由 VPS 上的 `hearth sentinel` 发通知（告警设计第 8 节）。
 
 ### 9.3 审计
 
@@ -572,7 +572,7 @@ Notifier 接口 `Send(ctx, Message)`，只负责"把一条消息送到某个渠�
 
 ### 12.3 CLI
 
-`ops` 是同一个二进制的子命令，只是 API 客户端：`ops status`、`ops start <unit|@group>`、`ops logs -f <unit>`、`ops apply -f unit.yaml`。本机默认读本地令牌，免登录：`ops admin init` 创建第一个管理员时，同时生成一个 `admin` 作用域的令牌，存在 `$OPS_HOME/cli-token`（权限 600）；CLI 从运行中的管理器写下的 `run/http.addr` 得知监听地址。
+`hearth` 是同一个二进制的子命令，只是 API 客户端：`hearth status`、`hearth start <unit|@group>`、`hearth logs -f <unit>`、`hearth apply -f unit.yaml`。本机默认读本地令牌，免登录：`hearth admin init` 创建第一个管理员时，同时生成一个 `admin` 作用域的令牌，存在 `$HEARTH_HOME/cli-token`（权限 600）；CLI 从运行中的管理器写下的 `run/http.addr` 得知监听地址。
 
 例外：`serve`（运行管理器）、`admin init` / `admin passwd`（直接操作本机数据库，管理器不必运行）、`import-legacy`（离线转换文件）不经过 API。
 
@@ -629,11 +629,11 @@ Notifier 接口 `Send(ctx, Message)`，只负责"把一条消息送到某个渠�
 
 **审批与总开关**（M5，SPEC-0007 3.1–3.2）：命中 `require_approval` 的变更生成 `pending_approval` 的 Job 和一张审批单（计划及其哈希、主体链、理由、命中的语句、过期时间），经 `approval` 路由提醒；只有 `user` 能批准或拒绝，批准时重新计算计划、哈希不同就作废。`POST /automation/pause` 拉手刹后，`agent`、`token` 和告警处置主体的变更一律拒绝，只有人能 `resume`，状态持久化。
 
-**本机通道**：面板同时监听 `$OPS_HOME/run/ops.sock`（0600），用 `SO_PEERCRED` 取对端 uid，等于面板自身 uid 时按本机管理员会话处理（渠道 `local`），其它 uid 拒绝；本地 CLI 默认走它，不再需要 `cli-token`。经 TCP 来的请求永不算本机，不论来源地址和 `X-Forwarded-For` 是什么。套接字上的请求同样过策略层和审计。
+**本机通道**：面板同时监听 `$HEARTH_HOME/run/hearth.sock`（0600；改名前叫 `run/ops.sock`，客户端在新套接字不存在时仍会尝试旧名字，SPEC-0011），用 `SO_PEERCRED` 取对端 uid，等于面板自身 uid 时按本机管理员会话处理（渠道 `local`），其它 uid 拒绝；本地 CLI 默认走它，不再需要 `cli-token`。经 TCP 来的请求永不算本机，不论来源地址和 `X-Forwarded-For` 是什么。套接字上的请求同样过策略层和审计。
 
 **AI 代理**（M5，SPEC-0007 3.3）：代理是有名字的 `agent` 主体；长期凭证 `ops_agt_` 只能换会话凭证 `ops_ses_`；人委托时有效权限取交集，主体类型仍是 `agent`；吊销与删除级联作废会话。审计记录主体链，可按链筛选。日志、事件和诊断输出前统一脱敏。
 
-**MCP**（M5，ADR-0016）：`ops mcp` 是跑在 AI 所在机器上的 stdio MCP 服务，工具从 OpenAPI 生成并按权限过滤，所有判定仍在面板；配置见 [接入 AI](../guides/ai.md)。
+**MCP**（M5，ADR-0016）：`hearth mcp` 是跑在 AI 所在机器上的 stdio MCP 服务，工具从 OpenAPI 生成并按权限过滤，所有判定仍在面板；配置见 [接入 AI](../guides/ai.md)。
 
 **告警自动处置**（M5，SPEC-0007 3.6）：告警可以绑定运行手册，由面板以 `system:alert/<规则名>` 的即时授权自动重启或启动，经过同一个策略层，默认全部关闭，见[告警设计](alerting.md)第 9 节。
 
@@ -685,7 +685,7 @@ Vue 3 + TypeScript + Vite + Pinia + Vue Router + Naive UI。构建产物内嵌�
 现在只实现 `local`，但以下几点从第一版就定下来，避免以后返工：
 
 - Unit 标识带节点前缀；API 的筛选和批量操作都有节点维度。
-- 节点代理与主程序是**同一个二进制**的不同运行模式（`ops serve` / `ops agent`）。
+- 节点代理与主程序是**同一个二进制**的不同运行模式（`hearth serve` / `hearth agent`）。
 - 代理**主动向外**连接中心（长连接），所以在内网、NAT 后面的机器不需要开端口——这台机器自己就是经 frp 才能被访问的，这个方向是必须的。
 - 中心通过 `remote` Provider 把代理上的 Unit 映射进来，对上层透明。
 
@@ -708,7 +708,7 @@ Vue 3 + TypeScript + Vite + Pinia + Vue Router + Naive UI。构建产物内嵌�
 | GPU 采集 | `GPUCollector` | NVIDIA（`nvidia-smi`）、AMD（sysfs）、其它（只列名字） | Intel 的指标 |
 | 进程归属 | `ProcessOwner`（Provider 可选） | systemd（control group）、docker（容器 cgroup） | 其它 Provider |
 | 自动处置 | `Responder` | 无（M4 只通知，建议操作由人点击） | 预设动作、AI 代理（M5） |
-| AI 接入协议 | — | REST | MCP 服务（`ops mcp`） |
+| AI 接入协议 | — | REST | MCP 服务（`hearth mcp`） |
 | 前端详情面板 | 组件注册表 | 通用面板 | 各 Provider 专属面板 |
 
 ---
@@ -726,11 +726,11 @@ Vue 3 + TypeScript + Vite + Pinia + Vue Router + Naive UI。构建产物内嵌�
 
 ### 17.2 仓库结构
 
-源码仓库在服务器的 `~/workspace/operations`，与运行目录 `~/Operations` 分开：清理仓库不会碰到运行数据，开发中的实例也不会碰到线上实例。Go 模块路径为 `github.com/Aimang2002/operations`。
+源码仓库在服务器的 `~/workspace/hearth`，与运行目录 `~/Hearth` 分开：清理仓库不会碰到运行数据，开发中的实例也不会碰到线上实例。Go 模块路径为 `github.com/Aimang2002/hearth`。
 
 ```text
-operations/
-├── cmd/ops/                 # 唯一入口：serve / agent / status / start ...
+hearth/
+├── cmd/hearth/                 # 唯一入口：serve / agent / status / start ...
 ├── internal/
 │   ├── core/                # 领域模型：Unit、Spec、Status、Capability、Event、Job；全部扩展点接口与泛型注册表
 │   ├── app/                 # 组装层：创建注册表、存储、总线、调和器、Job 引擎并启动它们
@@ -763,8 +763,8 @@ operations/
 ### 17.3 运行目录（服务器）
 
 ```text
-~/Operations/
-├── ops                      # 二进制
+~/Hearth/
+├── hearth                   # 二进制
 ├── config.yaml
 ├── secrets.yaml             # 600，通知渠道等的密钥
 ├── notify.yaml              # 通知渠道、路由、夜间时段（不含密钥）
@@ -778,7 +778,7 @@ operations/
 
 ### 17.4 管理器自身的守护
 
-改用 systemd 用户级单元 `ops.service`（`Restart=always`，本机已开启 Linger，开机即启），取代现在每 2 分钟一次的 cron 看门狗。cron 方式保留为备选。
+改用 systemd 用户级单元 `hearth.service`（`Restart=always`，本机已开启 Linger，开机即启），取代现在每 2 分钟一次的 cron 看门狗。cron 方式保留为备选。
 
 ---
 
@@ -820,9 +820,9 @@ M0 就把第 16 节的接口全部定好并留出注册位置，即使当时只�
 |---|---|---|
 | 1 | 后端用 Go | [ADR-0001](../adr/0001-backend-go.md) |
 | 2 | 前端用 Vue 3 + TypeScript + Naive UI | [ADR-0002](../adr/0002-frontend-vue3.md) |
-| 3 | 源码和 Git 仓库都在服务器上（`~/workspace/operations`），本机不存任何文件；将来可能推到 GitHub | [ADR-0009](../adr/0009-docs-first-and-repo.md) |
+| 3 | 源码和 Git 仓库都在服务器上（`~/workspace/hearth`），本机不存任何文件；将来可能推到 GitHub | [ADR-0009](../adr/0009-docs-first-and-repo.md) |
 | 4 | 登录去掉图形验证码，改为限流 + 锁定，后续加 TOTP | 13.1 |
-| 5 | 沿用 `Operations` 名字和 7777 端口 | 第 18 节 |
+| 5 | 沿用 `Hearth` 名字和 7777 端口 | 第 18 节 |
 
 ### 风险
 

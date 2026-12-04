@@ -10,7 +10,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/Aimang2002/operations/internal/core"
+	"github.com/Aimang2002/hearth/internal/core"
 )
 
 // Context is the command being prepared. Runtimes modify it in place.

@@ -24,10 +24,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Aimang2002/operations/internal/core"
-	"github.com/Aimang2002/operations/internal/events"
-	"github.com/Aimang2002/operations/internal/probe"
-	"github.com/Aimang2002/operations/internal/registry"
+	"github.com/Aimang2002/hearth/internal/core"
+	"github.com/Aimang2002/hearth/internal/events"
+	"github.com/Aimang2002/hearth/internal/probe"
+	"github.com/Aimang2002/hearth/internal/registry"
 )
 
 // Secrets is the secret source the manager uses: lookups for notifiers and
@@ -45,7 +45,7 @@ type Units interface {
 
 // Options configures the manager.
 type Options struct {
-	// Home is OPS_HOME (alerts.d, notify.yaml).
+	// Home is HEARTH_HOME (alerts.d, notify.yaml).
 	Home      string
 	Store     core.AlertStore
 	Boots     core.BootStore

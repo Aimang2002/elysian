@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Aimang2002/operations/internal/core"
+	"github.com/Aimang2002/hearth/internal/core"
 )
 
 func TestFingerprintCoversProcessSection(t *testing.T) {

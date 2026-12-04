@@ -4,7 +4,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Aimang2002/operations/internal/core"
+	"github.com/Aimang2002/hearth/internal/core"
 )
 
 // Limiter counts failed logins per source address. After Threshold

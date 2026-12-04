@@ -1,4 +1,4 @@
-# nginx on the VPS: serves the Operations panel by domain (ADR-0013).
+# nginx on the VPS: serves the Hearth panel by domain (ADR-0013).
 # Chain: browser --HTTPS--> nginx --> 127.0.0.1:18778 (frps) --> frpc (frpc-panel) --> panel 127.0.0.1:7778
 #
 # Replace ops.example.com with your domain. Obtain the certificate first, for example:

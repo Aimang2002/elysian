@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Aimang2002/operations/internal/core"
-	"github.com/Aimang2002/operations/internal/store/sqlite"
+	"github.com/Aimang2002/hearth/internal/core"
+	"github.com/Aimang2002/hearth/internal/store/sqlite"
 )
 
 // TestStatePersists: the automation switch and the budgets survive a

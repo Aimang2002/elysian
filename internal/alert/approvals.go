@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Aimang2002/operations/internal/core"
+	"github.com/Aimang2002/hearth/internal/core"
 )
 
 // RuleApproval is the route category of approval reminders (SPEC-0007

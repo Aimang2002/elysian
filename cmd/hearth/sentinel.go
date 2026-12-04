@@ -11,8 +11,8 @@ import (
 	"path/filepath"
 	"syscall"
 
-	"github.com/Aimang2002/operations/internal/notify"
-	"github.com/Aimang2002/operations/internal/sentinel"
+	"github.com/Aimang2002/hearth/internal/notify"
+	"github.com/Aimang2002/hearth/internal/sentinel"
 )
 
 // sentinelCmd runs the external watchdog (SPEC-0006 3.8) on another

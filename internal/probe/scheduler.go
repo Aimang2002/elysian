@@ -7,7 +7,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Aimang2002/operations/internal/core"
+	"github.com/Aimang2002/hearth/internal/core"
 )
 
 // HealthSink receives health transitions. The unit table implements it.

@@ -15,9 +15,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Aimang2002/operations/internal/core"
-	"github.com/Aimang2002/operations/internal/events"
-	"github.com/Aimang2002/operations/internal/registry"
+	"github.com/Aimang2002/hearth/internal/core"
+	"github.com/Aimang2002/hearth/internal/events"
+	"github.com/Aimang2002/hearth/internal/registry"
 )
 
 // Unit outcomes in a boot session.

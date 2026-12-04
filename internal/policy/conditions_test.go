@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Aimang2002/operations/internal/core"
+	"github.com/Aimang2002/hearth/internal/core"
 )
 
 var cst = time.FixedZone("CST", 8*3600)

@@ -18,7 +18,7 @@ const username = ref('')
 const password = ref('')
 const busy = ref(false)
 const failure = ref('')
-const word = 'OPERATIONS'
+const word = 'HEARTH'
 
 async function submit(): Promise<void> {
   if (!username.value || !password.value) {

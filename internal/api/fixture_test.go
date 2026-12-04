@@ -7,14 +7,14 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Aimang2002/operations/internal/core"
+	"github.com/Aimang2002/hearth/internal/core"
 )
 
 const schemaFixture = "../../web/src/test/fixtures/schemas.json"
 
 // TestFrontendSchemaFixture keeps the schemas the frontend tests render
 // identical to what the API serves. Regenerate with
-// OPS_UPDATE_FIXTURES=1 go test ./internal/api -run TestFrontendSchemaFixture
+// HEARTH_UPDATE_FIXTURES=1 go test ./internal/api -run TestFrontendSchemaFixture
 // (or make web-fixtures).
 func TestFrontendSchemaFixture(t *testing.T) {
 	e := newEnv(t, nil)
@@ -29,7 +29,7 @@ func TestFrontendSchemaFixture(t *testing.T) {
 	if err := enc.Encode(doc); err != nil {
 		t.Fatal(err)
 	}
-	if os.Getenv("OPS_UPDATE_FIXTURES") == "1" {
+	if os.Getenv("HEARTH_UPDATE_FIXTURES") == "1" {
 		if err := os.WriteFile(schemaFixture, buf.Bytes(), 0o644); err != nil {
 			t.Fatal(err)
 		}

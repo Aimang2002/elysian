@@ -4,7 +4,7 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/Aimang2002/operations/internal/core"
+	"github.com/Aimang2002/hearth/internal/core"
 )
 
 // readiness decides whether a unit counts as ready for a boot session.

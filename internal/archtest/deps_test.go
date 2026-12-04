@@ -13,7 +13,7 @@ import (
 	"testing"
 )
 
-const module = "github.com/Aimang2002/operations"
+const module = "github.com/Aimang2002/hearth"
 
 type pkg struct {
 	ImportPath   string

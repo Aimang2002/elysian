@@ -13,7 +13,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Aimang2002/operations/internal/core"
+	"github.com/Aimang2002/hearth/internal/core"
 )
 
 // DefaultNetExclude are the interfaces left out by default: loopback,

@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Aimang2002/operations/internal/core"
-	"github.com/Aimang2002/operations/internal/registry"
+	"github.com/Aimang2002/hearth/internal/core"
+	"github.com/Aimang2002/hearth/internal/registry"
 )
 
 // cgroupOwner is a provider that recognises processes by cgroup prefix,

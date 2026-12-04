@@ -1,4 +1,4 @@
-// Command ops is the single entry point of Operations: the manager daemon
+// Command hearth is the single entry point of Hearth: the manager daemon
 // (serve), local administration (admin, import-legacy) and the API client
 // commands.
 package main
@@ -7,18 +7,31 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
+	"sync"
 
-	"github.com/Aimang2002/operations/internal/client"
-	"github.com/Aimang2002/operations/internal/version"
+	"github.com/Aimang2002/hearth/internal/client"
+	"github.com/Aimang2002/hearth/internal/config"
+	"github.com/Aimang2002/hearth/internal/version"
 )
 
 func main() {
 	os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
 }
 
+// getenv reads the environment with the SPEC-0011 fallback: HEARTH_* first,
+// then the old OPS_* name, which logs one deprecation line per name.
+var getenv = sync.OnceValue(func() config.Getenv {
+	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
+	return config.CompatEnv(os.Getenv, func(old, new string) {
+		log.Warn("deprecated environment variable: rename it (the old name works until the next major version)",
+			"old", old, "new", new)
+	})
+})
+
 func usage(w io.Writer) {
-	fmt.Fprint(w, `usage: ops <command> [flags]
+	fmt.Fprint(w, `usage: hearth <command> [flags]
 
 daemon and local administration (no running manager needed):
   serve                       run the manager in the foreground
@@ -31,7 +44,7 @@ daemon and local administration (no running manager needed):
                               MCP server (stdio) for an AI elsewhere, with the agent's credential
   version                     print the version
 
-API clients (use $OPS_TOKEN or $OPS_HOME/cli-token, and $OPS_SERVER or the running manager):
+API clients (use $HEARTH_TOKEN or $HEARTH_HOME/cli-token, and $HEARTH_SERVER or the running manager):
   status [UNIT...]                    show units
   start|stop|restart TARGET...        TARGET is a unit name, a unit id or @group
   logs [-f] [-n N] UNIT               show (and follow) a unit's output
@@ -39,7 +52,7 @@ API clients (use $OPS_TOKEN or $OPS_HOME/cli-token, and $OPS_SERVER or the runni
   delete UNIT                         stop a unit and remove its spec
   token create --name N --scope S     create an API token (the secret is shown once)
 
-Run "ops <command> -h" for the flags of a command.
+Run "hearth <command> -h" for the flags of a command.
 `)
 }
 
@@ -52,7 +65,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	var err error
 	switch args[0] {
 	case "version", "--version", "-v":
-		fmt.Fprintln(stdout, "ops", version.Version)
+		fmt.Fprintln(stdout, "hearth", version.Version)
 		return 0
 	case "help", "--help", "-h":
 		usage(stdout)
@@ -80,7 +93,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	case "mcp":
 		err = mcpCmd(args[1:], stdin, stdout, stderr)
 	default:
-		fmt.Fprintf(stderr, "ops: unknown command %q\n", args[0])
+		fmt.Fprintf(stderr, "hearth: unknown command %q\n", args[0])
 		usage(stderr)
 		return 2
 	}
@@ -89,12 +102,12 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 	var ue usageError
 	if errors.As(err, &ue) {
-		fmt.Fprintln(stderr, "ops:", ue.msg)
+		fmt.Fprintln(stderr, "hearth:", ue.msg)
 		return 2
 	}
 	var ae *client.Error
 	if errors.As(err, &ae) {
-		fmt.Fprintf(stderr, "ops: %s: %s\n", ae.Code, ae.Message)
+		fmt.Fprintf(stderr, "hearth: %s: %s\n", ae.Code, ae.Message)
 		if ae.Hint != "" {
 			fmt.Fprintln(stderr, "hint:", ae.Hint)
 		}
@@ -107,7 +120,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		}
 		return 1
 	}
-	fmt.Fprintln(stderr, "ops:", err)
+	fmt.Fprintln(stderr, "hearth:", err)
 	return 1
 }
 

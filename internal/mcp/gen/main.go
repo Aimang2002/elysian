@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/Aimang2002/operations/internal/mcp"
+	"github.com/Aimang2002/hearth/internal/mcp"
 )
 
 func main() {

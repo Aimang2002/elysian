@@ -3,7 +3,7 @@ package auth
 import (
 	"context"
 
-	"github.com/Aimang2002/operations/internal/core"
+	"github.com/Aimang2002/hearth/internal/core"
 )
 
 // Registry is the AuthProvider registry.

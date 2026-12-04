@@ -1,6 +1,6 @@
-// Package config loads the manager configuration: $OPS_HOME/config.yaml
+// Package config loads the manager configuration: $HEARTH_HOME/config.yaml
 // overlaid with OPS_* environment variables. The runtime directory is
-// OPS_HOME; every path the manager uses is derived from it.
+// HEARTH_HOME; every path the manager uses is derived from it.
 package config
 
 import (
@@ -15,14 +15,15 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"gopkg.in/yaml.v3"
 
-	"github.com/Aimang2002/operations/internal/core"
+	"github.com/Aimang2002/hearth/internal/core"
 )
 
-// FileName is the config file inside OPS_HOME.
+// FileName is the config file inside HEARTH_HOME.
 const FileName = "config.yaml"
 
 // DefaultListen is the default HTTP listen address (development port; the
@@ -32,7 +33,7 @@ const DefaultListen = "127.0.0.1:7790"
 
 // Config is the manager configuration.
 type Config struct {
-	// Home is the runtime directory (OPS_HOME). Not read from the file.
+	// Home is the runtime directory (HEARTH_HOME). Not read from the file.
 	Home string `yaml:"-"`
 	// Node is this machine's node name in unit ids.
 	Node string `yaml:"node"`
@@ -268,20 +269,59 @@ func Default(home string) Config {
 // Getenv looks up an environment variable.
 type Getenv func(string) string
 
-// ResolveHome returns OPS_HOME, falling back to the directory that contains
+// EnvPrefix is the prefix of the manager's environment variables
+// (HEARTH_HOME, HEARTH_LISTEN, ...). LegacyEnvPrefix is the prefix they had
+// before the project was renamed (SPEC-0011); the old names still work
+// until the next major version.
+const (
+	EnvPrefix       = "HEARTH_"
+	LegacyEnvPrefix = "OPS_"
+)
+
+// CompatEnv wraps getenv for the rename of SPEC-0011: a lookup of a
+// HEARTH_* name that is unset (or empty) falls back to the same name with
+// the old OPS_ prefix. HEARTH_* wins when both are set. The first time an
+// old name is used, deprecated is called with the old and the new name
+// (once per name; nil to stay silent). Other names pass through unchanged.
+// The returned function is safe for concurrent use.
+func CompatEnv(getenv Getenv, deprecated func(old, new string)) Getenv {
+	var mu sync.Mutex
+	warned := map[string]bool{}
+	return func(name string) string {
+		v := getenv(name)
+		if v != "" || !strings.HasPrefix(name, EnvPrefix) {
+			return v
+		}
+		old := LegacyEnvPrefix + strings.TrimPrefix(name, EnvPrefix)
+		v = getenv(old)
+		if v == "" || deprecated == nil {
+			return v
+		}
+		mu.Lock()
+		first := !warned[old]
+		warned[old] = true
+		mu.Unlock()
+		if first {
+			deprecated(old, name)
+		}
+		return v
+	}
+}
+
+// ResolveHome returns HEARTH_HOME, falling back to the directory that contains
 // the running executable (the production layout keeps the binary inside
 // its runtime directory).
 func ResolveHome(getenv Getenv) (string, error) {
-	if h := getenv("OPS_HOME"); h != "" {
+	if h := getenv("HEARTH_HOME"); h != "" {
 		return filepath.Abs(h)
 	}
 	exe, err := os.Executable()
 	if err != nil {
-		return "", fmt.Errorf("resolve OPS_HOME: %w", err)
+		return "", fmt.Errorf("resolve HEARTH_HOME: %w", err)
 	}
 	exe, err = filepath.EvalSymlinks(exe)
 	if err != nil {
-		return "", fmt.Errorf("resolve OPS_HOME: %w", err)
+		return "", fmt.Errorf("resolve HEARTH_HOME: %w", err)
 	}
 	return filepath.Dir(exe), nil
 }
@@ -302,18 +342,18 @@ func Load(home string, getenv Getenv) (Config, error) {
 	default:
 		return Config{}, fmt.Errorf("read config: %w", err)
 	}
-	if v := getenv("OPS_NODE"); v != "" {
+	if v := getenv("HEARTH_NODE"); v != "" {
 		cfg.Node = v
 	}
-	if v := getenv("OPS_LISTEN"); v != "" {
+	if v := getenv("HEARTH_LISTEN"); v != "" {
 		cfg.Listen = v
 	}
-	if v := getenv("OPS_LOG_LEVEL"); v != "" {
+	if v := getenv("HEARTH_LOG_LEVEL"); v != "" {
 		cfg.LogLevel = v
 	}
-	if v := getenv("OPS_RECONCILE_INTERVAL"); v != "" {
+	if v := getenv("HEARTH_RECONCILE_INTERVAL"); v != "" {
 		if err := cfg.Reconcile.Interval.UnmarshalText([]byte(v)); err != nil {
-			return Config{}, fmt.Errorf("OPS_RECONCILE_INTERVAL: %w", err)
+			return Config{}, fmt.Errorf("HEARTH_RECONCILE_INTERVAL: %w", err)
 		}
 	}
 	return cfg, cfg.Validate()
@@ -323,7 +363,7 @@ func Load(home string, getenv Getenv) (Config, error) {
 func (c Config) Validate() error {
 	v := &core.ValidationError{}
 	if c.Home == "" || !filepath.IsAbs(c.Home) {
-		v.Add("home", "OPS_HOME must be an absolute path")
+		v.Add("home", "HEARTH_HOME must be an absolute path")
 	}
 	if _, err := core.NewUnitID(c.Node, "x", "x"); err != nil {
 		v.Add("node", "invalid node name %q", c.Node)
@@ -444,17 +484,35 @@ func (c Config) TrustedProxyPrefixes() ([]netip.Prefix, error) {
 	return out, nil
 }
 
-// CLITokenPath is OPS_HOME/cli-token: the local CLI's API token (0600).
+// CLITokenPath is HEARTH_HOME/cli-token: the local CLI's API token (0600).
 func (c Config) CLITokenPath() string { return filepath.Join(c.Home, "cli-token") }
 
-// HTTPAddrPath is OPS_HOME/run/http.addr: the address the running manager
-// listens on, written by ops serve for local CLI clients.
+// HTTPAddrPath is HEARTH_HOME/run/http.addr: the address the running manager
+// listens on, written by hearth serve for local CLI clients.
 func (c Config) HTTPAddrPath() string { return filepath.Join(c.RunDir(), "http.addr") }
 
-// SocketPath is OPS_HOME/run/ops.sock: the local channel (mode 0600),
+// SocketPath is HEARTH_HOME/run/hearth.sock: the local channel (mode 0600),
 // where processes of the manager's own user are the local admin
 // (SPEC-0005 3.3).
-func (c Config) SocketPath() string { return filepath.Join(c.RunDir(), "ops.sock") }
+func (c Config) SocketPath() string { return filepath.Join(c.RunDir(), "hearth.sock") }
+
+// LegacySocketPath is HEARTH_HOME/run/ops.sock, the name of the local
+// channel before the rename (SPEC-0011). The manager no longer listens
+// there; clients still try it so that a manager from before the rename
+// can be reached during the migration.
+func (c Config) LegacySocketPath() string { return filepath.Join(c.RunDir(), "ops.sock") }
+
+// ClientSocket returns the local channel a client should dial: SocketPath
+// when a socket exists there, else LegacySocketPath when a socket exists
+// there, else "".
+func (c Config) ClientSocket() string {
+	for _, p := range []string{c.SocketPath(), c.LegacySocketPath()} {
+		if fi, err := os.Stat(p); err == nil && fi.Mode()&os.ModeSocket != 0 {
+			return p
+		}
+	}
+	return ""
+}
 
 // ProviderEnabled reports whether a provider kind is enabled.
 func (c Config) ProviderEnabled(kind string) bool {
@@ -462,20 +520,20 @@ func (c Config) ProviderEnabled(kind string) bool {
 	return !ok || p.Enabled == nil || *p.Enabled
 }
 
-// UnitsDir is OPS_HOME/units.d.
+// UnitsDir is HEARTH_HOME/units.d.
 func (c Config) UnitsDir() string { return filepath.Join(c.Home, "units.d") }
 
-// GroupsDir is OPS_HOME/groups.d.
+// GroupsDir is HEARTH_HOME/groups.d.
 func (c Config) GroupsDir() string { return filepath.Join(c.Home, "groups.d") }
 
-// DatabasePath is OPS_HOME/data/ops.db.
+// DatabasePath is HEARTH_HOME/data/ops.db.
 func (c Config) DatabasePath() string { return filepath.Join(c.Home, "data", "ops.db") }
 
-// LogsDir is OPS_HOME/logs.
+// LogsDir is HEARTH_HOME/logs.
 func (c Config) LogsDir() string { return filepath.Join(c.Home, "logs") }
 
-// RunDir is OPS_HOME/run (process run state, the manager lock).
+// RunDir is HEARTH_HOME/run (process run state, the manager lock).
 func (c Config) RunDir() string { return filepath.Join(c.Home, "run") }
 
-// SecretsPath is OPS_HOME/secrets.yaml.
+// SecretsPath is HEARTH_HOME/secrets.yaml.
 func (c Config) SecretsPath() string { return filepath.Join(c.Home, "secrets.yaml") }

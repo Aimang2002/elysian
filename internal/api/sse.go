@@ -10,9 +10,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Aimang2002/operations/internal/core"
-	"github.com/Aimang2002/operations/internal/events"
-	"github.com/Aimang2002/operations/internal/host"
+	"github.com/Aimang2002/hearth/internal/core"
+	"github.com/Aimang2002/hearth/internal/events"
+	"github.com/Aimang2002/hearth/internal/host"
 )
 
 type sseWriter struct {

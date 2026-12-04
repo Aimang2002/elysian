@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // Settings › AI 代理 (SPEC-0007 3.3): the agents with their template,
 // credential expiry, last session and this hour's budget; creating one
-// shows its long-lived credential once, with the `ops mcp` configuration
+// shows its long-lived credential once, with the `hearth mcp` configuration
 // to copy; rotating or revoking the credential, deleting the agent.
 import { NButton, NInput, NModal, NRadioButton, NRadioGroup, NSelect, useMessage } from 'naive-ui'
 import { computed, onMounted, ref } from 'vue'
@@ -71,21 +71,21 @@ const shown = ref<AgentCreated | null>(null)
 // have come through a tunnel whose origin must not end up in the snippet.
 const publicURL = ref('')
 const panelURL = computed(() => (publicURL.value || window.location.origin).replace(/\/+$/, ''))
-const credFile = '~/.config/ops/agent'
+const credFile = '~/.config/hearth/agent'
 // Claude desktop does not expand "~" in args: an absolute path to fill in.
-const desktopCredFile = '/Users/<you>/.config/ops/agent'
+const desktopCredFile = '/Users/<you>/.config/hearth/agent'
 const snippets = computed(() => {
   const a = shown.value
   if (!a) return { remote: '', desktop: '', local: '' }
   const args = ['mcp', '--url', panelURL.value, '--credential-file']
   return {
-    remote: `ops ${[...args, credFile].join(' ')}`,
+    remote: `hearth ${[...args, credFile].join(' ')}`,
     desktop: JSON.stringify(
-      { mcpServers: { operations: { command: '/usr/local/bin/ops', args: [...args, desktopCredFile] } } },
+      { mcpServers: { hearth: { command: '/usr/local/bin/hearth', args: [...args, desktopCredFile] } } },
       null,
       2,
     ),
-    local: `ops mcp --agent ${a.name}`,
+    local: `hearth mcp --agent ${a.name}`,
   }
 })
 

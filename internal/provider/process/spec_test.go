@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Aimang2002/operations/internal/core"
+	"github.com/Aimang2002/hearth/internal/core"
 )
 
 func raw(process map[string]any) core.RawSpec {
@@ -130,5 +130,23 @@ func TestEnvFileAndResolve(t *testing.T) {
 	}
 	if _, err := resolveExecutable(".env", dir, ""); err == nil {
 		t.Fatal("resolved a non-executable file")
+	}
+}
+
+// TestBaseEnvDropsManagerVariables: supervised processes get neither the
+// manager's HEARTH_* variables nor the pre-rename OPS_* ones (SPEC-0011).
+func TestBaseEnvDropsManagerVariables(t *testing.T) {
+	t.Setenv("HEARTH_HOME", "/h")
+	t.Setenv("OPS_TOKEN", "t")
+	t.Setenv("HEARTHSTONE", "kept")
+	env := baseEnv()
+	if _, ok := env["HEARTH_HOME"]; ok {
+		t.Fatal("HEARTH_HOME passed to the child")
+	}
+	if _, ok := env["OPS_TOKEN"]; ok {
+		t.Fatal("OPS_TOKEN passed to the child")
+	}
+	if env["HEARTHSTONE"] != "kept" {
+		t.Fatal("unrelated variable dropped")
 	}
 }

@@ -1,4 +1,4 @@
-module github.com/Aimang2002/operations
+module github.com/Aimang2002/hearth
 
 go 1.27.3
 

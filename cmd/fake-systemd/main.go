@@ -46,7 +46,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/Aimang2002/operations/internal/provider/systemd/systemdtest"
+	"github.com/Aimang2002/hearth/internal/provider/systemd/systemdtest"
 )
 
 func main() {

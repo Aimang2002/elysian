@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Aimang2002/operations/internal/config"
-	"github.com/Aimang2002/operations/internal/core"
-	"github.com/Aimang2002/operations/internal/provider/systemd/systemdtest"
+	"github.com/Aimang2002/hearth/internal/config"
+	"github.com/Aimang2002/hearth/internal/core"
+	"github.com/Aimang2002/hearth/internal/provider/systemd/systemdtest"
 )
 
 func startSystemd(t *testing.T, home string, bootID string) (*harness, *systemdtest.Fake) {

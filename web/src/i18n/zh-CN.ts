@@ -1,6 +1,6 @@
 // Simplified Chinese (default). Keys are grouped by area.
 export default {
-  app: { name: 'Operations' },
+  app: { name: 'Hearth' },
   nav: {
     label: '主导航',
     more: '更多',
@@ -63,7 +63,7 @@ export default {
   },
   theme: { toDay: '切换到白天', toNight: '切换到夜间' },
   auth: {
-    title: '登录 Operations',
+    title: '登录 Hearth',
     signIn: '登录控制台',
     username: '用户名',
     password: '密码',
@@ -194,7 +194,7 @@ export default {
     },
     boardActions: '整组操作',
     noUnits: '还没有登记任何服务。',
-    noUnitsHint: '用 ops apply -f 登记一个服务后，它会出现在这里。',
+    noUnitsHint: '用 hearth apply -f 登记一个服务后，它会出现在这里。',
     bootStarted: '开机于 {time}',
     bootUptime: '已运行 {duration}',
     specProblems: '{count} 个配置文件无法加载，原有服务不受影响',
@@ -529,7 +529,7 @@ export default {
     saveHint: '在 AI 所在的机器上保存为 {file}（权限 0600），再按下面配置。',
     snippetRemote: '远程（例如 Mac 上）：命令行',
     snippetDesktop: '远程：Claude 桌面端的 MCP 配置',
-    desktopHint: 'Claude 桌面端不展开 ~：把 {file} 换成凭证文件的绝对路径，command 换成 ops 的实际位置。',
+    desktopHint: 'Claude 桌面端不展开 ~：把 {file} 换成凭证文件的绝对路径，command 换成 hearth 的实际位置。',
     snippetLocal: '服务器本机：以你的身份委托给这个代理（不需要上面的凭证）',
   },
   // The audit page (SPEC-0007 3.7).
@@ -602,7 +602,7 @@ export default {
     target: {
       provider: '来源 {name}',
       boot: '开机 {id}',
-      manager: 'Operations 管理器',
+      manager: 'Hearth 管理器',
       disk: '磁盘 {path}',
       memory: '内存',
       cpu: 'CPU',

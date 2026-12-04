@@ -5,8 +5,8 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/Aimang2002/operations/internal/core"
-	"github.com/Aimang2002/operations/internal/registry"
+	"github.com/Aimang2002/hearth/internal/core"
+	"github.com/Aimang2002/hearth/internal/registry"
 )
 
 // GET /units/{id}/diagnosis (SPEC-0007 3.4): what an agent needs to

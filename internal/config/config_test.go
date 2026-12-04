@@ -1,8 +1,10 @@
 package config
 
 import (
+	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -33,7 +35,7 @@ func TestFileAndEnvOverrides(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(home, FileName), []byte(content), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	c, err := Load(home, env(map[string]string{"OPS_LISTEN": "127.0.0.1:7792", "OPS_LOG_LEVEL": "debug"}))
+	c, err := Load(home, env(map[string]string{"HEARTH_LISTEN": "127.0.0.1:7792", "HEARTH_LOG_LEVEL": "debug"}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -82,7 +84,7 @@ func TestInvalid(t *testing.T) {
 }
 
 func TestResolveHome(t *testing.T) {
-	h, err := ResolveHome(env(map[string]string{"OPS_HOME": "relative/dir"}))
+	h, err := ResolveHome(env(map[string]string{"HEARTH_HOME": "relative/dir"}))
 	if err != nil || !filepath.IsAbs(h) {
 		t.Fatalf("%s %v", h, err)
 	}
@@ -105,5 +107,85 @@ func TestHostConfig(t *testing.T) {
 	}
 	if d := Default(home).Host; d.ProcRoot != "" || d.NvidiaSMI != "" || d.NetExclude != nil {
 		t.Fatalf("defaults read the real machine and look nvidia-smi up on the PATH: %+v", d)
+	}
+}
+
+// TestCompatEnv: the pre-rename OPS_* names still work (SPEC-0011);
+// HEARTH_* wins when both are set; the deprecation is reported once per
+// name.
+func TestCompatEnv(t *testing.T) {
+	home := t.TempDir()
+	var warned []string
+	get := CompatEnv(env(map[string]string{"OPS_HOME": home, "OPS_LISTEN": "127.0.0.1:7793",
+		"HEARTH_LOG_LEVEL": "debug", "OPS_LOG_LEVEL": "error", "PATH": "/bin"}),
+		func(old, new string) { warned = append(warned, old+">"+new) })
+
+	h, err := ResolveHome(get)
+	if err != nil || h != home {
+		t.Fatalf("ResolveHome with only OPS_HOME: %q %v", h, err)
+	}
+	c, err := Load(h, get)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Listen != "127.0.0.1:7793" || c.LogLevel != "debug" {
+		t.Fatalf("listen %q (from OPS_LISTEN), log level %q (HEARTH_LOG_LEVEL wins)", c.Listen, c.LogLevel)
+	}
+	if _, err := ResolveHome(get); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(warned, ","); got != "OPS_HOME>HEARTH_HOME,OPS_LISTEN>HEARTH_LISTEN" {
+		t.Fatalf("deprecations %q", got)
+	}
+	if get("PATH") != "/bin" || get("OPS_LISTEN") != "127.0.0.1:7793" || get("HEARTH_NODE") != "" {
+		t.Fatal("other names must pass through")
+	}
+
+	both := CompatEnv(env(map[string]string{"HEARTH_HOME": "/new", "OPS_HOME": "/old"}),
+		func(old, new string) { t.Errorf("deprecation %s with both set", old) })
+	if h, err := ResolveHome(both); err != nil || h != "/new" {
+		t.Fatalf("HEARTH_HOME must win: %q %v", h, err)
+	}
+	if CompatEnv(env(map[string]string{"OPS_HOME": "/old"}), nil)("HEARTH_HOME") != "/old" {
+		t.Fatal("nil deprecated callback")
+	}
+}
+
+// TestClientSocket: clients prefer run/hearth.sock and fall back to
+// run/ops.sock, the name before SPEC-0011.
+func TestClientSocket(t *testing.T) {
+	dir, err := os.MkdirTemp("", "sock") // short: unix socket paths are limited
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	c := Config{Home: dir}
+	if err := os.MkdirAll(c.RunDir(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if got := c.ClientSocket(); got != "" {
+		t.Fatalf("no socket: %q", got)
+	}
+	if err := os.WriteFile(c.SocketPath(), nil, 0o600); err != nil { // a plain file is not a socket
+		t.Fatal(err)
+	}
+	if got := c.ClientSocket(); got != "" {
+		t.Fatalf("plain file: %q", got)
+	}
+	_ = os.Remove(c.SocketPath())
+	listen := func(p string) {
+		ln, err := net.Listen("unix", p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = ln.Close() })
+	}
+	listen(c.LegacySocketPath())
+	if got := c.ClientSocket(); got != c.LegacySocketPath() || filepath.Base(got) != "ops.sock" {
+		t.Fatalf("only the old socket: %q", got)
+	}
+	listen(c.SocketPath())
+	if got := c.ClientSocket(); got != c.SocketPath() || filepath.Base(got) != "hearth.sock" {
+		t.Fatalf("both sockets: %q", got)
 	}
 }

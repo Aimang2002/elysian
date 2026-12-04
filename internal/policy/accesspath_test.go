@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Aimang2002/operations/internal/core"
+	"github.com/Aimang2002/hearth/internal/core"
 )
 
 // accessID is the access path unit of the tests (frpc, ADR-0013).

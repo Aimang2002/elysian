@@ -3,7 +3,7 @@
 #
 #   testdata/demo/approvals-demo.sh agent [name] [template]
 #       creates an AI agent (default demo-ai, template ai_ops) as the local admin; its
-#       long-lived ops_agt_ credential goes to $OPS_HOME/<name>.credential (0600).
+#       long-lived ops_agt_ credential goes to $HEARTH_HOME/<name>.credential (0600).
 #   testdata/demo/approvals-demo.sh session [name]
 #       exchanges that credential for a session (ops_ses_, 1h) and prints the secret.
 #   testdata/demo/approvals-demo.sh delegate [name]
@@ -14,13 +14,13 @@
 #   testdata/demo/approvals-demo.sh reject <approval-id> <comment>
 #       as the local admin: rejects a ticket.
 #
-# Only for OPS_HOME=.dev: it talks to the instance's own socket and HTTP address.
+# Only for HEARTH_HOME=.dev: it talks to the instance's own socket and HTTP address.
 set -euo pipefail
-HOME_DIR=${OPS_HOME:-$PWD/.dev}
-SOCK=$HOME_DIR/run/ops.sock
+HOME_DIR=${HEARTH_HOME:-$PWD/.dev}
+SOCK=$HOME_DIR/run/hearth.sock
 ADDR=$(tr -d '\n' < "$HOME_DIR/run/http.addr")
 
-local_api() { curl -sS --fail-with-body --unix-socket "$SOCK" -H 'Content-Type: application/json' "http://ops.local/api/v1$1" "${@:2}"; }
+local_api() { curl -sS --fail-with-body --unix-socket "$SOCK" -H 'Content-Type: application/json' "http://hearth.local/api/v1$1" "${@:2}"; }
 bearer_api() { local s=$1; shift; curl -sS -H "Authorization: Bearer $s" -H 'Content-Type: application/json' "$ADDR/api/v1$1" "${@:2}"; }
 field() { python3 -c "import json,sys; d=json.load(sys.stdin); print(eval('d' + sys.argv[1]))" "$1"; }
 session_of() { bearer_api "$(cat "$HOME_DIR/${1}.credential")" /agents/session -X POST -d '{}' | field "['secret']"; }

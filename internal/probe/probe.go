@@ -19,8 +19,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/Aimang2002/operations/internal/core"
-	"github.com/Aimang2002/operations/internal/procfs"
+	"github.com/Aimang2002/hearth/internal/core"
+	"github.com/Aimang2002/hearth/internal/procfs"
 )
 
 // Registry is the ProbeFactory registry.

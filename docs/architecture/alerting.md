@@ -61,7 +61,7 @@ pending ──(持续满 for 时长)──▶ firing ──(人确认)──▶ 
 | `provider_unavailable` 来源不可用 | 发现服务问不到这个来源，或它的服务报告来源不可用 | 2 分钟，`warning` |
 | `boot_not_ready` 开机未就绪 | 最近一次开机会话结束时有服务没就绪，且其中仍有没起来的 | 会话结束时，`critical` |
 | `manager_restarted` 管理器异常重启 | 同一次开机内，上次管理器没有正常退出（`run/manager.state` 仍是 `running`） | 启动时，`warning` |
-| `disk_usage` 磁盘使用率 | `mounts`（默认 `/` 和 `$OPS_HOME`，同一分区只算一次）用 `statfs` 每分钟采样，超过 `warning_percent` / `critical_percent` | 90% / 95% |
+| `disk_usage` 磁盘使用率 | `mounts`（默认 `/` 和 `$HEARTH_HOME`，同一分区只算一次）用 `statfs` 每分钟采样，超过 `warning_percent` / `critical_percent` | 90% / 95% |
 | `access_path_degraded` 接入通道断开 | 有 `access_check` 的接入通道单元：每 30 秒探测一次（复用看门狗的 `frp_all_running` 判定），有代理不在运行（`ignore_proxies` 里的除外，例如 `samba`）或探测失败；没有 `access_check` 的：单元不在运行 | 2 分钟，`critical` |
 | `host_memory_low` 内存不足 | 可用内存（`MemAvailable`）占比低于 `warning_available_percent`；低于 `critical_available_percent` 时升为 `critical` | 10% / 5%，5 分钟 |
 | `host_cpu_saturated` CPU 持续满载 | CPU 总使用率（最近 1 分钟平均，避免一次空闲采样打断计时）高于 `percent` | 95%，10 分钟，`warning` |
@@ -70,7 +70,7 @@ pending ──(持续满 for 时长)──▶ firing ──(人确认)──▶ 
 
 主机规则（SPEC-0008）在每次主机采样（`host.sample`，5 秒）时评估，也参与每分钟的全量评估。硬件不存在时规则"不适用"：`GET /alert-rules` 的 `not_applicable` 写明原因（`no_gpu`、`no_gpu_metrics` 只有读不到指标的集成显卡、`no_battery`、`unsupported_platform` 非 Linux），不产生告警。它们的通知附资源页链接（`public_url` + `/resources`），并列出占用最多的三个托管服务和"其它（未托管）"：内存规则按内存、GPU 规则按显存、CPU 和断电规则按 CPU；断电时另写每块电池预计还能用多久。
 
-- 规则存放在 `$OPS_HOME/alerts.d/<规则名>.yaml`，**只保存与默认不同的字段**（`enabled`、`severity`、`for`、`params`）；默认值在代码里。手改文件后，下一次全量评估（一分钟内）生效。
+- 规则存放在 `$HEARTH_HOME/alerts.d/<规则名>.yaml`，**只保存与默认不同的字段**（`enabled`、`severity`、`for`、`params`）；默认值在代码里。手改文件后，下一次全量评估（一分钟内）生效。
 - 内置规则不能删除，只能停用；停用后它的告警立即转为 `resolved`。
 - 预留：日志关键字匹配、外部系统推入的告警。主机的 CPU、内存、GPU 和电源由上面四条规则覆盖（SPEC-0008）；单个服务的 CPU、内存阈值不做。
 
@@ -98,7 +98,7 @@ pending ──(持续满 for 时长)──▶ firing ──(人确认)──▶ 
 - 路由按严重程度、规则、来源、服务匹配，指向一个或多个渠道；一条通知发到所有匹配路由的渠道的并集。
 - 默认路由：`critical` → QQ + Bark + Server酱；`warning` → QQ；`info` 只在界面显示；开机报告（规则名 `boot_report`）→ QQ；审批提醒（规则名 `approval`，SPEC-0007 3.2）→ QQ。
 - **审批提醒**：新审批单发一条"🛂 待审批"，写明动作、目标、发起方、理由、风险、过期时间和 `public_url` 拼出的审批页链接。只有 `match.rules` 含 `approval` 的路由才匹配它；没有这样的路由时发到名为 `qq` 的渠道。夜间免打扰期间不发，时段结束后发一条"夜间待审批汇总"，只列仍在等待的审批单（记在 `alert_meta`，不漏发、不重发）。
-- 配置在 `$OPS_HOME/notify.yaml`（`channels`、`routes`、`quiet_hours`、`public_url`、`sentinel_note`），文件不存在时用默认值；设置页和 `PUT /notify/channels`、`PUT /notify/routes` 写这个文件。
+- 配置在 `$HEARTH_HOME/notify.yaml`（`channels`、`routes`、`quiet_hours`、`public_url`、`sentinel_note`），文件不存在时用默认值；设置页和 `PUT /notify/channels`、`PUT /notify/routes` 写这个文件。
 
 ### 5.2 渠道
 
@@ -111,7 +111,7 @@ pending ──(持续满 for 时长)──▶ firing ──(人确认)──▶ 
 | `serverchan` | `POST <server>/<sendkey>.send`（默认 `https://sctapi.ftqq.com`），`{title, desp}` |
 | `webhook` | `POST <url>`，JSON `{title, body, text, severity, labels, links, time, timestamp}`；配了密钥时 `X-Ops-Signature-256: sha256=<HMAC-SHA256(body)>`，另带 `X-Ops-Timestamp` |
 
-**凭证**只写在服务器上的 `$OPS_HOME/secrets.yaml`（`名字: 值`，权限必须是 0600，否则整个文件不用），渠道配置只写 `secret_ref`。每次发送时读取，改了不用重启。任何接口都不返回原文，只返回 `secret_configured`；渠道的错误在离开 `internal/notify` 之前把密钥（含 URL 转义后的形式）替换成 `***`。有测试遍历所有读接口、断言响应里不出现假凭证。
+**凭证**只写在服务器上的 `$HEARTH_HOME/secrets.yaml`（`名字: 值`，权限必须是 0600，否则整个文件不用），渠道配置只写 `secret_ref`。每次发送时读取，改了不用重启。任何接口都不返回原文，只返回 `secret_configured`；渠道的错误在离开 `internal/notify` 之前把密钥（含 URL 转义后的形式）替换成 `***`。有测试遍历所有读接口、断言响应里不出现假凭证。
 
 **渠道可用性**：停用、配置不完整、凭证文件有问题、缺凭证、`depends_on_unit` 指向的服务不存在或不在运行时，渠道不可用，通知自动只走其它渠道，时间线记 `channel_skipped`。`critical` 的通用路由可用渠道少于两个时，设置页给出警告（`critical_single_channel`）。
 
@@ -167,10 +167,10 @@ https://ops.example.com/units/local/docker/xunlei
 
 ## 8. 外部哨兵
 
-服务器整台失联（断电、断网、frpc 全断）时它自己发不出任何通知，所以由服务器之外的机器来盯：`ops sentinel` 是同一个程序的子命令，在 VPS 上作为 systemd 用户服务运行，不需要数据库，也不需要面板的任何权限。
+服务器整台失联（断电、断网、frpc 全断）时它自己发不出任何通知，所以由服务器之外的机器来盯：`hearth sentinel` 是同一个程序的子命令，在 VPS 上作为 systemd 用户服务运行，不需要数据库，也不需要面板的任何权限。
 
 - 每 60 秒请求一次配置的健康地址（默认 `https://ops.example.com/api/v1/healthz`），超时 10 秒；连续 3 次失败发"服务器失联"（`critical`），失联期间每 30 分钟提醒一次，之后第一次成功发"服务器已恢复"并附失联时长。
-- 只用不依赖这台服务器的渠道（邮件、Bark、Server酱，可以多个都配；邮件走 SMTP，强制 TLS，明文只允许本机回环地址）；配置在 VPS 上的 `~/.config/ops-sentinel/config.yaml`，凭证在同目录的 `secrets.yaml`（0600）。
+- 只用不依赖这台服务器的渠道（邮件、Bark、Server酱，可以多个都配；邮件走 SMTP，强制 TLS，明文只允许本机回环地址）；配置在 VPS 上的 `~/.config/hearth-sentinel/config.yaml`，凭证在同目录的 `secrets.yaml`（0600）。
 - 启动时发一条"哨兵已启动"（可关闭）。不受夜间免打扰限制。
 - 哨兵状态不回写面板；设置页的"哨兵说明"只用于展示。部署见[部署指南](../guides/deployment.md)。
 

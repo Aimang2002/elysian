@@ -69,7 +69,7 @@ const (
 	// forgot to point the provider at the fake systemd fails instead of
 	// talking to the real one. Test binaries (testing.Testing) always
 	// forbid it.
-	forbidDefaultEnv = "OPS_TEST_FORBID_DEFAULT_SYSTEMD"
+	forbidDefaultEnv = "HEARTH_TEST_FORBID_DEFAULT_SYSTEMD"
 )
 
 // defaultUserBus is the session bus of the user the manager runs as.

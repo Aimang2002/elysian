@@ -1,4 +1,6 @@
-# Operations
+# Hearth
+
+> 原名 Operations（命令 `ops`），2026-12 改名为 Hearth（[SPEC-0011](docs/specs/0011-rename-hearth.md)）。
 
 把散落在服务器各处的服务统一到一个页面：重启后一眼看清哪些该开的没开，一键拉起或暂停。
 
@@ -25,15 +27,15 @@ flowchart LR
     subgraph VPS["VPS（公网）"]
         nginx["nginx :443<br/>TLS 证书 · 反向代理"]
         frps["frps<br/>转发端口只监听 127.0.0.1"]
-        sentinel["ops sentinel<br/>每 60 秒检查 /api/v1/healthz"]
+        sentinel["hearth sentinel<br/>每 60 秒检查 /api/v1/healthz"]
     end
 
     subgraph LAN["内网服务器（无公网 IP）"]
         frpcPanel["frpc-panel.service<br/>只转发面板 · 接入通道（锁定）"]
         frpc["frpc.service<br/>SSH 等其它端口 · 接入通道"]
-        ops["ops serve<br/>127.0.0.1:7778<br/>Go 单文件 + 内嵌前端 + SQLite"]
-        sock["run/ops.sock<br/>本机通道"]
-        cli["ops 命令行 / 本机 AI 代理"]
+        hearth["hearth serve<br/>127.0.0.1:7778<br/>Go 单文件 + 内嵌前端 + SQLite"]
+        sock["run/hearth.sock<br/>本机通道"]
+        cli["hearth 命令行 / 本机 AI 代理"]
         units["被管理的服务<br/>自有进程 · Docker · systemd"]
         onebot["LLOneBot<br/>OneBot 11 HTTP"]
     end
@@ -42,10 +44,10 @@ flowchart LR
     nginx -- "127.0.0.1:18778" --> frps
     frpcPanel -. "主动连出，建立隧道" .-> frps
     frpc -. "主动连出，建立隧道" .-> frps
-    frpcPanel -- "127.0.0.1:7778" --> ops
-    cli -- "unix socket（SO_PEERCRED）" --> sock --> ops
-    ops -- "启动 · 停止 · 监控 · 日志" --> units
-    ops -- "告警" --> onebot -- "群消息" --> qqgroup
+    frpcPanel -- "127.0.0.1:7778" --> hearth
+    cli -- "unix socket（SO_PEERCRED）" --> sock --> hearth
+    hearth -- "启动 · 停止 · 监控 · 日志" --> units
+    hearth -- "告警" --> onebot -- "群消息" --> qqgroup
     sentinel -- "HTTPS 健康检查" --> nginx
     sentinel -- "失联 / 恢复（SMTP）" --> mailbox
 ```
@@ -72,7 +74,7 @@ flowchart LR
 ## 仓库结构
 
 ```text
-cmd/ops/        唯一入口：serve 及各个命令行子命令
+cmd/hearth/        唯一入口：serve 及各个命令行子命令
 internal/       后端实现
 api/            openapi.yaml，接口的唯一事实来源
 web/            Vue 3 前端

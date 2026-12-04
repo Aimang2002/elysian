@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Aimang2002/operations/internal/client"
+	"github.com/Aimang2002/hearth/internal/client"
 )
 
 // TestCLIEndToEnd drives the real binary: admin init, serve on an
@@ -22,12 +22,13 @@ func TestCLIEndToEnd(t *testing.T) {
 	if testing.Short() {
 		t.Skip("end-to-end test")
 	}
-	bin := buildOps(t)
+	bin := buildHearth(t)
 	home := t.TempDir()
 	t.Cleanup(func() { killRecordedAll(home) })
 	noRealDocker(t, home)
-	env := append(os.Environ(), "OPS_HOME="+home, "OPS_LISTEN=127.0.0.1:0", "OPS_SERVER=", "OPS_TOKEN=", forbidDocker, forbidSystemd)
-	ops := func(stdin string, args ...string) (string, error) {
+	env := append(os.Environ(), "HEARTH_HOME="+home, "HEARTH_LISTEN=127.0.0.1:0", "HEARTH_SERVER=", "HEARTH_TOKEN=", forbidDocker, forbidSystemd)
+	env = append(env, "OPS_HOME=", "OPS_LISTEN=", "OPS_SERVER=", "OPS_TOKEN=") // no fallback from the caller's environment
+	hearth := func(stdin string, args ...string) (string, error) {
 		cmd := exec.Command(bin, args...)
 		cmd.Env = env
 		cmd.Stdin = strings.NewReader(stdin)
@@ -35,7 +36,7 @@ func TestCLIEndToEnd(t *testing.T) {
 		return string(out), err
 	}
 
-	out, err := ops("a long admin password\n", "admin", "init")
+	out, err := hearth("a long admin password\n", "admin", "init")
 	if err != nil {
 		t.Fatalf("admin init: %v\n%s", err, out)
 	}
@@ -46,10 +47,10 @@ func TestCLIEndToEnd(t *testing.T) {
 	if err != nil || fi.Mode().Perm() != 0o600 {
 		t.Fatalf("cli-token: %v %v", fi, err)
 	}
-	if out, err := ops("another long password\n", "admin", "init"); err == nil {
+	if out, err := hearth("another long password\n", "admin", "init"); err == nil {
 		t.Fatalf("second init succeeded: %s", out)
 	}
-	if out, err := ops("short\n", "admin", "passwd"); err == nil || !strings.Contains(out, "at least") {
+	if out, err := hearth("short\n", "admin", "passwd"); err == nil || !strings.Contains(out, "at least") {
 		t.Fatalf("weak passwd accepted: %s", out)
 	}
 
@@ -59,21 +60,58 @@ func TestCLIEndToEnd(t *testing.T) {
 	unitFile := filepath.Join(t.TempDir(), "svc.yaml")
 	_ = os.WriteFile(unitFile, []byte(fmt.Sprintf("apiVersion: ops/v1\nkind: Unit\nmetadata: {name: svc, group: demo}\nspec:\n  provider: process\n  enabled: false\n  process:\n    command: [/bin/sh, %s]\n    stop: {timeout: 2s}\n", fixture)), 0o644)
 
-	if out, err := ops("", "apply", "-f", unitFile, "--reason", "e2e"); err != nil || !strings.Contains(out, "svc: created") || !strings.Contains(out, "succeeded") {
+	if out, err := hearth("", "apply", "-f", unitFile, "--reason", "e2e"); err != nil || !strings.Contains(out, "svc: created") || !strings.Contains(out, "succeeded") {
 		t.Fatalf("apply: %v\n%s", err, out)
 	}
-	waitFor(t, "unit listed", func() bool { out, _ := ops("", "status"); return strings.Contains(out, "svc") })
+	waitFor(t, "unit listed", func() bool { out, _ := hearth("", "status"); return strings.Contains(out, "svc") })
 
 	// The CLI talks over the local socket (mode 0600) and needs no token.
-	sock := filepath.Join(home, "run", "ops.sock")
+	sock := filepath.Join(home, "run", "hearth.sock")
 	if fi, err := os.Stat(sock); err != nil || fi.Mode()&os.ModeSocket == 0 || fi.Mode().Perm() != 0o600 {
 		t.Fatalf("socket: %v %v", fi, err)
 	}
 	if err := os.Rename(filepath.Join(home, "cli-token"), filepath.Join(home, "cli-token.away")); err != nil {
 		t.Fatal(err)
 	}
-	if out, err := ops("", "status"); err != nil || !strings.Contains(out, "svc") {
+	if out, err := hearth("", "status"); err != nil || !strings.Contains(out, "svc") {
 		t.Fatalf("status over the socket without cli-token: %v %s", err, out)
+	}
+	// SPEC-0011: only the old OPS_HOME set still works and says once that
+	// it is deprecated; with both set, HEARTH_HOME wins.
+	oldEnv := func(extra ...string) []string {
+		var e []string
+		for _, kv := range env {
+			if !strings.HasPrefix(kv, "HEARTH_HOME=") && !strings.HasPrefix(kv, "OPS_HOME=") {
+				e = append(e, kv)
+			}
+		}
+		return append(e, extra...)
+	}
+	cmd := exec.Command(bin, "status")
+	cmd.Env = oldEnv("OPS_HOME=" + home)
+	raw, err := cmd.CombinedOutput()
+	if err != nil || !strings.Contains(string(raw), "svc") || strings.Count(string(raw), "deprecated environment variable") != 1 ||
+		!strings.Contains(string(raw), "old=OPS_HOME new=HEARTH_HOME") {
+		t.Fatalf("status with only OPS_HOME: %v\n%s", err, raw)
+	}
+	cmd = exec.Command(bin, "status")
+	cmd.Env = oldEnv("HEARTH_HOME="+home, "OPS_HOME="+t.TempDir())
+	raw, err = cmd.CombinedOutput()
+	if err != nil || !strings.Contains(string(raw), "svc") || strings.Contains(string(raw), "deprecated") {
+		t.Fatalf("status with HEARTH_HOME and OPS_HOME: %v\n%s", err, raw)
+	}
+	// A manager from before the rename listens on run/ops.sock: the CLI
+	// falls back to it when run/hearth.sock is missing.
+	legacySock := filepath.Join(home, "run", "ops.sock")
+	if err := os.Rename(sock, legacySock); err != nil {
+		t.Fatal(err)
+	}
+	out2, err := hearth("", "status")
+	if err := os.Rename(legacySock, sock); err != nil {
+		t.Fatal(err)
+	}
+	if err != nil || !strings.Contains(out2, "svc") {
+		t.Fatalf("status over run/ops.sock without cli-token: %v %s", err, out2)
 	}
 	if err := os.Rename(filepath.Join(home, "cli-token.away"), filepath.Join(home, "cli-token")); err != nil {
 		t.Fatal(err)
@@ -98,37 +136,37 @@ func TestCLIEndToEnd(t *testing.T) {
 	}()
 	time.Sleep(300 * time.Millisecond)
 
-	if out, err := ops("", "start", "svc", "--reason", "e2e start"); err != nil || !strings.Contains(out, "succeeded") {
+	if out, err := hearth("", "start", "svc", "--reason", "e2e start"); err != nil || !strings.Contains(out, "succeeded") {
 		t.Fatalf("start: %v\n%s", err, out)
 	}
 	waitPhase(t, phases, "running")
-	out, _ = ops("", "status")
+	out, _ = hearth("", "status")
 	if !strings.Contains(out, "running") {
 		t.Fatalf("status:\n%s", out)
 	}
-	waitFor(t, "log output", func() bool { out, _ := ops("", "logs", "-n", "20", "svc"); return strings.Contains(out, "tick") })
+	waitFor(t, "log output", func() bool { out, _ := hearth("", "logs", "-n", "20", "svc"); return strings.Contains(out, "tick") })
 
 	// A read-only token cannot change anything.
-	secret, err := ops("", "token", "create", "--name", "viewer", "--scope", "read")
+	secret, err := hearth("", "token", "create", "--name", "viewer", "--scope", "read")
 	if err != nil {
 		t.Fatalf("token create: %v %s", err, secret)
 	}
 	lines := strings.Split(strings.TrimSpace(secret), "\n")
 	ro := lines[len(lines)-1]
-	cmd := exec.Command(bin, "stop", "svc")
-	cmd.Env = append(env, "OPS_TOKEN="+ro)
+	cmd = exec.Command(bin, "stop", "svc")
+	cmd.Env = append(env, "HEARTH_TOKEN="+ro)
 	if out, err := cmd.CombinedOutput(); err == nil || !strings.Contains(string(out), "forbidden") {
 		t.Fatalf("read-only stop: %v %s", err, out)
 	}
 
-	if out, err := ops("", "stop", "svc", "--reason", "e2e stop"); err != nil || !strings.Contains(out, "succeeded") {
+	if out, err := hearth("", "stop", "svc", "--reason", "e2e stop"); err != nil || !strings.Contains(out, "succeeded") {
 		t.Fatalf("stop: %v\n%s", err, out)
 	}
 	waitPhase(t, phases, "stopped")
-	if out, err := ops("", "start", "@demo", "--dry-run"); err != nil || !strings.Contains(out, "dry run") {
+	if out, err := hearth("", "start", "@demo", "--dry-run"); err != nil || !strings.Contains(out, "dry run") {
 		t.Fatalf("dry-run batch: %v %s", err, out)
 	}
-	if out, err := ops("", "delete", "svc", "--reason", "e2e cleanup"); err != nil || !strings.Contains(out, "succeeded") {
+	if out, err := hearth("", "delete", "svc", "--reason", "e2e cleanup"); err != nil || !strings.Contains(out, "succeeded") {
 		t.Fatalf("delete: %v\n%s", err, out)
 	}
 	if _, err := os.Stat(filepath.Join(home, "units.d", "svc.yaml")); !os.IsNotExist(err) {

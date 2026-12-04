@@ -6,7 +6,7 @@
 
 ## 环境
 
-开发、构建、测试都在服务器上进行，仓库位于 `~/workspace/operations`。
+开发、构建、测试都在服务器上进行，仓库位于 `~/workspace/hearth`。
 
 | 工具 | 版本 | 说明 |
 |---|---|---|
@@ -22,7 +22,7 @@
 
 | 命令 | 作用 |
 |---|---|
-| `make build` | 先构建前端（`make web`），再编译 `bin/ops`（`CGO_ENABLED=0`，版本号取自 `git describe`，前端构建内嵌其中） |
+| `make build` | 先构建前端（`make web`），再编译 `bin/hearth`（`CGO_ENABLED=0`，版本号取自 `git describe`，前端构建内嵌其中） |
 | `make build-go` | 只编译 Go 部分，内嵌 `internal/webui/dist` 里现有的内容（只改后端时用） |
 | `make test` | 全部 Go 测试（单元 + Linux 集成测试），默认带 `-race` |
 | `make lint` | `gofmt` 检查 + `go vet` |
@@ -31,12 +31,13 @@
 | `make web-gen` | 从 `api/openapi.yaml` 重新生成 `web/src/api/schema.d.ts` |
 | `make web-check` | 生成的类型是否最新、`vue-tsc` 类型检查、eslint + prettier、像素检查（`pnpm check:px`）、vitest |
 | `make web-fixtures` | 重新生成 `web/src/test/fixtures/schemas.json`（后端实际返回的通用 Schema 与 Provider 信息，前端测试用）；改了 Schema 或模板后运行，`TestFrontendSchemaFixture` 会在它过期时失败 |
-| `make check` | 提交前必须通过：lint、build（含前端）、depcheck、test、web-check。需要不走缓存时用 `make check TESTFLAGS="-race -count=1"` |
+| `make names` | 旧名字检查（`scripts/check-names.sh`，SPEC-0011）：历史文档和保留项之外出现 `Operations`、`ops serve` 之类的命令、`OPS_HOME` 等就失败；例外写在脚本的白名单里 |
+| `make check` | 提交前必须通过：lint、names、build（含前端）、depcheck、test、web-check。需要不走缓存时用 `make check TESTFLAGS="-race -count=1"` |
 | `make mcp-gen` | 从 `api/openapi.yaml` 重新生成 MCP 工具表 `internal/mcp/tools.json`；改了接口后运行，`TestCatalog` 会在它过期时失败 |
-| `make release` | 构建 `dist/ops-linux-amd64`、`dist/ops-darwin-arm64`（macOS 版只做客户端：`ops mcp --url`、CLI）和 `SHA256SUMS` |
-| `make dev` | 编译并以 `OPS_HOME=.dev` 在 `127.0.0.1:7790` 前台运行开发实例，带 `--dev`（Ctrl-C 退出，被托管的进程不会随之退出） |
-| `make install DEST=<目录>` | 把 `bin/ops` 装进运行目录：没有默认目录，拒绝含 `manager.py` 的目录，保留 `ops.prev`，不启停任何东西（见部署指南） |
-| `make clean` | 目前只打印构建产物位置；需要手动删除 `bin/ops`（删除命令待所有者补上） |
+| `make release` | 构建 `dist/hearth-linux-amd64`、`dist/hearth-darwin-arm64`（macOS 版只做客户端：`hearth mcp --url`、CLI）和 `SHA256SUMS` |
+| `make dev` | 编译并以 `HEARTH_HOME=.dev` 在 `127.0.0.1:7790` 前台运行开发实例，带 `--dev`（Ctrl-C 退出，被托管的进程不会随之退出） |
+| `make install DEST=<目录>` | 把 `bin/hearth` 装进运行目录：没有默认目录，拒绝含 `manager.py` 的目录，保留 `hearth.prev`，不启停任何东西（见部署指南） |
+| `make clean` | 目前只打印构建产物位置；需要手动删除 `bin/hearth`（删除命令待所有者补上） |
 
 只跑一部分测试：`go test -race ./internal/provider/process/`；跳过端到端测试：`go test -short ./...`。
 
@@ -44,7 +45,7 @@
 
 | 项 | 值 |
 |---|---|
-| 运行目录（`OPS_HOME`） | 仓库内的 `.dev/`（已被 Git 忽略） |
+| 运行目录（`HEARTH_HOME`） | 仓库内的 `.dev/`（已被 Git 忽略） |
 | 后端监听 | `127.0.0.1:7790` |
 | 前端开发服务器 | `127.0.0.1:5173` |
 
@@ -54,19 +55,19 @@
 
 ```bash
 make build
-OPS_HOME=$PWD/.dev ./bin/ops admin init        # 交互输入口令；同时生成 .dev/cli-token（备用）
+HEARTH_HOME=$PWD/.dev ./bin/hearth admin init        # 交互输入口令；同时生成 .dev/cli-token（备用）
 make dev                                       # 另开一个终端，或后台运行并记下 pid
-OPS_HOME=$PWD/.dev ./bin/ops apply -f some-unit.yaml
-OPS_HOME=$PWD/.dev ./bin/ops start some-unit
-OPS_HOME=$PWD/.dev ./bin/ops status
-OPS_HOME=$PWD/.dev ./bin/ops logs -f some-unit
+HEARTH_HOME=$PWD/.dev ./bin/hearth apply -f some-unit.yaml
+HEARTH_HOME=$PWD/.dev ./bin/hearth start some-unit
+HEARTH_HOME=$PWD/.dev ./bin/hearth status
+HEARTH_HOME=$PWD/.dev ./bin/hearth logs -f some-unit
 ```
 
-**CLI 默认走本机 unix 套接字**（SPEC-0005 3.3）：管理器在 `.dev/run/ops.sock`（权限 0600）上提供同一套 API，同一 uid 的进程连上来就是本机管理员会话（`channel: local`），所以 `./bin/ops status` 之类不需要任何令牌。`.dev/cli-token` 只是备份：设了 `OPS_SERVER` 或 `OPS_TOKEN` 时 CLI 走 HTTP 加令牌（跨机器调试端口转发时用这种方式）。
+**CLI 默认走本机 unix 套接字**（SPEC-0005 3.3）：管理器在 `.dev/run/hearth.sock`（权限 0600）上提供同一套 API，同一 uid 的进程连上来就是本机管理员会话（`channel: local`），所以 `./bin/hearth status` 之类不需要任何令牌。`.dev/cli-token` 只是备份：设了 `HEARTH_SERVER` 或 `HEARTH_TOKEN` 时 CLI 走 HTTP 加令牌（跨机器调试端口转发时用这种方式）。环境变量的旧名字 `OPS_*` 仍然生效（SPEC-0011，见部署指南"从 Operations 改名为 Hearth"）；`run/hearth.sock` 不存在时 CLI 改连旧名字 `run/ops.sock`。
 
 用 curl 调试：
 - 经 TCP 加令牌：`curl -H "Authorization: Bearer $(cat .dev/cli-token)" http://127.0.0.1:7790/api/v1/units`；
-- 经套接字不用令牌：`curl --unix-socket .dev/run/ops.sock http://ops.local/api/v1/units`（`ops.local` 只是占位的主机名）。
+- 经套接字不用令牌：`curl --unix-socket .dev/run/hearth.sock http://hearth.local/api/v1/units`（`hearth.local` 只是占位的主机名）。
 - 事件流：`curl -N -H "Authorization: Bearer ..." http://127.0.0.1:7790/api/v1/events/stream`。
 
 注意：**经 TCP 来的请求永远不算本机**，即使来源是 127.0.0.1 或带了 `X-Forwarded-For`；本机身份只由套接字上的 `SO_PEERCRED` uid 决定。
@@ -76,7 +77,7 @@ OPS_HOME=$PWD/.dev ./bin/ops logs -f some-unit
 开机拉起（`boot.start`）和开机记录不需要真的重启服务器来验证：
 
 - **测试里**：`app.Options.BootID` 注入开机标识，换一个值就是新的一次开机（见 `internal/app/boot_test.go`）。
-- **开发实例上**：管理器以 `ops serve --dev` 启动（`make dev` 已带）时，总览页标题区右侧有"模拟一次开机"，等价于 `POST /api/v1/dev/simulate-boot`。它先用一个停止任务停掉所有正在运行的服务，再开一个新的开机会话（`simulated: true`），提交 `boot.start` 按依赖顺序拉起所有开机自启的服务；之后在"开机记录"页看每个服务的拉起与就绪时间。
+- **开发实例上**：管理器以 `hearth serve --dev` 启动（`make dev` 已带）时，总览页标题区右侧有"模拟一次开机"，等价于 `POST /api/v1/dev/simulate-boot`。它先用一个停止任务停掉所有正在运行的服务，再开一个新的开机会话（`simulated: true`），提交 `boot.start` 按依赖顺序拉起所有开机自启的服务；之后在"开机记录"页看每个服务的拉起与就绪时间。
 - `--dev` 只是命令行开关，没有对应的配置项或环境变量；没有它时接口返回 `unsupported`，按钮也不显示。生产实例的 systemd 单元不带它。
 - 开发实例的 `.dev/config.yaml` 可以把 `boot.settle_timeout` 调短（例如 `60s`），这样有服务起不来时不必等默认的 5 分钟才看到结论。
 
@@ -93,7 +94,7 @@ OPS_HOME=$PWD/.dev ./bin/ops logs -f some-unit
   echo $! > .dev/fake-docker.pid
   ```
 
-  开发实例的 `.dev/config.yaml` 里写 `providers: {docker: {socket: /绝对路径/.dev/docker.sock}}`。演示服务用 `testdata/demo/docker-units.yaml.in`（同样经 `sed` 替换 `@REPO@` 后 `ops apply -f`）。
+  开发实例的 `.dev/config.yaml` 里写 `providers: {docker: {socket: /绝对路径/.dev/docker.sock}}`。演示服务用 `testdata/demo/docker-units.yaml.in`（同样经 `sed` 替换 `@REPO@` 后 `hearth apply -f`）。
 - **控制命令**：`./bin/fake-docker ctl -control .dev/fake-docker.ctl <命令>`，命令有 `list`、`health 名字 healthy|unhealthy|starting|none`、`exit 名字 退出码`、`oom 名字`、`start 名字`、`stop 名字`、`pause` / `unpause 名字`、`policy 名字 no|always|unless-stopped|on-failure`（模拟外部 `docker update`）、`remove 名字` / `restore 名字`、`crashloop 名字 on|off`、`log 名字 文字`、`cut-logs`、`drop-events`、`version 最高 最低`，以及 `create 名字 [--policy 策略] [--state running|exited|created] [--image 镜像]`（出现一个新容器，发出 create 事件）、`rename 旧名 新名`（发出 rename 事件）、`down` / `up`（守护进程拒绝连接 / 恢复，容器状态保留）。`down` 就是"Docker 不可用"，不需要结束进程；按 `.dev/fake-docker.pid` 结束它会丢掉运行时的改动。
 - **演示容器**里除了 `demo-docker-*`（由 `.dev/docker-units.yaml` 纳管），还有两个不纳管的：`inbox-cache`（运行中，重启策略 `unless-stopped`）和 `Inbox-Backup`（已退出，策略 `no`，名字带大写字母，纳管时默认名转小写），首次打开"未纳管"页就不是空的。
 - 演示容器：`demo-docker-web`（运行、`unless-stopped`、发布端口）、`demo-docker-worker`（运行、`no`）、`demo-docker-health`（带健康检查）、`demo-docker-crashy`（反复重启，次数上升）、`demo-docker-done`（退出 0）、`demo-docker-killed`（退出 137）、`demo-docker-oom`（OOM）、`demo-docker-paused`（暂停）、`demo-docker-nolog`（日志驱动 `none`）、`demo-docker-tty`（TTY）；`demo-docker-gone` 故意不存在。每个容器的环境变量、命令行和挂载里都有假密钥 `fake-secret-7f3a9c41-not-a-real-key`，用来证明它不会出现在任何接口、日志、事件或数据库里。
@@ -102,7 +103,7 @@ OPS_HOME=$PWD/.dev ./bin/ops logs -f some-unit
 
 开发和测试都**不碰服务器上的真实 systemd**：不启停、不启用或禁用任何真实单元，不连真实的会话总线或系统总线做控制，不读真实单元的日志。`internal/provider/systemd/systemdtest` 是伪造的 systemd：在私有的 `dbus-daemon`（配置只允许同一用户，监听临时目录里的 socket）上实现 Provider 用到的 Manager、Unit、Service 接口，记录收到的每个方法调用；白名单之外的调用（以及系统级管理器上的任何控制方法）一律拒绝并记为违规，测试里直接失败，这就是 ADR-0015 方法白名单的证明。它同时提供假的 `journalctl` 和 cgroup 文件。
 
-- **Go 测试**：`f := systemdtest.Start(t)` 起用户级和系统级两套总线与管理器（`f.User`、`f.System`），并在同一目录放一个指向测试二进制的 `journalctl` 符号链接，所以测试包的 `TestMain` 要先调 `systemdtest.MaybeJournalctl()`。`f.User.Add(...)` 放单元，`SetState`、`Fail`、`Remove`、`SetBoot`、`Flap` / `FlapStep`、`Log`、`SetLogsFail`、`Down` / `Up`（总线消失与恢复）改状态；`SetJobDelay`、`SetSignalBeforeReply`（job 结束信号先于方法回复）、`SetGC`（像 systemd 一样卸载没人引用的不活动单元）用来制造乱序和循环；`Calls()` / `Violations()` 用来断言。需要组装好的管理器时用 `systemdtest.StartIn(t, 用户单元目录)`。测试进程拨号默认总线会直接 panic，端到端测试再带 `OPS_TEST_FORBID_DEFAULT_SYSTEMD=1`。
+- **Go 测试**：`f := systemdtest.Start(t)` 起用户级和系统级两套总线与管理器（`f.User`、`f.System`），并在同一目录放一个指向测试二进制的 `journalctl` 符号链接，所以测试包的 `TestMain` 要先调 `systemdtest.MaybeJournalctl()`。`f.User.Add(...)` 放单元，`SetState`、`Fail`、`Remove`、`SetBoot`、`Flap` / `FlapStep`、`Log`、`SetLogsFail`、`Down` / `Up`（总线消失与恢复）改状态；`SetJobDelay`、`SetSignalBeforeReply`（job 结束信号先于方法回复）、`SetGC`（像 systemd 一样卸载没人引用的不活动单元）用来制造乱序和循环；`Calls()` / `Violations()` 用来断言。需要组装好的管理器时用 `systemdtest.StartIn(t, 用户单元目录)`。测试进程拨号默认总线会直接 panic，端到端测试再带 `HEARTH_TEST_FORBID_DEFAULT_SYSTEMD=1`。
 - **开发实例**：`make fake-systemd` 编译 `bin/fake-systemd` 并在前台运行；后台运行并记下 pid：
 
   ```bash
@@ -125,7 +126,7 @@ OPS_HOME=$PWD/.dev ./bin/ops logs -f some-unit
       systemd_run: /绝对路径/.dev/fake-systemd/fake-systemctl
   ```
 
-  演示服务用 `testdata/demo/systemd-units.yaml.in`（经 `sed` 替换 `@REPO@` 后 `ops apply -f`）。**先改配置、再启动开发实例**：没有这几行时开发实例会去连真实的会话总线（只读，但不应该）。
+  演示服务用 `testdata/demo/systemd-units.yaml.in`（经 `sed` 替换 `@REPO@` 后 `hearth apply -f`）。**先改配置、再启动开发实例**：没有这几行时开发实例会去连真实的会话总线（只读，但不应该）。
 - **控制命令**：`./bin/fake-systemd ctl -dir .dev/fake-systemd <命令>`。单元名默认指用户级单元，`system:名字` 指系统级单元。命令有 `list`、`create 名字 [--state active|inactive|failed] [--boot enabled|disabled] [--restart 策略] [--exec "命令 参数"] [--fragment 路径]`（出现一个新单元，发出 `UnitNew`）、`remove 名字`（单元文件被删除，之后是"单元不存在"）、`state 名字 active|inactive|failed|activating|deactivating`（模拟在面板外 `systemctl` 操作）、`fail 名字 [退出码]`、`fail-start 名字`（下一次启动的 job 失败）、`flap 名字 on|off`（反复重启，`NRestarts` 上升）、`boot 名字 enabled|disabled`（在面板外启用或禁用）、`bus user|system down|up`（总线消失 / 恢复，单元状态保留）、`log 名字 [优先级] 文字`、`logs-fail user|system off|error|permission|hint`（假 journalctl 失败、无权限，或像没有 adm 组的用户读系统日志那样只给提示）、`calls`（收到的调用次数和违规）、`fail-starts 名字 on|off`（每次启动的 job 都失败，用来看门狗的"再启动一次"仍然失败）。看门狗和自动恢复定时器在伪造的 systemd 上的演示步骤见 `docs/specs/0005-m3-systemd.md` 第 4 节；`cat .dev/fake-systemd/restore.calls` 可以看到面板请求过哪些定时器。
 - **演示单元**：用户级 `demo-sysd-web`（运行、已启用、`Restart=always`、有错误日志）、`demo-sysd-worker`（停止、未启用）、`demo-sysd-failed`（失败，退出码 2）、`demo-sysd-flappy`（反复重启）、`demo-sysd-gone`（单元文件不存在，Spec 指向 `demo-sysd-missing.service`）；系统级 `cron.service`、`demo-system-nginx.service`（只读，日志没有权限）。另有跨 Provider 依赖的示例 `demo-dep-api`（process 服务，依赖 `local/systemd/demo-sysd-worker`，自动修复打开）：后台任务停着时它显示"等待依赖"，启动后台任务后它被自动拉起；启动它时勾"带上依赖"会先启动后台任务。不纳管的 `inbox-notes.service`、`Inbox-Backup.service`、模板 `inbox-tunnel@.service` 的实例 `inbox-tunnel@home.service` 出现在收件箱；`dbus.service`、`gnome-keyring-daemon.service` 的单元文件在 `/usr/lib/systemd/user/`，不出现。每个单元的环境变量里有假密钥 `fake-secret-5d2e8b17-not-a-real-key`，伪造的 systemd 从不把它返回给 Provider。
 - 需要在真实 systemd 上核对时，只能用临时的 `opstest-*.service`（内容为 sleep 循环），每次先经所有者批准，用完删除（SPEC-0005 第 5 节）。
@@ -171,7 +172,7 @@ OPS_HOME=$PWD/.dev ./bin/ops logs -f some-unit
 
 - `testdata/host/<套>/`：`proc/`、`sys/` 和 `statfs`（各挂载点的大小，代替 `statfs(2)`）。`owner` 是所有者服务器的结构（4 核、15 GiB、Intel 集成显卡 + GTX 1050、`AC` 与 `BAT0`、coretemp/nvme/acpitz），MAC、序列号、UUID、主机名、ZeroTier 与网桥的编号、带用户名的挂载路径都换成了占位值；`cloud` 是没有 GPU、没有电池、没有压力指标的云主机；`nvidia2` 两块 NVIDIA 卡；`amd` 一块带 `gpu_busy_percent` 的 AMD 卡；`intel` 只有 Intel 集成显卡。
 - `testdata/host/fake-nvidia-smi`：伪造的 `nvidia-smi`，模式 `ok`（GTX 1050）、`two`（再加一块 RTX 3090）、`driver_error`（和真的一样打印驱动错误并以 9 退出）、`stuck`（不输出、挂住）、`none`（装了驱动但没有卡：打印 `No devices were found`、以 6 退出，和真的一样；面板把它当作没有 GPU，不是驱动出错）。模式取 `$FAKE_NVIDIA_SMI_MODE`，否则读与它同路径的 `.mode` 文件，每输出一行前重读，运行中可以切换；`.temp` 改第一块卡的温度，`.apps` 是 `--query-compute-apps` 的输出。
-- **Go 测试**：`internal/host` 直接用夹具和复制出来的伪造脚本；起整个面板的测试（`internal/api`、`internal/app`、`internal/mcp`、`cmd/ops` 端到端）都把 `host` 指向 `cloud` 夹具和一个不存在的 `nvidia-smi`。测试二进制里（`testing.Testing()`）或设了 `OPS_TEST_FORBID_DEFAULT_NVIDIA_SMI=1` 时，要用 PATH 上的 `nvidia-smi` 会直接 panic。
+- **Go 测试**：`internal/host` 直接用夹具和复制出来的伪造脚本；起整个面板的测试（`internal/api`、`internal/app`、`internal/mcp`、`cmd/hearth` 端到端）都把 `host` 指向 `cloud` 夹具和一个不存在的 `nvidia-smi`。测试二进制里（`testing.Testing()`）或设了 `HEARTH_TEST_FORBID_DEFAULT_NVIDIA_SMI=1` 时，要用 PATH 上的 `nvidia-smi` 会直接 panic。
 - **开发实例**：`cmd/fake-host` 把一套夹具复制到 `.dev/fake-host/root` 并每 5 秒推动计数器（CPU、磁盘、网络有变化的速率，否则 CPU 永远是"采集中"），同时放一份伪造的 `nvidia-smi`。`make fake-host SET=owner` 前台运行；后台运行并记下 pid：
 
   ```bash
@@ -184,10 +185,10 @@ OPS_HOME=$PWD/.dev ./bin/ops logs -f some-unit
 
   ```yaml
   host:
-    proc_root: /home/you/workspace/operations/.dev/fake-host/root/proc
-    sys_root: /home/you/workspace/operations/.dev/fake-host/root/sys
-    statfs_file: /home/you/workspace/operations/.dev/fake-host/root/statfs
-    nvidia_smi: /home/you/workspace/operations/.dev/fake-host/nvidia-smi
+    proc_root: /home/you/workspace/hearth/.dev/fake-host/root/proc
+    sys_root: /home/you/workspace/hearth/.dev/fake-host/root/sys
+    statfs_file: /home/you/workspace/hearth/.dev/fake-host/root/statfs
+    nvidia_smi: /home/you/workspace/hearth/.dev/fake-host/nvidia-smi
   ```
 
   浏览器验收时逐个切换（每条命令后刷新资源页；换套夹具后先 `.dev/restart-dev.sh`）：
@@ -208,12 +209,12 @@ OPS_HOME=$PWD/.dev ./bin/ops logs -f some-unit
 
   切换状态（`./bin/fake-host ctl -dir .dev/fake-host <命令>`）：`set owner|cloud|nvidia2|amd|intel` 换一套夹具（GPU 在面板启动时探测，换套后重启开发实例）；`gpu ok|two|driver_error|stuck|none`（`set` 会按夹具自动选：`owner` 为 `ok`、`nvidia2` 为 `two`、其余为 `none`）、`gpu-temp 90`（`gpu_overheat`）；`power battery|low|ac`（`power_on_battery`、电量低）；`mem 4`（可用内存 4%，`host_memory_low`）、`cpu 99`（`host_cpu_saturated`），`auto` 恢复随机。也可以不用 `fake-host`，把 `host` 直接指向 `testdata/host/<套>` 的静态夹具（数值不动，速率为 0、CPU 一直"采集中"）。
 
-### 外部哨兵（`ops sentinel`）
+### 外部哨兵（`hearth sentinel`）
 
 - **演示 AI 代理与审批**（SPEC-0007）：`testdata/demo/approvals-demo.sh` 经开发实例自己的套接字和 HTTP 地址工作。`agent [名字] [模板]` 以本机管理员身份建一个代理（默认 `demo-ai`、"AI 运维"档位），长期凭证存到 `.dev/<名字>.credential`（0600）；`session [名字]` 用它换一个会话凭证；`delegate [名字]` 以本机管理员身份委托出一个会话（主体链 `user → agent → session`）；`ask <服务 ID> [理由] [名字]` 以代理的身份先 `dry_run` 再带 `plan_id` 申请停止，得到一张待审批单；`reject <审批单 ID> <理由>` 以本机管理员身份拒绝。审批提醒发到 `fake-notify`（开发实例的 `notify.yaml` 没有 `approval` 路由，按默认发 `qq`），`curl -s http://127.0.0.1:7791/` 能看到"🛂 待审批"和审批页链接。审批单的过期时间在 `.dev/config.yaml` 的 `approvals.expiry` 里调（最短 5 分钟），要演示"已过期"就先调成 `5m` 申请一张、等它过期，再调回去。顶栏的"自动化"状态灯可以暂停和恢复；用 `demo-ai` 暂停：`curl -H "Authorization: Bearer $(testdata/demo/approvals-demo.sh session)" -X POST http://127.0.0.1:7790/api/v1/automation/pause`。诊断：`curl -H "Authorization: Bearer $(testdata/demo/approvals-demo.sh session)" http://127.0.0.1:7790/api/v1/units/local/process/demo-web/diagnosis`。
 
 - **演示自动处置**（SPEC-0007 第四批）：开发实例的 `.dev/notify.yaml` 里有三条开启的演示手册：`demo-docker-web-restart`（`unit_down` → 重启 `local/docker/demo-docker-web`，先等 30 秒）、`demo-unhealthy-restart`（`unit_unhealthy` → 重启 `demo-unhealthy` 一次，它重启后仍不健康，演示"用完次数仍未恢复"）、`demo-broken-restart`（`unit_down` → 重启 `demo-broken`，启动失败，演示"动作失败"）。让 Docker 演示服务"挂掉"：`./bin/fake-docker ctl -control .dev/fake-docker.ctl stop demo-docker-web`，约 2 分钟后告警触发，再 30 秒自动重启，告警恢复；告警详情的时间线和 `curl -s http://127.0.0.1:7791/` 里都能看到。
-- **在开发实例上试 `ops mcp`**：本机模式 `OPS_HOME=$PWD/.dev ./bin/ops mcp --agent demo-ai`（需要先用演示脚本建好代理），远程模式 `./bin/ops mcp --url http://127.0.0.1:7790 --credential-file .dev/demo-ai.credential`（开发地址是本机，允许 `http://`）。在终端里手写一行 JSON-RPC 就能看到回答，例如 `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`。配置给 AI 用时见 [接入 AI](ai.md)。**开发和测试从不连真实的大模型。**
+- **在开发实例上试 `hearth mcp`**：本机模式 `HEARTH_HOME=$PWD/.dev ./bin/hearth mcp --agent demo-ai`（需要先用演示脚本建好代理），远程模式 `./bin/hearth mcp --url http://127.0.0.1:7790 --credential-file .dev/demo-ai.credential`（开发地址是本机，允许 `http://`）。在终端里手写一行 JSON-RPC 就能看到回答，例如 `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`。配置给 AI 用时见 [接入 AI](ai.md)。**开发和测试从不连真实的大模型。**
 
 哨兵只在开发环境里测试，**不登录 VPS、不在 VPS 上做任何事**。`internal/sentinel` 的测试用本地的假健康接口和假 Bark / Server酱 / SMTP 接收端加手动时钟，覆盖"连续 3 次失败才通知、失联期间每 30 分钟提醒、恢复时附时长、启动自检"。需要手动看效果时，在 `.dev/sentinel/` 下写一份配置，健康地址指向开发实例、渠道指向 `fake-notify`：
 
@@ -225,7 +226,7 @@ channels:
   - {name: bark, type: bark, url: "http://127.0.0.1:7791/bark", secret_ref: bark_key}
 ```
 
-`.dev/sentinel/secrets.yaml`（0600）写 `bark_key: dev-fake-bark-key`，然后 `./bin/ops sentinel --config .dev/sentinel/config.yaml --secrets .dev/sentinel/secrets.yaml --check`；去掉 `--check` 就在前台运行，停掉开发实例几次检查后，`curl -s http://127.0.0.1:7791/` 里会出现"服务器失联"。
+`.dev/sentinel/secrets.yaml`（0600）写 `bark_key: dev-fake-bark-key`，然后 `./bin/hearth sentinel --config .dev/sentinel/config.yaml --secrets .dev/sentinel/secrets.yaml --check`；去掉 `--check` 就在前台运行，停掉开发实例几次检查后，`curl -s http://127.0.0.1:7791/` 里会出现"服务器失联"。
 
 ### 对真实 Docker 只做只读核对
 
@@ -244,7 +245,7 @@ channels:
 
 | 规则 | 原因 |
 |---|---|
-| 不读写 `~/Operations` | 那是线上运行目录，里面有正在使用的配置和密钥 |
+| 不读写 `~/Hearth`（原 `~/Operations.v2`）和 `~/Operations`（旧管理器） | 那是线上运行目录，里面有正在使用的配置和密钥 |
 | 不使用端口 7777、7778 | 7777 是线上面板，7778 留给迁移时的并行实例 |
 | 不用 `pkill`、`killall` 等按名字杀进程 | 线上的管理器和 frpc 会被一起杀掉 |
 | 不碰 frpc 及其配置 | SSH 和面板都经 frp 对外，frp 一断就失联 |
@@ -259,11 +260,11 @@ channels:
 
 ## 目录结构与各包职责
 
-依赖方向：`cmd/ops` → `internal/app` → 应用层（`jobs`、`reconcile`、`boot`、`alert`、`policy`、`registry`）→ `core` ← 扩展点实现。`make depcheck` 强制检查。
+依赖方向：`cmd/hearth` → `internal/app` → 应用层（`jobs`、`reconcile`、`boot`、`alert`、`policy`、`registry`）→ `core` ← 扩展点实现。`make depcheck` 强制检查。
 
 | 包 | 职责 |
 |---|---|
-| `cmd/ops` | 唯一入口：`serve`、`admin`、`import-legacy`、`sentinel`（外部哨兵）、`version`，以及 API 客户端命令 `status`、`start`、`stop`、`restart`、`logs`、`apply`、`delete`、`token` |
+| `cmd/hearth` | 唯一入口：`serve`、`admin`、`import-legacy`、`sentinel`（外部哨兵）、`version`，以及 API 客户端命令 `status`、`start`、`stop`、`restart`、`logs`、`apply`、`delete`、`token` |
 | `internal/core` | 领域模型（UnitID、Unit/Spec、Phase/Health/Intent/Sync 与 `ComputeSync`、Capability、Event、Job、Principal、错误码、时钟）、依赖图算法、全部扩展点接口和泛型注册表 `Registry[T]`。不导入仓库内任何其它包 |
 | `internal/app` | 组装层：创建所有注册表和存储、检测开机会话、装配 Unit 表、Job 引擎、调和器、健康检查调度器、认证服务、资源采样和 HTTP 接口，`Run` 启动后台循环并在就绪后开始监听 |
 | `internal/api` | HTTP 层：`/api/v1` 路由与中间件、统一错误、SSE、静态前端托管；与 `api/openapi.yaml` 一一对应 |
@@ -271,12 +272,12 @@ channels:
 | `internal/stats` | 资源统计环形缓冲；磁盘使用率采样（`statfs`） |
 | `internal/alert` | 告警（SPEC-0006）：内置规则、生命周期与持久化、抑制与静默、路由、重试、10 秒合并、夜间免打扰与汇总、开机报告；单一循环处理事件、定时与 API 操作 |
 | `internal/notify` | 通知渠道（`qq`、`bark`、`serverchan`、`webhook`）与 `secrets.yaml` 读取；错误里不出现密钥 |
-| `internal/sentinel` | 外部哨兵（`ops sentinel`）：健康检查、失联与恢复通知，只用邮件 / Bark / Server酱 |
+| `internal/sentinel` | 外部哨兵（`hearth sentinel`）：健康检查、失联与恢复通知，只用邮件 / Bark / Server酱 |
 | `cmd/fake-notify` | 开发用的伪造通知接收端（见上文） |
 | `internal/client` | CLI 使用的 API 客户端（含 SSE 读取） |
 | `internal/legacy` | 旧 `services.d/*.json` 到 Unit Spec 的转换 |
 | `internal/webui` | 内嵌的前端构建（`internal/webui/dist`）与占位页 |
-| `internal/config` | `config.yaml` + `OPS_*` 环境变量；所有路径由 `OPS_HOME` 推导 |
+| `internal/config` | `config.yaml` + `OPS_*` 环境变量；所有路径由 `HEARTH_HOME` 推导 |
 | `internal/registry` | Unit 表（Spec + Status + 能力，计算 `sync`，发布状态事件）和语义校验器 |
 | `internal/reconcile` | 调和器：同步 Spec 与观测，定时全量核对，提交自动修复和健康重启的 Job |
 | `internal/jobs` | Job 引擎：计划（拓扑分层）、策略、幂等、单 Unit 互斥、执行、落库、审计 |
@@ -314,10 +315,10 @@ channels:
 
 | 想知道 | 看哪里 |
 |---|---|
-| 进程的 pid、启动时间、重启次数、上次退出 | `$OPS_HOME/run/<name>.json` |
-| 进程输出 | `$OPS_HOME/logs/<name>.log`（轮转副本 `.1`、`.2`…） |
-| 管理器在做什么 | `ops serve` 的标准错误（`OPS_LOG_LEVEL=debug` 更详细）；状态变化都有 `unit phase`、`unit health`、`job started/finished` 日志 |
-| 历史事件、Job、审计 | `$OPS_HOME/data/ops.db`：`sqlite3 .dev/data/ops.db 'select id,type,unit,data from events order by id desc limit 20'` |
+| 进程的 pid、启动时间、重启次数、上次退出 | `$HEARTH_HOME/run/<name>.json` |
+| 进程输出 | `$HEARTH_HOME/logs/<name>.log`（轮转副本 `.1`、`.2`…） |
+| 管理器在做什么 | `hearth serve` 的标准错误（`HEARTH_LOG_LEVEL=debug` 更详细）；状态变化都有 `unit phase`、`unit health`、`job started/finished` 日志 |
+| 历史事件、Job、审计 | `$HEARTH_HOME/data/ops.db`：`sqlite3 .dev/data/ops.db 'select id,type,unit,data from events order by id desc limit 20'` |
 | 进程树 | `ps -o pid,pgid,sid,stat,args -g <pgid>`（每个服务自成会话，pgid = sid = 主进程 pid） |
 
 只结束自己启动、记录了 pid 的进程：按运行记录里的 pgid 结束整组，绝不按名字。管理器退出（包括 `kill -9`）不会结束服务，这是有意的；开发实例的服务要用 Job 停掉，或按运行记录里的 pgid 手动清理。
@@ -455,11 +456,11 @@ make build
 sed "s#@REPO@#$PWD#g" testdata/demo/units.yaml.in > .dev/demo-units.yaml
 mkdir -p -m 700 .dev/groups.d && cp testdata/demo/groups.d/*.yaml .dev/groups.d/
 touch .dev/demo-healthy
-OPS_HOME=$PWD/.dev OPS_LISTEN=127.0.0.1:7790 ./bin/ops serve --dev &   # 记下 $!
-OPS_HOME=$PWD/.dev ./bin/ops apply -f .dev/demo-units.yaml
-sleep 5 && OPS_HOME=$PWD/.dev ./bin/ops stop demo-paused --reason demo
+HEARTH_HOME=$PWD/.dev HEARTH_LISTEN=127.0.0.1:7790 ./bin/hearth serve --dev &   # 记下 $!
+HEARTH_HOME=$PWD/.dev ./bin/hearth apply -f .dev/demo-units.yaml
+sleep 5 && HEARTH_HOME=$PWD/.dev ./bin/hearth stop demo-paused --reason demo
 ```
 
 演示数据还包括分组（`testdata/demo/groups.d/`，复制到 `.dev/groups.d/`）和用于批量、开机的服务：`demo-db` → `demo-api` → `demo-front` 依赖链、永远起不来的 `demo-broken` 及依赖它的 `demo-needs-broken`（`auto_repair: false`，所以开机记录和批量结果里看得到"已跳过"）、受保护的 `demo-guarded`。
 
-得到：`demo-web` 正常（带两个 `links`）、`demo-slow` 约 20 秒后才就绪（`start_period: 40s`，期间显示"启动中"，重启可再看一次）、`demo-crashy` 反复崩溃（进行中/等待重试）、`demo-paused` 手动暂停、`demo-once` 一次性任务已完成、`demo-unhealthy` 健康检查失败（应开未开）、`demo-down` 应开未开（`auto_repair: false`，可用"全部启动"）。结束时用 `ops delete` 删除这些 Unit（会先停止进程），再按记下的 pid 结束管理器。
+得到：`demo-web` 正常（带两个 `links`）、`demo-slow` 约 20 秒后才就绪（`start_period: 40s`，期间显示"启动中"，重启可再看一次）、`demo-crashy` 反复崩溃（进行中/等待重试）、`demo-paused` 手动暂停、`demo-once` 一次性任务已完成、`demo-unhealthy` 健康检查失败（应开未开）、`demo-down` 应开未开（`auto_repair: false`，可用"全部启动"）。结束时用 `hearth delete` 删除这些 Unit（会先停止进程），再按记下的 pid 结束管理器。
