@@ -237,7 +237,9 @@ func New(ctx context.Context, cfg config.Config, opts Options) (_ *App, err erro
 		Usage: a.Usage, Automation: a.Automation})
 	a.Policy, _ = a.Policies.Get(policy.BuiltinName)
 	a.Auth, err = auth.New(auth.Options{Store: a.State, Clock: opts.Clock, Logger: opts.Logger,
-		SessionTTL: cfg.Auth.SessionTTL.D(), Params: opts.PasswordParams, LockoutDuration: opts.LoginLockout})
+		SessionTTL: cfg.Auth.SessionTTL.D(), Params: opts.PasswordParams, LockoutDuration: opts.LoginLockout,
+		Login: auth.LoginLimits{Rate: cfg.HTTP.Limits.LoginRate, Burst: cfg.HTTP.Limits.LoginBurst,
+			GlobalRate: cfg.HTTP.Limits.LoginGlobalRate, Concurrency: cfg.HTTP.Limits.LoginConcurrency}})
 	if err != nil {
 		return nil, err
 	}
@@ -516,10 +518,14 @@ func (a *App) Run(ctx context.Context) error {
 		}
 	}
 	a.writeManagerState("running")
-	wg.Add(10)
+	wg.Add(11)
 	go func() {
 		defer wg.Done()
 		a.Stats.Run(ctx)
+	}()
+	go func() {
+		defer wg.Done()
+		a.API.RunAdmissionLog(ctx)
 	}()
 	go func() {
 		defer wg.Done()

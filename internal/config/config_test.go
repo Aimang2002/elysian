@@ -27,6 +27,11 @@ func TestDefaults(t *testing.T) {
 	if !c.ProviderEnabled("process") {
 		t.Fatal("process should be enabled by default")
 	}
+	// SPEC-0013: a fresh instance is protected without any setting.
+	want := LimitsConfig{LoginRate: 2, LoginBurst: 10, LoginGlobalRate: 10, Unauthenticated: 32, StreamsPerPrincipal: 8, StreamsTotal: 64}
+	if c.HTTP.Limits != want {
+		t.Fatalf("limits %+v, want %+v", c.HTTP.Limits, want)
+	}
 }
 
 func TestFileAndEnvOverrides(t *testing.T) {
@@ -77,6 +82,9 @@ func TestInvalid(t *testing.T) {
 		"short audit":         "retention: {audit: 719h}\n",
 		"bad period":          "retention: {events: 3w}\n",
 		"negative period":     "retention: {audit: -40d}\n",
+		"zero login rate":     "http: {limits: {login_rate: 0}}\n",
+		"zero streams":        "http: {limits: {streams_total: 0}}\n",
+		"negative login cpus": "http: {limits: {login_concurrency: -1}}\n",
 	}
 	for name, content := range cases {
 		home := t.TempDir()

@@ -33,6 +33,9 @@ type Options struct {
 	LockoutThreshold int
 	LockoutWindow    time.Duration
 	LockoutDuration  time.Duration
+	// Login bounds the password checks (SPEC-0013 A1); zero fields take
+	// the defaults (2/s and 10 per source, 10/s in all, half the cores).
+	Login LoginLimits
 }
 
 // TokenPrefix starts the pre-M3 API tokens, which stay valid until they
@@ -43,6 +46,7 @@ const TokenPrefix = "opst_"
 type Service struct {
 	opts      Options
 	limiter   *Limiter
+	gate      *loginGate
 	dummyHash string
 }
 
@@ -75,7 +79,8 @@ func New(opts Options) (*Service, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Service{opts: opts, limiter: NewLimiter(opts.Clock, opts.LockoutThreshold, opts.LockoutWindow, opts.LockoutDuration), dummyHash: dummy}, nil
+	return &Service{opts: opts, limiter: NewLimiter(opts.Clock, opts.LockoutThreshold, opts.LockoutWindow, opts.LockoutDuration),
+		gate: newLoginGate(opts.Clock, opts.Login), dummyHash: dummy}, nil
 }
 
 var usernameRe = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
@@ -159,20 +164,30 @@ func (s *Service) SetPassword(ctx context.Context, username, password string) er
 var errBadLogin = core.NewError(core.CodeUnauthenticated, "invalid username or password").
 	WithHint("check the credentials; repeated failures lock this client address for 5 minutes")
 
-// CheckPassword verifies credentials, applying the per-source lockout. It
-// returns locked=true when this failure locked the source.
+// CheckPassword verifies credentials, applying the per-source lockout and
+// the login limits (SPEC-0013 A1): a check beyond them fails with
+// rate_limited at once, without hashing and without counting as a failure.
+// It returns locked=true when this failure locked the source.
 func (s *Service) CheckPassword(ctx context.Context, username, password, source string) (*core.User, bool, error) {
 	if until, locked := s.limiter.Locked(source); locked {
 		return nil, false, lockedError(until, s.opts.Clock.Now())
+	}
+	// An unknown username costs the same check as a known one (the dummy
+	// hash), so neither the limits nor the time tell whether it exists.
+	done, gerr := s.gate.enter(source)
+	if gerr != nil {
+		return nil, false, gerr
 	}
 	u, err := s.opts.Store.GetUserByName(ctx, username)
 	hash := s.dummyHash
 	if err == nil {
 		hash = u.PasswordHash
 	} else if !core.IsCode(err, core.CodeNotFound) {
+		done()
 		return nil, false, err
 	}
 	ok, verr := VerifyPassword(password, hash)
+	done()
 	if err != nil || verr != nil || !ok || u.Disabled {
 		until, locked := s.limiter.Fail(source)
 		if locked {
@@ -181,8 +196,13 @@ func (s *Service) CheckPassword(ctx context.Context, username, password, source 
 		return nil, false, errBadLogin
 	}
 	s.limiter.Reset(source)
+	s.gate.succeeded(source)
 	return u, false, nil
 }
+
+// TakeLoginRefusals returns how many password checks the login limits
+// refused since the last call (logged as one line, not one per attempt).
+func (s *Service) TakeLoginRefusals() int { return s.gate.takeRefused() }
 
 func lockedError(until, now time.Time) *core.Error {
 	secs := int(until.Sub(now).Seconds()) + 1

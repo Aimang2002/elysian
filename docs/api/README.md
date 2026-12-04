@@ -55,6 +55,10 @@
 - 程序：`Authorization: Bearer <令牌>`，不需要 CSRF 令牌。令牌形如 `opst_...`，只在创建时返回一次，库里只存哈希。
 - 登录失败按来源地址计数：5 次失败后该地址锁定 5 分钟（`429 login_locked`，带 `Retry-After`）。来源地址默认取 TCP 对端地址；只有配置 `http.trusted_proxies` 列出的代理转发来的请求才使用 `X-Forwarded-For`。
 - 登录接口不会把磁盘写满（SPEC-0012）：请求体最多 8 KiB，超出返回 `413 payload_too_large`，不写审计和事件；审计主体名和 `auth.failed` 事件里的用户名只有合法时才原样写，否则写 `<invalid len=N>`（N 是字节数）；地址被锁定后的尝试只在内存里计数，锁定结束（或这个地址登录成功）时补写一条 `auth.failed` 事件和一条审计（结果 `suppressed`），带 `suppressed: N`。
+- 防冲击写在面板里（SPEC-0013），前面有没有代理都一样，`config.yaml` 的 `http.limits` 只能放宽：
+  - 口令校验（登录、改自己的口令）每个地址每秒 2 次、突发 10 次；所有地址合计每秒 10 次（登录成功过的地址不占这个名额）；同时进行的校验不超过 CPU 核数的一半（至少 1）。超出直接返回 `429 rate_limited`，带 `Retry-After` 和 `details.retry_after_seconds`，不排队、不做校验、不算失败次数、不写审计和事件，面板每 30 秒在日志里记一条被拒次数。不存在的用户名也做一次同样成本的校验。
+  - 没有有效凭证的请求（包括网页文件和带了无效凭证的请求）全局同时最多 32 个，超出直接返回 `503 unavailable`（带 `Retry-After`），每分钟记一条日志。带有效会话或令牌的请求、本机套接字不计入。
+  - 事件流和日志跟随每个主体最多 8 条、全局最多 64 条，超出返回 `429 rate_limited`（`details.scope` 为 `principal` 或 `total`），断开后名额立即释放。
 
 ### 实时事件（SSE）
 
@@ -171,12 +175,12 @@
 | `confirmation_required` | 428 | 操作受保护服务需要 `confirm` |
 | `csrf_token_invalid` | 403 | Cookie 认证的写请求缺少或带错 `X-CSRF-Token` |
 | `login_locked` | 429 | 登录失败过多，暂时锁定 |
-| `rate_limited` | 429 | 请求过于频繁 |
+| `rate_limited` | 429 | 请求过于频繁；口令校验超过登录限速（`details.retry_after_seconds`），或长连接超过上限（`details.scope` 为 `principal` 或 `total`，`details.limit`）（SPEC-0013） |
 | `payload_too_large` | 413 | 请求体超过上限 |
 | `unsupported` | 501 | 该 Unit 的 Provider 不支持此能力（如没有日志） |
 | `provider_unavailable` | 503 | Provider 不可用 |
 | `timeout` | 504 | 超时 |
-| `unavailable` | 503 | 管理器尚未就绪或正在关闭 |
+| `unavailable` | 503 | 管理器尚未就绪或正在关闭；或者同时进行的未认证请求已满（SPEC-0013，带 Retry-After） |
 | `internal` | 500 | 内部错误 |
 
 每个错误都带 `hint`，说明下一步可以怎么做。

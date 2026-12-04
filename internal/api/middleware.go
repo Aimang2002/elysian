@@ -28,9 +28,15 @@ type reqInfo struct {
 	session   *core.Session
 	sessionID string // the session cookie value (needed to derive CSRF)
 	viaCookie bool
+	// authErr is why the request's credential was refused (nil without
+	// one); badCookie: it was a session cookie, which is cleared.
+	authErr   error
+	badCookie bool
 	errCode   core.Code
 	decision  core.Effect // route-level policy decision
 	audit     *auditRecord
+	// execOK caches whether the principal holds units:exec (B1).
+	execOK *bool
 }
 
 type infoKey struct{}
@@ -193,51 +199,103 @@ const (
 	csrfHeader    = "X-CSRF-Token"
 )
 
+// resolveCredentials authenticates the request's credential once, for
+// every path (API and frontend), into info: the principal, or authErr when
+// the credential was refused.
+func (s *Server) resolveCredentials(r *http.Request, info *reqInfo) {
+	if isLocal(r) && r.Header.Get("Authorization") == "" {
+		// The local channel: the peer's uid was checked by
+		// LocalHandler. No cookies, so no CSRF. A request that brings a
+		// credential (an agent session of `hearth mcp`) is that
+		// credential's principal instead (its source stays local).
+		p, err := s.d.Auth.LocalAdmin(r.Context())
+		if err != nil {
+			info.authErr = err
+		} else {
+			info.principal = p
+		}
+		return
+	}
+	if h := r.Header.Get("Authorization"); h != "" {
+		tok, ok := strings.CutPrefix(h, "Bearer ")
+		p, err := s.d.Auth.AuthenticateToken(r.Context(), strings.TrimSpace(tok), info.clientIP)
+		switch {
+		case err != nil:
+			info.authErr = err
+		case !ok:
+			info.authErr = core.NewError(core.CodeUnauthenticated, "unsupported Authorization scheme")
+		default:
+			info.principal = p
+		}
+	} else if c, err := r.Cookie(sessionCookie); err == nil && c.Value != "" {
+		p, sess, err := s.d.Auth.AuthenticateSession(r.Context(), c.Value)
+		if err != nil {
+			info.authErr, info.badCookie = err, true
+		} else {
+			info.principal, info.session, info.sessionID, info.viaCookie = p, sess, c.Value, true
+		}
+	}
+}
+
+// withAdmission resolves the credentials and bounds the requests without
+// valid ones (SPEC-0013 A2): at most http.limits.unauthenticated of them
+// are in progress at a time, all clients together; one more is answered
+// 503 at once. Requests with a valid session or token, and the local
+// socket, are never counted, so a person who is logged in keeps working
+// during a flood. The refusals are logged as one line a minute.
+func (s *Server) withAdmission(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		info := infoFrom(r.Context())
+		s.resolveCredentials(r, info)
+		if info.principal.IsZero() && !isLocal(r) {
+			select {
+			case s.unauth <- struct{}{}:
+				defer func() { <-s.unauth }()
+			default:
+				s.unauthRefused.Add(1)
+				e := core.NewError(core.CodeUnavailable, "too many requests without credentials in progress").
+					WithHint("retry in a moment; requests of a logged-in session are not limited").
+					WithDetail("retry_after_seconds", 1)
+				info.errCode = e.Code
+				w.Header().Set("Retry-After", "1")
+				writeJSON(w, http.StatusServiceUnavailable, errorBody{Error: e})
+				return
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// RunAdmissionLog logs, once a minute, how many requests without
+// credentials were refused (SPEC-0013 A2), until ctx is done.
+func (s *Server) RunAdmissionLog(ctx context.Context) {
+	t := s.d.Clock.NewTicker(time.Minute)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C():
+			if n := s.unauthRefused.Swap(0); n > 0 {
+				s.log.Warn("requests without credentials refused: too many in progress", "count", n,
+					"limit", cap(s.unauth))
+			}
+		}
+	}
+}
+
+// authenticate applies the credentials withAdmission resolved to a route:
+// a refused credential fails a non-public route; a public route goes on
+// without a principal.
 func (s *Server) authenticate(rt *route, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		info := infoFrom(r.Context())
-		if isLocal(r) && r.Header.Get("Authorization") == "" {
-			// The local channel: the peer's uid was checked by
-			// LocalHandler. No cookies, so no CSRF. A request that brings
-			// a credential (an agent session of `hearth mcp`) is that
-			// credential's principal instead (its source stays local).
-			p, err := s.d.Auth.LocalAdmin(r.Context())
-			if err != nil {
-				if !rt.public {
-					s.writeError(w, r, err)
-					return
-				}
-			} else {
-				info.principal = p
-			}
-			next.ServeHTTP(w, r)
-			return
+		if info.badCookie {
+			s.clearCookies(w)
 		}
-		if h := r.Header.Get("Authorization"); h != "" {
-			tok, ok := strings.CutPrefix(h, "Bearer ")
-			p, err := s.d.Auth.AuthenticateToken(r.Context(), strings.TrimSpace(tok), info.clientIP)
-			if !ok || err != nil {
-				if !rt.public {
-					if err == nil {
-						err = core.NewError(core.CodeUnauthenticated, "unsupported Authorization scheme")
-					}
-					s.writeError(w, r, err)
-					return
-				}
-			} else {
-				info.principal = p
-			}
-		} else if c, err := r.Cookie(sessionCookie); err == nil && c.Value != "" {
-			p, sess, err := s.d.Auth.AuthenticateSession(r.Context(), c.Value)
-			if err != nil {
-				s.clearCookies(w)
-				if !rt.public {
-					s.writeError(w, r, err)
-					return
-				}
-			} else {
-				info.principal, info.session, info.sessionID, info.viaCookie = p, sess, c.Value, true
-			}
+		if info.authErr != nil && !rt.public {
+			s.writeError(w, r, info.authErr)
+			return
 		}
 		next.ServeHTTP(w, r)
 	})

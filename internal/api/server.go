@@ -18,6 +18,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/Aimang2002/hearth/internal/alert"
@@ -99,6 +100,12 @@ type Server struct {
 	routes         []*route
 	handler        http.Handler
 	heartbeat      time.Duration
+	// unauth holds a slot per request without valid credentials in
+	// progress (SPEC-0013 A2); unauthRefused counts the refusals.
+	unauth        chan struct{}
+	unauthRefused atomic.Int64
+	// streams bounds the open event streams and log follows (A3).
+	streams *streamSlots
 }
 
 type handlerFunc func(w http.ResponseWriter, r *http.Request) error
@@ -144,8 +151,10 @@ func New(d Deps) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
+	lim := d.Config.HTTP.Limits
 	s := &Server{d: d, log: d.Logger.With("component", "api"), trustedProxies: tp,
-		limiter: newRateLimiter(d.Config.HTTP.RateLimit, d.Config.HTTP.RateBurst, d.Clock), heartbeat: d.Config.HTTP.Heartbeat.D()}
+		limiter: newRateLimiter(d.Config.HTTP.RateLimit, d.Config.HTTP.RateBurst, d.Clock), heartbeat: d.Config.HTTP.Heartbeat.D(),
+		unauth: make(chan struct{}, max(1, lim.Unauthenticated)), streams: newStreamSlots(lim.StreamsPerPrincipal, lim.StreamsTotal)}
 	s.routes = s.routeTable()
 	actions := core.AllActions()
 	for _, rt := range s.routes {
@@ -302,8 +311,8 @@ func (s *Server) build() http.Handler {
 				s.writeError(w, r, err)
 			}
 		})
-		// Spec order: authentication -> principal -> rate limit -> policy ->
-		// (route body limit) -> audit.
+		// Spec order: authentication (resolved by withAdmission) ->
+		// principal -> rate limit -> policy -> (route body limit) -> audit.
 		h = s.audit(rt, h)
 		h = s.limitBody(rt, h)
 		h = s.policy(rt, h)
@@ -336,7 +345,9 @@ func (s *Server) build() http.Handler {
 		}
 		mux.ServeHTTP(w, r)
 	})
-	// Outer chain: request id -> logging -> recovery.
+	// Outer chain: request id -> logging -> recovery -> admission
+	// (credentials, the bound on requests without them).
+	h = s.withAdmission(h)
 	h = s.withRecovery(h)
 	h = s.withLogging(h)
 	h = s.withRequestID(h)

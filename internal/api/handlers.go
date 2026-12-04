@@ -94,6 +94,13 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) error {
 	info.audit.details = map[string]any{"source": info.clientIP}
 	res, locked, err := s.d.Auth.Login(r.Context(), req.Username, req.Password, info.clientIP)
 	if err != nil {
+		if core.IsCode(err, core.CodeRateLimited) {
+			// Refused by the login limits before any check (SPEC-0013
+			// A1): counted and logged as one line every 30 seconds, so a
+			// flood leaves neither audit rows nor events.
+			info.audit.skip = true
+			return err
+		}
 		if core.IsCode(err, core.CodeLoginLocked) && !locked {
 			// The source was locked already: the attempt is counted in
 			// memory and recorded once, when the lock ends.

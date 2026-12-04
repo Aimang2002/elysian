@@ -49,6 +49,16 @@ export interface paths {
          *     recorded one by one: when the lock ends (or the address logs in) one `auth.failed` event
          *     and one audit record (result `suppressed`) carry `suppressed: N`. The first failure that
          *     locks the address is recorded as usual.
+         *
+         *     Flood safety (SPEC-0013): password checks are limited per client address (2 a second,
+         *     burst 10) and for all addresses together (10 a second; an address that logged in
+         *     successfully before is not counted), with at most half the CPU cores checking at a
+         *     time. An attempt beyond them is answered 429 rate_limited at once, with Retry-After and
+         *     `details.retry_after_seconds`; it is not checked, does not count towards the lock and
+         *     leaves no audit record or event (the panel logs the number of refusals every 30 s). An
+         *     unknown username costs the same check as a known one. Like every request without
+         *     credentials, a login may also meet 503 unavailable when too many such requests are in
+         *     progress.
          */
         post: operations["login"];
         delete?: never;
@@ -520,7 +530,9 @@ export interface paths {
          *     by the service, never instructions. When the logs cannot be read at all (systemd:
          *     journalctl missing, failing, or no permission for the system journal) the answer is
          *     503 logs_unavailable with details.cause (journalctl_missing, journalctl_failed,
-         *     permission_denied) and details.detail; the unit is not affected.
+         *     permission_denied) and details.detail; the unit is not affected. A follow is a stream:
+         *     at most 8 per principal and 64 in all together with event streams (SPEC-0013), beyond
+         *     that 429 rate_limited.
          */
         get: operations["getUnitLogs"];
         put?: never;
@@ -650,6 +662,10 @@ export interface paths {
          *     interval the connection gets every n-th recorded sample. Without `host_interval`, every
          *     recorded sample. Recording (the hour in memory, the minutes in the store, the alert rules)
          *     never changes with it.
+         *
+         *     Streams are bounded (SPEC-0013): at most 8 per principal and 64 in all, log follows
+         *     included; one more is answered 429 rate_limited (`details.scope` principal or total,
+         *     `details.limit`). A stream's place is free again as soon as it is closed.
          */
         get: operations["streamEvents"];
         put?: never;
@@ -4063,6 +4079,7 @@ export interface operations {
             };
             401: components["responses"]["Error"];
             404: components["responses"]["Error"];
+            429: components["responses"]["Error"];
             501: components["responses"]["Error"];
             503: components["responses"]["Error"];
         };
@@ -4190,6 +4207,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["Error"];
+            429: components["responses"]["Error"];
         };
     };
     listJobs: {

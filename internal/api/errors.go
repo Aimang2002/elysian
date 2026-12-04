@@ -122,8 +122,12 @@ func (s *Server) writeError(w http.ResponseWriter, r *http.Request, err error) {
 			w.Header().Set("Retry-After", strconv.Itoa(secs))
 		}
 	}
-	if e.Code == core.CodeRateLimited {
-		w.Header().Set("Retry-After", "1")
+	if e.Code == core.CodeRateLimited || e.Code == core.CodeUnavailable {
+		secs, ok := e.Details["retry_after_seconds"].(int)
+		if !ok {
+			secs = 1
+		}
+		w.Header().Set("Retry-After", strconv.Itoa(secs))
 	}
 	info.errCode = e.Code
 	writeJSON(w, status, errorBody{Error: e})

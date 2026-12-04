@@ -43,6 +43,18 @@ info:
       web page (/approvals). With `require_plan`, run the change with `dry_run` first and send
       the returned `plan.id` as `plan_id` within 10 minutes.
     - Unit ids are `<node>/<provider>/<name>` and appear in paths as three segments.
+    - Flood protection is the panel's own (SPEC-0013), the same with or without anything in
+      front of it; config.yaml `http.limits` can only loosen it. Requests without valid
+      credentials (no session or token, or a refused one), frontend paths included, are at
+      most 32 in progress for all clients together; one more is answered 503 `unavailable`
+      with Retry-After at once. Requests with a valid session or token, and the local socket,
+      are never counted. Password checks (login, changing one's own password) are limited to
+      2 a second with a burst of 10 per client address and 10 a second for all addresses
+      together (an address that logged in successfully before is not counted against the
+      latter), and at most half the CPU cores run at a time; beyond that 429 `rate_limited`
+      with Retry-After and `details.retry_after_seconds`, without queueing. Event streams and
+      log follows are at most 8 per principal and 64 in all (429 `rate_limited`,
+      `details.scope` principal or total, `details.limit`); closing one frees its place.
 servers:
   - url: /api/v1
 security:
@@ -107,6 +119,16 @@ paths:
         recorded one by one: when the lock ends (or the address logs in) one `auth.failed` event
         and one audit record (result `suppressed`) carry `suppressed: N`. The first failure that
         locks the address is recorded as usual.
+
+        Flood safety (SPEC-0013): password checks are limited per client address (2 a second,
+        burst 10) and for all addresses together (10 a second; an address that logged in
+        successfully before is not counted), with at most half the CPU cores checking at a
+        time. An attempt beyond them is answered 429 rate_limited at once, with Retry-After and
+        `details.retry_after_seconds`; it is not checked, does not count towards the lock and
+        leaves no audit record or event (the panel logs the number of refusals every 30 s). An
+        unknown username costs the same check as a known one. Like every request without
+        credentials, a login may also meet 503 unavailable when too many such requests are in
+        progress.
       x-ops-risk: R0
       x-ops-permission: none
       security: []
@@ -703,7 +725,9 @@ paths:
         by the service, never instructions. When the logs cannot be read at all (systemd:
         journalctl missing, failing, or no permission for the system journal) the answer is
         503 logs_unavailable with details.cause (journalctl_missing, journalctl_failed,
-        permission_denied) and details.detail; the unit is not affected.
+        permission_denied) and details.detail; the unit is not affected. A follow is a stream:
+        at most 8 per principal and 64 in all together with event streams (SPEC-0013), beyond
+        that 429 rate_limited.
       x-ops-risk: R0
       x-ops-permission: logs:read
       parameters:
@@ -723,6 +747,7 @@ paths:
               schema: {type: string}
         "401": {$ref: "#/components/responses/Error"}
         "404": {$ref: "#/components/responses/Error"}
+        "429": {$ref: "#/components/responses/Error"}
         "501": {$ref: "#/components/responses/Error"}
         "503": {$ref: "#/components/responses/Error"}
   /units/{node}/{provider}/{name}/events:
@@ -849,6 +874,10 @@ paths:
         interval the connection gets every n-th recorded sample. Without `host_interval`, every
         recorded sample. Recording (the hour in memory, the minutes in the store, the alert rules)
         never changes with it.
+
+        Streams are bounded (SPEC-0013): at most 8 per principal and 64 in all, log follows
+        included; one more is answered 429 rate_limited (`details.scope` principal or total,
+        `details.limit`). A stream's place is free again as soon as it is closed.
       x-ops-risk: R0
       x-ops-permission: units:read
       parameters:
@@ -864,6 +893,7 @@ paths:
             text/event-stream:
               schema: {type: string}
         "401": {$ref: "#/components/responses/Error"}
+        "429": {$ref: "#/components/responses/Error"}
   /jobs:
     get:
       operationId: listJobs

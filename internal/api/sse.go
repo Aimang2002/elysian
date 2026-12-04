@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Aimang2002/hearth/internal/core"
@@ -122,6 +123,11 @@ func (s *Server) streamEvents(w http.ResponseWriter, r *http.Request) error {
 		return core.NewError(core.CodeForbidden, "the host.sample event needs the permission host:read").
 			WithDetail("permission", string(core.PermHostRead))
 	}
+	release, err := s.openStream(r)
+	if err != nil {
+		return err
+	}
+	defer release()
 	var (
 		liveC    <-chan host.LiveSample
 		liveIv   time.Duration
@@ -339,6 +345,11 @@ func (s *Server) unitLogs(w http.ResponseWriter, r *http.Request) error {
 		writeJSON(w, http.StatusOK, map[string]any{"lines": lines})
 		return nil
 	}
+	release, err := s.openStream(r)
+	if err != nil {
+		return err
+	}
+	defer release()
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
 	st, err := lg.Logs(ctx, v.Ref(), core.LogQuery{Tail: tail, Follow: true})
@@ -389,4 +400,54 @@ func (s *Server) unitLogs(w http.ResponseWriter, r *http.Request) error {
 			}
 		}
 	}
+}
+
+// streamSlots bounds the long-lived streams (SPEC-0013 A3): event streams
+// (with or without the live host sampler) and log follows, per principal
+// and in all. A refused stream gets 429 rate_limited before anything is
+// started; a stream's slot is given back when it ends.
+type streamSlots struct {
+	perPrincipal, total int
+
+	mu    sync.Mutex
+	open  map[string]int
+	count int
+}
+
+func newStreamSlots(perPrincipal, total int) *streamSlots {
+	return &streamSlots{perPrincipal: max(1, perPrincipal), total: max(1, total), open: map[string]int{}}
+}
+
+// acquire takes a slot for key (the principal) and returns the function
+// that gives it back.
+func (t *streamSlots) acquire(key string) (func(), error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.open[key] >= t.perPrincipal {
+		return nil, core.Errorf(core.CodeRateLimited, "this principal already has %d open streams", t.perPrincipal).
+			WithHint("close a stream (an event stream or a log follow) first").
+			WithDetail("limit", t.perPrincipal).WithDetail("scope", "principal")
+	}
+	if t.count >= t.total {
+		return nil, core.Errorf(core.CodeRateLimited, "the panel already has %d open streams", t.total).
+			WithHint("retry later").WithDetail("limit", t.total).WithDetail("scope", "total")
+	}
+	t.open[key]++
+	t.count++
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			t.mu.Lock()
+			defer t.mu.Unlock()
+			if t.open[key]--; t.open[key] <= 0 {
+				delete(t.open, key)
+			}
+			t.count--
+		})
+	}, nil
+}
+
+// openStream takes a stream slot for the request's principal.
+func (s *Server) openStream(r *http.Request) (func(), error) {
+	return s.streams.acquire(infoFrom(r.Context()).principal.String())
 }

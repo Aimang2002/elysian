@@ -178,6 +178,40 @@ type HTTPConfig struct {
 	IdleTimeout       core.Duration `yaml:"idle_timeout"`
 	// Heartbeat is the SSE keep-alive interval.
 	Heartbeat core.Duration `yaml:"heartbeat"`
+	// Limits are the panel's own protection against floods (SPEC-0013
+	// 3.1); they hold whether or not anything sits in front of the panel.
+	Limits LimitsConfig `yaml:"limits"`
+}
+
+// LimitsConfig bounds what clients can make the panel do (SPEC-0013 A1-A3).
+// The defaults protect a fresh instance; raising a value only loosens the
+// protection, at the cost written next to it.
+type LimitsConfig struct {
+	// LoginRate and LoginBurst: password checks (login, changing one's
+	// own password) per second and burst for one client address (default
+	// 2 and 10). Beyond them: 429. Raising them lets one address guess
+	// faster.
+	LoginRate  float64 `yaml:"login_rate"`
+	LoginBurst int     `yaml:"login_burst"`
+	// LoginGlobalRate: password checks per second for all addresses
+	// together (default 10; addresses that logged in successfully before
+	// are not counted against it). Raising it lets many addresses together
+	// spend more CPU on argon2.
+	LoginGlobalRate float64 `yaml:"login_global_rate"`
+	// LoginConcurrency: password checks running at the same time (0, the
+	// default: half the CPU cores, at least 1). Beyond it: 429 at once,
+	// no queue. Each check takes about 19 MiB and one core for tens of
+	// milliseconds.
+	LoginConcurrency int `yaml:"login_concurrency"`
+	// Unauthenticated: requests without valid credentials in progress at
+	// the same time, all clients together (default 32); beyond it: 503.
+	// Requests with a valid session or token are never counted.
+	Unauthenticated int `yaml:"unauthenticated"`
+	// StreamsPerPrincipal and StreamsTotal: open event streams and log
+	// follows (default 8 per principal, 64 in all); beyond them: 429.
+	// Each stream holds a connection, a goroutine and a buffer.
+	StreamsPerPrincipal int `yaml:"streams_per_principal"`
+	StreamsTotal        int `yaml:"streams_total"`
 }
 
 // PolicyConfig holds the instance-level policy settings. They can only be
@@ -312,6 +346,8 @@ func Default(home string) Config {
 			ReadHeaderTimeout: core.Duration(10 * time.Second), ReadTimeout: core.Duration(30 * time.Second),
 			WriteTimeout: core.Duration(60 * time.Second), IdleTimeout: core.Duration(120 * time.Second),
 			Heartbeat: core.Duration(15 * time.Second),
+			Limits: LimitsConfig{LoginRate: 2, LoginBurst: 10, LoginGlobalRate: 10, Unauthenticated: 32,
+				StreamsPerPrincipal: 8, StreamsTotal: 64},
 		},
 		Auth:   AuthConfig{SessionTTL: core.Duration(24 * time.Hour)},
 		Policy: PolicyConfig{AccessPath: string(core.AccessPathConfirm), AccessPathRecoveryTimeout: core.Duration(30 * time.Second)},
@@ -481,6 +517,13 @@ func (c Config) Validate() error {
 	}
 	if c.HTTP.MaxBodyBytes <= 0 || c.HTTP.RateLimit <= 0 || c.HTTP.RateBurst <= 0 {
 		v.Add("http", "max_body_bytes, rate_limit and rate_burst must be positive")
+	}
+	if l := c.HTTP.Limits; l.LoginRate <= 0 || l.LoginBurst <= 0 || l.LoginGlobalRate <= 0 || l.Unauthenticated <= 0 ||
+		l.StreamsPerPrincipal <= 0 || l.StreamsTotal <= 0 {
+		v.Add("http.limits", "login_rate, login_burst, login_global_rate, unauthenticated, streams_per_principal and streams_total must be positive")
+	}
+	if c.HTTP.Limits.LoginConcurrency < 0 {
+		v.Add("http.limits.login_concurrency", "must not be negative (0: half the CPU cores)")
 	}
 	if c.HTTP.ReadHeaderTimeout.D() <= 0 || c.HTTP.ReadTimeout.D() <= 0 || c.HTTP.WriteTimeout.D() <= 0 || c.HTTP.IdleTimeout.D() <= 0 || c.HTTP.Heartbeat.D() <= 0 {
 		v.Add("http", "timeouts and heartbeat must be positive")
