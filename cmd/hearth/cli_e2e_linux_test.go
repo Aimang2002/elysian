@@ -12,7 +12,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Aimang2002/hearth/internal/auth"
 	"github.com/Aimang2002/hearth/internal/client"
+	"github.com/Aimang2002/hearth/internal/core"
+	"github.com/Aimang2002/hearth/internal/store/sqlite"
 )
 
 // TestCLIEndToEnd drives the real binary: admin init, serve on an
@@ -36,7 +39,22 @@ func TestCLIEndToEnd(t *testing.T) {
 		return string(out), err
 	}
 
-	out, err := hearth("a long admin password\n", "admin", "init")
+	// SPEC-0013 B6: by default no token at all (the CLI uses the socket).
+	bare := t.TempDir()
+	cmd0 := exec.Command(bin, "admin", "init")
+	cmd0.Env = append(append([]string(nil), env...), "HEARTH_HOME="+bare)
+	cmd0.Stdin = strings.NewReader("a long admin password\n")
+	if raw, err := cmd0.CombinedOutput(); err != nil || !strings.Contains(string(raw), "no CLI token created") {
+		t.Fatalf("admin init without a token: %v\n%s", err, raw)
+	}
+	if _, err := os.Stat(filepath.Join(bare, "cli-token")); !os.IsNotExist(err) {
+		t.Fatalf("admin init created a cli-token: %v", err)
+	}
+	if toks := initTokens(t, bare); len(toks) != 0 {
+		t.Fatalf("admin init created tokens: %+v", toks)
+	}
+
+	out, err := hearth("a long admin password\n", "admin", "init", "--cli-token")
 	if err != nil {
 		t.Fatalf("admin init: %v\n%s", err, out)
 	}
@@ -46,6 +64,12 @@ func TestCLIEndToEnd(t *testing.T) {
 	fi, err := os.Stat(filepath.Join(home, "cli-token"))
 	if err != nil || fi.Mode().Perm() != 0o600 {
 		t.Fatalf("cli-token: %v %v", fi, err)
+	}
+	// The fallback token is not an admin token and expires in 90 days.
+	toks := initTokens(t, home)
+	if len(toks) != 1 || toks[0].Template != core.TemplateOperate ||
+		toks[0].ExpiresAt.Sub(time.Now()) < 89*24*time.Hour || toks[0].ExpiresAt.Sub(time.Now()) > 90*24*time.Hour {
+		t.Fatalf("cli token %+v", toks)
 	}
 	if out, err := hearth("another long password\n", "admin", "init"); err == nil {
 		t.Fatalf("second init succeeded: %s", out)
@@ -217,4 +241,25 @@ func killRecordedAll(home string) {
 			killRecordedName(home, strings.TrimSuffix(e.Name(), ".json"))
 		}
 	}
+}
+
+// initTokens lists the tokens in a runtime directory's database (no
+// manager running).
+func initTokens(t *testing.T, home string) []core.Token {
+	t.Helper()
+	ctx := context.Background()
+	st, err := sqlite.Open(ctx, filepath.Join(home, "data", "ops.db"), core.SystemClock{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	svc, err := auth.New(auth.Options{Store: st})
+	if err != nil {
+		t.Fatal(err)
+	}
+	toks, err := svc.ListTokens(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return toks
 }

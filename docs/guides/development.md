@@ -57,7 +57,7 @@
 
 ```bash
 make build
-HEARTH_HOME=$PWD/.dev ./bin/hearth admin init        # 交互输入口令；同时生成 .dev/cli-token（备用）
+HEARTH_HOME=$PWD/.dev ./bin/hearth admin init --cli-token   # 交互输入口令；--cli-token 另生成 .dev/cli-token（备用，"运维"模板，90 天过期）
 make dev                                       # 另开一个终端，或后台运行并记下 pid
 HEARTH_HOME=$PWD/.dev ./bin/hearth apply -f some-unit.yaml
 HEARTH_HOME=$PWD/.dev ./bin/hearth start some-unit
@@ -65,7 +65,7 @@ HEARTH_HOME=$PWD/.dev ./bin/hearth status
 HEARTH_HOME=$PWD/.dev ./bin/hearth logs -f some-unit
 ```
 
-**CLI 默认走本机 unix 套接字**（SPEC-0005 3.3）：管理器在 `.dev/run/hearth.sock`（权限 0600）上提供同一套 API，同一 uid 的进程连上来就是本机管理员会话（`channel: local`），所以 `./bin/hearth status` 之类不需要任何令牌。`.dev/cli-token` 只是备份：设了 `HEARTH_SERVER` 或 `HEARTH_TOKEN` 时 CLI 走 HTTP 加令牌（跨机器调试端口转发时用这种方式）。环境变量的旧名字 `OPS_*` 仍然生效（SPEC-0011，见部署指南"从 Operations 改名为 Hearth"）；`run/hearth.sock` 不存在时 CLI 改连旧名字 `run/ops.sock`。
+**CLI 默认走本机 unix 套接字**（SPEC-0005 3.3）：管理器在 `.dev/run/hearth.sock`（权限 0600）上提供同一套 API，同一 uid 的进程连上来就是本机管理员会话（`channel: local`），所以 `./bin/hearth status` 之类不需要任何令牌。`.dev/cli-token` 只是备份（只有 `admin init --cli-token` 才生成）：设了 `HEARTH_SERVER` 或 `HEARTH_TOKEN` 时 CLI 走 HTTP 加令牌（跨机器调试端口转发时用这种方式）。环境变量的旧名字 `OPS_*` 仍然生效（SPEC-0011，见部署指南"从 Operations 改名为 Hearth"）；`run/hearth.sock` 不存在时 CLI 改连旧名字 `run/ops.sock`。
 
 用 curl 调试：
 - 经 TCP 加令牌：`curl -H "Authorization: Bearer $(cat .dev/cli-token)" http://127.0.0.1:7790/api/v1/units`；

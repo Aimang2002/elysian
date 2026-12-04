@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/Aimang2002/hearth/internal/auth"
 	"github.com/Aimang2002/hearth/internal/config"
@@ -42,6 +43,10 @@ func openAuth(ctx context.Context, cfg config.Config) (*auth.Service, *sqlite.St
 	return svc, st, nil
 }
 
+// CLITokenTTL is the lifetime of the fallback CLI token `hearth admin
+// init --cli-token` creates (SPEC-0013 B6).
+const CLITokenTTL = 90 * 24 * time.Hour
+
 func adminCmd(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	if len(args) == 0 {
 		return usageError{"admin needs a subcommand: init or passwd"}
@@ -49,7 +54,8 @@ func adminCmd(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("admin "+args[0], flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	username := fs.String("username", "admin", "account name")
-	noToken := fs.Bool("no-cli-token", false, "init: do not create the local CLI token")
+	withToken := fs.Bool("cli-token", false, "init: also create a fallback CLI token (operate template, expires in 90 days); the local CLI uses the socket and needs none")
+	_ = fs.Bool("no-cli-token", false, "init: no effect (no token is created unless --cli-token is given)")
 	if err := fs.Parse(args[1:]); err != nil {
 		return usageError{err.Error()}
 	}
@@ -84,18 +90,22 @@ func adminCmd(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 			return err
 		}
 		fmt.Fprintf(stdout, "created admin account %q\n", u.Username)
-		if *noToken {
+		if !*withToken {
+			// SPEC-0013 B6: the local CLI talks over the socket and needs
+			// no token, so none lies around by default.
+			fmt.Fprintln(stdout, "no CLI token created: the CLI on this machine uses the local socket (add --cli-token for a fallback token)")
 			return nil
 		}
-		_, secret, err := svc.CreateToken(ctx, auth.TokenRequest{Name: "local-cli", Template: core.TemplateAdmin,
-			NeverExpires: true, AllowNever: true, CreatedBy: "user:" + u.ID})
+		tok, secret, err := svc.CreateToken(ctx, auth.TokenRequest{Name: "local-cli", Template: core.TemplateOperate,
+			ExpiresIn: CLITokenTTL, CreatedBy: "user:" + u.ID})
 		if err != nil {
 			return err
 		}
 		if err := fsutil.AtomicWrite(cfg.CLITokenPath(), []byte(secret+"\n"), 0o600); err != nil {
 			return err
 		}
-		fmt.Fprintf(stdout, "stored a fallback CLI token (admin template) in %s (mode 0600); the CLI normally uses the local socket\n", cfg.CLITokenPath())
+		fmt.Fprintf(stdout, "stored a fallback CLI token (operate template, expires %s) in %s (mode 0600); the CLI normally uses the local socket\n",
+			tok.ExpiresAt.Format("2006-01-02"), cfg.CLITokenPath())
 		return nil
 	case "passwd":
 		pw, err := readPassword(stdin, stderr, fmt.Sprintf("New password for %s: ", *username))

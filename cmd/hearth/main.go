@@ -35,7 +35,8 @@ func usage(w io.Writer) {
 
 daemon and local administration (no running manager needed):
   serve                       run the manager in the foreground
-  admin init [--username U]   create the first admin account and the local CLI token
+  admin init [--username U] [--cli-token]
+                              create the first admin account (and, if asked, a 90-day fallback CLI token)
   admin passwd [--username U] change an account password
   import-legacy --from DIR    convert old services.d/*.json into units.d/*.yaml
   sentinel [--config F]       external watchdog for another machine (VPS): notify when the panel is unreachable

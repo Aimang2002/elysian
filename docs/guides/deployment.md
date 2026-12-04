@@ -29,10 +29,12 @@ make install DEST=$HOME/Hearth            # 没有默认目录，必须显式指
 cat > ~/Hearth/config.yaml <<'EOF'
 listen: 127.0.0.1:7778
 EOF
-HEARTH_HOME=$HOME/Hearth ~/Hearth/hearth admin init   # 设置管理员口令，同时生成命令行令牌
+HEARTH_HOME=$HOME/Hearth ~/Hearth/hearth admin init   # 设置管理员口令
 ```
 
 `make install` 只复制文件：不启动、不停止任何进程，也不碰 systemd 和 crontab。
+
+本机的命令行走运行目录里的套接字，不需要令牌，所以 `admin init` 默认不生成任何令牌。需要从别处经 HTTP 调用命令行时，加 `--cli-token`：它另生成 `cli-token`（0600，"运维"模板，没有管理权限，90 天后过期）。以前版本生成的永不过期的令牌不受影响，不用时可以在网页上吊销。
 
 ## 作为 systemd 用户服务运行
 
