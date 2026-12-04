@@ -100,7 +100,39 @@ func newRequestID() string {
 	return hex.EncodeToString(b)
 }
 
-// --- outer chain: request id -> logging -> recovery -----------------------
+// --- outer chain: security headers -> request id -> logging -> recovery ----
+
+// apiCSP is the Content-Security-Policy of API responses: they are data,
+// never a page, so nothing may load or run in them. The frontend's own
+// policy is set by internal/webui.
+const apiCSP = "default-src 'none'; frame-ancestors 'none'"
+
+// withSecurityHeaders sets the headers that protect a browser on every
+// response, API and frontend, whether or not anything sits in front of
+// the panel (SPEC-0013 C1): no MIME sniffing, no framing, no referrer to
+// other sites, no cross-origin opener or embedding. API responses are not
+// cached and carry a policy that allows nothing. When browsers reach the
+// panel over HTTPS only (its own TLS, or http.secure_cookies behind a TLS
+// proxy) the response also carries HSTS; browsers ignore it over plain
+// HTTP.
+func (s *Server) withSecurityHeaders(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("X-Frame-Options", "DENY")
+		h.Set("Referrer-Policy", "same-origin")
+		h.Set("Cross-Origin-Opener-Policy", "same-origin")
+		h.Set("Cross-Origin-Resource-Policy", "same-origin")
+		if s.https && !isLocal(r) {
+			h.Set("Strict-Transport-Security", "max-age=31536000")
+		}
+		if r.URL.Path == "/api" || strings.HasPrefix(r.URL.Path, "/api/") {
+			h.Set("Content-Security-Policy", apiCSP)
+			h.Set("Cache-Control", "no-store")
+		}
+		next.ServeHTTP(w, r)
+	})
+}
 
 func (s *Server) withRequestID(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

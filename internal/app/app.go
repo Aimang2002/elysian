@@ -10,8 +10,10 @@ package app
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
+	"log"
 	"log/slog"
 	"net"
 	"net/http"
@@ -52,6 +54,7 @@ import (
 	"github.com/Aimang2002/hearth/internal/store/groupfs"
 	"github.com/Aimang2002/hearth/internal/store/specfs"
 	"github.com/Aimang2002/hearth/internal/store/sqlite"
+	"github.com/Aimang2002/hearth/internal/tlscert"
 	"github.com/Aimang2002/hearth/internal/version"
 	"github.com/Aimang2002/hearth/internal/webui"
 )
@@ -85,6 +88,9 @@ type Options struct {
 	// its backoff and fault injection. Default: logs to Logger, backoff
 	// 1s to 1m.
 	Loops *core.Loops
+	// ACME adjusts the ACME certificate's options when tls.acme is set
+	// (tests: the fake CA's client, short retries).
+	ACME func(*tlscert.ACMEOptions)
 }
 
 // App is the assembled manager. Fields are ready after New; background
@@ -141,8 +147,12 @@ type App struct {
 	BootSession core.BootSession
 	NewBoot     bool
 
-	opts     Options
-	loops    *core.Loops
+	opts  Options
+	loops *core.Loops
+	// tls is the certificate of the panel's own HTTPS (nil: plain HTTP);
+	// acme is set when it comes from an ACME CA (SPEC-0013 C1).
+	tls      tlscert.Source
+	acme     *tlscert.ACME
 	recorder *events.Recorder
 	process  *process.Provider
 	systemd  *systemd.Provider
@@ -193,6 +203,9 @@ func New(ctx context.Context, cfg config.Config, opts Options) (_ *App, err erro
 	// Before the database is opened: opening it would quietly fix the
 	// mode of ops.db itself, and the change is to be logged (SPEC-0013 B7).
 	tightenRuntime(cfg, opts.Logger)
+	if a.tls, a.acme, err = newTLS(cfg, opts); err != nil {
+		return nil, err
+	}
 	a.State, err = sqlite.Open(ctx, cfg.DatabasePath(), opts.Clock)
 	if err != nil {
 		return nil, err
@@ -572,6 +585,10 @@ func (a *App) Run(ctx context.Context) error {
 	core.GoLoop(ctx, &wg, "specs.watcher", withErr("spec watcher", a.Specs.Run))
 	core.GoLoop(ctx, &wg, "reconciler", withErr("reconciler", a.Reconciler.Run))
 	core.GoLoop(ctx, &wg, "boot", func(ctx context.Context) { a.Boot.Serve(ctx, a.BootSession, a.Units, a.Jobs) })
+	if a.acme != nil && !a.opts.DisableHTTP {
+		// After listen: the CA's validation connects to the listener.
+		core.GoLoop(ctx, &wg, "tls.acme", a.acme.Run)
+	}
 
 	<-ctx.Done()
 	a.Log.Info("manager shutting down; supervised services keep running")
@@ -598,6 +615,13 @@ func (a *App) listen(ctx context.Context, wg *sync.WaitGroup) error {
 	if err != nil {
 		return err
 	}
+	scheme := "http"
+	if a.tls != nil {
+		// The panel's own HTTPS (SPEC-0013 C1): the TLS handshake runs
+		// under the server's header and read timeouts.
+		ln = tls.NewListener(ln, tlscert.ServerConfig(a.tls))
+		scheme = "https"
+	}
 	h := a.Config.HTTP
 	baseCtx, cancelBase := context.WithCancel(context.Background())
 	srv := &http.Server{
@@ -608,7 +632,9 @@ func (a *App) listen(ctx context.Context, wg *sync.WaitGroup) error {
 		IdleTimeout:       h.IdleTimeout.D(),
 		MaxHeaderBytes:    64 << 10,
 		BaseContext:       func(net.Listener) context.Context { return baseCtx },
-		ErrorLog:          slog.NewLogLogger(a.Log.Handler(), slog.LevelWarn),
+		ErrorLog:          log.New(&serverErrorLog{log: a.Log, now: time.Now}, "", 0),
+		// HTTP/1.1 only, also over TLS.
+		TLSNextProto: map[string]func(*http.Server, *tls.Conn, http.Handler){},
 	}
 	if err := a.listenLocal(ctx, wg, baseCtx); err != nil {
 		_ = ln.Close()
@@ -616,10 +642,10 @@ func (a *App) listen(ctx context.Context, wg *sync.WaitGroup) error {
 		return fmt.Errorf("local socket %s: %w", a.Config.SocketPath(), err)
 	}
 	addr := ln.Addr().String()
-	if err := os.WriteFile(a.Config.HTTPAddrPath(), []byte("http://"+addr+"\n"), 0o600); err != nil {
+	if err := os.WriteFile(a.Config.HTTPAddrPath(), []byte(scheme+"://"+addr+"\n"), 0o600); err != nil {
 		a.Log.Warn("write http.addr", "err", err)
 	}
-	a.Log.Info("http listening", "addr", addr)
+	a.Log.Info("http listening", "addr", addr, "tls", a.tls != nil)
 	wg.Add(2)
 	go func() {
 		defer wg.Done()

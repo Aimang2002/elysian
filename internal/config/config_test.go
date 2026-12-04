@@ -94,6 +94,16 @@ func TestInvalid(t *testing.T) {
 		"zero per address":    "http: {limits: {unauthenticated_per_address: 0}}\n",
 		"zero unauth read":    "http: {limits: {unauthenticated_read_timeout: 0s}}\n",
 		"tiny memory limit":   "memory_limit_mib: 32\n",
+		// SPEC-0013 C1.
+		"cert without key":     "tls: {cert_file: /etc/hearth/cert.pem}\n",
+		"relative cert":        "tls: {cert_file: cert.pem, key_file: /k.pem}\n",
+		"files and acme":       "tls: {cert_file: /c.pem, key_file: /k.pem, acme: {domains: [a.example.com]}}\n",
+		"acme no domains":      "tls: {acme: {email: a@example.com}}\n",
+		"acme wildcard":        "tls: {acme: {domains: [\"*.example.com\"]}}\n",
+		"acme address":         "tls: {acme: {domains: [203.0.113.5]}}\n",
+		"acme bare name":       "tls: {acme: {domains: [localhost]}}\n",
+		"acme bad email":       "tls: {acme: {domains: [a.example.com], email: nobody}}\n",
+		"acme plain directory": "tls: {acme: {domains: [a.example.com], directory_url: \"http://ca.example.com/dir\"}}\n",
 	}
 	for name, content := range cases {
 		home := t.TempDir()
@@ -101,6 +111,25 @@ func TestInvalid(t *testing.T) {
 		if _, err := Load(home, env(nil)); err == nil {
 			t.Errorf("%s: loaded", name)
 		}
+	}
+}
+
+// TestTLSSettings: SPEC-0013 C1 settings that load.
+func TestTLSSettings(t *testing.T) {
+	ok := map[string]string{
+		"tls files":     "listen: 127.0.0.1:7443\ntls: {cert_file: /etc/hearth/cert.pem, key_file: /etc/hearth/key.pem}\n",
+		"acme":          "tls: {acme: {domains: [panel.example.com, www.panel.example.com], email: me@example.com}}\n",
+		"local test ca": "tls: {acme: {domains: [panel.example.com], directory_url: \"http://127.0.0.1:14000/dir\"}}\n",
+	}
+	for name, content := range ok {
+		home := t.TempDir()
+		_ = os.WriteFile(filepath.Join(home, FileName), []byte(content), 0o600)
+		if _, err := Load(home, env(nil)); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if Default(t.TempDir()).TLS.Enabled() {
+		t.Fatal("TLS on by default")
 	}
 }
 

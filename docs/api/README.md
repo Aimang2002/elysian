@@ -50,7 +50,7 @@
 
 ### 认证与 CSRF
 
-- 浏览器：`POST /auth/login` 成功后服务端设置 `ops_session`（HttpOnly、SameSite=Strict、`Path=/`，经 TLS 反代时由配置 `http.secure_cookies` 加 `Secure`）和可读的 `ops_csrf`。响应体和 `GET /auth/me` 也返回 `csrf_token`。
+- 浏览器：`POST /auth/login` 成功后服务端设置 `ops_session`（HttpOnly、SameSite=Strict、`Path=/`；面板自己启用 TLS 时，或经 TLS 反代时配置了 `http.secure_cookies`，加 `Secure`）和可读的 `ops_csrf`。响应体和 `GET /auth/me` 也返回 `csrf_token`。
 - 用会话 Cookie 认证的写请求（POST、PUT、DELETE）必须带请求头 `X-CSRF-Token`，值等于该会话的 CSRF 令牌，否则 `403 csrf_token_invalid`。
 - 程序：`Authorization: Bearer <令牌>`，不需要 CSRF 令牌。令牌形如 `opst_...`，只在创建时返回一次，库里只存哈希。
 - 登录失败按来源地址计数：5 次失败后该地址锁定 5 分钟（`429 login_locked`，带 `Retry-After`）。来源地址默认取 TCP 对端地址；只有配置 `http.trusted_proxies` 列出的代理转发来的请求才使用 `X-Forwarded-For`。

@@ -116,6 +116,10 @@ type Server struct {
 	unauthRefusedAddr atomic.Int64
 	// streams bounds the open event streams and log follows (A3).
 	streams *streamSlots
+	// https: browsers reach the panel over HTTPS only, through its own
+	// TLS or a TLS proxy (http.secure_cookies): cookies are Secure and
+	// responses carry HSTS (SPEC-0013 C1).
+	https bool
 }
 
 type handlerFunc func(w http.ResponseWriter, r *http.Request) error
@@ -165,7 +169,8 @@ func New(d Deps) (*Server, error) {
 	s := &Server{d: d, log: d.Logger.With("component", "api"), trustedProxies: tp,
 		limiter: newRateLimiter(d.Config.HTTP.RateLimit, d.Config.HTTP.RateBurst, d.Clock), heartbeat: d.Config.HTTP.Heartbeat.D(),
 		unauth: make(chan struct{}, max(1, lim.Unauthenticated)), unauthPer: map[string]int{},
-		unauthPerLimit: max(1, lim.UnauthenticatedPerAddress), streams: newStreamSlots(lim.StreamsPerPrincipal, lim.StreamsTotal)}
+		unauthPerLimit: max(1, lim.UnauthenticatedPerAddress), streams: newStreamSlots(lim.StreamsPerPrincipal, lim.StreamsTotal),
+		https: d.Config.TLS.Enabled() || d.Config.HTTP.SecureCookies}
 	s.routes = s.routeTable()
 	actions := core.AllActions()
 	for _, rt := range s.routes {
@@ -358,25 +363,27 @@ func (s *Server) build() http.Handler {
 		}
 		mux.ServeHTTP(w, r)
 	})
-	// Outer chain: request id -> logging -> recovery -> admission
-	// (credentials, the bound on requests without them).
+	// Outer chain: security headers -> request id -> logging ->
+	// recovery -> admission (credentials, the bound on requests without
+	// them).
 	h = s.withAdmission(h)
 	h = s.withRecovery(h)
 	h = s.withLogging(h)
 	h = s.withRequestID(h)
+	h = s.withSecurityHeaders(h)
 	return h
 }
 
 // --- helpers ----------------------------------------------------------------
 
 func (s *Server) setCookies(w http.ResponseWriter, secret, csrf string, expires time.Time) {
-	secure := s.d.Config.HTTP.SecureCookies
+	secure := s.https
 	http.SetCookie(w, &http.Cookie{Name: sessionCookie, Value: secret, Path: "/", Expires: expires, HttpOnly: true, Secure: secure, SameSite: http.SameSiteStrictMode})
 	http.SetCookie(w, &http.Cookie{Name: csrfCookie, Value: csrf, Path: "/", Expires: expires, HttpOnly: false, Secure: secure, SameSite: http.SameSiteStrictMode})
 }
 
 func (s *Server) clearCookies(w http.ResponseWriter) {
-	secure := s.d.Config.HTTP.SecureCookies
+	secure := s.https
 	for _, name := range []string{sessionCookie, csrfCookie} {
 		http.SetCookie(w, &http.Cookie{Name: name, Value: "", Path: "/", MaxAge: -1, HttpOnly: name == sessionCookie, Secure: secure, SameSite: http.SameSiteStrictMode})
 	}

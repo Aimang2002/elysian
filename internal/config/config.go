@@ -10,6 +10,7 @@ import (
 	"io"
 	"net"
 	"net/netip"
+	"net/url"
 	"os"
 	"path"
 	"path/filepath"
@@ -51,9 +52,11 @@ type Config struct {
 	Flapping FlappingConfig `yaml:"flapping"`
 	Logs     LogsConfig     `yaml:"logs"`
 	HTTP     HTTPConfig     `yaml:"http"`
-	Auth     AuthConfig     `yaml:"auth"`
-	Stats    StatsConfig    `yaml:"stats"`
-	Policy   PolicyConfig   `yaml:"policy"`
+	// TLS makes the panel serve HTTPS itself (SPEC-0013 C1).
+	TLS    TLSConfig    `yaml:"tls"`
+	Auth   AuthConfig   `yaml:"auth"`
+	Stats  StatsConfig  `yaml:"stats"`
+	Policy PolicyConfig `yaml:"policy"`
 	// Approvals tunes approval tickets (SPEC-0007 3.2).
 	Approvals ApprovalsConfig `yaml:"approvals"`
 	// Redact adds patterns to the redactor of logs, events and diagnoses
@@ -164,10 +167,46 @@ type ApprovalsConfig struct {
 	NightExpiry core.Duration `yaml:"night_expiry"`
 }
 
+// TLSConfig is the panel's own HTTPS (SPEC-0013 C1): either certificate
+// files or ACME, never both. Neither: plain HTTP.
+type TLSConfig struct {
+	// CertFile and KeyFile are PEM files (absolute paths): the
+	// certificate chain and its private key. They are read again when
+	// they change, without a restart.
+	CertFile string `yaml:"cert_file"`
+	KeyFile  string `yaml:"key_file"`
+	// ACME obtains and renews the certificate from an ACME CA (default
+	// Let's Encrypt) with the TLS-ALPN-01 challenge.
+	ACME *ACMEConfig `yaml:"acme"`
+}
+
+// ACMEConfig configures automatic certificates.
+type ACMEConfig struct {
+	// Domains the certificate covers (at least one; no wildcards). The
+	// CA connects to port 443 of each to validate it.
+	Domains []string `yaml:"domains"`
+	// Email is the account's contact address (optional).
+	Email string `yaml:"email"`
+	// DirectoryURL is the CA's ACME directory (default Let's Encrypt;
+	// https, or http to a loopback address for a local test CA).
+	DirectoryURL string `yaml:"directory_url"`
+}
+
+// LetsEncryptURL is the default ACME directory.
+const LetsEncryptURL = "https://acme-v02.api.letsencrypt.org/directory"
+
+// Enabled reports whether the panel serves HTTPS itself.
+func (t TLSConfig) Enabled() bool { return t.CertFile != "" || t.KeyFile != "" || t.ACME != nil }
+
+// ACMEDir is HEARTH_HOME/acme: the ACME account key and the obtained
+// certificate (directory 0700, files 0600).
+func (c Config) ACMEDir() string { return filepath.Join(c.Home, "acme") }
+
 // HTTPConfig tunes the HTTP server.
 type HTTPConfig struct {
-	// SecureCookies adds the Secure flag to cookies; enable it when the
-	// panel is reached through a TLS-terminating proxy.
+	// SecureCookies adds the Secure flag to cookies (and the panel sends
+	// HSTS); enable it when the panel is reached through a
+	// TLS-terminating proxy. With the panel's own TLS both are always on.
 	SecureCookies bool `yaml:"secure_cookies"`
 	// TrustedProxies lists proxy addresses or CIDRs whose
 	// X-Forwarded-For header is believed. Empty means the TCP peer is
@@ -536,6 +575,7 @@ func (c Config) Validate() error {
 	if _, err := c.TrustedProxyPrefixes(); err != nil {
 		v.Add("http.trusted_proxies", "%v", err)
 	}
+	c.validateTLS(v)
 	if c.HTTP.MaxBodyBytes <= 0 || c.HTTP.RateLimit <= 0 || c.HTTP.RateBurst <= 0 {
 		v.Add("http", "max_body_bytes, rate_limit and rate_burst must be positive")
 	}
@@ -600,19 +640,91 @@ func (c Config) Validate() error {
 
 // TrustedProxyPrefixes parses http.trusted_proxies (addresses or CIDRs).
 func (c Config) TrustedProxyPrefixes() ([]netip.Prefix, error) {
+	return parsePrefixes(c.HTTP.TrustedProxies)
+}
+
+func parsePrefixes(list []string) ([]netip.Prefix, error) {
 	var out []netip.Prefix
-	for _, s := range c.HTTP.TrustedProxies {
+	for _, s := range list {
 		if p, err := netip.ParsePrefix(s); err == nil {
+			if p.Addr().Is4In6() {
+				// ::ffff:10.0.0.0/104 is 10.0.0.0/8: addresses are
+				// compared unmapped.
+				if p.Bits() < 96 {
+					return nil, fmt.Errorf("%q: an IPv4-mapped prefix needs at least 96 bits", s)
+				}
+				p = netip.PrefixFrom(p.Addr().Unmap(), p.Bits()-96)
+			}
 			out = append(out, p.Masked())
 			continue
 		}
 		a, err := netip.ParseAddr(s)
-		if err != nil {
+		if err != nil || a.Zone() != "" {
 			return nil, fmt.Errorf("%q is neither an address nor a CIDR", s)
 		}
 		out = append(out, netip.PrefixFrom(a.Unmap(), a.Unmap().BitLen()))
 	}
 	return out, nil
+}
+
+// LoopbackHost reports whether a listen host only accepts connections
+// from this machine: "localhost" or a loopback address. An empty host
+// (all interfaces) is not.
+func LoopbackHost(host string) bool {
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	a, err := netip.ParseAddr(host)
+	return err == nil && a.Unmap().IsLoopback()
+}
+
+// dnsName matches a host name a certificate can be issued for.
+var dnsName = regexp.MustCompile(`^(?i)[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$`)
+
+func (c Config) validateTLS(v *core.ValidationError) {
+	t := c.TLS
+	if (t.CertFile == "") != (t.KeyFile == "") {
+		v.Add("tls", "cert_file and key_file go together")
+	}
+	for _, f := range [][2]string{{"cert_file", t.CertFile}, {"key_file", t.KeyFile}} {
+		if f[1] != "" && !filepath.IsAbs(f[1]) {
+			v.Add("tls."+f[0], "must be an absolute path")
+		}
+	}
+	if t.ACME == nil {
+		return
+	}
+	if t.CertFile != "" || t.KeyFile != "" {
+		v.Add("tls", "use either cert_file and key_file or acme, not both")
+	}
+	if len(t.ACME.Domains) == 0 {
+		v.Add("tls.acme.domains", "list at least one domain")
+	}
+	for i, d := range t.ACME.Domains {
+		if _, err := netip.ParseAddr(d); err == nil || len(d) > 253 || !dnsName.MatchString(d) {
+			v.Add(fmt.Sprintf("tls.acme.domains[%d]", i), "%q is not a domain name a certificate can be issued for (no wildcards, no addresses)", d)
+		}
+	}
+	if e := t.ACME.Email; e != "" && (!strings.Contains(e, "@") || strings.ContainsAny(e, " \t\r\n,")) {
+		v.Add("tls.acme.email", "%q is not an email address", e)
+	}
+	if u := t.ACME.DirectoryURL; u != "" && !validDirectoryURL(u) {
+		v.Add("tls.acme.directory_url", "must be an https URL (http only to a loopback address)")
+	}
+}
+
+func validDirectoryURL(s string) bool {
+	u, err := url.Parse(s)
+	if err != nil || u.Host == "" {
+		return false
+	}
+	switch u.Scheme {
+	case "https":
+		return true
+	case "http":
+		return LoopbackHost(u.Hostname())
+	}
+	return false
 }
 
 // CLITokenPath is HEARTH_HOME/cli-token: the local CLI's API token (0600).

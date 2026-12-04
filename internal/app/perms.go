@@ -27,7 +27,7 @@ func runtimeEntries(cfg config.Config) []runtimeEntry {
 	for _, f := range []string{config.FileName, filepath.Base(cfg.SecretsPath()), alert.NotifyFileName, filepath.Base(cfg.CLITokenPath())} {
 		out = append(out, runtimeEntry{filepath.Join(h, f), false})
 	}
-	for _, d := range []string{cfg.UnitsDir(), cfg.GroupsDir(), filepath.Join(h, alert.RulesDir), filepath.Dir(cfg.DatabasePath()), cfg.LogsDir(), cfg.RunDir()} {
+	for _, d := range []string{cfg.UnitsDir(), cfg.GroupsDir(), filepath.Join(h, alert.RulesDir), filepath.Dir(cfg.DatabasePath()), cfg.LogsDir(), cfg.RunDir(), cfg.ACMEDir()} {
 		out = append(out, runtimeEntry{d, true})
 	}
 	return out
