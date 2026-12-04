@@ -156,6 +156,27 @@ func (m *Manager) Silences(ctx context.Context, all bool) ([]core.Silence, error
 
 // CreateSilence adds a silence; it needs at least one matcher and must end
 // in the future (within 90 days).
+// MaxNarrowSilence is the longest silence alerts:ack alone may create
+// (SPEC-0013 B5).
+const MaxNarrowSilence = 24 * time.Hour
+
+// NarrowSilence reports whether a silence covers one unit or one alert
+// (SPEC-0013 B5): exactly one unit (rules may narrow it further), or
+// exactly one rule whose alerts are not per unit (a host rule, the
+// manager, a disk), optionally with one provider. Anything wider (all
+// units of a rule, a provider, a severity) needs alerts:rules and a
+// person.
+func NarrowSilence(m core.SilenceMatch) bool {
+	if len(m.Severities) > 0 {
+		return false
+	}
+	if len(m.Units) == 1 && len(m.Providers) == 0 {
+		return true
+	}
+	return len(m.Units) == 0 && len(m.Rules) == 1 && len(m.Providers) <= 1 &&
+		!unitRuleKind(m.Rules[0]) && m.Rules[0] != RuleAccessPathDegraded
+}
+
 func (m *Manager) CreateSilence(ctx context.Context, s core.Silence) (core.Silence, error) {
 	if len(s.Match.Units)+len(s.Match.Providers)+len(s.Match.Rules)+len(s.Match.Severities) == 0 {
 		return core.Silence{}, core.NewError(core.CodeInvalidArgument, "a silence needs at least one matcher (units, providers, rules or severities)")

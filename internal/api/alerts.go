@@ -281,9 +281,20 @@ func (s *Server) createSilence(w http.ResponseWriter, r *http.Request) error {
 			return core.Errorf(core.CodeForbidden, "%s", g.Reason).WithDetail("permission", string(core.PermAlertsAck))
 		}
 	}
+	now := s.d.Clock.Now()
 	end := req.EndsAt
 	if req.Duration > 0 {
-		end = s.d.Clock.Now().Add(req.Duration.D())
+		end = now.Add(req.Duration.D())
+	}
+	// SPEC-0013 B5: alerts:ack silences one alert or one unit for at most
+	// 24 hours; anything wider or longer is a person's decision.
+	if !alert.NarrowSilence(req.Match) || end.Sub(now) > alert.MaxNarrowSilence {
+		p := info.principal
+		if p.Kind != core.PrincipalUser || !core.CheckStatements(p.EffectiveStatements(), core.PermAlertsRules, nil).Allowed {
+			return core.NewError(core.CodeForbidden, "silencing more than one alert or one unit, or for more than 24 hours, needs a person with alerts:rules").
+				WithHint("silence one unit or one alert for at most 24h, or ask a person to do it on the web page").
+				WithDetail("permission", string(core.PermAlertsRules)).WithDetail("max_duration", alert.MaxNarrowSilence.String())
+		}
 	}
 	sl, err := m.CreateSilence(r.Context(), core.Silence{Match: req.Match, EndsAt: end, Comment: req.Comment, CreatedBy: principalString(r)})
 	if err != nil {

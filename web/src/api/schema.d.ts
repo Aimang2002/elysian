@@ -1180,7 +1180,7 @@ export interface paths {
         put?: never;
         /**
          * Silence matching alerts
-         * @description Matching alerts are still recorded but not notified until the silence ends (it lifts by itself). At least one matcher; give `ends_at` or `duration` (at most 90 days). A token limited to some units may only silence those units.
+         * @description Matching alerts are still recorded but not notified until the silence ends (it lifts by itself). At least one matcher; give `ends_at` or `duration` (at most 90 days). A token limited to some units may only silence those units. With `alerts:ack` alone a silence covers one unit (`units` with one id, optionally `rules`) or one alert (one rule that is not per unit, optionally with one provider) for at most 24 hours; a wider or longer silence needs a person holding `alerts:rules` (otherwise 403 `forbidden`, `details.permission` is `alerts:rules`).
          */
         post: operations["createSilence"];
         delete?: never;
