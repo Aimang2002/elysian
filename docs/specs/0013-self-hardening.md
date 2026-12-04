@@ -112,7 +112,7 @@ Hearth 的安全和稳定只靠它自己。前面有没有反向代理，代理�
 | 项 | 提交 | 验收 |
 |---|---|---|
 | A7 | 967bcd9 | `go.mod` 要求 1.27.4，`go version` 为 go1.27.4（`GOTOOLCHAIN=auto` 取得）；`make check` 新增 `vulncheck`，结果 "No vulnerabilities found" |
-| A1–A3 | 638f3fc、b68687c、66a7690 | `internal/auth`：`TestLoginGatePerSource`、`TestLoginGateBurstThenRate`、`TestLoginGateGlobal`、`TestLoginGateConcurrency`、`TestLoginGateUnknownUser`、`TestLoginGateBounded`；`internal/api`：`TestLoginLimitsPerSource`、`TestLoginLimitsFlood`、`TestUnauthenticatedBound`、`TestUnauthenticatedBodyDeadline`、`TestStreamLimits`；`internal/config`：默认值和非法值 |
+| A1–A3 | 638f3fc、b68687c、66a7690、5f7ffa9 | `internal/auth`：`TestLoginGatePerSource`、`TestLoginGateBurstThenRate`、`TestLoginGateGlobal`、`TestLoginGateConcurrency`、`TestLoginGateUnknownUser`、`TestLoginGateBounded`；`internal/api`：`TestLoginLimitsPerSource`、`TestLoginLimitsFlood`、`TestUnauthenticatedBound`、`TestUnauthenticatedBodyDeadline`、`TestStaticNotCounted`、`TestStreamLimits`；`internal/config`：默认值和非法值 |
 | B1 | 85accd0 | `TestDefinitionSecrets`（只读令牌、AI 观察员会话、只读角色的人，读服务、列表、任务、审计、诊断、概览、事件流；人看原值；令牌改标题后原样提交成功、密钥不变；改 `env` 返回 `forbidden_zone`），`redact.TestArgs` |
 | B2 | 6726277 | `TestNotifyIsHumanOnly`、`TestAlertEndpointsPermissions`、`probe.TestChecksDoNotReturnContent`、`registry.TestValidator`（链接） |
 
@@ -122,14 +122,15 @@ Hearth 的安全和稳定只靠它自己。前面有没有反向代理，代理�
 - A1 200 个地址同时撞库 5.9 秒（每个地址约每秒 5 次，共 5711 个请求，约 970 次/秒）：口令校验 40 次（6.8 次/秒），其余 5671 次 429；面板 CPU 平均 0.42 核（上限 2 核），RSS 约 90 MiB。期间主人从登录过的地址登录 5 次全部成功，每次约 33 ms。
 - A2 同时打开 600 个未认证请求（登录请求，请求体不发完）：32 个占着名额，其余 568 个和随后的一个探测请求被拒（日志汇总 `count=569 limit=32`）；期间已登录会话 40 次请求全部 200（`GET /units` 中位数 0.26 ms，最大 0.53 ms）；关闭后未认证请求恢复 200。面板 CPU 0.04 核。
 - A2 补充（每地址上限、读超时，见下方出入）：同一地址开 40 个慢速连接，只有 4 个占到名额，36 个立即 429；期间另一个地址登录成功。50 个地址开 100 个慢速连接，32 个占满全局名额，68 个立即 503，新地址登录 503；登录成功过的地址同时登录成功（31–52 ms）。占着名额的慢连接约 5 秒后被断开（400），之后新地址登录 200。日志汇总两行：`too many in progress count=69 limit=32`、`too many from one address count=36 limit=4`；没有 ERROR 行。
+- 网页文件不计入未认证上限（协调者第二次补充）：某地址的 4 个接口名额全被慢速请求占着时，从同一地址并行 20 个网页文件 GET（`index.html`、它引用的资源文件、SPA 路由）全部 200；同时 20 个接口请求全部 429；同一地址再发 30 个慢速接口请求，4 个占到名额，26 个 429。
 - A3 同一令牌第 9 条事件流 429，关掉一条后再开 200；8 个令牌共 64 条后，第 9 个令牌的第 1 条（全局第 65 条）429；全部关闭后新开 200。日志跟随和事件流共用名额（测试验证）。
-- `make check TESTFLAGS="-race -count=1"` 依次运行三次都通过（补上每地址上限之后又依次运行了三次，都通过）。
+- `make check TESTFLAGS="-race -count=1"` 依次运行三次都通过（补上每地址上限之后、网页文件豁免之后又各依次运行了三次，都通过）。
 
 **和规格的出入：**
 
 - A1 全局限速：登录成功过的地址（内存里，最多 1024 个）不占全局的"每秒 10 次"，只受按地址限速和并发上限约束。否则 200 个地址撞库时主人登录成功的概率约 2.5%，做不到验收项"期间管理员用正确口令登录成功"。面板重启后这份名单清空。
 - A1 被限速的尝试不写审计和事件（和锁定期间一样），只在日志里每 30 秒记一条次数；也不算登录失败次数。全局限速是令牌桶，突发与速率相同（10）。
-- A2 每地址上限和读超时（第一批验收后协调者要求补上，规格未写）：只有全局 32 个名额时，一个攻击者用 32 个慢速连接就能让所有新登录收到 503。现在每个地址最多占 4 个（`http.limits.unauthenticated_per_address`，超出立即 429）；登录成功过的地址（A1 的同一份名单）不占全局名额，只受每地址上限约束；未认证请求的请求体要在 5 秒内发完（`http.limits.unauthenticated_read_timeout`），请求头时限默认从 10 秒改为 5 秒（`http.read_header_timeout`）；被拒的请求立即应答并关闭连接，不再等请求体。被截断或超时的请求体返回 400 `invalid_argument`，不再记成 500 内部错误（以前每个这样的请求写一条 ERROR 日志）。
+- A2 每地址上限和读超时（第一批验收后协调者要求补上，规格未写）：只有全局 32 个名额时，一个攻击者用 32 个慢速连接就能让所有新登录收到 503。现在每个地址最多占 4 个（`http.limits.unauthenticated_per_address`，超出立即 429）；登录成功过的地址（A1 的同一份名单）不占全局名额，只受每地址上限约束；未认证请求的请求体要在 5 秒内发完（`http.limits.unauthenticated_read_timeout`），请求头时限默认从 10 秒改为 5 秒（`http.read_header_timeout`）；被拒的请求立即应答并关闭连接，不再等请求体。不带请求体的网页文件请求（`/api` 以外路径的 GET/HEAD，包括 `index.html` 和 SPA 回退）两个上限都不计：浏览器首次打开页面时并行加载多个文件，按地址 4 个的上限会让其中一些收到 429、页面不完整；这些文件从内存直接返回，慢速发送请求头由 5 秒的请求头时限约束。被截断或超时的请求体返回 400 `invalid_argument`，不再记成 500 内部错误（以前每个这样的请求写一条 ERROR 日志）。
 - A2 判断"带有效凭证"需要先校验凭证：凭证校验移到了最外层，对所有路径（接口和网页文件）做一次，无效的凭证按未认证计。被拒的未认证请求写一条 503 后立即释放名额；Go 的服务端在回 503 前会尝试读完对方没发完的请求体，所以慢速客户端要等读超时才看到 503，名额不受影响。
 - B1 范围按"持有 `units:exec`"判断，所以网页上只读角色的人也看到 `<redacted>`。清理函数作用于这类主体的每个 JSON 响应和事件流，而不是逐个接口改；systemd 单元的 `exec_start` 属性（观察到的命令行）一并清理。没有"导出"接口，`env_file` 只有路径，内容不经任何接口返回。为了不破坏"读出来、改一个字段、整份提交"，提交里的 `<redacted>` 和清理后不变的命令代表当前值。
 - B2 测试渠道（`POST /notify/channels/{name}/test`）也归 `notify:manage`：它属于通知设置，`alerts:rules` 只管告警规则（和手册开关）。`notify:manage` 是禁区，MCP 工具表里不再生成这三个工具。渠道地址只接受 http/https 原来就有校验，本批补了测试。接入通道检查返回的代理名只接受像代理名的字符串（其余记为 `?`），最多列 20 个。
@@ -139,4 +140,4 @@ Hearth 的安全和稳定只靠它自己。前面有没有反向代理，代理�
 - 不需要配置改动：`http.limits` 不写就是规格里的默认值。需要放宽时见部署指南。
 - 所有者会注意到的变化：请求头的时限默认 5 秒（原 10 秒）；按"管理员"模板或带 `alerts:rules` 建的令牌不能再改通知渠道、路由和面板地址，也不能测试渠道（`forbidden_zone`），只能在网页上改；令牌、AI 和只读角色读到的环境变量值和命令里的密钥参数是 `<redacted>`；同一地址 1 秒内连续登录超过 10 次会收到 429。
 - 按地址的限速和锁定以面板看到的来源地址为准。面板前面有代理却没配 `http.trusted_proxies` 时，所有人共用代理的地址：大家合起来每秒 2 次口令校验，主人登录成功过一次后全局限速对这个地址不再生效（并发上限仍在）。这一点在第三批（C3、C4）的文档里写清楚。
-- 未认证请求：单个地址最多占 4 个名额；要占满全局 32 个需要至少 8 个地址，而且每个连接 5 秒后就被断开。占满时，没登录成功过的新地址会收到 503，登录成功过的地址和已经登录的会话不受影响。面板前面有代理却没配 `http.trusted_proxies` 时，所有人共用一个地址，未登录的请求合起来同时只能有 4 个（浏览器首次打开登录页时并发加载网页文件，偶尔可能收到 429，刷新即可）。
+- 未认证请求：单个地址最多占 4 个名额；要占满全局 32 个需要至少 8 个地址，而且每个连接 5 秒后就被断开。占满时，没登录成功过的新地址会收到 503，登录成功过的地址和已经登录的会话不受影响。面板前面有代理却没配 `http.trusted_proxies` 时，所有人共用一个地址，未登录的接口请求（包括登录）合起来同时只能有 4 个；网页文件不受影响。
