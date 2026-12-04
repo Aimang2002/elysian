@@ -516,10 +516,14 @@ func (a *App) Run(ctx context.Context) error {
 		}
 	}
 	a.writeManagerState("running")
-	wg.Add(9)
+	wg.Add(10)
 	go func() {
 		defer wg.Done()
 		a.Stats.Run(ctx)
+	}()
+	go func() {
+		defer wg.Done()
+		a.runRetention(ctx)
 	}()
 	go func() {
 		defer wg.Done()

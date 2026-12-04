@@ -73,6 +73,10 @@ func TestInvalid(t *testing.T) {
 		"relative nvidia":     "host: {nvidia_smi: nvidia-smi}\n",
 		"host interval":       "host: {interval: 100ms}\n",
 		"bad net pattern":     "host: {net_exclude: [\"[\"]}\n",
+		"short events":        "retention: {events: 6d}\n",
+		"short audit":         "retention: {audit: 719h}\n",
+		"bad period":          "retention: {events: 3w}\n",
+		"negative period":     "retention: {audit: -40d}\n",
 	}
 	for name, content := range cases {
 		home := t.TempDir()
@@ -187,5 +191,22 @@ func TestClientSocket(t *testing.T) {
 	listen(c.SocketPath())
 	if got := c.ClientSocket(); got != c.SocketPath() || filepath.Base(got) != "hearth.sock" {
 		t.Fatalf("both sockets: %q", got)
+	}
+}
+
+// TestRetention: defaults 90d and 400d; days or Go durations; the minimums
+// (SPEC-0012 3.3).
+func TestRetention(t *testing.T) {
+	home := t.TempDir()
+	if d := Default(home).Retention; d.Events.String() != "90d" || d.Audit.String() != "400d" {
+		t.Fatalf("defaults %v %v", d.Events, d.Audit)
+	}
+	_ = os.WriteFile(filepath.Join(home, FileName), []byte("retention:\n  events: 7d\n  audit: 720h\n"), 0o600)
+	c, err := Load(home, env(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Retention.Events.D() != 7*24*time.Hour || c.Retention.Audit.String() != "30d" {
+		t.Fatalf("retention %v %v", c.Retention.Events, c.Retention.Audit)
 	}
 }

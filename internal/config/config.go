@@ -61,6 +61,62 @@ type Config struct {
 	Redact RedactConfig `yaml:"redact"`
 	// Host configures the host resource sampler (SPEC-0008).
 	Host HostConfig `yaml:"host"`
+	// Retention bounds how long events and audit records are kept
+	// (SPEC-0012 3.3).
+	Retention RetentionConfig `yaml:"retention"`
+}
+
+// RetentionConfig is how long the events and audit tables keep their
+// rows; older rows are deleted every hour.
+type RetentionConfig struct {
+	// Events: default 90d, at least 7d.
+	Events Period `yaml:"events"`
+	// Audit: default 400d, at least 30d.
+	Audit Period `yaml:"audit"`
+}
+
+// Minimum retention periods (SPEC-0012 3.3).
+const (
+	MinEventsRetention = 7 * 24 * time.Hour
+	MinAuditRetention  = 30 * 24 * time.Hour
+)
+
+// Period is a duration written in days ("90d") or as a Go duration
+// ("2160h") in the configuration file.
+type Period time.Duration
+
+// D returns the value as a time.Duration.
+func (p Period) D() time.Duration { return time.Duration(p) }
+
+// String writes whole days as "Nd", anything else as a Go duration.
+func (p Period) String() string {
+	d := time.Duration(p)
+	if d > 0 && d%(24*time.Hour) == 0 {
+		return fmt.Sprintf("%dd", d/(24*time.Hour))
+	}
+	return d.String()
+}
+
+// MarshalText implements encoding.TextMarshaler.
+func (p Period) MarshalText() ([]byte, error) { return []byte(p.String()), nil }
+
+// UnmarshalText implements encoding.TextUnmarshaler.
+func (p *Period) UnmarshalText(b []byte) error {
+	s := strings.TrimSpace(string(b))
+	if days, ok := strings.CutSuffix(s, "d"); ok {
+		var n int64
+		if _, err := fmt.Sscanf(days, "%d", &n); err != nil || fmt.Sprint(n) != days || n < 0 {
+			return fmt.Errorf("invalid period %q: use a number of days like 90d", s)
+		}
+		*p = Period(time.Duration(n) * 24 * time.Hour)
+		return nil
+	}
+	d, err := time.ParseDuration(s)
+	if err != nil || d < 0 {
+		return fmt.Errorf("invalid period %q: use a number of days like 90d", s)
+	}
+	*p = Period(d)
+	return nil
 }
 
 // HostConfig configures the host resource sampler (SPEC-0008). The roots
@@ -262,7 +318,8 @@ func Default(home string) Config {
 		Stats:  StatsConfig{Interval: core.Duration(10 * time.Second), Keep: 360},
 		Approvals: ApprovalsConfig{Expiry: core.Duration(core.DefaultApprovalExpiry),
 			NightExpiry: core.Duration(core.DefaultNightApprovalExpiry)},
-		Host: HostConfig{Interval: core.Duration(5 * time.Second)},
+		Host:      HostConfig{Interval: core.Duration(5 * time.Second)},
+		Retention: RetentionConfig{Events: Period(90 * 24 * time.Hour), Audit: Period(400 * 24 * time.Hour)},
 	}
 }
 
@@ -458,6 +515,12 @@ func (c Config) Validate() error {
 		if _, err := path.Match(p, ""); err != nil || p == "" {
 			v.Add(fmt.Sprintf("host.net_exclude[%d]", i), "invalid pattern %q", p)
 		}
+	}
+	if c.Retention.Events.D() < MinEventsRetention {
+		v.Add("retention.events", "must be at least 7d")
+	}
+	if c.Retention.Audit.D() < MinAuditRetention {
+		v.Add("retention.audit", "must be at least 30d")
 	}
 	for name, d := range map[string]time.Duration{"approvals.expiry": c.Approvals.Expiry.D(), "approvals.night_expiry": c.Approvals.NightExpiry.D()} {
 		if d < core.MinApprovalExpiry || d > core.MaxApprovalExpiry {
