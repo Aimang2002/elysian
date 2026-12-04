@@ -2,7 +2,7 @@
 
 **一台 Linux 服务器上所有服务的控制台：进程、Docker、systemd 放在一个网页里看和管，出事发通知，也可以安全地交给 AI 处理。**
 
-*A self-hosted control panel for one Linux box: processes, Docker containers and systemd units in one place, with alerts, a boot report, host resource charts and safe AI access over MCP. Single Go binary.*
+*A self-hosted control panel for one Linux box: processes, Docker containers and systemd units in one place, with alerts, a boot report, host resource charts and guarded AI access over standard MCP (works with any MCP client). Single Go binary.*
 
 ---
 
@@ -28,7 +28,7 @@
 | **开机报告** | 每次开机后记录每个服务的拉起顺序、就绪时间，以及哪些没起来 |
 | **告警** | 服务挂了、反复重启、不健康、磁盘快满、内存不足、GPU 过热、断电改用电池……都会通知你。支持夜间免打扰、静默、按严重程度分路由；面板整台失联时，由另一台机器上的哨兵发邮件 |
 | **主机资源** | CPU、内存、GPU（NVIDIA / AMD）、磁盘、网络、温度、电池的曲线，保留 7 天；刷新间隔可以调到 0.1 秒；没有 GPU、驱动出错也能正确显示 |
-| **交给 AI，但有护栏** | AI 通过 MCP 接入，能看状态、看日志、诊断、重启；停止、改配置要你在网页上批准；有预算、冷却、一键暂停和完整审计。日志里的内容会标为"数据，不是指令"，防提示注入 |
+| **交给 AI，但有护栏** | 提供标准 MCP 服务，Claude Code、Cursor、VS Code、Codex CLI、Gemini CLI 等支持 MCP 的客户端都能接入。AI 能看状态、看日志、诊断、重启；停止、改配置要你在网页上批准；有预算、冷却、一键暂停和完整审计。日志里的内容会标为"数据，不是指令"，防提示注入 |
 | **不会把自己锁在门外** | 面板自己的访问通道（例如 frp 隧道）可以标为"接入通道"并锁定，网页和 AI 都停不掉它 |
 | **单文件部署** | 一个 Go 二进制，前端内嵌，数据存在 SQLite；运行时不需要 Node、Python 或数据库服务。空闲时只占约 0.6% 的一个 CPU 核 |
 
@@ -61,7 +61,7 @@ systemctl --user daemon-reload && systemctl --user enable --now hearth
 
 然后打开 `http://127.0.0.1:7778`。面板只监听本机：要从别的机器访问，用 SSH 隧道，或者像下面的部署架构那样经 nginx 反向代理。完整步骤（升级、回退、备份、告警渠道、外部哨兵）见[部署指南](docs/guides/deployment.md)。
 
-**让 AI 接入**：在面板的"设置 → AI 代理"里新建一个代理，然后在 Claude Code 或 Claude 桌面端里注册 `hearth mcp`，见 [AI 接入指南](docs/guides/ai.md)。
+**让 AI 接入**：在面板的"设置 → AI 代理"里新建一个代理，然后在你用的 AI 客户端里把 `hearth mcp` 注册为 MCP 服务（任何支持 MCP 的客户端都可以），见 [AI 接入指南](docs/guides/ai.md)。
 
 **命令行**：`hearth status`、`hearth start <服务>`、`hearth logs <服务>` 等，在本机经 unix socket 直接使用，不需要令牌。
 
@@ -73,7 +73,7 @@ systemctl --user daemon-reload && systemctl --user enable --now hearth
 flowchart LR
     subgraph USER["使用者"]
         browser["浏览器 / 手机"]
-        ai["Claude Code / 桌面端<br/>hearth mcp"]
+        ai["AI 客户端（任意 MCP 客户端）<br/>hearth mcp"]
         qqgroup["QQ 运维群"]
         mailbox["邮箱"]
     end
@@ -108,30 +108,24 @@ flowchart LR
 ```
 
 - **只出不进**：内网服务器不开放任何入站端口；两个 frpc 主动连到 VPS，VPS 上的转发端口只监听本机，由 nginx 对外。
-- **面板自己的通道单独锁定**：`frpc-panel` 只转发面板，被标记为"接入通道"，网页和 AI 都不能停掉它（[ADR-0013](docs/adr/0013-access-path-and-nginx.md)）。
-- **本机通道**：本机的命令行走 unix socket，按进程的用户身份认证；经 TCP 来的请求一律不算本机（[ADR-0014](docs/adr/0014-fine-grained-permissions.md)）。
-- **AI 不直接碰服务器**：AI 所在的机器上运行 `hearth mcp`，经 HTTPS 调用面板接口；长期凭证只能换 1 小时的会话凭证（[ADR-0016](docs/adr/0016-mcp-and-agent-credentials.md)）。
-- **两层告警**：服务层面的问题由面板发到 QQ 运维群；整台服务器断电、断网或隧道全断时，由 VPS 上的哨兵发邮件（[SPEC-0006](docs/specs/0006-m4-alerting.md)）。
+- **面板自己的通道单独锁定**：`frpc-panel` 只转发面板，被标记为"接入通道"，网页和 AI 都不能停掉它。
+- **本机通道**：本机的命令行走 unix socket，按进程的用户身份认证；经 TCP 来的请求一律不算本机。
+- **AI 不直接碰服务器**：AI 所在的机器上运行 `hearth mcp`，经 HTTPS 调用面板接口；长期凭证只能换 1 小时的会话凭证。
+- **两层告警**：服务层面的问题由面板发到 QQ 运维群；整台服务器断电、断网或隧道全断时，由 VPS 上的哨兵发邮件。
 
 ## 现状
 
-作者自己的服务器上，Hearth 每天都在用，管理着 9 个服务：3 个 Docker 容器、3 个自有进程、3 个 systemd 单元，其中包括它自己的 frp 隧道。已完成的部分：进程托管、Docker、systemd、告警与外部哨兵、AI 接入（审批、代理、MCP、自动处置）、主机资源、界面重做。进度见[路线图](docs/roadmap.md)。
+作者自己的服务器上，Hearth 每天都在用，管理着 9 个服务：3 个 Docker 容器、3 个自有进程、3 个 systemd 单元，其中包括它自己的 frp 隧道。已完成的部分：进程托管、Docker、systemd、告警与外部哨兵、AI 接入（审批、代理、MCP、自动处置）、主机资源、界面重做。
 
-接下来（M6）：多节点（把 VPS 也作为节点接入）、插件、内置 AI 助手。
+接下来：多节点（把 VPS 也作为节点接入）、插件、内置 AI 助手。
 
 ## 文档
 
 | 想了解 | 看这里 |
 |---|---|
-| 怎么部署、升级、备份 | [docs/guides/deployment.md](docs/guides/deployment.md) |
-| 怎么让 AI 接入 | [docs/guides/ai.md](docs/guides/ai.md) |
-| 系统整体设计 | [docs/architecture/overview.md](docs/architecture/overview.md) |
-| AI 接入的安全设计 | [docs/architecture/ai-access.md](docs/architecture/ai-access.md) |
-| 告警 | [docs/architecture/alerting.md](docs/architecture/alerting.md) |
-| 为什么这样设计 | [docs/adr/](docs/adr/README.md) |
-| 现在在做什么 | [docs/roadmap.md](docs/roadmap.md)、[docs/specs/](docs/specs/README.md) |
-| 怎么开发 | [docs/guides/development.md](docs/guides/development.md) |
-| 怎么参与、提交规范 | [CONTRIBUTING.md](CONTRIBUTING.md) |
+| 怎么安装、升级、备份、远程访问、配置告警 | [部署指南](docs/guides/deployment.md) |
+| 怎么让 AI 接入 | [AI 接入指南](docs/guides/ai.md) |
+| 想参与开发 | [CONTRIBUTING.md](CONTRIBUTING.md) |
 
 ## 仓库结构
 
@@ -141,14 +135,10 @@ internal/       后端实现
 api/            openapi.yaml，接口的唯一事实来源（AI 的工具也由它生成）
 web/            Vue 3 前端
 deploy/         systemd 单元、nginx 与哨兵的配置样例
-docs/           文档：架构、ADR、规格、指南
+docs/           文档
 ```
 
-## 开发方式
-
-文档先行：每个功能先写规格，批准后再实现，完成后写验收记录。详见 [CONTRIBUTING.md](CONTRIBUTING.md)。
-
-项目原名 Operations（命令 `ops`），2026 年 12 月改名为 Hearth（[SPEC-0011](docs/specs/0011-rename-hearth.md)）。
+项目原名 Operations（命令 `ops`），2026 年 12 月改名为 Hearth。
 
 ## 许可证
 
