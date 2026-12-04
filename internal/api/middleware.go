@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -238,32 +239,78 @@ func (s *Server) resolveCredentials(r *http.Request, info *reqInfo) {
 }
 
 // withAdmission resolves the credentials and bounds the requests without
-// valid ones (SPEC-0013 A2): at most http.limits.unauthenticated of them
-// are in progress at a time, all clients together; one more is answered
-// 503 at once. Requests with a valid session or token, and the local
-// socket, are never counted, so a person who is logged in keeps working
-// during a flood. The refusals are logged as one line a minute.
+// valid ones (SPEC-0013 A2):
+//   - one client address holds at most http.limits.unauthenticated_per_address
+//     of them at a time; one more is answered 429 at once;
+//   - all addresses together hold at most http.limits.unauthenticated; one
+//     more is answered 503 at once. An address that logged in successfully
+//     before is not counted here (only against its own bound), so the owner
+//     reaches the login page during a flood;
+//   - each has http.limits.unauthenticated_read_timeout to send its body,
+//     so a slow sender loses its place quickly.
+//
+// Requests with a valid session or token, and the local socket, are never
+// counted, so a person who is logged in keeps working during a flood. The
+// refusals are logged as one line a minute.
 func (s *Server) withAdmission(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		info := infoFrom(r.Context())
 		s.resolveCredentials(r, info)
 		if info.principal.IsZero() && !isLocal(r) {
-			select {
-			case s.unauth <- struct{}{}:
-				defer func() { <-s.unauth }()
-			default:
-				s.unauthRefused.Add(1)
-				e := core.NewError(core.CodeUnavailable, "too many requests without credentials in progress").
-					WithHint("retry in a moment; requests of a logged-in session are not limited").
-					WithDetail("retry_after_seconds", 1)
-				info.errCode = e.Code
+			release, refusal := s.admit(info.clientIP)
+			if refusal != nil {
+				// Do not wait for a body we will not read: answer and close.
+				rc := http.NewResponseController(w)
+				_ = rc.SetReadDeadline(time.Now())
+				w.Header().Set("Connection", "close")
 				w.Header().Set("Retry-After", "1")
-				writeJSON(w, http.StatusServiceUnavailable, errorBody{Error: e})
+				info.errCode = refusal.Code
+				writeJSON(w, HTTPStatus(refusal.Code), errorBody{Error: refusal})
 				return
+			}
+			defer release()
+			if d := s.d.Config.HTTP.Limits.UnauthenticatedReadTimeout.D(); d > 0 {
+				_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(d))
 			}
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+// admit takes a place for a request without credentials from addr: one of
+// the address's own and, unless addr logged in successfully before, one of
+// the shared ones. It returns the function that gives them back, or the
+// refusal.
+func (s *Server) admit(addr string) (func(), *core.Error) {
+	s.unauthMu.Lock()
+	if s.unauthPer[addr] >= s.unauthPerLimit {
+		s.unauthMu.Unlock()
+		s.unauthRefusedAddr.Add(1)
+		return nil, core.Errorf(core.CodeRateLimited, "this address already has %d requests without credentials in progress", s.unauthPerLimit).
+			WithHint("wait for them to finish").WithDetail("retry_after_seconds", 1).WithDetail("scope", "address")
+	}
+	s.unauthPer[addr]++
+	s.unauthMu.Unlock()
+	leave := func() {
+		s.unauthMu.Lock()
+		if s.unauthPer[addr]--; s.unauthPer[addr] <= 0 {
+			delete(s.unauthPer, addr)
+		}
+		s.unauthMu.Unlock()
+	}
+	if s.d.Auth.KnownSource(addr) {
+		return leave, nil
+	}
+	select {
+	case s.unauth <- struct{}{}:
+		return func() { <-s.unauth; leave() }, nil
+	default:
+		leave()
+		s.unauthRefused.Add(1)
+		return nil, core.NewError(core.CodeUnavailable, "too many requests without credentials in progress").
+			WithHint("retry in a moment; requests of a logged-in session are not limited").
+			WithDetail("retry_after_seconds", 1).WithDetail("scope", "total")
+	}
 }
 
 // RunAdmissionLog logs, once a minute, how many requests without
@@ -279,6 +326,10 @@ func (s *Server) RunAdmissionLog(ctx context.Context) {
 			if n := s.unauthRefused.Swap(0); n > 0 {
 				s.log.Warn("requests without credentials refused: too many in progress", "count", n,
 					"limit", cap(s.unauth))
+			}
+			if n := s.unauthRefusedAddr.Swap(0); n > 0 {
+				s.log.Warn("requests without credentials refused: too many from one address", "count", n,
+					"limit", s.unauthPerLimit)
 			}
 		}
 	}
@@ -522,7 +573,7 @@ func (s *Server) limitBody(rt *route, next http.Handler) http.Handler {
 		if r.Body != nil {
 			data, err := io.ReadAll(io.LimitReader(r.Body, rt.maxBody+1))
 			if err != nil {
-				s.writeError(w, r, err)
+				s.writeError(w, r, bodyError(err))
 				return
 			}
 			if int64(len(data)) > rt.maxBody {
@@ -581,4 +632,17 @@ func (l *rateLimiter) allow(key string) bool {
 	}
 	b.tokens--
 	return true
+}
+
+// bodyError is the answer to a request body that could not be read: too
+// large stays payload_too_large; one cut off or not sent in time (the
+// read deadline of requests without credentials, SPEC-0013 A2) is the
+// client's fault, invalid_argument, and is not logged as an internal
+// error.
+func bodyError(err error) error {
+	var mbe *http.MaxBytesError
+	if errors.As(err, &mbe) {
+		return err
+	}
+	return core.NewError(core.CodeInvalidArgument, "the request body was cut off or not sent in time")
 }

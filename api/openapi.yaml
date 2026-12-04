@@ -57,9 +57,11 @@ info:
     - Flood protection is the panel's own (SPEC-0013), the same with or without anything in
       front of it; config.yaml `http.limits` can only loosen it. Requests without valid
       credentials (no session or token, or a refused one), frontend paths included, are at
-      most 32 in progress for all clients together; one more is answered 503 `unavailable`
-      with Retry-After at once. Requests with a valid session or token, and the local socket,
-      are never counted. Password checks (login, changing one's own password) are limited to
+      most 4 in progress per client address (one more: 429 `rate_limited`, `details.scope`
+      address) and 32 for all clients together (one more: 503 `unavailable`, `details.scope`
+      total), both with Retry-After at once; an address that logged in successfully before is
+      not counted against the 32. Each has 5 s to send its body. Requests with a valid
+      session or token, and the local socket, are never counted. Password checks (login, changing one's own password) are limited to
       2 a second with a burst of 10 per client address and 10 a second for all addresses
       together (an address that logged in successfully before is not counted against the
       latter), and at most half the CPU cores run at a time; beyond that 429 `rate_limited`
@@ -138,8 +140,9 @@ paths:
         `details.retry_after_seconds`; it is not checked, does not count towards the lock and
         leaves no audit record or event (the panel logs the number of refusals every 30 s). An
         unknown username costs the same check as a known one. Like every request without
-        credentials, a login may also meet 503 unavailable when too many such requests are in
-        progress.
+        credentials, a login may also meet 429 (more than 4 in progress from its address) or
+        503 unavailable (more than 32 in all, unless the address logged in successfully
+        before).
       x-ops-risk: R0
       x-ops-permission: none
       security: []

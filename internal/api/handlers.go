@@ -556,7 +556,7 @@ func readUnitBody(r *http.Request, check func(core.Unit) error) (core.Unit, erro
 	case "application/yaml", "application/x-yaml", "text/yaml":
 		data, err := io.ReadAll(r.Body)
 		if err != nil {
-			return core.Unit{}, err
+			return core.Unit{}, bodyError(err)
 		}
 		u, decoded, errs := specfs.ParseRequest("request", data)
 		if len(errs) > 0 {

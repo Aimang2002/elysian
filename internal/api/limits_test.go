@@ -146,17 +146,23 @@ func TestLoginLimitsFlood(t *testing.T) {
 	t.Logf("%.1fs: %d checked, %d refused, owner 3/3", secs, checked.Load(), refused.Load())
 }
 
-// slowRequest starts a request without credentials whose body never
-// finishes, so it stays in progress until stop is called.
-func slowRequest(t *testing.T, e *env) (stop func()) {
+// slowRequest starts a request without credentials from addr (through
+// the trusted local proxy; "" for the TCP peer) whose body never finishes,
+// so it stays in progress until stop is called or the panel's body
+// deadline cuts it.
+func slowRequest(t *testing.T, e *env, addr string) (stop func()) {
 	t.Helper()
 	pr, pw := io.Pipe()
 	req, _ := http.NewRequest("POST", e.srv.URL+"/api/v1/auth/login", pr)
 	req.Header.Set("Content-Type", "application/json")
+	if addr != "" {
+		req.Header.Set("X-Forwarded-For", addr)
+	}
+	tr := &http.Transport{}
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		if res, err := http.DefaultClient.Do(req); err == nil {
+		if res, err := (&http.Client{Transport: tr}).Do(req); err == nil {
 			_, _ = io.Copy(io.Discard, res.Body)
 			res.Body.Close()
 		}
@@ -165,48 +171,98 @@ func slowRequest(t *testing.T, e *env) (stop func()) {
 	return func() {
 		_ = pw.CloseWithError(io.ErrUnexpectedEOF)
 		<-done
+		tr.CloseIdleConnections()
 	}
 }
 
+// getFrom is a GET without credentials as if from addr.
+func getFrom(t *testing.T, e *env, addr, path string) int {
+	t.Helper()
+	req, _ := http.NewRequest("GET", e.srv.URL+path, nil)
+	if addr != "" {
+		req.Header.Set("X-Forwarded-For", addr)
+	}
+	res, err := floodClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = io.Copy(io.Discard, res.Body)
+	res.Body.Close()
+	return res.StatusCode
+}
+
+// eventually repeats f until it reports true or 5 seconds pass.
+func eventually(f func() bool) bool {
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		if f() {
+			return true
+		}
+	}
+	return false
+}
+
 // TestUnauthenticatedBound is SPEC-0013 A2: requests without valid
-// credentials in progress are bounded (here 4); one more gets 503 with
-// Retry-After, frontend paths included, while requests with a valid token
-// or session are answered as usual; the slots come back when the requests
-// end.
+// credentials in progress are bounded per address (here 2: one more gets
+// 429) and in all (here 4: one more gets 503 with Retry-After, frontend
+// paths included), while requests with a valid token or session are
+// answered as usual; an address that logged in before (here also the
+// test's own 127.0.0.1) passes the shared bound; the places come back when
+// the requests end.
 func TestUnauthenticatedBound(t *testing.T) {
-	e := newEnv(t, func(c *config.Config) { c.HTTP.Limits.Unauthenticated = 4 })
+	e := newEnv(t, func(c *config.Config) {
+		trustLocalProxy(c)
+		c.HTTP.Limits.Unauthenticated, c.HTTP.Limits.UnauthenticatedPerAddress = 4, 2
+	})
 	user := e.client("")
 	if r := user.login("admin", adminPassword); r.status != 200 {
 		t.Fatalf("login: %d", r.status)
 	}
+	if st := loginFrom(t, e, "198.51.100.77", "admin", adminPassword); st != 200 {
+		t.Fatalf("known address login: %d", st)
+	}
 	tok := e.client(e.token(core.ScopeRead, core.TokenKindToken))
 	var stops []func()
-	for i := 0; i < 4; i++ {
-		stops = append(stops, slowRequest(t, e))
-	}
-	anon := e.client("")
-	deadline := time.Now().Add(5 * time.Second)
-	var r resp
-	for time.Now().Before(deadline) {
-		if r = anon.do("GET", "/healthz", nil, nil); r.status == http.StatusServiceUnavailable {
-			break
+	defer func() {
+		for _, stop := range stops {
+			stop()
 		}
-		time.Sleep(20 * time.Millisecond)
+	}()
+	// One address: two places, then 429.
+	stops = append(stops, slowRequest(t, e, "203.0.113.1"), slowRequest(t, e, "203.0.113.1"))
+	if !eventually(func() bool { return getFrom(t, e, "203.0.113.1", "/api/v1/healthz") == http.StatusTooManyRequests }) {
+		t.Fatal("3rd request of one address was not refused")
 	}
-	if r.status != http.StatusServiceUnavailable || r.code() != "unavailable" || r.header.Get("Retry-After") == "" {
-		t.Fatalf("5th request without credentials: %d %s", r.status, r.raw)
+	// Another address still gets in.
+	if st := getFrom(t, e, "203.0.113.2", "/api/v1/healthz"); st != 200 {
+		t.Fatalf("second address: %d", st)
 	}
-	res, err := http.Get(e.srv.URL + "/")
-	if err != nil {
-		t.Fatal(err)
+	// Fill the shared places from two more addresses: 503 for a new one.
+	stops = append(stops, slowRequest(t, e, "203.0.113.2"), slowRequest(t, e, "203.0.113.3"))
+	var st int
+	if !eventually(func() bool {
+		st = getFrom(t, e, "203.0.113.9", "/api/v1/healthz")
+		return st == http.StatusServiceUnavailable
+	}) {
+		t.Fatalf("5th request without credentials: %d", st)
 	}
-	res.Body.Close()
-	if res.StatusCode != http.StatusServiceUnavailable {
-		t.Fatalf("frontend path without credentials: %d", res.StatusCode)
+	if st := getFrom(t, e, "203.0.113.9", "/"); st != http.StatusServiceUnavailable {
+		t.Fatalf("frontend path without credentials: %d", st)
 	}
 	// A refused credential is no credential.
-	if r := e.client("ops_pat_not-a-token").do("GET", "/units", nil, nil); r.status != http.StatusServiceUnavailable {
-		t.Fatalf("bad token: %d", r.status)
+	req, _ := http.NewRequest("GET", e.srv.URL+"/api/v1/units", nil)
+	req.Header.Set("X-Forwarded-For", "203.0.113.9")
+	req.Header.Set("Authorization", "Bearer ops_pat_not-a-token")
+	if res, err := floodClient.Do(req); err != nil || res.StatusCode != http.StatusServiceUnavailable {
+		t.Fatalf("bad token: %v %v", res, err)
+	} else {
+		res.Body.Close()
+	}
+	// The known address reaches the login page and logs in.
+	if st := getFrom(t, e, "198.51.100.77", "/"); st == http.StatusServiceUnavailable {
+		t.Fatalf("known address, frontend: %d", st)
+	}
+	if st := loginFrom(t, e, "198.51.100.77", "admin", adminPassword); st != 200 {
+		t.Fatalf("known address login during the flood: %d", st)
 	}
 	if r := tok.do("GET", "/units", nil, nil); r.status != 200 {
 		t.Fatalf("token during the flood: %d %s", r.status, r.raw)
@@ -217,15 +273,31 @@ func TestUnauthenticatedBound(t *testing.T) {
 	for _, stop := range stops {
 		stop()
 	}
-	deadline = time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
-		if r = anon.do("GET", "/healthz", nil, nil); r.status == 200 {
-			break
-		}
-		time.Sleep(20 * time.Millisecond)
+	stops = nil
+	if !eventually(func() bool { return getFrom(t, e, "203.0.113.9", "/api/v1/healthz") == 200 }) {
+		t.Fatal("places not given back")
 	}
-	if r.status != 200 {
-		t.Fatalf("after the slow requests ended: %d", r.status)
+}
+
+// TestUnauthenticatedBodyDeadline: a request without credentials that
+// does not finish its body loses its place after
+// unauthenticated_read_timeout.
+func TestUnauthenticatedBodyDeadline(t *testing.T) {
+	e := newEnv(t, func(c *config.Config) {
+		c.HTTP.Limits.Unauthenticated, c.HTTP.Limits.UnauthenticatedPerAddress = 1, 1
+		c.HTTP.Limits.UnauthenticatedReadTimeout = core.Duration(300 * time.Millisecond)
+	})
+	stop := slowRequest(t, e, "")
+	defer stop()
+	start := time.Now()
+	if !eventually(func() bool { return getFrom(t, e, "", "/api/v1/healthz") != 200 }) {
+		t.Fatal("the slow request never held the place")
+	}
+	if !eventually(func() bool { return getFrom(t, e, "", "/api/v1/healthz") == 200 }) {
+		t.Fatal("the slow request kept its place")
+	}
+	if d := time.Since(start); d > 3*time.Second {
+		t.Fatalf("place given back after %v", d)
 	}
 }
 

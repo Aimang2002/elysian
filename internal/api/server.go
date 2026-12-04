@@ -18,6 +18,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -104,6 +105,12 @@ type Server struct {
 	// progress (SPEC-0013 A2); unauthRefused counts the refusals.
 	unauth        chan struct{}
 	unauthRefused atomic.Int64
+	// unauthPer counts them per client address (at most unauthPerLimit
+	// each); unauthRefusedAddr counts those refusals.
+	unauthMu          sync.Mutex
+	unauthPer         map[string]int
+	unauthPerLimit    int
+	unauthRefusedAddr atomic.Int64
 	// streams bounds the open event streams and log follows (A3).
 	streams *streamSlots
 }
@@ -154,7 +161,8 @@ func New(d Deps) (*Server, error) {
 	lim := d.Config.HTTP.Limits
 	s := &Server{d: d, log: d.Logger.With("component", "api"), trustedProxies: tp,
 		limiter: newRateLimiter(d.Config.HTTP.RateLimit, d.Config.HTTP.RateBurst, d.Clock), heartbeat: d.Config.HTTP.Heartbeat.D(),
-		unauth: make(chan struct{}, max(1, lim.Unauthenticated)), streams: newStreamSlots(lim.StreamsPerPrincipal, lim.StreamsTotal)}
+		unauth: make(chan struct{}, max(1, lim.Unauthenticated)), unauthPer: map[string]int{},
+		unauthPerLimit: max(1, lim.UnauthenticatedPerAddress), streams: newStreamSlots(lim.StreamsPerPrincipal, lim.StreamsTotal)}
 	s.routes = s.routeTable()
 	actions := core.AllActions()
 	for _, rt := range s.routes {
@@ -384,7 +392,7 @@ func mediaType(r *http.Request) string {
 func decodeJSON(r *http.Request, v any, optional bool) error {
 	data, err := io.ReadAll(r.Body)
 	if err != nil {
-		return err
+		return bodyError(err)
 	}
 	if len(bytes.TrimSpace(data)) == 0 {
 		if optional {

@@ -165,6 +165,15 @@ func (g *loginGate) succeeded(source string) {
 	g.known[source] = now
 }
 
+// isKnown reports whether source logged in successfully before (and is
+// still on the bounded list).
+func (g *loginGate) isKnown(source string) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	_, ok := g.known[source]
+	return ok
+}
+
 // takeRefused returns the number of checks refused since the last call.
 func (g *loginGate) takeRefused() int {
 	g.mu.Lock()

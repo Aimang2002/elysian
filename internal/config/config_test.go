@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/Aimang2002/hearth/internal/core"
 )
 
 func env(m map[string]string) Getenv { return func(k string) string { return m[k] } }
@@ -28,8 +30,9 @@ func TestDefaults(t *testing.T) {
 		t.Fatal("process should be enabled by default")
 	}
 	// SPEC-0013: a fresh instance is protected without any setting.
-	want := LimitsConfig{LoginRate: 2, LoginBurst: 10, LoginGlobalRate: 10, Unauthenticated: 32, StreamsPerPrincipal: 8, StreamsTotal: 64}
-	if c.HTTP.Limits != want {
+	want := LimitsConfig{LoginRate: 2, LoginBurst: 10, LoginGlobalRate: 10, Unauthenticated: 32, UnauthenticatedPerAddress: 4,
+		UnauthenticatedReadTimeout: core.Duration(5 * time.Second), StreamsPerPrincipal: 8, StreamsTotal: 64}
+	if c.HTTP.Limits != want || c.HTTP.ReadHeaderTimeout.D() != 5*time.Second {
 		t.Fatalf("limits %+v, want %+v", c.HTTP.Limits, want)
 	}
 }
@@ -85,6 +88,8 @@ func TestInvalid(t *testing.T) {
 		"zero login rate":     "http: {limits: {login_rate: 0}}\n",
 		"zero streams":        "http: {limits: {streams_total: 0}}\n",
 		"negative login cpus": "http: {limits: {login_concurrency: -1}}\n",
+		"zero per address":    "http: {limits: {unauthenticated_per_address: 0}}\n",
+		"zero unauth read":    "http: {limits: {unauthenticated_read_timeout: 0s}}\n",
 	}
 	for name, content := range cases {
 		home := t.TempDir()

@@ -207,6 +207,17 @@ type LimitsConfig struct {
 	// the same time, all clients together (default 32); beyond it: 503.
 	// Requests with a valid session or token are never counted.
 	Unauthenticated int `yaml:"unauthenticated"`
+	// UnauthenticatedPerAddress: how many of those one client address may
+	// hold (default 4); beyond it: 429. Addresses that logged in
+	// successfully before are not counted against Unauthenticated, only
+	// against this. Raising it lets one address take more of the shared
+	// places.
+	UnauthenticatedPerAddress int `yaml:"unauthenticated_per_address"`
+	// UnauthenticatedReadTimeout: how long a request without valid
+	// credentials may take to send its body (default 5s); a slow sender
+	// loses its place then. Raising it lets slow clients hold places
+	// longer.
+	UnauthenticatedReadTimeout core.Duration `yaml:"unauthenticated_read_timeout"`
 	// StreamsPerPrincipal and StreamsTotal: open event streams and log
 	// follows (default 8 per principal, 64 in all); beyond them: 429.
 	// Each stream holds a connection, a goroutine and a buffer.
@@ -343,10 +354,11 @@ func Default(home string) Config {
 		Logs:     LogsConfig{RotateCheck: core.Duration(10 * time.Second)},
 		HTTP: HTTPConfig{
 			MaxBodyBytes: 1 << 20, RateLimit: 20, RateBurst: 60,
-			ReadHeaderTimeout: core.Duration(10 * time.Second), ReadTimeout: core.Duration(30 * time.Second),
+			ReadHeaderTimeout: core.Duration(5 * time.Second), ReadTimeout: core.Duration(30 * time.Second),
 			WriteTimeout: core.Duration(60 * time.Second), IdleTimeout: core.Duration(120 * time.Second),
 			Heartbeat: core.Duration(15 * time.Second),
 			Limits: LimitsConfig{LoginRate: 2, LoginBurst: 10, LoginGlobalRate: 10, Unauthenticated: 32,
+				UnauthenticatedPerAddress: 4, UnauthenticatedReadTimeout: core.Duration(5 * time.Second),
 				StreamsPerPrincipal: 8, StreamsTotal: 64},
 		},
 		Auth:   AuthConfig{SessionTTL: core.Duration(24 * time.Hour)},
@@ -519,8 +531,9 @@ func (c Config) Validate() error {
 		v.Add("http", "max_body_bytes, rate_limit and rate_burst must be positive")
 	}
 	if l := c.HTTP.Limits; l.LoginRate <= 0 || l.LoginBurst <= 0 || l.LoginGlobalRate <= 0 || l.Unauthenticated <= 0 ||
-		l.StreamsPerPrincipal <= 0 || l.StreamsTotal <= 0 {
-		v.Add("http.limits", "login_rate, login_burst, login_global_rate, unauthenticated, streams_per_principal and streams_total must be positive")
+		l.UnauthenticatedPerAddress <= 0 || l.UnauthenticatedReadTimeout.D() <= 0 || l.StreamsPerPrincipal <= 0 || l.StreamsTotal <= 0 {
+		v.Add("http.limits", "login_rate, login_burst, login_global_rate, unauthenticated, unauthenticated_per_address, "+
+			"unauthenticated_read_timeout, streams_per_principal and streams_total must be positive")
 	}
 	if c.HTTP.Limits.LoginConcurrency < 0 {
 		v.Add("http.limits.login_concurrency", "must not be negative (0: half the CPU cores)")

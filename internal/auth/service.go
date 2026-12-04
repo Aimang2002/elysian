@@ -200,6 +200,12 @@ func (s *Service) CheckPassword(ctx context.Context, username, password, source 
 	return u, false, nil
 }
 
+// KnownSource reports whether source logged in successfully since the
+// panel started (the bounded in-memory list of SPEC-0013 A1): the API
+// lets it past the global bound on requests without credentials, so the
+// owner can reach the login page during a flood.
+func (s *Service) KnownSource(source string) bool { return s.gate.isKnown(source) }
+
 // TakeLoginRefusals returns how many password checks the login limits
 // refused since the last call (logged as one line, not one per attempt).
 func (s *Service) TakeLoginRefusals() int { return s.gate.takeRefused() }

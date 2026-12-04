@@ -7,9 +7,9 @@
 ### 安全（SPEC-0013：自身加固，第一批）
 
 - **登录限速写在面板里**（A1）：口令校验（登录、改自己的口令）每个地址每秒 2 次、突发 10 次；所有地址合计每秒 10 次，登录成功过的地址不占这个名额，所以大量地址撞库时主人仍能登录；同时进行的校验不超过 CPU 核数的一半。超出直接返回 `429 rate_limited`（带 `Retry-After`），不排队、不算失败次数、不写审计和事件，日志每 30 秒记一条被拒次数。不存在的用户名照旧做一次同样成本的校验。
-- **未认证请求有总量上限**（A2）：没有有效凭证的请求（包括网页文件）全局同时最多 32 个，超出直接返回 503；带有效会话或令牌的请求、本机套接字不受影响，受攻击时已登录的人照常操作。
+- **未认证请求有总量上限**（A2）：没有有效凭证的请求（包括网页文件）每个地址同时最多 4 个（超出 429）、全局最多 32 个（超出 503）；登录成功过的地址不占全局名额，所以单个攻击者既占不满名额，占满了主人也仍能登录。这类请求的请求体要在 5 秒内发完，请求头的时限从 10 秒改为 5 秒（`http.read_header_timeout`）。带有效会话或令牌的请求、本机套接字不受影响，受攻击时已登录的人照常操作。
 - **长连接有上限**（A3）：事件流（含主机实时采样）和日志跟随每个主体最多 8 条、全局最多 64 条，超出返回 429，断开后名额立即释放。
-- 上面的上限都在 `config.yaml` 的 `http.limits` 里（`login_rate`、`login_burst`、`login_global_rate`、`login_concurrency`、`unauthenticated`、`streams_per_principal`、`streams_total`），默认值即受保护，只用来放宽。
+- 上面的上限都在 `config.yaml` 的 `http.limits` 里（`login_rate`、`login_burst`、`login_global_rate`、`login_concurrency`、`unauthenticated`、`unauthenticated_per_address`、`unauthenticated_read_timeout`、`streams_per_principal`、`streams_total`），默认值即受保护，只用来放宽。
 - **依赖漏洞**（A7）：Go 工具链升到 1.27.4；`make check` 加上 `govulncheck`，有已知漏洞即失败。
 - **定义里的密钥只给人看**（B1，M-01）：令牌、AI 代理和只读的人看到的服务定义里，`env` 的值是 `<redacted>`，命令里形似密钥的参数（`--token X`、`--password=X`、网址里的口令、`secrets.yaml` 里的值等）也换成 `<redacted>`；服务、任务、审批单、审计详情、诊断、收件箱、事件流和 MCP 工具都一样。持有 `units:exec` 的人看到原值。令牌把读到的定义改了别的字段再提交照样可以，`<redacted>` 代表原值。
 - **通知发往哪里由人决定**（B2，M-02、I-03、L-01）：新增禁区权限 `notify:manage`（词表版本 6）。修改通知渠道、路由、面板地址 `public_url` 和测试渠道都需要它，令牌和 AI 得到 `forbidden_zone`；`alerts:rules` 只管告警规则本身。以前持有 `alerts:rules` 的令牌（包括按"管理员"模板建的）不能再改通知设置。渠道地址只接受 `http`/`https`；服务链接 `links[].url` 也只接受 `http`/`https`。健康检查和接入通道检查只报告通/不通、状态码和失败种类，不再把对方返回的内容（例如非 HTTP 服务的欢迎语）带进状态消息。

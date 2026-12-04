@@ -57,8 +57,9 @@ export interface paths {
          *     `details.retry_after_seconds`; it is not checked, does not count towards the lock and
          *     leaves no audit record or event (the panel logs the number of refusals every 30 s). An
          *     unknown username costs the same check as a known one. Like every request without
-         *     credentials, a login may also meet 503 unavailable when too many such requests are in
-         *     progress.
+         *     credentials, a login may also meet 429 (more than 4 in progress from its address) or
+         *     503 unavailable (more than 32 in all, unless the address logged in successfully
+         *     before).
          */
         post: operations["login"];
         delete?: never;
