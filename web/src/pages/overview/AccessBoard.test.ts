@@ -76,7 +76,8 @@ describe('AccessBoard', () => {
     const el = await mount(accessUnit('locked', false))
     const note = el.querySelector('[data-access-blocked]')!
     expect(note.textContent).toContain('已由部署者锁定')
-    expect(el.querySelector('[data-access-foot]')!.textContent!.trim()).not.toBe('')
+    // The row note gives the way out; there is no separate footer.
+    expect(el.querySelector('[data-access-foot]')).toBeNull()
     // The restart stays available at every level.
     expect(el.querySelector('[data-access-restart]')).not.toBeNull()
   })

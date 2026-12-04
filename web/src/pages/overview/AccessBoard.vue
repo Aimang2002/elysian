@@ -26,7 +26,6 @@ const emit = defineEmits<{ restart: [unit: UnitView] }>()
 const { t } = useI18n()
 
 const level = computed(() => props.units[0]?.access?.level ?? 'confirm')
-const blocked = computed(() => props.units.every((u) => u.access && !u.access.closable))
 
 function name(u: UnitView): string {
   return u.unit.metadata.title || u.unit.metadata.name
@@ -64,7 +63,7 @@ function stateText(u: UnitView): string {
         <span class="meta mono">{{ u.id }}</span>
       </div>
       <span class="state" :data-state="present(u).group">{{ stateText(u) }}</span>
-      <NButton size="small" type="primary" data-access-restart @click="emit('restart', u)">
+      <NButton size="small" type="primary" class="restart" data-access-restart @click="emit('restart', u)">
         {{ t('access.restart') }}
       </NButton>
       <span v-if="u.access && !u.access.closable" class="note" data-access-blocked>
@@ -75,7 +74,6 @@ function stateText(u: UnitView): string {
         }}
       </span>
     </div>
-    <p v-if="blocked" class="hint foot" data-access-foot>{{ t('access.escape') }}</p>
   </Card>
 </template>
 
@@ -123,12 +121,15 @@ function stateText(u: UnitView): string {
   font-size: var(--fs-xs);
   color: var(--text-3);
 }
-.foot {
-  padding-top: 0.375rem;
-}
 @media (max-width: 47.9375em) {
   .row {
     grid-template-columns: 0.5rem 1fr auto;
+  }
+  /* The button stays on the first line, beside the name; the state and the
+     note go below it. Without this the button falls into the dot column. */
+  .restart {
+    grid-column: 3;
+    grid-row: 1;
   }
   .state {
     grid-column: 2 / -1;
