@@ -69,6 +69,11 @@ info:
       with Retry-After and `details.retry_after_seconds`, without queueing. Event streams and
       log follows are at most 8 per principal and 64 in all (429 `rate_limited`,
       `details.scope` principal or total, `details.limit`); closing one frees its place.
+    - The client address of every rate limit and lockout is the TCP peer; a peer listed in
+      config.yaml `http.trusted_proxies` may name the client in X-Forwarded-For (SPEC-0013 C3).
+      With `http.allowlist` (off by default), a request whose client address is not on it gets
+      a bare 403 with no body before anything else, on every path; the local socket is never
+      limited (SPEC-0013 C5).
 servers:
   - url: /api/v1
 security:

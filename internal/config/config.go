@@ -217,6 +217,11 @@ type HTTPConfig struct {
 	// X-Forwarded-For header is believed. Empty means the TCP peer is
 	// always the client.
 	TrustedProxies []string `yaml:"trusted_proxies"`
+	// Allowlist lists the client addresses or CIDRs that may reach the
+	// panel over TCP (SPEC-0013 C5); the client address is resolved as
+	// for rate limits (TrustedProxies). Empty: everyone. The local socket
+	// is never subject to it.
+	Allowlist []string `yaml:"allowlist"`
 	// MaxBodyBytes limits request bodies (default 1 MiB).
 	MaxBodyBytes int64 `yaml:"max_body_bytes"`
 	// RateLimit is the sustained requests per second allowed per
@@ -580,6 +585,9 @@ func (c Config) Validate() error {
 	if _, err := c.TrustedProxyPrefixes(); err != nil {
 		v.Add("http.trusted_proxies", "%v", err)
 	}
+	if _, err := c.AllowlistPrefixes(); err != nil {
+		v.Add("http.allowlist", "%v", err)
+	}
 	c.validateTLS(v)
 	if host, _, err := net.SplitHostPort(c.Listen); err == nil && !LoopbackHost(host) && !c.TLS.Enabled() && !c.HTTP.AllowPlainPublic {
 		v.Add("listen", "%q is not a loopback address and TLS is off: passwords and session cookies would cross the network "+
@@ -651,6 +659,11 @@ func (c Config) Validate() error {
 // TrustedProxyPrefixes parses http.trusted_proxies (addresses or CIDRs).
 func (c Config) TrustedProxyPrefixes() ([]netip.Prefix, error) {
 	return parsePrefixes(c.HTTP.TrustedProxies)
+}
+
+// AllowlistPrefixes parses http.allowlist (addresses or CIDRs).
+func (c Config) AllowlistPrefixes() ([]netip.Prefix, error) {
+	return parsePrefixes(c.HTTP.Allowlist)
 }
 
 func parsePrefixes(list []string) ([]netip.Prefix, error) {

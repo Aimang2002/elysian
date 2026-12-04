@@ -9,6 +9,7 @@
 - **面板可以自己提供 HTTPS**（C1）：`config.yaml` 新增 `tls.cert_file`、`tls.key_file`（绝对路径的 PEM 文件）：证书文件被替换后，面板在下一次握手时（至多每秒检查一次）换用新证书，不用重启；新文件读不了时继续用旧证书并记一条警告。或者用 `tls.acme: {domains, email}` 向 Let's Encrypt 自动申请和续期（TLS-ALPN-01 验证，CA 会连域名的 443 端口；启用即同意 CA 的服务条款），证书和账号密钥存在运行目录的 `acme/`（0700，文件 0600），到期前 30 天续期；`tls.acme.directory_url` 可以换成别的 CA。TLS 1.2 起，只用 HTTP/1.1。握手失败（扫描器、明文请求打到 HTTPS 端口）不逐条记日志，每分钟至多一条汇总。证书文件有问题时面板不启动。
 - **安全响应头总是由面板自己加**（C1）：每个响应（接口和网页文件）都带 `X-Content-Type-Options: nosniff`、`X-Frame-Options: DENY`、`Referrer-Policy: same-origin`、`Cross-Origin-Opener-Policy: same-origin`、`Cross-Origin-Resource-Policy: same-origin`；接口的响应另带 `Content-Security-Policy: default-src 'none'; frame-ancestors 'none'` 和 `Cache-Control: no-store`（网页文件保留原来的 CSP）。启用 TLS 或配置了 `http.secure_cookies` 时，登录 Cookie 带 `Secure`，响应带 `Strict-Transport-Security: max-age=31536000`（浏览器在明文 HTTP 下忽略它）。
 - **明文对外监听要明说**（C2）：`listen` 不是回环地址（`127.0.0.0/8`、`::1`、`localhost`）、又没有启用面板自己的 TLS 时，面板拒绝启动，报错说明原因和两种做法。前面确实有自己的 TLS 代理、代理在另一台机器上时，写 `http.allow_plain_public: true`。只监听本机的部署（包括经本机代理或隧道对外的）不受影响。
+- **来源地址白名单**（C5，可选，默认关闭）：`config.yaml` 新增 `http.allowlist: [单个地址或 CIDR, ...]`。写了之后，来源地址不在名单里的请求（接口、网页文件、事件流、登录，带不带凭证都一样）在一切处理之前得到一个不带内容的 403 并断开连接：不校验凭证、不限速、不读请求体、不写数据库、不逐条记日志，日志里每分钟一条汇总（次数和至多 5 个地址）。来源地址与限速相同：没有 `http.trusted_proxies` 时是 TCP 对端，有时是可信代理转来的客户端地址。本机套接字不受限制，名单写错时在宿主机上用命令行照常可用。启动日志以 INFO 记下生效的名单；面板只监听本机又没有配置可信代理时，另记一条警告（这时所有访问者看起来都是本机代理的地址）。不提供网页上的编辑入口，改名单后重启面板生效。名单里有不合法的条目时面板不启动。
 
 ### 安全（SPEC-0013：自身加固，第二批）
 

@@ -94,7 +94,7 @@ func TestInvalid(t *testing.T) {
 		"zero per address":    "http: {limits: {unauthenticated_per_address: 0}}\n",
 		"zero unauth read":    "http: {limits: {unauthenticated_read_timeout: 0s}}\n",
 		"tiny memory limit":   "memory_limit_mib: 32\n",
-		// SPEC-0013 C1, C2.
+		// SPEC-0013 C1, C2, C5.
 		"plain public":         "listen: 0.0.0.0:7778\n",
 		"plain all interfaces": "listen: \":7778\"\n",
 		"plain lan address":    "listen: 192.168.1.5:7778\n",
@@ -108,6 +108,8 @@ func TestInvalid(t *testing.T) {
 		"acme bare name":       "tls: {acme: {domains: [localhost]}}\n",
 		"acme bad email":       "tls: {acme: {domains: [a.example.com], email: nobody}}\n",
 		"acme plain directory": "tls: {acme: {domains: [a.example.com], directory_url: \"http://ca.example.com/dir\"}}\n",
+		"bad allowlist":        "http: {allowlist: [203.0.113.0/24, office]}\n",
+		"allowlist zone":       "http: {allowlist: [\"fe80::1%eth0\"]}\n",
 	}
 	for name, content := range cases {
 		home := t.TempDir()
@@ -118,8 +120,8 @@ func TestInvalid(t *testing.T) {
 	}
 }
 
-// TestListenAndTLS: SPEC-0013 C1, C2 settings that load.
-func TestListenAndTLS(t *testing.T) {
+// TestListenTLSAndAllowlist: SPEC-0013 C1, C2, C5 settings that load.
+func TestListenTLSAndAllowlist(t *testing.T) {
 	ok := map[string]string{
 		"loopback":            "listen: 127.0.0.1:7778\n",
 		"loopback range":      "listen: 127.0.0.2:7778\n",
@@ -129,6 +131,7 @@ func TestListenAndTLS(t *testing.T) {
 		"public with acme":    "listen: \":443\"\ntls: {acme: {domains: [panel.example.com, www.panel.example.com], email: me@example.com}}\n",
 		"public plain opt-in": "listen: 0.0.0.0:7778\nhttp: {allow_plain_public: true}\n",
 		"local test ca":       "tls: {acme: {domains: [panel.example.com], directory_url: \"http://127.0.0.1:14000/dir\"}}\n",
+		"allowlist":           "http: {allowlist: [203.0.113.7, 198.51.100.0/24, \"2001:db8::/32\", \"::ffff:192.0.2.0/120\"]}\n",
 	}
 	for name, content := range ok {
 		home := t.TempDir()
@@ -143,8 +146,22 @@ func TestListenAndTLS(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "allow_plain_public") || !strings.Contains(err.Error(), "tls.cert_file") {
 		t.Fatalf("plain public listen from the environment: %v", err)
 	}
-	if Default(t.TempDir()).TLS.Enabled() || Default(t.TempDir()).HTTP.AllowPlainPublic {
-		t.Fatal("TLS or plain public listening on by default")
+	home := t.TempDir()
+	_ = os.WriteFile(filepath.Join(home, FileName), []byte("http: {allowlist: [203.0.113.7, \"::ffff:192.0.2.0/120\", \"2001:db8::1\"]}\n"), 0o600)
+	c, err := Load(home, env(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, _ := c.AllowlistPrefixes()
+	if len(got) != 3 || got[0].String() != "203.0.113.7/32" || got[1].String() != "192.0.2.0/24" || got[2].String() != "2001:db8::1/128" {
+		t.Fatalf("allowlist %v", got)
+	}
+	if c.TLS.Enabled() || Default(home).HTTP.Allowlist != nil || Default(home).HTTP.AllowPlainPublic {
+		t.Fatal("TLS, the allowlist or plain public listening on by default")
+	}
+	_ = os.WriteFile(filepath.Join(home, FileName), []byte("http: {allowlist: [office]}\n"), 0o600)
+	if _, err := Load(home, env(nil)); err == nil || !strings.Contains(err.Error(), `"office"`) {
+		t.Fatalf("invalid allowlist entry not named: %v", err)
 	}
 }
 

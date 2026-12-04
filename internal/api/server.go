@@ -116,6 +116,13 @@ type Server struct {
 	unauthRefusedAddr atomic.Int64
 	// streams bounds the open event streams and log follows (A3).
 	streams *streamSlots
+	// allowlist is http.allowlist (SPEC-0013 C5; empty: off);
+	// allowRefused counts its refusals, allowSample keeps a few of the
+	// refused addresses for the summary line.
+	allowlist    []netip.Prefix
+	allowRefused atomic.Int64
+	allowMu      sync.Mutex
+	allowSample  []string
 	// https: browsers reach the panel over HTTPS only, through its own
 	// TLS or a TLS proxy (http.secure_cookies): cookies are Secure and
 	// responses carry HSTS (SPEC-0013 C1).
@@ -165,12 +172,17 @@ func New(d Deps) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
+	allow, err := d.Config.AllowlistPrefixes()
+	if err != nil {
+		return nil, err
+	}
 	lim := d.Config.HTTP.Limits
 	s := &Server{d: d, log: d.Logger.With("component", "api"), trustedProxies: tp,
 		limiter: newRateLimiter(d.Config.HTTP.RateLimit, d.Config.HTTP.RateBurst, d.Clock), heartbeat: d.Config.HTTP.Heartbeat.D(),
 		unauth: make(chan struct{}, max(1, lim.Unauthenticated)), unauthPer: map[string]int{},
 		unauthPerLimit: max(1, lim.UnauthenticatedPerAddress), streams: newStreamSlots(lim.StreamsPerPrincipal, lim.StreamsTotal),
-		https: d.Config.TLS.Enabled() || d.Config.HTTP.SecureCookies}
+		https: d.Config.TLS.Enabled() || d.Config.HTTP.SecureCookies, allowlist: allow}
+	s.logAllowlist()
 	s.routes = s.routeTable()
 	actions := core.AllActions()
 	for _, rt := range s.routes {
@@ -363,14 +375,15 @@ func (s *Server) build() http.Handler {
 		}
 		mux.ServeHTTP(w, r)
 	})
-	// Outer chain: security headers -> request id -> logging ->
-	// recovery -> admission (credentials, the bound on requests without
-	// them).
+	// Outer chain: allowlist -> security headers -> request id ->
+	// logging -> recovery -> admission (credentials, the bound on
+	// requests without them).
 	h = s.withAdmission(h)
 	h = s.withRecovery(h)
 	h = s.withLogging(h)
 	h = s.withRequestID(h)
 	h = s.withSecurityHeaders(h)
+	h = s.withAllowlist(h)
 	return h
 }
 

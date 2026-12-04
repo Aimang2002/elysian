@@ -13,12 +13,14 @@ import (
 	"net/netip"
 	"regexp"
 	"runtime/debug"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/Aimang2002/hearth/internal/auth"
 	"github.com/Aimang2002/hearth/internal/bounded"
+	"github.com/Aimang2002/hearth/internal/config"
 	"github.com/Aimang2002/hearth/internal/core"
 )
 
@@ -100,7 +102,92 @@ func newRequestID() string {
 	return hex.EncodeToString(b)
 }
 
-// --- outer chain: security headers -> request id -> logging -> recovery ----
+// --- outer chain: allowlist -> security headers -> request id -> logging -> recovery
+
+// allowSampleSize is how many refused addresses the allowlist summary
+// names.
+const allowSampleSize = 5
+
+// withAllowlist refuses every TCP request whose client address (resolved
+// as everywhere else: the TCP peer, or the client a trusted proxy names)
+// is not in http.allowlist (SPEC-0013 C5), before anything else happens:
+// no credential check, no rate limit, no body read, no database write, no
+// per-request log line. The answer is a bare 403 and the connection is
+// closed. Refusals are counted and logged once a minute
+// (RunAdmissionLog). The local socket is never subject to it, so the
+// owner can always fix the list from the host. With an empty list this
+// stage does not exist.
+func (s *Server) withAllowlist(next http.Handler) http.Handler {
+	if len(s.allowlist) == 0 {
+		return next
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if isLocal(r) {
+			next.ServeHTTP(w, r)
+			return
+		}
+		addr := s.clientIP(r)
+		if s.allowed(addr) {
+			next.ServeHTTP(w, r)
+			return
+		}
+		s.allowRefused.Add(1)
+		s.allowMu.Lock()
+		if len(s.allowSample) < allowSampleSize && !slices.Contains(s.allowSample, addr) {
+			s.allowSample = append(s.allowSample, addr)
+		}
+		s.allowMu.Unlock()
+		_ = http.NewResponseController(w).SetReadDeadline(time.Now())
+		w.Header().Set("Connection", "close")
+		w.Header().Set("Content-Length", "0")
+		w.WriteHeader(http.StatusForbidden)
+	})
+}
+
+func (s *Server) allowed(addr string) bool {
+	a, err := netip.ParseAddr(addr)
+	if err != nil {
+		return false
+	}
+	a = a.Unmap()
+	for _, p := range s.allowlist {
+		if p.Contains(a) {
+			return true
+		}
+	}
+	return false
+}
+
+// logAllowlist logs the effective allowlist at start (SPEC-0013 C5), and
+// warns when it can only see a local proxy's address.
+func (s *Server) logAllowlist() {
+	if len(s.allowlist) == 0 {
+		return
+	}
+	list := make([]string, len(s.allowlist))
+	for i, p := range s.allowlist {
+		list[i] = p.String()
+	}
+	s.log.Info("http.allowlist is on: only these client addresses reach the panel over TCP; the local socket is not limited",
+		"allowlist", strings.Join(list, ","), "trusted_proxies", len(s.trustedProxies))
+	host, _, err := net.SplitHostPort(s.d.Config.Listen)
+	if err == nil && config.LoopbackHost(host) && len(s.trustedProxies) == 0 {
+		s.log.Warn("http.allowlist: the panel listens on a loopback address and http.trusted_proxies is empty, " +
+			"so whatever a local proxy or tunnel forwards has the proxy's address, not the visitor's; " +
+			"list the proxy in http.trusted_proxies and have it send X-Forwarded-For")
+	}
+}
+
+// takeAllowRefusals returns and resets the allowlist refusals since the
+// last call and a few of the refused addresses.
+func (s *Server) takeAllowRefusals() (int64, []string) {
+	n := s.allowRefused.Swap(0)
+	s.allowMu.Lock()
+	sample := s.allowSample
+	s.allowSample = nil
+	s.allowMu.Unlock()
+	return n, sample
+}
 
 // apiCSP is the Content-Security-Policy of API responses: they are data,
 // never a page, so nothing may load or run in them. The frontend's own
@@ -350,7 +437,8 @@ func (s *Server) admit(addr string) (func(), *core.Error) {
 }
 
 // RunAdmissionLog logs, once a minute, how many requests without
-// credentials were refused (SPEC-0013 A2), until ctx is done.
+// credentials were refused (SPEC-0013 A2) and how many the allowlist
+// refused (C5), until ctx is done.
 func (s *Server) RunAdmissionLog(ctx context.Context) {
 	t := s.d.Clock.NewTicker(time.Minute)
 	defer t.Stop()
@@ -359,15 +447,24 @@ func (s *Server) RunAdmissionLog(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-t.C():
-			if n := s.unauthRefused.Swap(0); n > 0 {
-				s.log.Warn("requests without credentials refused: too many in progress", "count", n,
-					"limit", cap(s.unauth))
-			}
-			if n := s.unauthRefusedAddr.Swap(0); n > 0 {
-				s.log.Warn("requests without credentials refused: too many from one address", "count", n,
-					"limit", s.unauthPerLimit)
-			}
+			s.logRefusals()
 		}
+	}
+}
+
+// logRefusals writes the summary lines of RunAdmissionLog.
+func (s *Server) logRefusals() {
+	if n, sample := s.takeAllowRefusals(); n > 0 {
+		s.log.Warn("requests refused: client address not in http.allowlist", "count", n,
+			"addresses", strings.Join(sample, ","))
+	}
+	if n := s.unauthRefused.Swap(0); n > 0 {
+		s.log.Warn("requests without credentials refused: too many in progress", "count", n,
+			"limit", cap(s.unauth))
+	}
+	if n := s.unauthRefusedAddr.Swap(0); n > 0 {
+		s.log.Warn("requests without credentials refused: too many from one address", "count", n,
+			"limit", s.unauthPerLimit)
 	}
 }
 
