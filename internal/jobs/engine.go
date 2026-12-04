@@ -293,6 +293,10 @@ type prepared struct {
 	ptargets []core.PolicyTarget
 	risk     core.Risk
 	closes   bool
+	// frozen lists the access path fields an apply changes (SPEC-0013 B3);
+	// deferred is a refusal that applies only if the policy allows.
+	frozen   []string
+	deferred error
 	// views and added are set for unit actions (not discovered.*).
 	views map[string]registry.View
 	added map[string]string
@@ -302,6 +306,7 @@ type prepared struct {
 // the policy. Approving a ticket prepares its request again to compare
 // the plans.
 func (e *Engine) prepare(ctx context.Context, principal core.Principal, req core.JobRequest) (*prepared, error) {
+	var deferred error
 	e.mu.Lock()
 	_, known := e.executors[req.Action]
 	if !known {
@@ -338,7 +343,13 @@ func (e *Engine) prepare(ctx context.Context, principal core.Principal, req core
 			return nil, err
 		}
 		if err := e.checkImmutable(ctx, *req.Spec); err != nil {
-			return nil, err
+			if len(e.accessPathChanges(ctx, *req.Spec)) == 0 {
+				return nil, err
+			}
+			// SPEC-0013 B3: on an access path unit the deployment's level
+			// answers first (403 access_path_locked); the field stays
+			// immutable for whoever the level lets through.
+			deferred = err
 		}
 		if err := e.opts.Specs.Check(ctx, *req.Spec); err != nil {
 			return nil, err
@@ -449,8 +460,17 @@ func (e *Engine) prepare(ctx context.Context, principal core.Principal, req core
 		risk = core.RiskR2
 	}
 	// ADR-0013: stop, disable and delete close an access path; an apply
-	// that drops the attribute does too (a restart never does).
+	// that drops the attribute does too (a restart never does), and so
+	// does one that changes what the unit manages or whether it starts on
+	// boot (SPEC-0013 B3).
 	closes := core.ClosesAccessPath(req.Action, applyAccessPath(req, views, targets))
+	var frozen []string
+	if req.Action == core.ActionApply && req.Spec != nil {
+		frozen = e.accessPathChanges(ctx, *req.Spec)
+	}
+	if len(frozen) > 0 {
+		closes = true
+	}
 
 	job := &core.Job{
 		ID: newID(), Action: req.Action, Targets: targets, Principal: principal, Reason: req.Reason,
@@ -480,7 +500,8 @@ func (e *Engine) prepare(ctx context.Context, principal core.Principal, req core
 			job.Steps = append(job.Steps, step)
 		}
 	}
-	pr := &prepared{req: req, job: job, ptargets: ptargets, risk: risk, closes: closes, views: views, added: added}
+	pr := &prepared{req: req, job: job, ptargets: ptargets, risk: risk, closes: closes, frozen: frozen, deferred: deferred,
+		views: views, added: added}
 	job.Plan.Hash = e.planHash(pr)
 	return pr, nil
 }
@@ -511,10 +532,20 @@ func (e *Engine) decide(ctx context.Context, principal core.Principal, req core.
 	if decision.Effect == core.EffectAllow && pr.views != nil {
 		job.Preflight = e.preflight(ctx, req, job, pr.views)
 	}
+	if pr.deferred != nil && decision.Effect != core.EffectDeny {
+		return nil, pr.deferred
+	}
 	if req.DryRun && decision.Effect != core.EffectDeny {
 		job.Plan.ID = e.rememberPlan(principal, job.Plan.Hash)
 	}
-	return e.enqueue(ctx, req, job, principal)
+	out, err := e.enqueue(ctx, req, job, principal)
+	if err != nil && len(pr.frozen) > 0 && job.Error != nil && job.Error.Code == core.CodeForbidden {
+		// Which fields of the access path the edit would change
+		// (SPEC-0013 B3).
+		return out, job.Error.WithDetail("fields", pr.frozen).
+			WithHint("these fields of an access path unit can only be changed on the machine itself")
+	}
+	return out, err
 }
 
 // enqueue finishes a submission: dry runs return the plan; otherwise the

@@ -3,6 +3,7 @@
 package registry
 
 import (
+	"fmt"
 	"net/url"
 	"strconv"
 	"strings"
@@ -21,6 +22,25 @@ type Validator struct {
 }
 
 var _ core.SpecValidator = (*Validator)(nil)
+
+// sameObject reports whether two provider sections name the same object:
+// the same keys with the same values (a leading "/" of a container name
+// does not count).
+func sameObject(a, b any) bool {
+	ma, ok1 := a.(map[string]any)
+	mb, ok2 := b.(map[string]any)
+	if !ok1 || !ok2 || len(ma) == 0 || len(ma) != len(mb) {
+		return false
+	}
+	norm := func(v any) string { return strings.TrimPrefix(fmt.Sprint(v), "/") }
+	for k, v := range ma {
+		w, ok := mb[k]
+		if !ok || norm(v) != norm(w) {
+			return false
+		}
+	}
+	return true
+}
 
 // NewValidator creates a validator.
 func NewValidator(node string, providers *core.Registry[core.Provider], probes *core.Registry[core.ProbeFactory]) *Validator {
@@ -74,6 +94,19 @@ func (v *Validator) ValidateUnit(u core.Unit, set []core.Unit) error {
 			// A link is opened by whoever reads the unit: only web
 			// addresses (SPEC-0013 B2), no javascript:, file: or data:.
 			ve.AddC(field, core.FieldInvalid, core.P("value", l.URL), "must be an http:// or https:// address")
+		}
+	}
+	// SPEC-0013 B3: the object an access path unit manages (a systemd
+	// unit, a container) is managed by that unit only. A second unit on
+	// the same object would be an ordinary one that anyone with the
+	// permission could stop, taking the channel away.
+	if _, discovers := p.(core.Discoverer); ok && discovers && !u.Spec.AccessPath {
+		for _, x := range set {
+			if x.Metadata.Name != u.Metadata.Name && x.Spec.AccessPath && x.Spec.Provider == u.Spec.Provider &&
+				sameObject(u.Spec.Config[u.Spec.Provider], x.Spec.Config[x.Spec.Provider]) {
+				ve.AddC("spec."+u.Spec.Provider, core.FieldDuplicate, core.P("value", x.Metadata.Name),
+					"already managed by the access path unit %q; only that unit may manage it", x.Metadata.Name)
+			}
 		}
 	}
 	names := map[string]bool{}

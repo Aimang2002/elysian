@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"slices"
 	"time"
@@ -110,6 +111,57 @@ func ClosesAccessPath(action Action, applyAccessPath *bool) bool {
 		return true
 	}
 	return false
+}
+
+// AccessPathSpecChanges lists the fields an edit of an access path unit
+// changes that could take the channel away (SPEC-0013 B3): the
+// access_path mark itself, the provider, start on boot (enabled), and the
+// provider's own section (spec.systemd, spec.docker, spec.process: which
+// object the unit manages and how it runs). before is the unit as it is
+// now. Such an edit counts as a close (ClosesAccessPath): at the locked
+// level nobody may make it through the API. Everything else (title,
+// group, tags, health check, dependencies, links, notification and
+// repair settings, access_check) stays editable.
+func AccessPathSpecChanges(before, after Unit) []string {
+	if !before.Spec.AccessPath {
+		return nil
+	}
+	var out []string
+	if !after.Spec.AccessPath {
+		out = append(out, "spec.access_path")
+	}
+	if after.Spec.Provider != before.Spec.Provider {
+		out = append(out, "spec.provider")
+	}
+	if after.Spec.Enabled != before.Spec.Enabled {
+		out = append(out, "spec.enabled")
+	}
+	keys := map[string]bool{}
+	for k := range before.Spec.Config {
+		keys[k] = true
+	}
+	for k := range after.Spec.Config {
+		keys[k] = true
+	}
+	sorted := make([]string, 0, len(keys))
+	for k := range keys {
+		sorted = append(sorted, k)
+	}
+	slices.Sort(sorted)
+	for _, k := range sorted {
+		if !sameValue(before.Spec.Config[k], after.Spec.Config[k]) {
+			out = append(out, "spec."+k)
+		}
+	}
+	return out
+}
+
+// sameValue compares two decoded YAML or JSON values by their JSON form,
+// so that 5 and 5.0 or a missing and a null value count as the same.
+func sameValue(a, b any) bool {
+	ja, errA := json.Marshal(a)
+	jb, errB := json.Marshal(b)
+	return errA == nil && errB == nil && string(ja) == string(jb)
 }
 
 // ClosableAccessPath reports whether principal may close an access path

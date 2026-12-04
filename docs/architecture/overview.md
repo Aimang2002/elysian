@@ -599,7 +599,7 @@ Notifier 接口 `Send(ctx, Message)`，只负责"把一条消息送到某个渠�
 
 `protected: true` 的 Unit 停止或重启需要输入名称确认。原因很具体：**面板本身经 frp 对外，SSH 也经 frp**，在网页上停掉 frp 等于把自己锁在外面。
 
-`access_path: true` 是更强的属性（[ADR-0013](../adr/0013-access-path-and-nginx.md)）：它自动包含 `protected` 的全部行为，并且"能不能远程关掉它"由部署者在配置文件里定的档位决定，API 改不了档位。关闭类动作指停止、禁用、删除、取消纳管，以及把 `access_path` 改为 `false`。
+`access_path: true` 是更强的属性（[ADR-0013](../adr/0013-access-path-and-nginx.md)）：它自动包含 `protected` 的全部行为，并且"能不能远程关掉它"由部署者在配置文件里定的档位决定，API 改不了档位。关闭类动作指停止、禁用、删除、取消纳管，以及修改定义里能让它不再可用的字段：把 `access_path` 改为 `false`、改 `enabled`、改 `provider` 或来源自己的一节（`systemd`、`docker`、`process`）（SPEC-0013 B3，`core.AccessPathSpecChanges`；`locked` 下对所有主体返回 403 并在 `details.fields` 列出字段，对这些字段原有的"创建后不可改"检查排在档位之后）。其余字段照常可改。接入通道单元管理的对象（systemd 单元、容器）不能再被另一个单元管理（校验器拒绝，`duplicate`），否则另建一个普通单元就能把它停掉。
 
 | `policy.access_path` | 管理员会话（含本机通道） | 令牌、AI |
 |---|---|---|

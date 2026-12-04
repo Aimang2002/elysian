@@ -1,6 +1,7 @@
 package api_test
 
 import (
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -282,5 +283,68 @@ func TestAccessPathRestoreSchedules(t *testing.T) {
 	}
 	if !canceled {
 		t.Fatalf("no cancel call in %v", f.RestoreCalls())
+	}
+}
+
+// TestAccessPathLockedSpecEdits (SPEC-0013 B3): at locked, an edit that
+// drops the mark, points the unit at another systemd unit or turns start
+// on boot off is refused for an admin session, a token with
+// access_path:close and an AI agent alike, naming the fields; the title
+// and the other fields stay editable from the web UI; a second unit on the
+// same systemd unit is invalid.
+func TestAccessPathLockedSpecEdits(t *testing.T) {
+	e, f, _ := accessEnv(t, core.AccessPathLocked)
+	f.User.Add(systemdtest.Unit{Name: "other.service", ActiveState: "active", UnitFileState: "enabled", FragmentPath: f.UnitFile("other.service")})
+	sess := e.client("")
+	sess.login("admin", adminPassword)
+	secret, _ := e.createAgent(sess, map[string]any{"name": "ai-editor", "statements": []map[string]any{
+		{"permissions": []string{"units:read", "units:edit"}, "resources": map[string]any{"all": true}, "effect": "allow"}}})
+	ai, _ := session(t, e.client(secret), nil)
+	base := "apiVersion: ops/v1\nkind: Unit\nmetadata: {name: frpc}\nspec:\n  provider: systemd\n  enabled: %s\n  access_path: %s\n  systemd: {scope: user, unit: %s}\n"
+	cases := map[string]struct{ body, field string }{
+		"systemd.unit": {fmt.Sprintf(base, "true", "true", "other.service"), "spec.systemd"},
+		"enabled":      {fmt.Sprintf(base, "false", "true", "frpc.service"), "spec.enabled"},
+		"access_path":  {fmt.Sprintf(base, "true", "false", "frpc.service"), "spec.access_path"},
+	}
+	for who, c := range map[string]*client{"admin session": sess, "token with access_path:close": closeToken(t, e), "AI agent": ai} {
+		for name, cs := range cases {
+			r := c.do("PUT", "/units/local/systemd/frpc", cs.body, nil)
+			if r.status != http.StatusForbidden || !strings.Contains(string(r.raw), core.ReasonAccessPathLocked) ||
+				!strings.Contains(string(r.raw), `"fields":["`+cs.field+`"]`) {
+				t.Errorf("%s, %s: %d %s", who, name, r.status, r.raw)
+			}
+			// The dry run reaches the same decision.
+			r = c.do("PUT", "/units/local/systemd/frpc?dry_run=true", cs.body, nil)
+			if !strings.Contains(string(r.raw), core.ReasonAccessPathLocked) || (r.status == http.StatusAccepted && !strings.Contains(string(r.raw), `"effect":"deny"`)) {
+				t.Errorf("%s, %s dry run: %d %s", who, name, r.status, r.raw)
+			}
+		}
+	}
+	// Nothing changed.
+	got := sess.do("GET", "/units/local/systemd/frpc", nil, nil)
+	unit := got.body["unit"].(map[string]any)
+	spec := unit["spec"].(map[string]any)
+	if spec["access_path"] != true || spec["enabled"] != true || spec["systemd"].(map[string]any)["unit"] != "frpc.service" {
+		t.Fatalf("unit changed: %s", got.raw)
+	}
+	// The web UI edits the title the way it edits anything: the unit as
+	// read, one field changed, sent back whole.
+	unit["metadata"].(map[string]any)["title"] = "入口"
+	if j := sess.submit("PUT", "/units/local/systemd/frpc", unit, nil); j["state"] != "succeeded" {
+		t.Fatalf("title edit: %v", j)
+	}
+	// So may a token with units:edit, for the fields that cannot close the
+	// channel (here a link).
+	spec["links"] = []map[string]any{{"title": "admin", "url": "http://127.0.0.1:7400"}}
+	if j := closeToken(t, e).submit("PUT", "/units/local/systemd/frpc", unit, nil); j["state"] != "succeeded" {
+		t.Fatalf("link edit by a token: %v", j)
+	}
+	if got := sess.do("GET", "/units/local/systemd/frpc", nil, nil); !strings.Contains(string(got.raw), "入口") || !strings.Contains(string(got.raw), "127.0.0.1:7400") {
+		t.Fatalf("edits not applied: %s", got.raw)
+	}
+	// A second, ordinary unit on frpc.service would be stoppable: invalid.
+	twin := "apiVersion: ops/v1\nkind: Unit\nmetadata: {name: frpc-twin}\nspec:\n  provider: systemd\n  enabled: true\n  systemd: {scope: user, unit: frpc.service}\n"
+	if r := sess.do("POST", "/units", twin, nil); r.status != http.StatusUnprocessableEntity || !strings.Contains(string(r.raw), "duplicate") {
+		t.Fatalf("twin: %d %s", r.status, r.raw)
 	}
 }

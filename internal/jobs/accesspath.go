@@ -21,6 +21,17 @@ func applyAccessPath(req core.JobRequest, views map[string]registry.View, target
 	return &ap
 }
 
+// accessPathChanges lists what applying u changes in the fields of a
+// stored access path unit that could take the channel away (SPEC-0013
+// B3); nil for a new unit or one that is not an access path.
+func (e *Engine) accessPathChanges(ctx context.Context, u core.Unit) []string {
+	before, err := e.opts.Specs.Get(ctx, u.Metadata.Name)
+	if err != nil {
+		return nil
+	}
+	return core.AccessPathSpecChanges(before, u)
+}
+
 // checkAccessPathAdmin allows setting access_path only from an admin user
 // session or the local channel (SPEC-0005 3.4): it turns a unit into the
 // deployment's access path, which is an admin decision. Keeping it on an
