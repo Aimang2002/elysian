@@ -190,11 +190,13 @@ func New(ctx context.Context, cfg config.Config, opts Options) (_ *App, err erro
 		return nil, err
 	}
 
+	// Before the database is opened: opening it would quietly fix the
+	// mode of ops.db itself, and the change is to be logged (SPEC-0013 B7).
+	tightenRuntime(cfg, opts.Logger)
 	a.State, err = sqlite.Open(ctx, cfg.DatabasePath(), opts.Clock)
 	if err != nil {
 		return nil, err
 	}
-	tightenRuntime(cfg, opts.Logger)
 	lastID, err := a.State.LastEventID(ctx)
 	if err != nil {
 		return nil, err

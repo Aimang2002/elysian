@@ -58,7 +58,7 @@ func TestRuntimePermissionsTightened(t *testing.T) {
 		}
 	}
 	out := logs.String()
-	if !strings.Contains(out, "file permissions tightened") || !strings.Contains(out, db) || !strings.Contains(out, "from=-rw-r--r-- to=-rw-------") {
+	if !strings.Contains(out, "path="+db+" from=-rw-r--r-- to=-rw-------") || !strings.Contains(out, "path="+home+" from=-rwxr-xr-x to=-rwx------") {
 		t.Fatalf("log:\n%s", out)
 	}
 	// The managed process still runs and keeps writing its log; the next
