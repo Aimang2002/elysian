@@ -249,14 +249,17 @@ func (s *Server) resolveCredentials(r *http.Request, info *reqInfo) {
 //   - each has http.limits.unauthenticated_read_timeout to send its body,
 //     so a slow sender loses its place quickly.
 //
-// Requests with a valid session or token, and the local socket, are never
-// counted, so a person who is logged in keeps working during a flood. The
+// Requests with a valid session or token, the local socket, and bodiless
+// GET/HEAD requests for the embedded frontend (staticFetch) are never
+// counted, so a person who is logged in keeps working during a flood and a
+// browser's first visit (index.html and several chunks in parallel) is
+// never cut short. The
 // refusals are logged as one line a minute.
 func (s *Server) withAdmission(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		info := infoFrom(r.Context())
 		s.resolveCredentials(r, info)
-		if info.principal.IsZero() && !isLocal(r) {
+		if info.principal.IsZero() && !isLocal(r) && !staticFetch(r) {
 			release, refusal := s.admit(info.clientIP)
 			if refusal != nil {
 				// Do not wait for a body we will not read: answer and close.
@@ -645,4 +648,19 @@ func bodyError(err error) error {
 		return err
 	}
 	return core.NewError(core.CodeInvalidArgument, "the request body was cut off or not sent in time")
+}
+
+// staticFetch reports whether r is a bodiless GET or HEAD for the embedded
+// frontend (its files, index.html, the SPA fallback): anything outside
+// /api. These are served from memory and have no body to wait for; slow
+// header senders are bounded by http.read_header_timeout. They are not
+// counted against the bounds on requests without credentials.
+func staticFetch(r *http.Request) bool {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		return false
+	}
+	if r.ContentLength != 0 || len(r.TransferEncoding) > 0 {
+		return false
+	}
+	return r.URL.Path != "/api" && !strings.HasPrefix(r.URL.Path, "/api/")
 }

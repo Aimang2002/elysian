@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -245,8 +246,20 @@ func TestUnauthenticatedBound(t *testing.T) {
 	}) {
 		t.Fatalf("5th request without credentials: %d", st)
 	}
-	if st := getFrom(t, e, "203.0.113.9", "/"); st != http.StatusServiceUnavailable {
-		t.Fatalf("frontend path without credentials: %d", st)
+	// The frontend's files are not counted (a browser's first visit
+	// fetches several in parallel): served while the API is full.
+	for _, p := range []string{"/", "/login", "/assets/x.js"} {
+		if st := getFrom(t, e, "203.0.113.1", p); st == http.StatusServiceUnavailable || st == http.StatusTooManyRequests {
+			t.Fatalf("frontend path %s during the flood: %d", p, st)
+		}
+	}
+	// A frontend path with a body is counted.
+	preq, _ := http.NewRequest("POST", e.srv.URL+"/login", strings.NewReader("x"))
+	preq.Header.Set("X-Forwarded-For", "203.0.113.9")
+	if res, err := floodClient.Do(preq); err != nil || res.StatusCode != http.StatusServiceUnavailable {
+		t.Fatalf("frontend POST with a body: %v %v", res, err)
+	} else {
+		res.Body.Close()
 	}
 	// A refused credential is no credential.
 	req, _ := http.NewRequest("GET", e.srv.URL+"/api/v1/units", nil)
@@ -276,6 +289,40 @@ func TestUnauthenticatedBound(t *testing.T) {
 	stops = nil
 	if !eventually(func() bool { return getFrom(t, e, "203.0.113.9", "/api/v1/healthz") == 200 }) {
 		t.Fatal("places not given back")
+	}
+}
+
+// TestStaticNotCounted: 20 parallel GETs of frontend files from one
+// address all get through while that address already holds its 4 places
+// for API requests (here the bound is 2).
+func TestStaticNotCounted(t *testing.T) {
+	e := newEnv(t, func(c *config.Config) {
+		trustLocalProxy(c)
+		c.HTTP.Limits.Unauthenticated, c.HTTP.Limits.UnauthenticatedPerAddress = 4, 2
+	})
+	stops := []func(){slowRequest(t, e, "203.0.113.1"), slowRequest(t, e, "203.0.113.1")}
+	defer func() {
+		for _, stop := range stops {
+			stop()
+		}
+	}()
+	if !eventually(func() bool { return getFrom(t, e, "203.0.113.1", "/api/v1/healthz") == http.StatusTooManyRequests }) {
+		t.Fatal("API request of a full address was not refused")
+	}
+	var wg sync.WaitGroup
+	var bad atomic.Int64
+	for i := 0; i < 20; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			if st := getFrom(t, e, "203.0.113.1", fmt.Sprintf("/assets/chunk-%d.js", i)); st == http.StatusTooManyRequests || st == http.StatusServiceUnavailable {
+				bad.Add(1)
+			}
+		}(i)
+	}
+	wg.Wait()
+	if bad.Load() != 0 {
+		t.Fatalf("%d of 20 frontend fetches refused", bad.Load())
 	}
 }
 

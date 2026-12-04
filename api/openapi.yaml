@@ -61,7 +61,8 @@ info:
       address) and 32 for all clients together (one more: 503 `unavailable`, `details.scope`
       total), both with Retry-After at once; an address that logged in successfully before is
       not counted against the 32. Each has 5 s to send its body. Requests with a valid
-      session or token, and the local socket, are never counted. Password checks (login, changing one's own password) are limited to
+      session or token, the local socket, and bodiless GET/HEAD requests for the frontend
+      (paths outside /api) are never counted. Password checks (login, changing one's own password) are limited to
       2 a second with a burst of 10 per client address and 10 a second for all addresses
       together (an address that logged in successfully before is not counted against the
       latter), and at most half the CPU cores run at a time; beyond that 429 `rate_limited`
