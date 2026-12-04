@@ -3061,30 +3061,30 @@ describe('paging (SPEC-0010)', () => {
   }
 
   /**
-   * The common walk: page 1 of 3 at 50 a page, next, jump to 3, Back to 2
-   * (the address bar and the request follow), then 20 a page from the URL.
+   * The common walk: page 1 of 6 at 20 a page, next, jump to 3, Back to 2
+   * (the address bar and the request follow), then 50 a page from the URL.
    */
   async function walk(path: string, api: string | null, total: number): Promise<void> {
     const { router } = await import('@/router')
     await router.push(path)
     await settle()
-    expect(summary()).toBe(`共 ${total} 条 · 第 1 / ${Math.ceil(total / 50)} 页`)
+    expect(summary()).toBe(`共 ${total} 条 · 第 1 / ${Math.ceil(total / 20)} 页`)
     await click('[data-pager-next]')
     expect(query().get('page')).toBe('2')
-    if (api) expect(lastGet(api).get('offset')).toBe('50')
+    if (api) expect(lastGet(api).get('offset')).toBe('20')
     expect(summary()).toContain('第 2 /')
     await jump(3)
     expect(query().get('page')).toBe('3')
-    if (api) expect(lastGet(api).get('offset')).toBe('100')
+    if (api) expect(lastGet(api).get('offset')).toBe('40')
     router.back()
     await new Promise((r) => setTimeout(r, 50))
     await settle()
     expect(query().get('page')).toBe('2')
-    if (api) expect(lastGet(api).get('offset')).toBe('50')
-    await router.push(path + (path.includes('?') ? '&' : '?') + 'size=20')
+    if (api) expect(lastGet(api).get('offset')).toBe('20')
+    await router.push(path + (path.includes('?') ? '&' : '?') + 'size=50')
     await settle()
-    expect(summary()).toBe(`共 ${total} 条 · 第 1 / ${Math.ceil(total / 20)} 页`)
-    if (api) expect(lastGet(api).get('limit')).toBe('20')
+    expect(summary()).toBe(`共 ${total} 条 · 第 1 / ${Math.ceil(total / 50)} 页`)
+    if (api) expect(lastGet(api).get('limit')).toBe('50')
   }
 
   /** On page 2 new records only show the notice; it leads back to page 1. */
@@ -3149,8 +3149,8 @@ describe('paging (SPEC-0010)', () => {
     expect(query().get('page')).toBeNull()
     expect(query().get('chain')).toBe('agent:a_1')
     expect(lastGet('/audit').get('offset')).toBe('0')
-    // 30 fit on one page: no pager.
-    expect(root.querySelector('[data-pager]')).toBeNull()
+    // 30 at 20 a page: two pages, starting again at the first.
+    expect(summary()).toBe('共 30 条 · 第 1 / 2 页')
     paged = null
   })
 
@@ -3229,10 +3229,10 @@ describe('paging (SPEC-0010)', () => {
       tab?.click()
       await settle()
     }
-    expect(summary()).toBe('共 120 条 · 第 1 / 3 页')
+    expect(summary()).toBe('共 120 条 · 第 1 / 6 页')
     await click('[data-pager-next]')
     expect(query().get('page')).toBe('2')
-    expect(lastGet('/events').get('offset')).toBe('50')
+    expect(lastGet('/events').get('offset')).toBe('20')
     emit('unit.phase_changed', { unit: 'local/process/web', data: { from: 'stopped', to: 'running' } })
     await settle()
     expect(root.querySelector('[data-new-records]')!.textContent).toContain('有 1 条新记录')

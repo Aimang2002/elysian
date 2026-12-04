@@ -35,7 +35,13 @@ function submitJump(): void {
 </script>
 
 <template>
-  <nav v-if="pages > 1" class="pager" :class="{ phone }" :aria-label="t('pager.label')" data-pager>
+  <nav
+    v-if="total > PAGE_SIZES[0]"
+    class="pager"
+    :class="{ phone }"
+    :aria-label="t('pager.label')"
+    data-pager
+  >
     <span v-if="!phone" class="summary" data-pager-summary>{{
       t('pager.summary', { total, page, pages })
     }}</span>

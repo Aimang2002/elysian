@@ -31,9 +31,14 @@ afterEach(() => {
 })
 
 describe('Pager', () => {
-  it('is not shown when everything fits on one page', () => {
-    const { el } = mount({ total: 50, page: 1, size: 50 })
+  it('is not shown when everything fits on the smallest page', () => {
+    const { el } = mount({ total: 20, page: 1, size: 20 })
     expect(el.querySelector('[data-pager]')).toBeNull()
+  })
+
+  it('stays reachable on a single larger page, so the size can be made smaller', () => {
+    const { el } = mount({ total: 26, page: 1, size: 50 })
+    expect(el.querySelector('[data-pager]')).not.toBeNull()
   })
 
   it('says how many and where, with the pages around the current one and ellipses', () => {

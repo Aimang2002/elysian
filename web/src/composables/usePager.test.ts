@@ -33,24 +33,24 @@ afterEach(() => {
 })
 
 describe('usePager', () => {
-  it('reads the page and size from the address bar, 1 and 50 by default', async () => {
+  it('reads the page and size from the address bar, 1 and 20 by default', async () => {
     await mount('/list')
-    expect([pager.page.value, pager.size.value, pager.offset.value]).toEqual([1, 50, 0])
+    expect([pager.page.value, pager.size.value, pager.offset.value]).toEqual([1, 20, 0])
     await router.push('/list?page=3&size=20&q=x')
     expect([pager.page.value, pager.size.value, pager.offset.value]).toEqual([3, 20, 40])
     // Nonsense falls back.
     await router.push('/list?page=-2&size=7')
-    expect([pager.page.value, pager.size.value]).toEqual([1, 50])
+    expect([pager.page.value, pager.size.value]).toEqual([1, 20])
   })
 
   it('opens a page as a new history entry, keeping the other parameters', async () => {
     await mount('/list?q=x')
     pager.go(2)
     await new Promise((r) => setTimeout(r, 0))
-    expect(router.currentRoute.value.query).toEqual({ q: 'x', page: '2', size: '50' })
+    expect(router.currentRoute.value.query).toEqual({ q: 'x', page: '2', size: '20' })
     pager.go(1)
     await new Promise((r) => setTimeout(r, 0))
-    expect(router.currentRoute.value.query).toEqual({ q: 'x', size: '50' })
+    expect(router.currentRoute.value.query).toEqual({ q: 'x', size: '20' })
     router.back()
     await new Promise((r) => setTimeout(r, 10))
     expect(router.currentRoute.value.query.page).toBe('2')
