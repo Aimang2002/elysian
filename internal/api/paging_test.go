@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Aimang2002/operations/internal/core"
+	"github.com/Aimang2002/hearth/internal/core"
 )
 
 // SPEC-0010 3.1: offset + total on every paged list, offset and cursor

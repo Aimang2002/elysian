@@ -8,10 +8,10 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	"github.com/Aimang2002/operations/internal/core"
+	"github.com/Aimang2002/hearth/internal/core"
 )
 
-// SecretsFileName is the secrets file inside OPS_HOME.
+// SecretsFileName is the secrets file inside HEARTH_HOME.
 const SecretsFileName = "secrets.yaml"
 
 // ErrSecretsMode is returned when the secrets file can be read by other

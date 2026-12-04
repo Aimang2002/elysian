@@ -5,9 +5,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Aimang2002/operations/internal/core"
-	"github.com/Aimang2002/operations/internal/provider/docker/dockertest"
-	"github.com/Aimang2002/operations/internal/provider/systemd/systemdtest"
+	"github.com/Aimang2002/hearth/internal/core"
+	"github.com/Aimang2002/hearth/internal/provider/docker/dockertest"
+	"github.com/Aimang2002/hearth/internal/provider/systemd/systemdtest"
 )
 
 // TestRepairWaitsForDependencyAcrossProviders: a process unit depending

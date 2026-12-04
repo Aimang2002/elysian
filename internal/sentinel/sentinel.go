@@ -1,4 +1,4 @@
-// Package sentinel is the external watchdog of SPEC-0006 3.8 (`ops
+// Package sentinel is the external watchdog of SPEC-0006 3.8 (`hearth
 // sentinel`): it runs on another machine (the VPS), asks the panel's health
 // endpoint once a minute and notifies through channels that do not depend
 // on the server (Bark, Server酱, email) when the server stops answering, every 30
@@ -19,14 +19,14 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	"github.com/Aimang2002/operations/internal/core"
-	"github.com/Aimang2002/operations/internal/notify"
+	"github.com/Aimang2002/hearth/internal/core"
+	"github.com/Aimang2002/hearth/internal/notify"
 )
 
 // DefaultURL is the health endpoint the sentinel asks by default.
 const DefaultURL = "https://ops.example.com/api/v1/healthz"
 
-// Config is ~/.config/ops-sentinel/config.yaml.
+// Config is ~/.config/hearth-sentinel/config.yaml.
 type Config struct {
 	// URL is the health endpoint; any 2xx answer counts as up.
 	URL string `yaml:"url"`
@@ -53,13 +53,34 @@ type Channel struct {
 	notify.SMTPConfig  `yaml:",inline"`
 }
 
-// DefaultDir is ~/.config/ops-sentinel (or $XDG_CONFIG_HOME/ops-sentinel).
+// DefaultDir is ~/.config/hearth-sentinel (or
+// $XDG_CONFIG_HOME/hearth-sentinel). When that directory does not exist
+// but ~/.config/ops-sentinel (its name before SPEC-0011) does, the old one
+// is returned, so an existing sentinel keeps its config after the binary
+// is replaced.
 func DefaultDir() string {
-	if x := os.Getenv("XDG_CONFIG_HOME"); x != "" {
-		return filepath.Join(x, "ops-sentinel")
+	base := os.Getenv("XDG_CONFIG_HOME")
+	if base == "" {
+		home, _ := os.UserHomeDir()
+		base = filepath.Join(home, ".config")
 	}
-	home, _ := os.UserHomeDir()
-	return filepath.Join(home, ".config", "ops-sentinel")
+	return resolveDir(base)
+}
+
+// LegacyDirName is the sentinel's config directory name before SPEC-0011.
+const LegacyDirName = "ops-sentinel"
+
+// resolveDir picks base/hearth-sentinel, or base/ops-sentinel when only
+// the old directory exists.
+func resolveDir(base string) string {
+	dir := filepath.Join(base, "hearth-sentinel")
+	if _, err := os.Stat(dir); err != nil {
+		old := filepath.Join(base, LegacyDirName)
+		if fi, err := os.Stat(old); err == nil && fi.IsDir() {
+			return old
+		}
+	}
+	return dir
 }
 
 // Load reads and checks a config file, applying the defaults.
@@ -229,7 +250,7 @@ func (s *Sentinel) Check(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	req.Header.Set("User-Agent", "ops-sentinel")
+	req.Header.Set("User-Agent", "hearth-sentinel")
 	res, err := s.opts.HTTP.Do(req)
 	if err != nil {
 		return err
@@ -311,7 +332,7 @@ func (s *Sentinel) notify(ctx context.Context, msg core.Message) {
 func (s *Sentinel) Test(ctx context.Context) error {
 	var first error
 	for _, ch := range s.channels {
-		err := ch.n.Send(ctx, core.Message{Title: "🔔 哨兵测试", Body: "这是 ops sentinel 的测试消息。", Severity: core.SeverityInfo,
+		err := ch.n.Send(ctx, core.Message{Title: "🔔 哨兵测试", Body: "这是 hearth sentinel 的测试消息。", Severity: core.SeverityInfo,
 			Time: s.opts.Clock.Now()})
 		if err != nil && first == nil {
 			first = fmt.Errorf("%s: %w", ch.name, err)

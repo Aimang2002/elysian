@@ -15,7 +15,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Aimang2002/operations/internal/core"
+	"github.com/Aimang2002/hearth/internal/core"
 )
 
 // NvidiaQuery is the --query-gpu list of the long-running reader.
@@ -29,7 +29,7 @@ const NvidiaAppsQuery = "gpu_uuid,pid,used_memory"
 // on the PATH panic: end-to-end tests run the real binary with it, so a
 // test that forgot host.nvidia_smi fails instead of touching the real GPU.
 // Test binaries (testing.Testing) always forbid it.
-const forbidDefaultNvidiaEnv = "OPS_TEST_FORBID_DEFAULT_NVIDIA_SMI"
+const forbidDefaultNvidiaEnv = "HEARTH_TEST_FORBID_DEFAULT_NVIDIA_SMI"
 
 // NvidiaOptions configures the NVIDIA collector.
 type NvidiaOptions struct {

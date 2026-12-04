@@ -13,8 +13,8 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	"github.com/Aimang2002/operations/internal/config"
-	"github.com/Aimang2002/operations/internal/core"
+	"github.com/Aimang2002/hearth/internal/config"
+	"github.com/Aimang2002/hearth/internal/core"
 )
 
 func TestUnauthenticatedAndPublic(t *testing.T) {

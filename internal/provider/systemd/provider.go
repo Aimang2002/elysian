@@ -21,7 +21,7 @@ import (
 
 	"github.com/godbus/dbus/v5"
 
-	"github.com/Aimang2002/operations/internal/core"
+	"github.com/Aimang2002/hearth/internal/core"
 )
 
 // Kind is the provider kind.

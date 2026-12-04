@@ -40,7 +40,7 @@ type Notifier interface {
 }
 
 // ChannelConfig configures one notification channel. Secrets are never part
-// of it: SecretRef names an entry of $OPS_HOME/secrets.yaml.
+// of it: SecretRef names an entry of $HEARTH_HOME/secrets.yaml.
 type ChannelConfig struct {
 	Name string `json:"name" yaml:"name"`
 	// Type is the notifier kind: qq, bark, serverchan, webhook.

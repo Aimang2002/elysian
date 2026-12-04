@@ -24,7 +24,7 @@ const units = useUnitsStore()
 const meta = useMetaStore()
 
 const active = computed(() => navOf(route.name))
-const foot = computed(() => ['OPERATIONS', meta.versionLabel].filter(Boolean).join(' · '))
+const foot = computed(() => ['HEARTH', meta.versionLabel].filter(Boolean).join(' · '))
 
 /** Badge counts: what needs attention on the overview, what is unmanaged in the inbox. */
 const badges = computed<Partial<Record<NavName, number>>>(() => ({

@@ -819,7 +819,7 @@ export interface paths {
         put?: never;
         /**
          * Simulate a new boot (development instances only)
-         * @description Refused with `unsupported` unless the manager was started with `ops serve --dev`.
+         * @description Refused with `unsupported` unless the manager was started with `hearth serve --dev`.
          *     Behaves like a reboot: stops every running unit (one stop job), starts a new boot
          *     session with a generated id (`simulated: true`) and submits its `boot.start` job.
          *     Returns the new session. Never available on a production instance.
@@ -1086,7 +1086,7 @@ export interface paths {
         };
         /**
          * List the alert rules
-         * @description The built-in rules with the owner's overrides from `$OPS_HOME/alerts.d/*.yaml` applied. `problems` names rule files that were skipped.
+         * @description The built-in rules with the owner's overrides from `$HEARTH_HOME/alerts.d/*.yaml` applied. `problems` names rule files that were skipped.
          */
         get: operations["listAlertRules"];
         put?: never;
@@ -1170,7 +1170,7 @@ export interface paths {
         };
         /**
          * Notification channels
-         * @description The channels from `$OPS_HOME/notify.yaml` (defaults when it is missing). Secrets are never returned; `secret_configured` says whether `secrets.yaml` holds the referenced one.
+         * @description The channels from `$HEARTH_HOME/notify.yaml` (defaults when it is missing). Secrets are never returned; `secret_configured` says whether `secrets.yaml` holds the referenced one.
          */
         get: operations["getNotifyChannels"];
         /**
@@ -1450,7 +1450,7 @@ export interface paths {
          *
          *     - With the agent's long-lived credential (`Authorization: Bearer ops_agt_...`): a session
          *       of that agent; principal chain `agent → session`.
-         *     - As a user (typically the local socket, from `ops mcp --agent NAME`): a delegated session
+         *     - As a user (typically the local socket, from `hearth mcp --agent NAME`): a delegated session
          *       of the named `agent`; chain `user → agent → session`, and its permissions are the
          *       intersection of the user's and the agent's. The principal is still the agent: it never
          *       gets the forbidden zone.
@@ -2365,7 +2365,7 @@ export interface components {
             version: number;
             statements: components["schemas"]["Statement"][];
             /**
-             * @description Set for the local unix socket channel ($OPS_HOME/run/ops.sock), absent otherwise.
+             * @description Set for the local unix socket channel ($HEARTH_HOME/run/hearth.sock), absent otherwise.
              * @enum {string}
              */
             channel?: "local";
@@ -2483,7 +2483,7 @@ export interface components {
             counts: components["schemas"]["SyncCounts"];
             groups: components["schemas"]["Group"][];
             boot?: components["schemas"]["BootSession"];
-            /** @description The manager runs with `ops serve --dev` (POST /dev/simulate-boot is available). */
+            /** @description The manager runs with `hearth serve --dev` (POST /dev/simulate-boot is available). */
             dev_mode?: boolean;
             spec_problems: components["schemas"]["SpecProblem"][];
         };
@@ -3311,7 +3311,7 @@ export interface components {
         Offset: number;
         /** @description Only plan; nothing is executed or stored. The job comes back with state `planned`, the ordered plan and the policy decision. */
         DryRun: boolean;
-        /** @description The `plan.id` of the caller's own dry run of the same change from the last 10 minutes (require_plan). Operations with a JSON body may send it there as `plan_id` instead. */
+        /** @description The `plan.id` of the caller's own dry run of the same change from the last 10 minutes (require_plan). Requests with a JSON body may send it there as `plan_id` instead. */
         PlanID: string;
         /** @description Repeating a request with the same key (per principal, for 24h) returns the original job instead of executing again. Reusing a key for a different request fails with idempotency_key_reused. */
         IdempotencyKey: string;
@@ -3586,7 +3586,7 @@ export interface operations {
             query?: {
                 /** @description Only plan; nothing is executed or stored. The job comes back with state `planned`, the ordered plan and the policy decision. */
                 dry_run?: components["parameters"]["DryRun"];
-                /** @description The `plan.id` of the caller's own dry run of the same change from the last 10 minutes (require_plan). Operations with a JSON body may send it there as `plan_id` instead. */
+                /** @description The `plan.id` of the caller's own dry run of the same change from the last 10 minutes (require_plan). Requests with a JSON body may send it there as `plan_id` instead. */
                 plan_id?: components["parameters"]["PlanID"];
                 /** @description Why the change is made; recorded in the job and the audit log. */
                 reason?: components["parameters"]["Reason"];
@@ -3648,7 +3648,7 @@ export interface operations {
                 confirm?: string;
                 /** @description Only plan; nothing is executed or stored. The job comes back with state `planned`, the ordered plan and the policy decision. */
                 dry_run?: components["parameters"]["DryRun"];
-                /** @description The `plan.id` of the caller's own dry run of the same change from the last 10 minutes (require_plan). Operations with a JSON body may send it there as `plan_id` instead. */
+                /** @description The `plan.id` of the caller's own dry run of the same change from the last 10 minutes (require_plan). Requests with a JSON body may send it there as `plan_id` instead. */
                 plan_id?: components["parameters"]["PlanID"];
                 /** @description Why the change is made; recorded in the job and the audit log. */
                 reason?: components["parameters"]["Reason"];
@@ -3684,7 +3684,7 @@ export interface operations {
             query?: {
                 /** @description Only plan; nothing is executed or stored. The job comes back with state `planned`, the ordered plan and the policy decision. */
                 dry_run?: components["parameters"]["DryRun"];
-                /** @description The `plan.id` of the caller's own dry run of the same change from the last 10 minutes (require_plan). Operations with a JSON body may send it there as `plan_id` instead. */
+                /** @description The `plan.id` of the caller's own dry run of the same change from the last 10 minutes (require_plan). Requests with a JSON body may send it there as `plan_id` instead. */
                 plan_id?: components["parameters"]["PlanID"];
                 /** @description Why the change is made; recorded in the job and the audit log. */
                 reason?: components["parameters"]["Reason"];
@@ -3717,7 +3717,7 @@ export interface operations {
             query?: {
                 /** @description Only plan; nothing is executed or stored. The job comes back with state `planned`, the ordered plan and the policy decision. */
                 dry_run?: components["parameters"]["DryRun"];
-                /** @description The `plan.id` of the caller's own dry run of the same change from the last 10 minutes (require_plan). Operations with a JSON body may send it there as `plan_id` instead. */
+                /** @description The `plan.id` of the caller's own dry run of the same change from the last 10 minutes (require_plan). Requests with a JSON body may send it there as `plan_id` instead. */
                 plan_id?: components["parameters"]["PlanID"];
             };
             header?: {
@@ -3751,7 +3751,7 @@ export interface operations {
             query?: {
                 /** @description Only plan; nothing is executed or stored. The job comes back with state `planned`, the ordered plan and the policy decision. */
                 dry_run?: components["parameters"]["DryRun"];
-                /** @description The `plan.id` of the caller's own dry run of the same change from the last 10 minutes (require_plan). Operations with a JSON body may send it there as `plan_id` instead. */
+                /** @description The `plan.id` of the caller's own dry run of the same change from the last 10 minutes (require_plan). Requests with a JSON body may send it there as `plan_id` instead. */
                 plan_id?: components["parameters"]["PlanID"];
             };
             header?: {
@@ -3786,7 +3786,7 @@ export interface operations {
             query?: {
                 /** @description Only plan; nothing is executed or stored. The job comes back with state `planned`, the ordered plan and the policy decision. */
                 dry_run?: components["parameters"]["DryRun"];
-                /** @description The `plan.id` of the caller's own dry run of the same change from the last 10 minutes (require_plan). Operations with a JSON body may send it there as `plan_id` instead. */
+                /** @description The `plan.id` of the caller's own dry run of the same change from the last 10 minutes (require_plan). Requests with a JSON body may send it there as `plan_id` instead. */
                 plan_id?: components["parameters"]["PlanID"];
             };
             header?: {
@@ -3820,7 +3820,7 @@ export interface operations {
             query?: {
                 /** @description Only plan; nothing is executed or stored. The job comes back with state `planned`, the ordered plan and the policy decision. */
                 dry_run?: components["parameters"]["DryRun"];
-                /** @description The `plan.id` of the caller's own dry run of the same change from the last 10 minutes (require_plan). Operations with a JSON body may send it there as `plan_id` instead. */
+                /** @description The `plan.id` of the caller's own dry run of the same change from the last 10 minutes (require_plan). Requests with a JSON body may send it there as `plan_id` instead. */
                 plan_id?: components["parameters"]["PlanID"];
             };
             header?: {
@@ -3853,7 +3853,7 @@ export interface operations {
             query?: {
                 /** @description Only plan; nothing is executed or stored. The job comes back with state `planned`, the ordered plan and the policy decision. */
                 dry_run?: components["parameters"]["DryRun"];
-                /** @description The `plan.id` of the caller's own dry run of the same change from the last 10 minutes (require_plan). Operations with a JSON body may send it there as `plan_id` instead. */
+                /** @description The `plan.id` of the caller's own dry run of the same change from the last 10 minutes (require_plan). Requests with a JSON body may send it there as `plan_id` instead. */
                 plan_id?: components["parameters"]["PlanID"];
             };
             header?: {
@@ -3886,7 +3886,7 @@ export interface operations {
             query?: {
                 /** @description Only plan; nothing is executed or stored. The job comes back with state `planned`, the ordered plan and the policy decision. */
                 dry_run?: components["parameters"]["DryRun"];
-                /** @description The `plan.id` of the caller's own dry run of the same change from the last 10 minutes (require_plan). Operations with a JSON body may send it there as `plan_id` instead. */
+                /** @description The `plan.id` of the caller's own dry run of the same change from the last 10 minutes (require_plan). Requests with a JSON body may send it there as `plan_id` instead. */
                 plan_id?: components["parameters"]["PlanID"];
             };
             header?: {
@@ -3919,7 +3919,7 @@ export interface operations {
             query?: {
                 /** @description Only plan; nothing is executed or stored. The job comes back with state `planned`, the ordered plan and the policy decision. */
                 dry_run?: components["parameters"]["DryRun"];
-                /** @description The `plan.id` of the caller's own dry run of the same change from the last 10 minutes (require_plan). Operations with a JSON body may send it there as `plan_id` instead. */
+                /** @description The `plan.id` of the caller's own dry run of the same change from the last 10 minutes (require_plan). Requests with a JSON body may send it there as `plan_id` instead. */
                 plan_id?: components["parameters"]["PlanID"];
             };
             header?: {
@@ -3977,7 +3977,7 @@ export interface operations {
             query?: {
                 /** @description Only plan; nothing is executed or stored. The job comes back with state `planned`, the ordered plan and the policy decision. */
                 dry_run?: components["parameters"]["DryRun"];
-                /** @description The `plan.id` of the caller's own dry run of the same change from the last 10 minutes (require_plan). Operations with a JSON body may send it there as `plan_id` instead. */
+                /** @description The `plan.id` of the caller's own dry run of the same change from the last 10 minutes (require_plan). Requests with a JSON body may send it there as `plan_id` instead. */
                 plan_id?: components["parameters"]["PlanID"];
             };
             header?: {
@@ -4539,7 +4539,7 @@ export interface operations {
             query?: {
                 /** @description Only plan; nothing is executed or stored. The job comes back with state `planned`, the ordered plan and the policy decision. */
                 dry_run?: components["parameters"]["DryRun"];
-                /** @description The `plan.id` of the caller's own dry run of the same change from the last 10 minutes (require_plan). Operations with a JSON body may send it there as `plan_id` instead. */
+                /** @description The `plan.id` of the caller's own dry run of the same change from the last 10 minutes (require_plan). Requests with a JSON body may send it there as `plan_id` instead. */
                 plan_id?: components["parameters"]["PlanID"];
                 /** @description Why the change is made; recorded in the job and the audit log. */
                 reason?: components["parameters"]["Reason"];
@@ -4574,7 +4574,7 @@ export interface operations {
             query?: {
                 /** @description Only plan; nothing is executed or stored. The job comes back with state `planned`, the ordered plan and the policy decision. */
                 dry_run?: components["parameters"]["DryRun"];
-                /** @description The `plan.id` of the caller's own dry run of the same change from the last 10 minutes (require_plan). Operations with a JSON body may send it there as `plan_id` instead. */
+                /** @description The `plan.id` of the caller's own dry run of the same change from the last 10 minutes (require_plan). Requests with a JSON body may send it there as `plan_id` instead. */
                 plan_id?: components["parameters"]["PlanID"];
                 /** @description Why the change is made; recorded in the job and the audit log. */
                 reason?: components["parameters"]["Reason"];
@@ -4602,7 +4602,7 @@ export interface operations {
             query?: {
                 /** @description Only plan; nothing is executed or stored. The job comes back with state `planned`, the ordered plan and the policy decision. */
                 dry_run?: components["parameters"]["DryRun"];
-                /** @description The `plan.id` of the caller's own dry run of the same change from the last 10 minutes (require_plan). Operations with a JSON body may send it there as `plan_id` instead. */
+                /** @description The `plan.id` of the caller's own dry run of the same change from the last 10 minutes (require_plan). Requests with a JSON body may send it there as `plan_id` instead. */
                 plan_id?: components["parameters"]["PlanID"];
                 /** @description Why the change is made; recorded in the job and the audit log. */
                 reason?: components["parameters"]["Reason"];
@@ -4631,7 +4631,7 @@ export interface operations {
             query?: {
                 /** @description Only plan; nothing is executed or stored. The job comes back with state `planned`, the ordered plan and the policy decision. */
                 dry_run?: components["parameters"]["DryRun"];
-                /** @description The `plan.id` of the caller's own dry run of the same change from the last 10 minutes (require_plan). Operations with a JSON body may send it there as `plan_id` instead. */
+                /** @description The `plan.id` of the caller's own dry run of the same change from the last 10 minutes (require_plan). Requests with a JSON body may send it there as `plan_id` instead. */
                 plan_id?: components["parameters"]["PlanID"];
             };
             header?: {
@@ -4658,7 +4658,7 @@ export interface operations {
             query?: {
                 /** @description Only plan; nothing is executed or stored. The job comes back with state `planned`, the ordered plan and the policy decision. */
                 dry_run?: components["parameters"]["DryRun"];
-                /** @description The `plan.id` of the caller's own dry run of the same change from the last 10 minutes (require_plan). Operations with a JSON body may send it there as `plan_id` instead. */
+                /** @description The `plan.id` of the caller's own dry run of the same change from the last 10 minutes (require_plan). Requests with a JSON body may send it there as `plan_id` instead. */
                 plan_id?: components["parameters"]["PlanID"];
             };
             header?: {

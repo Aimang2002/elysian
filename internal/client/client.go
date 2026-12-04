@@ -1,4 +1,4 @@
-// Package client is a small HTTP client for the Operations API, used by the
+// Package client is a small HTTP client for the Hearth API, used by the
 // CLI. It speaks the contract of api/openapi.yaml.
 package client
 
@@ -16,7 +16,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Aimang2002/operations/internal/config"
+	"github.com/Aimang2002/hearth/internal/config"
 )
 
 // Error is an API error response.
@@ -55,21 +55,24 @@ func NewLocal(socket string) *Client {
 		var d net.Dialer
 		return d.DialContext(ctx, "unix", socket)
 	}}
-	return &Client{Base: "http://ops.local", HTTP: &http.Client{Timeout: 60 * time.Second, Transport: tr}}
+	return &Client{Base: "http://hearth.local", HTTP: &http.Client{Timeout: 60 * time.Second, Transport: tr}}
 }
 
-// FromEnv builds the local CLI client. Without OPS_SERVER and OPS_TOKEN it
-// uses the local socket OPS_HOME/run/ops.sock when it exists. Otherwise:
-// server OPS_SERVER, else the address the running manager wrote to
-// run/http.addr, else config listen; token OPS_TOKEN, else
-// OPS_HOME/cli-token (must not be readable by group or others).
+// FromEnv builds the local CLI client. Without HEARTH_SERVER and HEARTH_TOKEN it
+// uses the local socket HEARTH_HOME/run/hearth.sock when it exists (or
+// run/ops.sock, the name before SPEC-0011, when only that one does; see
+// config.ClientSocket). getenv should come from config.CompatEnv so that
+// the old OPS_* names keep working. Otherwise:
+// server HEARTH_SERVER, else the address the running manager wrote to
+// run/http.addr, else config listen; token HEARTH_TOKEN, else
+// HEARTH_HOME/cli-token (must not be readable by group or others).
 func FromEnv(cfg config.Config, getenv func(string) string) (*Client, error) {
-	if getenv("OPS_SERVER") == "" && getenv("OPS_TOKEN") == "" {
-		if fi, err := os.Stat(cfg.SocketPath()); err == nil && fi.Mode()&os.ModeSocket != 0 {
-			return NewLocal(cfg.SocketPath()), nil
+	if getenv("HEARTH_SERVER") == "" && getenv("HEARTH_TOKEN") == "" {
+		if sock := cfg.ClientSocket(); sock != "" {
+			return NewLocal(sock), nil
 		}
 	}
-	base := getenv("OPS_SERVER")
+	base := getenv("HEARTH_SERVER")
 	if base == "" {
 		if b, err := os.ReadFile(cfg.HTTPAddrPath()); err == nil {
 			base = strings.TrimSpace(string(b))
@@ -78,12 +81,12 @@ func FromEnv(cfg config.Config, getenv func(string) string) (*Client, error) {
 	if base == "" {
 		base = "http://" + cfg.Listen
 	}
-	token := getenv("OPS_TOKEN")
+	token := getenv("HEARTH_TOKEN")
 	if token == "" {
 		path := cfg.CLITokenPath()
 		fi, err := os.Stat(path)
 		if err != nil {
-			return nil, fmt.Errorf("no API token: set OPS_TOKEN or run `ops admin init` (expected %s)", path)
+			return nil, fmt.Errorf("no API token: set HEARTH_TOKEN or run `hearth admin init` (expected %s)", path)
 		}
 		if fi.Mode().Perm()&0o077 != 0 {
 			return nil, fmt.Errorf("%s is accessible by other users (mode %v); run chmod 600 %s", path, fi.Mode().Perm(), filepath.Base(path))

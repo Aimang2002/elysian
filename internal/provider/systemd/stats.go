@@ -5,7 +5,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Aimang2002/operations/internal/core"
+	"github.com/Aimang2002/hearth/internal/core"
 )
 
 // cpuSample is the previous reading for the CPU percentage.

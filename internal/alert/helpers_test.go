@@ -13,11 +13,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Aimang2002/operations/internal/core"
-	"github.com/Aimang2002/operations/internal/events"
-	"github.com/Aimang2002/operations/internal/notify"
-	"github.com/Aimang2002/operations/internal/registry"
-	"github.com/Aimang2002/operations/internal/store/sqlite"
+	"github.com/Aimang2002/hearth/internal/core"
+	"github.com/Aimang2002/hearth/internal/events"
+	"github.com/Aimang2002/hearth/internal/notify"
+	"github.com/Aimang2002/hearth/internal/registry"
+	"github.com/Aimang2002/hearth/internal/store/sqlite"
 )
 
 // Fake secrets: no response or error may ever contain them.

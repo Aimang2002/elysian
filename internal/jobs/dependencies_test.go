@@ -6,9 +6,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Aimang2002/operations/internal/core"
-	"github.com/Aimang2002/operations/internal/policy"
-	"github.com/Aimang2002/operations/internal/registry"
+	"github.com/Aimang2002/hearth/internal/core"
+	"github.com/Aimang2002/hearth/internal/policy"
+	"github.com/Aimang2002/hearth/internal/registry"
 )
 
 func (f *fixture) phase(id core.UnitID, ph core.Phase) {

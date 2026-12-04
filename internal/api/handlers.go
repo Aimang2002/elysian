@@ -9,12 +9,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Aimang2002/operations/internal/auth"
-	"github.com/Aimang2002/operations/internal/core"
-	"github.com/Aimang2002/operations/internal/jobs"
-	"github.com/Aimang2002/operations/internal/registry"
-	"github.com/Aimang2002/operations/internal/stats"
-	"github.com/Aimang2002/operations/internal/store/specfs"
+	"github.com/Aimang2002/hearth/internal/auth"
+	"github.com/Aimang2002/hearth/internal/core"
+	"github.com/Aimang2002/hearth/internal/jobs"
+	"github.com/Aimang2002/hearth/internal/registry"
+	"github.com/Aimang2002/hearth/internal/stats"
+	"github.com/Aimang2002/hearth/internal/store/specfs"
 )
 
 func (s *Server) healthz(w http.ResponseWriter, _ *http.Request) error {
@@ -132,7 +132,7 @@ func (s *Server) me(w http.ResponseWriter, r *http.Request) error {
 func (s *Server) changePassword(w http.ResponseWriter, r *http.Request) error {
 	info := infoFrom(r.Context())
 	if info.principal.Kind != core.PrincipalUser {
-		return core.NewError(core.CodeForbidden, "only a logged-in user can change a password").WithHint("log in with the account in a browser session or use `ops admin passwd`")
+		return core.NewError(core.CodeForbidden, "only a logged-in user can change a password").WithHint("log in with the account in a browser session or use `hearth admin passwd`")
 	}
 	var req struct {
 		Current string `json:"current_password"`
@@ -884,7 +884,7 @@ func (s *Server) submit(w http.ResponseWriter, r *http.Request, req core.JobRequ
 	}
 	req.IdempotencyKey = key
 	if req.PlanID == "" {
-		// Operations without a JSON body take it as a query parameter.
+		// Requests without a JSON body take it as a query parameter.
 		req.PlanID = r.URL.Query().Get("plan_id")
 	}
 	if info.audit != nil {
@@ -1201,7 +1201,7 @@ func (s *Server) getBoot(w http.ResponseWriter, r *http.Request) error {
 func (s *Server) simulateBoot(w http.ResponseWriter, r *http.Request) error {
 	if !s.d.DevMode || s.d.Boot == nil {
 		return core.NewError(core.CodeUnsupported, "simulated boots are only available on a development instance").
-			WithHint("start the manager with `ops serve --dev` (never on a production instance)")
+			WithHint("start the manager with `hearth serve --dev` (never on a production instance)")
 	}
 	b, err := s.d.Boot.Simulate(r.Context())
 	if err != nil {

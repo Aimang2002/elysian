@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Aimang2002/operations/internal/core"
+	"github.com/Aimang2002/hearth/internal/core"
 )
 
 // Validator implements core.SpecValidator with the checks that need the

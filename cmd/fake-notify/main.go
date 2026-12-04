@@ -38,8 +38,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Aimang2002/operations/internal/notify"
-	"github.com/Aimang2002/operations/internal/notify/smtptest"
+	"github.com/Aimang2002/hearth/internal/notify"
+	"github.com/Aimang2002/hearth/internal/notify/smtptest"
 )
 
 // Message is one recorded request.

@@ -10,15 +10,15 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/Aimang2002/operations/internal/core"
-	"github.com/Aimang2002/operations/internal/fsutil"
-	"github.com/Aimang2002/operations/internal/legacy"
-	"github.com/Aimang2002/operations/internal/probe"
-	"github.com/Aimang2002/operations/internal/provider/process"
-	"github.com/Aimang2002/operations/internal/provider/process/runner"
-	"github.com/Aimang2002/operations/internal/provider/process/runner/native"
-	"github.com/Aimang2002/operations/internal/provider/process/runtime"
-	"github.com/Aimang2002/operations/internal/registry"
+	"github.com/Aimang2002/hearth/internal/core"
+	"github.com/Aimang2002/hearth/internal/fsutil"
+	"github.com/Aimang2002/hearth/internal/legacy"
+	"github.com/Aimang2002/hearth/internal/probe"
+	"github.com/Aimang2002/hearth/internal/provider/process"
+	"github.com/Aimang2002/hearth/internal/provider/process/runner"
+	"github.com/Aimang2002/hearth/internal/provider/process/runner/native"
+	"github.com/Aimang2002/hearth/internal/provider/process/runtime"
+	"github.com/Aimang2002/hearth/internal/registry"
 )
 
 // importLegacy converts old services.d/*.json files. It only reads the
@@ -28,7 +28,7 @@ func importLegacy(args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("import-legacy", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	from := fs.String("from", "", "directory with the old services.d/*.json files (read only)")
-	to := fs.String("to", "", "output directory (default $OPS_HOME/units.d)")
+	to := fs.String("to", "", "output directory (default $HEARTH_HOME/units.d)")
 	protect := fs.String("protect", "", "comma-separated unit names to mark protected (for example frp)")
 	force := fs.Bool("force", false, "overwrite existing unit files")
 	dry := fs.Bool("dry-run", false, "print the converted specs instead of writing them")

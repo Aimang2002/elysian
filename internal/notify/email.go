@@ -16,7 +16,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Aimang2002/operations/internal/core"
+	"github.com/Aimang2002/hearth/internal/core"
 )
 
 // KindEmail is the SMTP channel. Only the sentinel offers it (SPEC-0006
@@ -176,7 +176,7 @@ func (n *emailNotifier) session(conn net.Conn, deadline time.Time, tlsCfg *tls.C
 		return fmt.Errorf("email: %w", err)
 	}
 	defer client.Close()
-	if err := client.Hello("ops-sentinel"); err != nil {
+	if err := client.Hello("hearth-sentinel"); err != nil {
 		return fmt.Errorf("email: EHLO: %w", err)
 	}
 	if c.Security == SecurityStartTLS {
@@ -227,7 +227,7 @@ func buildMail(from *mail.Address, to []string, msg core.Message) []byte {
 	}
 	var id [12]byte
 	_, _ = rand.Read(id[:])
-	domain := "ops-sentinel.local"
+	domain := "hearth-sentinel.local"
 	if i := strings.LastIndex(from.Address, "@"); i >= 0 {
 		domain = from.Address[i+1:]
 	}

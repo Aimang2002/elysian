@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Aimang2002/operations/internal/core"
+	"github.com/Aimang2002/hearth/internal/core"
 )
 
 // stepClock moves only on Advance, which fires the tickers and timers that

@@ -8,9 +8,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Aimang2002/operations/internal/core"
-	"github.com/Aimang2002/operations/internal/probe"
-	"github.com/Aimang2002/operations/internal/registry"
+	"github.com/Aimang2002/hearth/internal/core"
+	"github.com/Aimang2002/hearth/internal/probe"
+	"github.com/Aimang2002/hearth/internal/registry"
 )
 
 // UnitSource is the part of the unit table the rules read.

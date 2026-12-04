@@ -4,8 +4,8 @@ import (
 	"context"
 	"reflect"
 
-	"github.com/Aimang2002/operations/internal/core"
-	"github.com/Aimang2002/operations/internal/registry"
+	"github.com/Aimang2002/hearth/internal/core"
+	"github.com/Aimang2002/hearth/internal/registry"
 )
 
 // preflight computes warnings and effects of a job. Callers only invoke

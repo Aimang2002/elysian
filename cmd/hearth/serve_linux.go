@@ -10,9 +10,9 @@ import (
 	"os/signal"
 	"syscall"
 
-	"github.com/Aimang2002/operations/internal/app"
-	"github.com/Aimang2002/operations/internal/config"
-	"github.com/Aimang2002/operations/internal/version"
+	"github.com/Aimang2002/hearth/internal/app"
+	"github.com/Aimang2002/hearth/internal/config"
+	"github.com/Aimang2002/hearth/internal/version"
 )
 
 // serve runs the manager daemon in the foreground. WP1 has no HTTP
@@ -24,20 +24,20 @@ func serve(args []string, stderr io.Writer) int {
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
-	home, err := config.ResolveHome(os.Getenv)
+	home, err := config.ResolveHome(getenv())
 	if err != nil {
-		fmt.Fprintln(stderr, "ops serve:", err)
+		fmt.Fprintln(stderr, "hearth serve:", err)
 		return 1
 	}
-	cfg, err := config.Load(home, os.Getenv)
+	cfg, err := config.Load(home, getenv())
 	if err != nil {
-		fmt.Fprintln(stderr, "ops serve:", err)
+		fmt.Fprintln(stderr, "hearth serve:", err)
 		return 1
 	}
 	var level slog.Level
 	_ = level.UnmarshalText([]byte(cfg.LogLevel))
 	logger := slog.New(slog.NewTextHandler(stderr, &slog.HandlerOptions{Level: level}))
-	logger.Info("starting ops", "version", version.Version, "home", cfg.Home, "pid", os.Getpid())
+	logger.Info("starting hearth", "version", version.Version, "home", cfg.Home, "pid", os.Getpid())
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()

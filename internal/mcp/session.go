@@ -16,7 +16,7 @@ import (
 )
 
 // Conn talks to the panel's REST API as an agent session (ADR-0016): over
-// the local socket, delegated by the user running `ops mcp --agent`, or
+// the local socket, delegated by the user running `hearth mcp --agent`, or
 // over HTTPS with the agent's long-lived credential. It opens the session
 // itself and renews it before it expires; it holds no permission of its
 // own and caches no decision.
@@ -61,7 +61,7 @@ func LocalConn(socket, agent string, o ConnOptions) *Conn {
 		var d net.Dialer
 		return d.DialContext(ctx, "unix", socket)
 	}}
-	return &Conn{base: "http://ops.local", http: &http.Client{Timeout: 60 * time.Second, Transport: tr}, agent: agent,
+	return &Conn{base: "http://hearth.local", http: &http.Client{Timeout: 60 * time.Second, Transport: tr}, agent: agent,
 		ttl: o.SessionTTL, margin: margin(o.SessionTTL), now: o.Now}
 }
 

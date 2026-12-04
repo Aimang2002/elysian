@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Aimang2002/operations/internal/config"
-	"github.com/Aimang2002/operations/internal/core"
-	"github.com/Aimang2002/operations/internal/provider/docker/dockertest"
+	"github.com/Aimang2002/hearth/internal/config"
+	"github.com/Aimang2002/hearth/internal/core"
+	"github.com/Aimang2002/hearth/internal/provider/docker/dockertest"
 )
 
 func dockerEnv(t *testing.T) (*env, *dockertest.Server, *client) {
@@ -94,7 +94,7 @@ func TestInbox(t *testing.T) {
 	e, d, c := dockerEnv(t)
 	all := len(d.Names())
 	r := c.inbox("", "complete", func(r resp) bool { return len(names(r, "items")) == all })
-	if strings.Contains(string(r.raw), dockertest.Secret) || strings.Contains(string(r.raw), "OPS_FAKE_SECRET") {
+	if strings.Contains(string(r.raw), dockertest.Secret) || strings.Contains(string(r.raw), "HEARTH_FAKE_SECRET") {
 		t.Fatal("the fake secret is in the inbox")
 	}
 	var backup map[string]any

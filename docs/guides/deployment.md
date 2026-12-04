@@ -2,7 +2,7 @@
 
 | 项 | 内容 |
 |---|---|
-| 状态 | M1：并行实例（`~/Operations.v2`，`127.0.0.1:7778`）的安装、升级、回退、备份；经 nginx/frp 对外在 M3 补充 |
+| 状态 | M1：并行实例（`~/Hearth`，`127.0.0.1:7778`）的安装、升级、回退、备份；经 nginx/frp 对外在 M3 补充 |
 
 本页的命令由运维者（所有者）执行。实现者只产出文件和文档，不执行部署。
 
@@ -16,44 +16,44 @@
 
 | 目录或文件 | 内容 |
 |---|---|
-| `~/Operations.v2/ops` | 二进制（前端内嵌其中，运行时不需要 Node） |
-| `~/Operations.v2/ops.prev` | 上一个版本，`make install` 自动保留，用于回退 |
-| `~/Operations.v2/config.yaml` | 监听地址等配置 |
-| `~/Operations.v2/units.d/`、`groups.d/` | 服务与分组定义（可手改） |
-| `~/Operations.v2/data/ops.db` | 事件、任务、审计、会话、开机记录、意图 |
-| `~/Operations.v2/run/` | 运行态（被托管进程的 pid 与启动时间，接管用） |
-| `~/Operations.v2/logs/` | 被托管服务的日志 |
+| `~/Hearth/hearth` | 二进制（前端内嵌其中，运行时不需要 Node） |
+| `~/Hearth/hearth.prev` | 上一个版本，`make install` 自动保留，用于回退 |
+| `~/Hearth/config.yaml` | 监听地址等配置 |
+| `~/Hearth/units.d/`、`groups.d/` | 服务与分组定义（可手改） |
+| `~/Hearth/data/ops.db` | 事件、任务、审计、会话、开机记录、意图 |
+| `~/Hearth/run/` | 运行态（被托管进程的 pid 与启动时间，接管用） |
+| `~/Hearth/logs/` | 被托管服务的日志 |
 
 旧管理器的目录是 `~/Operations`（里面有 `manager.py`）。`make install` 会拒绝写入这样的目录。
 
 ## 首次安装
 
 ```bash
-cd ~/workspace/operations && make build          # 需要 Go 与 Node 24 + pnpm
-mkdir -m 700 -p ~/Operations.v2
-make install DEST=$HOME/Operations.v2            # 没有默认目录，必须显式指定
-cat > ~/Operations.v2/config.yaml <<'EOF'
+cd ~/workspace/hearth && make build          # 需要 Go 与 Node 24 + pnpm
+mkdir -m 700 -p ~/Hearth
+make install DEST=$HOME/Hearth            # 没有默认目录，必须显式指定
+cat > ~/Hearth/config.yaml <<'EOF'
 listen: 127.0.0.1:7778
 EOF
-OPS_HOME=$HOME/Operations.v2 ~/Operations.v2/ops admin init   # 交互输入管理员口令，同时生成命令行令牌
+HEARTH_HOME=$HOME/Hearth ~/Hearth/hearth admin init   # 交互输入管理员口令，同时生成命令行令牌
 ```
 
 `make install` 只复制文件：它不启动、不停止任何进程，不碰 systemd 和 crontab。
 
 ## 启用用户单元
 
-模板在 `deploy/ops.service`，内容与当前的手工部署一致（`%h/Operations.v2`、`Restart=always`、`RestartSec=3`、`KillMode=process`、`WantedBy=default.target`）。复制（不要软链接）后启用：
+模板在 `deploy/hearth.service`，内容与当前的手工部署一致（`%h/Hearth`、`Restart=always`、`RestartSec=3`、`KillMode=process`、`WantedBy=default.target`）。复制（不要软链接）后启用：
 
 ```bash
 mkdir -p ~/.config/systemd/user
-cp deploy/ops.service ~/.config/systemd/user/ops.service   # 运行目录不同时改其中三处路径
+cp deploy/hearth.service ~/.config/systemd/user/hearth.service   # 运行目录不同时改其中三处路径
 systemctl --user daemon-reload
-systemctl --user enable --now ops
-systemctl --user status ops
+systemctl --user enable --now hearth
+systemctl --user status hearth
 ```
 
-- **`KillMode=process` 必须保留。** 被托管的服务虽然在独立会话里，仍在管理器的 cgroup 中；默认的 `control-group` 会让 systemd 在停止或重启 `ops` 时杀掉所有服务（违反 ADR-0006）。
-- 监听地址写在运行目录的 `config.yaml`（`listen: 127.0.0.1:7778`），也可以在单元里取消 `OPS_LISTEN` 那一行的注释。只监听本机。
+- **`KillMode=process` 必须保留。** 被托管的服务虽然在独立会话里，仍在管理器的 cgroup 中；默认的 `control-group` 会让 systemd 在停止或重启 `hearth` 时杀掉所有服务（违反 ADR-0006）。
+- 监听地址写在运行目录的 `config.yaml`（`listen: 127.0.0.1:7778`），也可以在单元里取消 `HEARTH_LISTEN` 那一行的注释。只监听本机。
 - "频繁重启"的判定阈值默认是 10 分钟内重启 3 次，可在 `config.yaml` 里调整（`flapping: {restarts: 3, window: 10m}`；`restarts` 至少为 1，`window` 至少 1 秒）。
 - 单元**永远不带 `--dev`**。`--dev` 打开模拟开机等开发用接口，只用于开发实例。
 - 用户单元默认在用户登录时才启动；要让它随开机启动而不必登录，需要为该用户开启 linger（`loginctl enable-linger <用户>`，需要管理员权限，按需由所有者决定）。
@@ -61,21 +61,21 @@ systemctl --user status ops
 ## 升级
 
 ```bash
-cd ~/workspace/operations && git pull && make build
-make install DEST=$HOME/Operations.v2      # 旧二进制保留为 ops.prev，新二进制原子替换
-systemctl --user restart ops               # 只重启管理器；KillMode=process 下被托管的服务不中断
-OPS_HOME=$HOME/Operations.v2 ~/Operations.v2/ops version
-OPS_HOME=$HOME/Operations.v2 ~/Operations.v2/ops status   # 各服务的 pid 应与升级前相同，备注为 adopted
+cd ~/workspace/hearth && git pull && make build
+make install DEST=$HOME/Hearth      # 旧二进制保留为 hearth.prev，新二进制原子替换
+systemctl --user restart hearth               # 只重启管理器；KillMode=process 下被托管的服务不中断
+HEARTH_HOME=$HOME/Hearth ~/Hearth/hearth version
+HEARTH_HOME=$HOME/Hearth ~/Hearth/hearth status   # 各服务的 pid 应与升级前相同，备注为 adopted
 ```
 
-数据库结构在启动时自动迁移（只增不删）。升级前后对比 `ops status` 的 pid，确认服务被重新接管而不是被重启。
+数据库结构在启动时自动迁移（只增不删）。升级前后对比 `hearth status` 的 pid，确认服务被重新接管而不是被重启。
 
 ## 回退
 
 ```bash
-cd ~/Operations.v2
-cp -p ops.prev .ops.rollback && mv -f .ops.rollback ops    # 原子替换回上一个版本
-systemctl --user restart ops
+cd ~/Hearth
+cp -p hearth.prev .hearth.rollback && mv -f .hearth.rollback hearth    # 原子替换回上一个版本
+systemctl --user restart hearth
 ```
 
 新版本若已做过数据库迁移，旧版本仍能打开（迁移只加列和表）；若某次升级的说明里写了不兼容的迁移，回退前先按"备份与恢复"恢复升级前的备份。
@@ -85,9 +85,9 @@ systemctl --user restart ops
 需要备份的是：`config.yaml`、`units.d/`、`groups.d/`、`alerts.d/`、`notify.yaml`、`secrets.yaml`（如有）、`data/ops.db`。`run/` 和 `logs/` 不必备份。
 
 ```bash
-systemctl --user stop ops                  # 只停管理器，服务继续运行；保证 ops.db 不在写入中
-tar -C ~/Operations.v2 -czf ~/ops-backup-$(date +%F).tar.gz config.yaml units.d groups.d data $(cd ~/Operations.v2 && ls -d alerts.d notify.yaml secrets.yaml 2>/dev/null)
-systemctl --user start ops
+systemctl --user stop hearth                  # 只停管理器，服务继续运行；保证 ops.db 不在写入中
+tar -C ~/Hearth -czf ~/hearth-backup-$(date +%F).tar.gz config.yaml units.d groups.d data $(cd ~/Hearth && ls -d alerts.d notify.yaml secrets.yaml 2>/dev/null)
+systemctl --user start hearth
 ```
 
 恢复：停管理器 → 解包覆盖上述文件 → 启动管理器。恢复后各服务按 `units.d/` 和保存的意图重新接管，不会被重启。
@@ -112,18 +112,18 @@ ssh -L 7778:127.0.0.1:7778 <用户>@<服务器>      # 然后打开 http://127.0
 
 | 项 | 位置 |
 |---|---|
-| 程序与配置 | `~/Operations.v2/frp-panel/`（`frpc`、`frpc.toml`，后者权限 0600，连接凭证与主 frpc 相同） |
+| 程序与配置 | `~/Hearth/frp-panel/`（`frpc`、`frpc.toml`，后者权限 0600，连接凭证与主 frpc 相同） |
 | systemd 用户服务 | `~/.config/systemd/user/frpc-panel.service`，退出后总是重启，开机自启 |
 | 模板 | 仓库 `deploy/frp/frpc-panel.toml.example`、`deploy/frp/frpc-panel.service` |
 | 状态 | `curl -s http://127.0.0.1:7401/api/status`（本机管理接口，只监听回环地址） |
-| 日志 | `~/Operations.v2/frp-panel/frpc.log` |
+| 日志 | `~/Hearth/frp-panel/frpc.log` |
 
 **VPS 上的 nginx**
 
 - 模板在仓库 `deploy/nginx/ops-panel.conf.example`。把其中的域名换成自己的，先用 certbot 申请证书，再重载 nginx。
 - 18778 端口只允许 VPS 本机访问；防火墙对外放行 80（证书验证）和 443。
 
-**域名可以访问之后，再改面板配置**（`config.yaml`），然后执行 `systemctl --user restart ops`：
+**域名可以访问之后，再改面板配置**（`config.yaml`），然后执行 `systemctl --user restart hearth`：
 
 ```yaml
 listen: 127.0.0.1:7778
@@ -156,7 +156,7 @@ policy:
 - "关闭"指停止、禁用、删除、取消纳管，以及把单元上的 `access_path` 改成 `false`。**重启在任何档位都允许**。
 - 拒绝时返回 `403 forbidden`，`details.reason_code` 写明原因（`access_path_locked`、`access_path_needs_permission`）；演练（`dry_run`）给出同样的结论。
 - 批量操作和整组操作会跳过接入通道单元，计划里写"跳过：接入通道"。
-- 改档位要**改配置文件后重载或重启面板**（`systemctl --user reload ops`，或重启）：`policy.access_path` 只在启动/重载时读取一次，故意不提供修改它的接口，这样远程登录者、被盗令牌或 AI 都无法先把锁解开再关闭。
+- 改档位要**改配置文件后重载或重启面板**（`systemctl --user reload hearth`，或重启）：`policy.access_path` 只在启动/重载时读取一次，故意不提供修改它的接口，这样远程登录者、被盗令牌或 AI 都无法先把锁解开再关闭。
 - `locked` 下确实要停掉 frpc 时，只能在这台机器的本机终端里用 `systemctl --user stop <单元>`；面板只会显示"应开未开"。
 
 **把 frpc 标成接入通道**：在单元上加两个字段，只能由管理员会话或本机 CLI 设置（令牌会得到 403）：
@@ -199,12 +199,12 @@ spec:
 
 ## 告警通知（M4）
 
-告警的渠道、路由和夜间时段在 `~/Operations.v2/notify.yaml`（可以在"设置 → 通知渠道与路由"里改，不含任何密钥）；规则对默认值的覆盖在 `alerts.d/`。**渠道的密钥只写在服务器上的 `~/Operations.v2/secrets.yaml`，由所有者自己填写**，面板和接口永远只显示"已配置 / 未配置"。
+告警的渠道、路由和夜间时段在 `~/Hearth/notify.yaml`（可以在"设置 → 通知渠道与路由"里改，不含任何密钥）；规则对默认值的覆盖在 `alerts.d/`。**渠道的密钥只写在服务器上的 `~/Hearth/secrets.yaml`，由所有者自己填写**，面板和接口永远只显示"已配置 / 未配置"。
 
 1. 建文件并收紧权限（权限不是 0600 时整个文件不会被使用，设置页会提示）：
 
    ```bash
-   install -m 600 /dev/null ~/Operations.v2/secrets.yaml   # 已存在就只执行 chmod 600
+   install -m 600 /dev/null ~/Hearth/secrets.yaml   # 已存在就只执行 chmod 600
    ```
 
 2. 用编辑器填写，名字与渠道的 `secret_ref` 对应（默认配置用的名字如下，用不到的删掉）：
@@ -238,26 +238,39 @@ host:
 
 ## 外部哨兵（VPS）
 
-服务器整台失联时它发不出任何通知，所以由 VPS 上的 `ops sentinel` 盯着它：每 60 秒请求一次 `https://ops.example.com/api/v1/healthz`，连续 3 次失败发"服务器失联"，之后每 30 分钟提醒一次，恢复后发"服务器已恢复"并附失联时长。它只用邮件、Bark、Server酱（不依赖这台服务器），不需要数据库，也不需要面板的任何令牌。以下命令在 **VPS** 上由所有者执行：
+服务器整台失联时它发不出任何通知，所以由 VPS 上的 `hearth sentinel` 盯着它：每 60 秒请求一次 `https://ops.example.com/api/v1/healthz`，连续 3 次失败发"服务器失联"，之后每 30 分钟提醒一次，恢复后发"服务器已恢复"并附失联时长。它只用邮件、Bark、Server酱（不依赖这台服务器），不需要数据库，也不需要面板的任何令牌。以下命令在 **VPS** 上由所有者执行：
 
 ```bash
-# 二进制就是 ops（同一个文件），拷到 VPS
-install -m 755 ops ~/.local/bin/ops
-mkdir -p ~/.config/ops-sentinel ~/.config/systemd/user
-cp deploy/sentinel/config.yaml.example ~/.config/ops-sentinel/config.yaml
-install -m 600 /dev/null ~/.config/ops-sentinel/secrets.yaml
+# 二进制就是 hearth（同一个文件），拷到 VPS
+install -m 755 hearth ~/.local/bin/hearth
+mkdir -p ~/.config/hearth-sentinel ~/.config/systemd/user
+cp deploy/sentinel/config.yaml.example ~/.config/hearth-sentinel/config.yaml
+install -m 600 /dev/null ~/.config/hearth-sentinel/secrets.yaml
 # 编辑 secrets.yaml：smtp_password: <邮箱的 SMTP 密码或授权码>（用 Bark / Server酱 时另填 bark_key / serverchan_key）
 # 编辑 config.yaml 的 channels：smtp_host、username、to 等，见样例里的说明
-~/.local/bin/ops sentinel --check     # 校验配置和凭证
-~/.local/bin/ops sentinel --test      # 每个渠道发一条测试消息
-cp deploy/sentinel/ops-sentinel.service ~/.config/systemd/user/
+~/.local/bin/hearth sentinel --check     # 校验配置和凭证
+~/.local/bin/hearth sentinel --test      # 每个渠道发一条测试消息
+cp deploy/sentinel/hearth-sentinel.service ~/.config/systemd/user/
 systemctl --user daemon-reload
-systemctl --user enable --now ops-sentinel
+systemctl --user enable --now hearth-sentinel
 loginctl enable-linger "$USER"        # 没有登录会话时也保持运行
-journalctl --user -u ops-sentinel -f  # 看日志
+journalctl --user -u hearth-sentinel -f  # 看日志
 ```
 
 启动后会收到一条"哨兵已启动"（`startup_notice: false` 可关闭）。演练失联：在**服务器本机**执行 `systemctl --user stop frpc-panel` 停掉面板隧道几分钟（接入通道档位是 `locked`，面板上不能关），约 3 分钟后收到"服务器失联"，再 `systemctl --user start frpc-panel`，下一次检查成功后收到"服务器已恢复"；SSH 走主 frpc，不受影响。哨兵的状态不回写面板，"设置 → 通知渠道与路由"里的"哨兵说明"只用于记录它部署在哪里。
+
+## 从 Operations 改名为 Hearth（SPEC-0011）
+
+线上实例从 `~/Operations.v2` + `ops.service` 切换到 `~/Hearth` + `hearth.service` 的步骤见 [SPEC-0011](../specs/0011-rename-hearth.md) 3.2（被托管的服务不停，进程号不变；回退用 `ops.prev`）。新二进制为此保留了这些兼容：
+
+| 旧名字 | 兼容方式 |
+|---|---|
+| 环境变量 `OPS_HOME`、`OPS_LISTEN`、`OPS_TOKEN`、`OPS_SERVER`、`OPS_LOG_LEVEL`、`OPS_NODE`、`OPS_RECONCILE_INTERVAL` | 没设对应的 `HEARTH_*` 时照样生效，每个旧名字第一次用到时在标准错误（服务的日志）里记一行 `deprecated environment variable`；两个都设时以 `HEARTH_*` 为准。兼容到下一个大版本 |
+| 本机套接字 `run/ops.sock` | 管理器只监听 `run/hearth.sock`；命令行和 `hearth mcp --agent` 在 `run/hearth.sock` 不存在时改连 `run/ops.sock`，所以迁移中途用新旧哪个二进制都能操作还在运行的旧管理器 |
+| 哨兵配置目录 `~/.config/ops-sentinel/` | `~/.config/hearth-sentinel/` 不存在时用旧目录 |
+| 运行目录 `~/Operations.v2` | 迁移时留一个指向 `~/Hearth` 的符号链接，观察一周后删除 |
+
+不改名的有：数据库文件 `data/ops.db`、服务定义里的 `apiVersion: ops/v1`、凭证前缀 `ops_pat_` / `ops_agt_` / `ops_ses_`、OpenAPI 的 `x-ops-*` 扩展、浏览器里存的设置（`ops.*`）、域名 `ops.example.com` 与 frp 代理名（见 SPEC-0011 第 3 节）。
 
 ## 迁移
 

@@ -4,7 +4,7 @@ serverAddr = "<frps host>"
 serverPort = 7000
 auth.token = "<same token as the main frpc>"   # keep this file mode 0600
 loginFailExit = false
-log.to = "/home/<user>/Operations.v2/frp-panel/frpc.log"
+log.to = "/home/<user>/Hearth/frp-panel/frpc.log"
 log.level = "info"
 log.maxDays = 7
 

@@ -6,7 +6,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Aimang2002/operations/internal/core"
+	"github.com/Aimang2002/hearth/internal/core"
 )
 
 // Live refresh (SPEC-0009): an on-demand sampler, separate from the

@@ -6,9 +6,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Aimang2002/operations/internal/auth"
-	"github.com/Aimang2002/operations/internal/core"
-	"github.com/Aimang2002/operations/internal/provider/docker/dockertest"
+	"github.com/Aimang2002/hearth/internal/auth"
+	"github.com/Aimang2002/hearth/internal/core"
+	"github.com/Aimang2002/hearth/internal/provider/docker/dockertest"
 )
 
 func unitIDs(r resp) []string {

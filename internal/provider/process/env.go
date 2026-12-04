@@ -12,20 +12,26 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/Aimang2002/operations/internal/core"
+	"github.com/Aimang2002/hearth/internal/core"
 )
 
-// baseEnv returns the manager's environment minus its own OPS_* variables.
+// baseEnv returns the manager's environment minus its own variables:
+// HEARTH_* and the pre-rename OPS_* (SPEC-0011).
 func baseEnv() map[string]string {
 	env := map[string]string{}
 	for _, kv := range os.Environ() {
 		k, v, ok := strings.Cut(kv, "=")
-		if !ok || strings.HasPrefix(k, "OPS_") {
+		if !ok || isManagerEnv(k) {
 			continue
 		}
 		env[k] = v
 	}
 	return env
+}
+
+// isManagerEnv reports whether k is one of the manager's own variables.
+func isManagerEnv(k string) bool {
+	return strings.HasPrefix(k, "HEARTH_") || strings.HasPrefix(k, "OPS_")
 }
 
 // parseEnvFile reads KEY=VALUE lines. Blank lines and lines starting with

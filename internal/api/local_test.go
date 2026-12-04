@@ -8,9 +8,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Aimang2002/operations/internal/api"
-	"github.com/Aimang2002/operations/internal/config"
-	"github.com/Aimang2002/operations/internal/core"
+	"github.com/Aimang2002/hearth/internal/api"
+	"github.com/Aimang2002/hearth/internal/config"
+	"github.com/Aimang2002/hearth/internal/core"
 )
 
 // TestLocalChannel: the local socket handler makes a process of the
@@ -27,7 +27,7 @@ func TestLocalChannel(t *testing.T) {
 		} else {
 			rd = strings.NewReader(body)
 		}
-		req := httptest.NewRequest(method, "http://ops.local/api/v1"+path, rd)
+		req := httptest.NewRequest(method, "http://hearth.local/api/v1"+path, rd)
 		if body != "" {
 			req.Header.Set("Content-Type", "application/json")
 		}

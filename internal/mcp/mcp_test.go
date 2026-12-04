@@ -18,14 +18,14 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	"github.com/Aimang2002/operations/internal/api"
-	"github.com/Aimang2002/operations/internal/app"
-	"github.com/Aimang2002/operations/internal/auth"
-	"github.com/Aimang2002/operations/internal/config"
-	"github.com/Aimang2002/operations/internal/core"
+	"github.com/Aimang2002/hearth/internal/api"
+	"github.com/Aimang2002/hearth/internal/app"
+	"github.com/Aimang2002/hearth/internal/auth"
+	"github.com/Aimang2002/hearth/internal/config"
+	"github.com/Aimang2002/hearth/internal/core"
 
-	"github.com/Aimang2002/operations/internal/mcp"
-	"github.com/Aimang2002/operations/internal/procfs"
+	"github.com/Aimang2002/hearth/internal/mcp"
+	"github.com/Aimang2002/hearth/internal/procfs"
 )
 
 // TestCatalog: the embedded tools.json is what api/openapi.yaml generates
@@ -458,7 +458,7 @@ func TestRemoteMCP(t *testing.T) {
 	}
 }
 
-// TestLocalMCP: on the server, `ops mcp --agent` delegates over the local
+// TestLocalMCP: on the server, `hearth mcp --agent` delegates over the local
 // socket; the chain starts with the user and the principal is the agent.
 func TestLocalMCP(t *testing.T) {
 	p := newPanel(t)

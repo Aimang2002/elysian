@@ -1,6 +1,6 @@
 package systemd
 
-import "github.com/Aimang2002/operations/internal/core"
+import "github.com/Aimang2002/hearth/internal/core"
 
 // schema describes the "systemd" section for the edit form, with the
 // x-ops-* annotations documented in docs/guides/development.md. Scope and

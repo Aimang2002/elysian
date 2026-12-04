@@ -5,8 +5,8 @@ import (
 	"slices"
 	"time"
 
-	"github.com/Aimang2002/operations/internal/alert"
-	"github.com/Aimang2002/operations/internal/core"
+	"github.com/Aimang2002/hearth/internal/alert"
+	"github.com/Aimang2002/hearth/internal/core"
 )
 
 // Alerting endpoints (SPEC-0006 3.6). Read endpoints filter by the

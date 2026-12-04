@@ -33,10 +33,10 @@ func newInstallEnv(t *testing.T) *installEnv {
 	return e
 }
 
-// binary writes a fake ops binary that answers "version".
+// binary writes a fake hearth binary that answers "version".
 func (e *installEnv) binary(version string) string {
-	p := filepath.Join(e.t.TempDir(), "ops")
-	if err := os.WriteFile(p, []byte("#!/bin/sh\necho ops "+version+"\n"), 0o755); err != nil {
+	p := filepath.Join(e.t.TempDir(), "hearth")
+	if err := os.WriteFile(p, []byte("#!/bin/sh\necho hearth "+version+"\n"), 0o755); err != nil {
 		e.t.Fatal(err)
 	}
 	return p
@@ -54,7 +54,7 @@ func TestInstallRefusals(t *testing.T) {
 	bin := e.binary("v1")
 	old := t.TempDir()
 	_ = os.WriteFile(filepath.Join(old, "manager.py"), []byte("# old manager"), 0o644)
-	_ = os.WriteFile(filepath.Join(old, "ops"), []byte("old"), 0o755)
+	_ = os.WriteFile(filepath.Join(old, "hearth"), []byte("old"), 0o755)
 	link := filepath.Join(t.TempDir(), "link")
 	_ = os.Symlink(old, link)
 	cases := []struct{ name, src, dest, want string }{
@@ -72,7 +72,7 @@ func TestInstallRefusals(t *testing.T) {
 			t.Errorf("%s: err=%v out=%q", c.name, err, out)
 		}
 	}
-	if b, _ := os.ReadFile(filepath.Join(old, "ops")); string(b) != "old" {
+	if b, _ := os.ReadFile(filepath.Join(old, "hearth")); string(b) != "old" {
 		t.Fatal("the old manager's directory was modified")
 	}
 	if entries, _ := os.ReadDir(old); len(entries) != 2 {
@@ -89,16 +89,16 @@ func TestInstallKeepsPreviousVersion(t *testing.T) {
 	if out, err := e.run(e.binary("v1"), dest); err != nil {
 		t.Fatalf("first install: %v %s", err, out)
 	}
-	if _, err := os.Stat(filepath.Join(dest, "ops.prev")); err == nil {
-		t.Fatal("ops.prev after the first install")
+	if _, err := os.Stat(filepath.Join(dest, "hearth.prev")); err == nil {
+		t.Fatal("hearth.prev after the first install")
 	}
 	out, err := e.run(e.binary("v2"), dest)
 	if err != nil {
 		t.Fatalf("second install: %v %s", err, out)
 	}
-	cur, _ := exec.Command(filepath.Join(dest, "ops")).Output()
-	prev, _ := exec.Command(filepath.Join(dest, "ops.prev")).Output()
-	if strings.TrimSpace(string(cur)) != "ops v2" || strings.TrimSpace(string(prev)) != "ops v1" {
+	cur, _ := exec.Command(filepath.Join(dest, "hearth")).Output()
+	prev, _ := exec.Command(filepath.Join(dest, "hearth.prev")).Output()
+	if strings.TrimSpace(string(cur)) != "hearth v2" || strings.TrimSpace(string(prev)) != "hearth v1" {
 		t.Fatalf("current %q previous %q", cur, prev)
 	}
 	entries, _ := os.ReadDir(dest)
@@ -116,17 +116,17 @@ func TestInstallKeepsPreviousVersion(t *testing.T) {
 }
 
 func TestServiceTemplate(t *testing.T) {
-	b, err := os.ReadFile("ops.service")
+	b, err := os.ReadFile("hearth.service")
 	if err != nil {
 		t.Fatal(err)
 	}
 	s := string(b)
 	for _, want := range []string{
 		"KillMode=process", "Restart=always", "RestartSec=3", "WantedBy=default.target",
-		"Environment=OPS_HOME=%h/Operations.v2", "WorkingDirectory=%h/Operations.v2", "ExecStart=%h/Operations.v2/ops serve\n",
+		"Environment=HEARTH_HOME=%h/Hearth", "WorkingDirectory=%h/Hearth", "ExecStart=%h/Hearth/hearth serve\n",
 	} {
 		if !strings.Contains(s, want) {
-			t.Errorf("ops.service lacks %q", want)
+			t.Errorf("hearth.service lacks %q", want)
 		}
 	}
 	if strings.Contains(s, "--dev") {

@@ -7,14 +7,14 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Aimang2002/operations/internal/core"
-	"github.com/Aimang2002/operations/internal/probe"
-	"github.com/Aimang2002/operations/internal/provider/process"
-	"github.com/Aimang2002/operations/internal/provider/process/runner"
-	"github.com/Aimang2002/operations/internal/provider/process/runner/native"
-	"github.com/Aimang2002/operations/internal/provider/process/runtime"
-	"github.com/Aimang2002/operations/internal/registry"
-	"github.com/Aimang2002/operations/internal/store/specfs"
+	"github.com/Aimang2002/hearth/internal/core"
+	"github.com/Aimang2002/hearth/internal/probe"
+	"github.com/Aimang2002/hearth/internal/provider/process"
+	"github.com/Aimang2002/hearth/internal/provider/process/runner"
+	"github.com/Aimang2002/hearth/internal/provider/process/runner/native"
+	"github.com/Aimang2002/hearth/internal/provider/process/runtime"
+	"github.com/Aimang2002/hearth/internal/registry"
+	"github.com/Aimang2002/hearth/internal/store/specfs"
 )
 
 // TestImportLegacyFrp converts the repository's sample of the old frp

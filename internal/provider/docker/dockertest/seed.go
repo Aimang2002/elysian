@@ -24,7 +24,7 @@ func Start(t testing.TB) *Server {
 // secretEnv is what every seeded container carries in its environment;
 // the provider must never surface it.
 func secretEnv() []string {
-	return []string{"PATH=/usr/local/bin:/usr/bin", "OPS_FAKE_SECRET=" + Secret, "API_TOKEN=" + Secret}
+	return []string{"PATH=/usr/local/bin:/usr/bin", "HEARTH_FAKE_SECRET=" + Secret, "API_TOKEN=" + Secret}
 }
 
 func secretCmd(bin string) []string { return []string{bin, "--token=" + Secret} }

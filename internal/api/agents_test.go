@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Aimang2002/operations/internal/auth"
-	"github.com/Aimang2002/operations/internal/core"
+	"github.com/Aimang2002/hearth/internal/auth"
+	"github.com/Aimang2002/hearth/internal/core"
 )
 
 func (e *env) createAgent(admin *client, body map[string]any) (string, map[string]any) {

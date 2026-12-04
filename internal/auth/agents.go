@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Aimang2002/operations/internal/core"
+	"github.com/Aimang2002/hearth/internal/core"
 )
 
 // AI agents and their credentials (SPEC-0007 3.3, ADR-0016): an agent's

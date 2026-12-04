@@ -9,7 +9,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/Aimang2002/operations/internal/core"
+	"github.com/Aimang2002/hearth/internal/core"
 )
 
 // ErrGone is returned by Adopt when the recorded process no longer exists

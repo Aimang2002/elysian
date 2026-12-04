@@ -6,13 +6,15 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
-	"github.com/Aimang2002/operations/internal/core"
+	"github.com/Aimang2002/hearth/internal/core"
 )
 
 type manualClock struct {
@@ -178,5 +180,31 @@ func TestSentinelStartupNoticeAndConfig(t *testing.T) {
 		if _, err := New(Options{Config: bad}); err == nil {
 			t.Fatalf("accepted %+v", bad)
 		}
+	}
+}
+
+// TestResolveDir: ~/.config/hearth-sentinel, or ~/.config/ops-sentinel
+// (the name before SPEC-0011) while only the old directory exists.
+func TestResolveDir(t *testing.T) {
+	base := t.TempDir()
+	newDir, oldDir := filepath.Join(base, "hearth-sentinel"), filepath.Join(base, "ops-sentinel")
+	if got := resolveDir(base); got != newDir {
+		t.Fatalf("neither exists: %q", got)
+	}
+	if err := os.Mkdir(oldDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if got := resolveDir(base); got != oldDir {
+		t.Fatalf("only the old one: %q", got)
+	}
+	if err := os.Mkdir(newDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if got := resolveDir(base); got != newDir {
+		t.Fatalf("both: %q", got)
+	}
+	t.Setenv("XDG_CONFIG_HOME", base)
+	if got := DefaultDir(); got != newDir {
+		t.Fatalf("DefaultDir with XDG_CONFIG_HOME: %q", got)
 	}
 }

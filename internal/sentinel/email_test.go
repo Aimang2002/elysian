@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Aimang2002/operations/internal/notify/smtptest"
+	"github.com/Aimang2002/hearth/internal/notify/smtptest"
 )
 
 // The owner's VPS sentinel mails "unreachable" and "recovered" (SPEC-0006
@@ -38,7 +38,7 @@ channels:
     smtp_host: 127.0.0.1
     smtp_port: %d
     security: none
-    from: ops-sentinel@example.com
+    from: hearth-sentinel@example.com
     to: [owner@example.com]
 `, health.URL, mail.Port)
 	if err := os.WriteFile(cfgPath, []byte(yaml), 0o600); err != nil {

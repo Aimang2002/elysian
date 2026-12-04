@@ -11,9 +11,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Aimang2002/operations/internal/config"
-	"github.com/Aimang2002/operations/internal/core"
-	"github.com/Aimang2002/operations/internal/procfs"
+	"github.com/Aimang2002/hearth/internal/config"
+	"github.com/Aimang2002/hearth/internal/core"
+	"github.com/Aimang2002/hearth/internal/procfs"
 )
 
 func fixture(t *testing.T, name string) string {

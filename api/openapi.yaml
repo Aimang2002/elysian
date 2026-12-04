@@ -1,9 +1,9 @@
 openapi: 3.1.0
 info:
-  title: Operations API
+  title: Hearth API
   version: 1.0.0-m0
   description: |
-    Operations manages services (supervised processes now; Docker containers and
+    Hearth manages services (supervised processes now; Docker containers and
     systemd units later) on one or more nodes. Every operation that the web UI
     offers is an API operation first; the CLI and AI agents use the same API.
 
@@ -14,7 +14,7 @@ info:
       `Idempotency-Key` header and a `reason`. Read the job to learn the outcome.
       The same principal, key and request return the first response (the same job)
       before any other check; the key with a different request fails with idempotency_key_reused.
-    - Operations marked `x-ops-status: planned` are documented but not implemented yet.
+    - Endpoints marked `x-ops-status: planned` are documented but not implemented yet.
     - Lists page with `limit` (default 50, at most 200) and either `cursor` (the `next_cursor`
       of the previous page, one page after another) or `offset` (skip that many, to jump to
       any page; SPEC-0010); both together is invalid_argument. Responses carry `total`, the
@@ -1034,7 +1034,7 @@ paths:
       tags: [dev]
       summary: Simulate a new boot (development instances only)
       description: |
-        Refused with `unsupported` unless the manager was started with `ops serve --dev`.
+        Refused with `unsupported` unless the manager was started with `hearth serve --dev`.
         Behaves like a reboot: stops every running unit (one stop job), starts a new boot
         session with a generated id (`simulated: true`) and submits its `boot.start` job.
         Returns the new session. Never available on a production instance.
@@ -1363,7 +1363,7 @@ paths:
       operationId: listAlertRules
       tags: [alerts]
       summary: List the alert rules
-      description: The built-in rules with the owner's overrides from `$OPS_HOME/alerts.d/*.yaml` applied. `problems` names rule files that were skipped.
+      description: The built-in rules with the owner's overrides from `$HEARTH_HOME/alerts.d/*.yaml` applied. `problems` names rule files that were skipped.
       x-ops-risk: R0
       x-ops-permission: alerts:read
       responses:
@@ -1467,7 +1467,7 @@ paths:
       operationId: getNotifyChannels
       tags: [alerts]
       summary: Notification channels
-      description: The channels from `$OPS_HOME/notify.yaml` (defaults when it is missing). Secrets are never returned; `secret_configured` says whether `secrets.yaml` holds the referenced one.
+      description: The channels from `$HEARTH_HOME/notify.yaml` (defaults when it is missing). Secrets are never returned; `secret_configured` says whether `secrets.yaml` holds the referenced one.
       x-ops-risk: R0
       x-ops-permission: alerts:read
       responses:
@@ -1856,7 +1856,7 @@ paths:
 
         - With the agent's long-lived credential (`Authorization: Bearer ops_agt_...`): a session
           of that agent; principal chain `agent → session`.
-        - As a user (typically the local socket, from `ops mcp --agent NAME`): a delegated session
+        - As a user (typically the local socket, from `hearth mcp --agent NAME`): a delegated session
           of the named `agent`; chain `user → agent → session`, and its permissions are the
           intersection of the user's and the agent's. The principal is still the agent: it never
           gets the forbidden zone.
@@ -2208,7 +2208,7 @@ components:
       in: query
       description: >-
         The `plan.id` of the caller's own dry run of the same change from the last 10 minutes
-        (require_plan). Operations with a JSON body may send it there as `plan_id` instead.
+        (require_plan). Requests with a JSON body may send it there as `plan_id` instead.
       schema: {type: string}
     IdempotencyKey:
       name: Idempotency-Key
@@ -3002,7 +3002,7 @@ components:
         channel:
           type: string
           enum: [local]
-          description: Set for the local unix socket channel ($OPS_HOME/run/ops.sock), absent otherwise.
+          description: Set for the local unix socket channel ($HEARTH_HOME/run/hearth.sock), absent otherwise.
         access_path_level:
           type: string
           enum: [locked, confirm, off]
@@ -3127,7 +3127,7 @@ components:
         counts: {$ref: "#/components/schemas/SyncCounts"}
         groups: {type: array, items: {$ref: "#/components/schemas/Group"}}
         boot: {$ref: "#/components/schemas/BootSession"}
-        dev_mode: {type: boolean, description: "The manager runs with `ops serve --dev` (POST /dev/simulate-boot is available)."}
+        dev_mode: {type: boolean, description: "The manager runs with `hearth serve --dev` (POST /dev/simulate-boot is available)."}
         spec_problems: {type: array, items: {$ref: "#/components/schemas/SpecProblem"}}
     ProviderInfo:
       type: object

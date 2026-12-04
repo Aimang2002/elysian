@@ -9,19 +9,19 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/Aimang2002/operations/internal/auth"
-	"github.com/Aimang2002/operations/internal/config"
-	"github.com/Aimang2002/operations/internal/core"
-	"github.com/Aimang2002/operations/internal/fsutil"
-	"github.com/Aimang2002/operations/internal/store/sqlite"
+	"github.com/Aimang2002/hearth/internal/auth"
+	"github.com/Aimang2002/hearth/internal/config"
+	"github.com/Aimang2002/hearth/internal/core"
+	"github.com/Aimang2002/hearth/internal/fsutil"
+	"github.com/Aimang2002/hearth/internal/store/sqlite"
 )
 
 func loadConfig() (config.Config, error) {
-	home, err := config.ResolveHome(os.Getenv)
+	home, err := config.ResolveHome(getenv())
 	if err != nil {
 		return config.Config{}, err
 	}
-	return config.Load(home, os.Getenv)
+	return config.Load(home, getenv())
 }
 
 // openAuth opens the state database directly (the manager may be running;
@@ -70,7 +70,7 @@ func adminCmd(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 			return err
 		}
 		if has {
-			return errors.New("already initialized: an account exists; use `ops admin passwd` to change a password")
+			return errors.New("already initialized: an account exists; use `hearth admin passwd` to change a password")
 		}
 		pw, err := readPassword(stdin, stderr, fmt.Sprintf("Password for %s: ", *username))
 		if err != nil {

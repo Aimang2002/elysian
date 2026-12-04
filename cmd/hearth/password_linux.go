@@ -13,7 +13,7 @@ import (
 
 // readPassword reads a password. On a terminal echo is switched off and
 // the password is asked twice; otherwise one line is read from stdin (for
-// automation: `printf '%s\n' "$PW" | ops admin init`). Passwords are never
+// automation: `printf '%s\n' "$PW" | hearth admin init`). Passwords are never
 // accepted as command-line arguments, which other users could see in ps.
 func readPassword(stdin io.Reader, stderr io.Writer, prompt string) (string, error) {
 	if f, ok := stdin.(*os.File); ok {

@@ -4,6 +4,13 @@
 
 ## 未发布
 
+### 修改（SPEC-0011：改名为 Hearth）
+
+- 项目从 Operations / `ops` 改名为 **Hearth / `hearth`**：Go 模块 `github.com/Aimang2002/hearth`，命令 `cmd/hearth`、二进制 `hearth`（`make install` 保留 `hearth.prev`；`make release` 产出 `hearth-linux-amd64`、`hearth-darwin-arm64`），本机套接字 `run/hearth.sock`，systemd 模板 `deploy/hearth.service`（`HEARTH_HOME=%h/Hearth`，`KillMode=process` 不变），哨兵 `deploy/sentinel/hearth-sentinel.service` 与 `~/.config/hearth-sentinel/`。界面的品牌字、页面标题、OpenAPI `info.title` 和 MCP 服务名（`hearth`，工具名不变）一起改。
+- 环境变量改为 `HEARTH_*`。只设了旧的 `OPS_*` 时照样生效，并在日志里记一行改名提示；两个都设时以 `HEARTH_*` 为准，兼容到下一个大版本。被托管的进程拿不到两种前缀的变量。
+- 迁移期间的兼容：`run/hearth.sock` 不存在时命令行和 `hearth mcp --agent` 改连 `run/ops.sock`；`~/.config/hearth-sentinel/` 不存在时哨兵用 `~/.config/ops-sentinel/`。
+- 不改：凭证前缀 `ops_pat_` / `ops_agt_` / `ops_ses_`、`x-ops-*`、浏览器设置的键、域名与 frp 名字、数据库文件 `data/ops.db`、服务定义的 `apiVersion: ops/v1`。
+
 ### 新增（SPEC-0010 第二批：数据多的列表分页）
 
 - 接口：所有分页的列表增加 `offset`，响应增加 `total`（按筛选条件计算）；`offset` 和 `cursor` 不能同时用（400）；`limit` 默认 50、最大 200（以前是 100、500）。服务列表、未纳管、告警详情的时间线新增 `limit`、`offset`、`cursor`、`total`，不带参数时仍返回全部。`cursor` 的用法不变。

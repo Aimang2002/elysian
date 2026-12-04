@@ -5,9 +5,9 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/Aimang2002/operations/internal/core"
-	"github.com/Aimang2002/operations/internal/probe"
-	"github.com/Aimang2002/operations/internal/registry"
+	"github.com/Aimang2002/hearth/internal/core"
+	"github.com/Aimang2002/hearth/internal/probe"
+	"github.com/Aimang2002/hearth/internal/registry"
 )
 
 // applyAccessPath returns the access_path of the spec an apply writes, so
