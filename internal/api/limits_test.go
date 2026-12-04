@@ -426,3 +426,31 @@ func TestStreamLimits(t *testing.T) {
 		t.Fatalf("after closing all: %d", st)
 	}
 }
+
+// TestLoginLimitsByPeer is SPEC-0013 C3 at the API: without
+// trusted_proxies (or from a peer that is not one), a different forged
+// X-Forwarded-For on every login does not get a fresh allowance: the rate
+// limit counts the TCP peer.
+func TestLoginLimitsByPeer(t *testing.T) {
+	for name, mod := range map[string]func(*config.Config){
+		"no trusted proxies":  nil,
+		"peer is not a proxy": func(c *config.Config) { c.HTTP.TrustedProxies = []string{"10.9.9.9/32"} },
+	} {
+		e := newEnv(t, mod)
+		ok, limited := 0, 0
+		for i := 0; i < 30; i++ {
+			switch st := loginFrom(t, e, fmt.Sprintf("198.51.100.%d", i+1), "admin", adminPassword); st {
+			case http.StatusOK:
+				ok++
+			case http.StatusTooManyRequests:
+				limited++
+			default:
+				t.Fatalf("%s: login %d: %d", name, i, st)
+			}
+		}
+		// The burst of 10, plus what refills (2/s) while the loop runs.
+		if ok > 13 || limited < 17 {
+			t.Fatalf("%s: %d logins checked, %d refused: forged X-Forwarded-For escaped the limit", name, ok, limited)
+		}
+	}
+}
