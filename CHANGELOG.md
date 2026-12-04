@@ -12,6 +12,7 @@
 - 上面的上限都在 `config.yaml` 的 `http.limits` 里（`login_rate`、`login_burst`、`login_global_rate`、`login_concurrency`、`unauthenticated`、`streams_per_principal`、`streams_total`），默认值即受保护，只用来放宽。
 - **依赖漏洞**（A7）：Go 工具链升到 1.27.4；`make check` 加上 `govulncheck`，有已知漏洞即失败。
 - **定义里的密钥只给人看**（B1，M-01）：令牌、AI 代理和只读的人看到的服务定义里，`env` 的值是 `<redacted>`，命令里形似密钥的参数（`--token X`、`--password=X`、网址里的口令、`secrets.yaml` 里的值等）也换成 `<redacted>`；服务、任务、审批单、审计详情、诊断、收件箱、事件流和 MCP 工具都一样。持有 `units:exec` 的人看到原值。令牌把读到的定义改了别的字段再提交照样可以，`<redacted>` 代表原值。
+- **通知发往哪里由人决定**（B2，M-02、I-03、L-01）：新增禁区权限 `notify:manage`（词表版本 6）。修改通知渠道、路由、面板地址 `public_url` 和测试渠道都需要它，令牌和 AI 得到 `forbidden_zone`；`alerts:rules` 只管告警规则本身。以前持有 `alerts:rules` 的令牌（包括按"管理员"模板建的）不能再改通知设置。渠道地址只接受 `http`/`https`；服务链接 `links[].url` 也只接受 `http`/`https`。健康检查和接入通道检查只报告通/不通、状态码和失败种类，不再把对方返回的内容（例如非 HTTP 服务的欢迎语）带进状态消息。
 
 ### 安全（SPEC-0012：修复两项高危）
 

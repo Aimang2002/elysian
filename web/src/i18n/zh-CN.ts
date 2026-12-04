@@ -1009,6 +1009,7 @@ export default {
       'agents:manage': '管理 AI 代理（禁区）',
       'host:read': '查看主机资源',
       'units:exec': '定义服务执行的命令和环境（禁区）',
+      'notify:manage': '修改通知渠道、路由和面板地址（禁区）',
     },
   },
   errors: {

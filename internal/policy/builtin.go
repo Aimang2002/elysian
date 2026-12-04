@@ -29,8 +29,8 @@ const BuiltinName = "builtin"
 // decides in this order:
 //
 //  1. the forbidden zone (core.ForbiddenZone: tokens:manage, policy:manage,
-//     automation:resume, approvals:decide, agents:manage, units:exec) is
-//     for user principals only, fixed in code;
+//     automation:resume, approvals:decide, agents:manage, units:exec,
+//     notify:manage) is for user principals only, fixed in code;
 //  2. an explicit deny statement covering the permission and a target;
 //  3. coverage: an allow or require_approval statement must hold the
 //     permission and cover every target (default deny), the refusal names

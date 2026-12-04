@@ -126,7 +126,8 @@ func (p tcpProbe) Check(ctx context.Context) core.ProbeResult {
 }
 
 // HTTP succeeds when a GET returns an expected status and, optionally, the
-// body contains a string. Keys: url (required), expect_status (list,
+// body contains a string. A failure reports only up or down, the status
+// code and the kind of failure, never the answer's content (SPEC-0013 B2). Keys: url (required), expect_status (list,
 // default any 2xx/3xx), body_contains.
 type HTTP struct{ clock core.Clock }
 
@@ -210,11 +211,12 @@ func (p httpProbe) Check(ctx context.Context) core.ProbeResult {
 	start := p.clock.Now()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, p.cfg.url, nil)
 	if err != nil {
-		return result(p.clock, start, err)
+		return result(p.clock, start, errors.New("invalid url"))
 	}
 	resp, err := p.client.Do(req)
 	if err != nil {
-		return result(p.clock, start, err)
+		// Only the kind of failure: never what the other side sent.
+		return result(p.clock, start, errors.New(failure(err)))
 	}
 	defer resp.Body.Close()
 	ok := resp.StatusCode >= 200 && resp.StatusCode < 400
@@ -232,7 +234,7 @@ func (p httpProbe) Check(ctx context.Context) core.ProbeResult {
 	if p.cfg.contains != "" {
 		body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 		if err != nil {
-			return result(p.clock, start, fmt.Errorf("read body: %w", err))
+			return result(p.clock, start, fmt.Errorf("reading the answer: %s", failure(err)))
 		}
 		if !strings.Contains(string(body), p.cfg.contains) {
 			return result(p.clock, start, fmt.Errorf("body does not contain %q", p.cfg.contains))

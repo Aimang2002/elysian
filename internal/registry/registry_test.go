@@ -51,6 +51,7 @@ func unit(name string, deps ...string) core.Unit {
 func TestValidator(t *testing.T) {
 	v := NewValidator("local", providers(), probe.NewRegistry(core.SystemClock{}))
 	ok := unit("a")
+	ok.Spec.Links = []core.Link{{Title: "web", URL: "http://127.0.0.1:8080/"}, {Title: "docs", URL: "https://example.test/x"}}
 	if err := v.ValidateUnit(ok, []core.Unit{ok}); err != nil {
 		t.Fatal(err)
 	}
@@ -74,6 +75,12 @@ func TestValidator(t *testing.T) {
 		{"self dependency", func(u *core.Unit) { u.Spec.DependsOn = []core.Dependency{{Unit: "a"}} }, "spec.depends_on.0.unit"},
 		{"bad condition", func(u *core.Unit) { u.Spec.DependsOn = []core.Dependency{{Unit: "b", Condition: "ready"}} }, "spec.depends_on.0.condition"},
 		{"other node", func(u *core.Unit) { u.Spec.DependsOn = []core.Dependency{{Unit: "vps/fake/b"}} }, "spec.depends_on.0.unit"},
+		// SPEC-0013 B2.4: links are web addresses only.
+		{"javascript link", func(u *core.Unit) { u.Spec.Links = []core.Link{{Title: "x", URL: "javascript:alert(1)"}} }, "spec.links.0.url"},
+		{"file link", func(u *core.Unit) {
+			u.Spec.Links = []core.Link{{Title: "ok", URL: "https://example.test/"}, {Title: "x", URL: "file:///etc/passwd"}}
+		}, "spec.links.1.url"},
+		{"link without host", func(u *core.Unit) { u.Spec.Links = []core.Link{{Title: "x", URL: "http:///nohost"}} }, "spec.links.0.url"},
 	}
 	for _, c := range cases {
 		u := unit("a")

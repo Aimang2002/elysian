@@ -3,6 +3,7 @@
 package registry
 
 import (
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -66,8 +67,13 @@ func (v *Validator) ValidateUnit(u core.Unit, set []core.Unit) error {
 		}
 	}
 	for i, l := range u.Spec.Links {
+		field := "spec.links." + strconv.Itoa(i) + ".url"
 		if l.URL == "" {
-			ve.AddC("spec.links."+strconv.Itoa(i)+".url", core.FieldRequired, nil, "required")
+			ve.AddC(field, core.FieldRequired, nil, "required")
+		} else if lu, err := url.Parse(l.URL); err != nil || (lu.Scheme != "http" && lu.Scheme != "https") || lu.Host == "" {
+			// A link is opened by whoever reads the unit: only web
+			// addresses (SPEC-0013 B2), no javascript:, file: or data:.
+			ve.AddC(field, core.FieldInvalid, core.P("value", l.URL), "must be an http:// or https:// address")
 		}
 	}
 	names := map[string]bool{}

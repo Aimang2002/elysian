@@ -904,7 +904,7 @@
                 "unit.stop": null
               },
               "permission": {
-                "description": "A permission of the vocabulary (ADR-0014 section 1), \"resource:action\". The vocabulary is versioned (`EffectivePermissions.version`, 5 since SPEC-0012); unknown names are refused when a token is created, and the forbidden zone (tokens:manage, policy:manage, automation:resume, approvals:decide, agents:manage, units:exec) can be held by no token or agent. units:exec defines what the panel executes (SPEC-0012).",
+                "description": "A permission of the vocabulary (ADR-0014 section 1), \"resource:action\". The vocabulary is versioned (`EffectivePermissions.version`, 6 since SPEC-0013); unknown names are refused when a token is created, and the forbidden zone (tokens:manage, policy:manage, automation:resume, approvals:decide, agents:manage, units:exec, notify:manage) can be held by no token or agent. units:exec defines what the panel executes (SPEC-0012); notify:manage decides where notifications go (channels, routes, public_url; SPEC-0013), while alerts:rules only covers the alert rules.",
                 "enum": [
                   "units:read",
                   "logs:read",
@@ -928,7 +928,8 @@
                   "automation:pause",
                   "agents:manage",
                   "host:read",
-                  "units:exec"
+                  "units:exec",
+                  "notify:manage"
                 ],
                 "type": "string"
               },
@@ -2100,169 +2101,6 @@
       }
     },
     {
-      "name": "put_notify_channels",
-      "description": "Replace the notification channels\n\nReplaces the channels, the public URL used in links and the sentinel note. Channels name their secret with `secret_ref`; the secret itself goes into `secrets.yaml` on the server, never through the API. Routes must keep referring to existing channels.\n\nRisk R3, permission alerts:rules. A reason is required.",
-      "method": "PUT",
-      "path": "/notify/channels",
-      "permission": "alerts:rules",
-      "risk": "R3",
-      "mutating": true,
-      "has_body": true,
-      "input_schema": {
-        "properties": {
-          "body": {
-            "additionalProperties": false,
-            "properties": {
-              "channels": {
-                "items": {
-                  "properties": {
-                    "depends_on_unit": {
-                      "description": "Unit id the channel needs (QQ needs NapCat); while it does not run the channel is skipped.",
-                      "type": "string"
-                    },
-                    "disabled": {
-                      "type": "boolean"
-                    },
-                    "group_id": {
-                      "type": "string"
-                    },
-                    "name": {
-                      "type": "string"
-                    },
-                    "secret_ref": {
-                      "Bark key": null,
-                      "Server酱 sendkey": null,
-                      "description": "Name of the secret in secrets.yaml (OneBot access token",
-                      "type": "string",
-                      "webhook signing key).": null
-                    },
-                    "type": {
-                      "description": "qq (OneBot 11 HTTP), bark, serverchan, webhook.",
-                      "type": "string"
-                    },
-                    "url": {
-                      "description": "OneBot HTTP API (qq), server (bark, serverchan; default their public servers) or target (webhook).",
-                      "type": "string"
-                    },
-                    "user_id": {
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "name",
-                    "type"
-                  ],
-                  "type": "object"
-                },
-                "type": "array"
-              },
-              "public_url": {
-                "type": "string"
-              },
-              "sentinel_note": {
-                "type": "string"
-              }
-            },
-            "required": [
-              "channels"
-            ],
-            "type": "object"
-          },
-          "reason": {
-            "description": "Why you make this change, in one sentence; recorded in the audit.",
-            "maxLength": 500,
-            "type": "string"
-          }
-        },
-        "required": [
-          "body",
-          "reason"
-        ],
-        "type": "object"
-      }
-    },
-    {
-      "name": "put_notify_routes",
-      "description": "Replace the routes and quiet hours\n\nA notification goes to the union of the channels of every matching route.\n\nRisk R3, permission alerts:rules. A reason is required.",
-      "method": "PUT",
-      "path": "/notify/routes",
-      "permission": "alerts:rules",
-      "risk": "R3",
-      "mutating": true,
-      "has_body": true,
-      "input_schema": {
-        "properties": {
-          "body": {
-            "additionalProperties": false,
-            "properties": {
-              "quiet_hours": {
-                "properties": {
-                  "enabled": {
-                    "type": "boolean"
-                  },
-                  "end": {
-                    "type": "string"
-                  },
-                  "start": {
-                    "description": "HH:MM",
-                    "server time zone.": null,
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "enabled",
-                  "start",
-                  "end"
-                ],
-                "type": "object"
-              },
-              "routes": {
-                "items": {
-                  "properties": {
-                    "channels": {
-                      "items": {
-                        "type": "string"
-                      },
-                      "type": "array"
-                    },
-                    "match": {
-                      "description": "See RouteMatch in the API description.",
-                      "type": "object"
-                    },
-                    "name": {
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "name",
-                    "match",
-                    "channels"
-                  ],
-                  "type": "object"
-                },
-                "type": "array"
-              }
-            },
-            "required": [
-              "routes",
-              "quiet_hours"
-            ],
-            "type": "object"
-          },
-          "reason": {
-            "description": "Why you make this change, in one sentence; recorded in the audit.",
-            "maxLength": 500,
-            "type": "string"
-          }
-        },
-        "required": [
-          "body",
-          "reason"
-        ],
-        "type": "object"
-      }
-    },
-    {
       "name": "put_runbook",
       "description": "Turn a runbook on or off\n\nEnables or disables one runbook (saved in notify.yaml). The definition itself is edited in notify.yaml.\n\nRisk R3, permission alerts:rules. A reason is required.",
       "method": "PUT",
@@ -2498,35 +2336,6 @@
         },
         "required": [
           "unit",
-          "reason"
-        ],
-        "type": "object"
-      }
-    },
-    {
-      "name": "test_notify_channel",
-      "description": "Send a test message\n\nSends one test message through the channel at once (one attempt, no coalescing, quiet hours ignored) and records the result as the channel's latest delivery. A channel that cannot be used answers `ok false` with the reason; it is not an HTTP error.\n\nRisk R3, permission alerts:rules. A reason is required.",
-      "method": "POST",
-      "path": "/notify/channels/{name}/test",
-      "permission": "alerts:rules",
-      "risk": "R3",
-      "mutating": true,
-      "path_params": [
-        "name"
-      ],
-      "input_schema": {
-        "properties": {
-          "name": {
-            "type": "string"
-          },
-          "reason": {
-            "description": "Why you make this change, in one sentence; recorded in the audit.",
-            "maxLength": 500,
-            "type": "string"
-          }
-        },
-        "required": [
-          "name",
           "reason"
         ],
         "type": "object"
@@ -2853,6 +2662,18 @@
     {
       "operation": "GET /healthz",
       "why": "liveness probe: not useful to an agent"
+    },
+    {
+      "operation": "PUT /notify/channels",
+      "why": "forbidden zone: only a user, on the web page"
+    },
+    {
+      "operation": "POST /notify/channels/{name}/test",
+      "why": "forbidden zone: only a user, on the web page"
+    },
+    {
+      "operation": "PUT /notify/routes",
+      "why": "forbidden zone: only a user, on the web page"
     },
     {
       "operation": "GET /tokens",

@@ -2,7 +2,7 @@
 
 | 项 | 内容 |
 |---|---|
-| 状态 | 已评审 v0.5（2026-12-04，按 [SPEC-0013](../specs/0013-self-hardening.md) 第一批增加"定义里的密钥只给人看"，改第 1 节；v0.4 按 [SPEC-0012](../specs/0012-security-high.md) 和 [ADR-0017](../adr/0017-exec-definitions-human-only.md) 增加"执行定义只归人"，改第 1、5、6 节；v0.3 按 [SPEC-0007](../specs/0007-m5-ai.md) 第一批改写第 5、6、7、11 节；v0.2 按 [ADR-0014](../adr/0014-fine-grained-permissions.md) 改写第 3–5 节） |
+| 状态 | 已评审 v0.5（2026-12-04，按 [SPEC-0013](../specs/0013-self-hardening.md) 第一批增加"定义里的密钥只给人看""数据流向哪里由人决定"和禁区权限 `notify:manage`，改第 1、5 节；v0.4 按 [SPEC-0012](../specs/0012-security-high.md) 和 [ADR-0017](../adr/0017-exec-definitions-human-only.md) 增加"执行定义只归人"，改第 1、5、6 节；v0.3 按 [SPEC-0007](../specs/0007-m5-ai.md) 第一批改写第 5、6、7、11 节；v0.2 按 [ADR-0014](../adr/0014-fine-grained-permissions.md) 改写第 3–5 节） |
 | 上级文档 | [总体设计](overview.md) 第 12、13 节 |
 | 落地阶段 | 调用路径在 M0 就位，权限地基在 M3（SPEC-0005 A3），完整能力在 M5 |
 
@@ -21,6 +21,7 @@
 5. **人随时能一键叫停**。
 6. **执行定义只归人**。被托管的进程和面板是同一个系统用户，能决定面板执行什么命令的人，就能读写面板的数据库和密钥，也能经本机套接字成为本机管理员。所以新建或修改"执行字段"（自有进程的命令、工作目录、环境变量、环境变量文件、运行环境、托管方式，命令型健康检查）需要禁区权限 `units:exec`，令牌和 AI 拿不到，审批也放行不了（SPEC-0012，ADR-0017）。这也是写死的不变量。
 7. **定义里的密钥只给人看**。环境变量的值、命令里形似密钥的参数，只对持有 `units:exec` 的主体（也就是人）原样返回；令牌、AI 和只读的人看到 `<redacted>`。面板把同一个清理函数套在这类主体的每个 JSON 响应和事件流上，所以服务、任务、审批单、审计详情、诊断、收件箱、MCP 工具里出现的定义都一样（SPEC-0013 B1）。他们原样提交读到的定义时，`<redacted>` 代表当前值，改动其它字段不受影响；改密钥本身仍要 `units:exec`。这也是写死的不变量。
+8. **数据流向哪里由人决定**。通知渠道、路由和面板地址（`public_url`）决定告警和审批链接发往哪里，需要禁区权限 `notify:manage`（SPEC-0013 B2）。健康检查和接入通道检查只对外报告"通/不通"和状态码，不把对方的响应内容带回接口，面板不能被当作读取内网的工具。
 
 ---
 
@@ -89,13 +90,13 @@
 | `groups:write` | 分组的增删改 | R2 |
 | `access_path:close` | 关闭接入通道单元（见 [ADR-0013](../adr/0013-access-path-and-nginx.md)） | R3 |
 | `jobs:read`、`boots:read` | 任务与开机记录 | R0 |
-| `alerts:read`、`alerts:ack`、`alerts:rules` | 告警的查看、确认、规则修改（M4） | R0 / R1 / R3 |
+| `alerts:read`、`alerts:ack`、`alerts:rules` | 告警的查看、确认、规则修改（M4；通知渠道和路由自 SPEC-0013 归 `notify:manage`） | R0 / R1 / R3 |
 | `audit:read` | 审计记录 | R0 |
 | `automation:pause` | 暂停全部自动化（拉手刹） | R1，任何主体都可以获得 |
 | `host:read` | 主机资源：当前值、曲线、托管服务的占用排行（SPEC-0008） | R0 |
-| `tokens:manage`、`policy:manage`、`automation:resume`、`approvals:decide`、`agents:manage`、`units:exec` | 管理令牌、策略，恢复被暂停的自动化，批准或拒绝审批单，管理 AI 代理，定义服务执行什么（执行字段，见下） | **禁区**：只有 `user` 主体能做，任何令牌或 AI 都不能获得（人委托出去的会话也不能）；写死在代码里，不能配置 |
+| `tokens:manage`、`policy:manage`、`automation:resume`、`approvals:decide`、`agents:manage`、`units:exec`、`notify:manage` | 管理令牌、策略，恢复被暂停的自动化，批准或拒绝审批单，管理 AI 代理，定义服务执行什么（执行字段，见下），决定通知发往哪里（渠道、路由、`public_url`） | **禁区**：只有 `user` 主体能做，任何令牌或 AI 都不能获得（人委托出去的会话也不能）；写死在代码里，不能配置 |
 
-新增权限只能追加；改名要在两个版本内同时接受新旧名字。词表当前是版本 5（M5 追加 `approvals:decide`、`automation:pause`、`agents:manage`；SPEC-0008 追加 `host:read`，`read`、`operate`、`admin` 令牌模板和"AI 运维""AI 观察员"模板都有它；按模板创建、内容没改过的旧令牌和代理在启动时自动补上，记审计 `grants.migrate`；SPEC-0012 追加禁区权限 `units:exec`）。
+新增权限只能追加；改名要在两个版本内同时接受新旧名字。词表当前是版本 6（M5 追加 `approvals:decide`、`automation:pause`、`agents:manage`；SPEC-0008 追加 `host:read`，`read`、`operate`、`admin` 令牌模板和"AI 运维""AI 观察员"模板都有它；按模板创建、内容没改过的旧令牌和代理在启动时自动补上，记审计 `grants.migrate`；SPEC-0012 追加禁区权限 `units:exec`；SPEC-0013 追加禁区权限 `notify:manage`，版本 6）。
 
 **执行字段**（SPEC-0012，列表集中在 `internal/registry/exec.go`，带测试；新增单元字段时测试会要求逐个归类）：
 

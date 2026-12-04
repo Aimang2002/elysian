@@ -203,8 +203,8 @@ func TestAlertEndpointsPermissions(t *testing.T) {
 	if r := reader.do("PUT", "/alert-rules/unit_down", map[string]any{"enabled": false}, nil); r.status != 403 {
 		t.Fatalf("rules need alerts:rules: %d", r.status)
 	}
-	if r := reader.do("POST", "/notify/channels/qq/test", nil, nil); r.status != 403 {
-		t.Fatalf("tests need alerts:rules: %d", r.status)
+	if r := reader.do("POST", "/notify/channels/qq/test", nil, nil); r.status != 403 || r.code() != "forbidden_zone" {
+		t.Fatalf("tests need notify:manage (SPEC-0013): %d %s", r.status, r.raw)
 	}
 	none := mk(core.PermUnitsRead)
 	if r := none.do("GET", "/alerts", nil, nil); r.status != 403 {

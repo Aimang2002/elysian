@@ -1216,7 +1216,7 @@ export interface paths {
         get: operations["getNotifyChannels"];
         /**
          * Replace the notification channels
-         * @description Replaces the channels, the public URL used in links and the sentinel note. Channels name their secret with `secret_ref`; the secret itself goes into `secrets.yaml` on the server, never through the API. Routes must keep referring to existing channels.
+         * @description Replaces the channels, the public URL used in links and the sentinel note. Channels name their secret with `secret_ref`; the secret itself goes into `secrets.yaml` on the server, never through the API. Routes must keep referring to existing channels. A channel's `url` must be an http:// or https:// URL (email channels use their SMTP settings). Where notifications go is for people only (SPEC-0013): it needs `notify:manage`, which no token or agent can hold (403 forbidden_zone).
          */
         put: operations["putNotifyChannels"];
         post?: never;
@@ -1240,7 +1240,7 @@ export interface paths {
         get: operations["getNotifyRoutes"];
         /**
          * Replace the routes and quiet hours
-         * @description A notification goes to the union of the channels of every matching route.
+         * @description A notification goes to the union of the channels of every matching route. Needs `notify:manage` (SPEC-0013), for people only: tokens and agents get 403 forbidden_zone.
          */
         put: operations["putNotifyRoutes"];
         post?: never;
@@ -1261,7 +1261,7 @@ export interface paths {
         put?: never;
         /**
          * Send a test message
-         * @description Sends one test message through the channel at once (one attempt, no coalescing, quiet hours ignored) and records the result as the channel's latest delivery. A channel that cannot be used answers `ok false` with the reason; it is not an HTTP error.
+         * @description Sends one test message through the channel at once (one attempt, no coalescing, quiet hours ignored) and records the result as the channel's latest delivery. A channel that cannot be used answers `ok false` with the reason; it is not an HTTP error. Part of the notification settings: needs `notify:manage` (SPEC-0013), for people only.
          */
         post: operations["testNotifyChannel"];
         delete?: never;
@@ -2362,10 +2362,10 @@ export interface components {
             confirm_never_expires?: boolean;
         };
         /**
-         * @description A permission of the vocabulary (ADR-0014 section 1), "resource:action". The vocabulary is versioned (`EffectivePermissions.version`, 5 since SPEC-0012); unknown names are refused when a token is created, and the forbidden zone (tokens:manage, policy:manage, automation:resume, approvals:decide, agents:manage, units:exec) can be held by no token or agent. units:exec defines what the panel executes (SPEC-0012).
+         * @description A permission of the vocabulary (ADR-0014 section 1), "resource:action". The vocabulary is versioned (`EffectivePermissions.version`, 6 since SPEC-0013); unknown names are refused when a token is created, and the forbidden zone (tokens:manage, policy:manage, automation:resume, approvals:decide, agents:manage, units:exec, notify:manage) can be held by no token or agent. units:exec defines what the panel executes (SPEC-0012); notify:manage decides where notifications go (channels, routes, public_url; SPEC-0013), while alerts:rules only covers the alert rules.
          * @enum {string}
          */
-        Permission: "units:read" | "logs:read" | "units:control" | "units:stop" | "units:edit" | "units:delete" | "inbox:manage" | "groups:write" | "access_path:close" | "jobs:read" | "boots:read" | "alerts:read" | "alerts:ack" | "alerts:rules" | "audit:read" | "tokens:manage" | "policy:manage" | "automation:resume" | "approvals:decide" | "automation:pause" | "agents:manage" | "host:read" | "units:exec";
+        Permission: "units:read" | "logs:read" | "units:control" | "units:stop" | "units:edit" | "units:delete" | "inbox:manage" | "groups:write" | "access_path:close" | "jobs:read" | "boots:read" | "alerts:read" | "alerts:ack" | "alerts:rules" | "audit:read" | "tokens:manage" | "policy:manage" | "automation:resume" | "approvals:decide" | "automation:pause" | "agents:manage" | "host:read" | "units:exec" | "notify:manage";
         /** @description The resource scope of a statement; exactly one of all, providers or units. */
         PermissionResources: {
             /** @description Every unit. */

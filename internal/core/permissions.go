@@ -13,7 +13,7 @@ type Permission string
 
 // PermissionsVersion is the version of the vocabulary. Entries are only
 // ever appended; a rename keeps the old name for two versions.
-const PermissionsVersion = 5
+const PermissionsVersion = 6
 
 // The permission vocabulary.
 const (
@@ -52,6 +52,11 @@ const (
 	// health check). Forbidden zone: managed processes run as the panel's
 	// own system user, so whoever decides what runs owns the panel.
 	PermUnitsExec Permission = "units:exec"
+	// SPEC-0013 (version 6): where notifications go and what they link
+	// to (notification channels, routes, public_url). Forbidden zone:
+	// where data flows is for people to decide; alerts:rules only covers
+	// the alert rules themselves.
+	PermNotifyManage Permission = "notify:manage"
 )
 
 // PermNone marks the operations every authenticated principal may use on
@@ -66,13 +71,14 @@ var AllPermissions = []Permission{
 	PermInboxManage, PermGroupsWrite, PermAccessPathClose, PermJobsRead, PermBootsRead,
 	PermAlertsRead, PermAlertsAck, PermAlertsRules, PermAuditRead,
 	PermTokensManage, PermPolicyManage, PermAutomationResume,
-	PermApprovalsDecide, PermAutomationPause, PermAgentsManage, PermHostRead, PermUnitsExec,
+	PermApprovalsDecide, PermAutomationPause, PermAgentsManage, PermHostRead, PermUnitsExec, PermNotifyManage,
 }
 
 // ForbiddenZone lists the permissions no token, agent or system principal
 // can hold; they cannot be granted (ADR-0014). The list is fixed in code:
 // no configuration changes it.
-var ForbiddenZone = []Permission{PermTokensManage, PermPolicyManage, PermAutomationResume, PermApprovalsDecide, PermAgentsManage, PermUnitsExec}
+var ForbiddenZone = []Permission{PermTokensManage, PermPolicyManage, PermAutomationResume, PermApprovalsDecide, PermAgentsManage, PermUnitsExec,
+	PermNotifyManage}
 
 // PermissionRisk is each permission's risk level.
 var PermissionRisk = map[Permission]Risk{
@@ -82,7 +88,7 @@ var PermissionRisk = map[Permission]Risk{
 	PermAlertsAck: RiskR1, PermAlertsRules: RiskR3, PermAuditRead: RiskR0,
 	PermTokensManage: RiskForbidden, PermPolicyManage: RiskForbidden, PermAutomationResume: RiskForbidden,
 	PermApprovalsDecide: RiskForbidden, PermAutomationPause: RiskR1, PermAgentsManage: RiskForbidden,
-	PermHostRead: RiskR0, PermUnitsExec: RiskForbidden,
+	PermHostRead: RiskR0, PermUnitsExec: RiskForbidden, PermNotifyManage: RiskForbidden,
 }
 
 // Change reports whether p changes something (risk R1 and above, the

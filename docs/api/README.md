@@ -169,7 +169,7 @@
 | `unauthenticated` | 401 | 未登录、会话过期、令牌无效或已吊销 |
 | `agent_credential_needs_session` | 401 | 用代理的长期凭证（`ops_agt_`）调用了 `POST /agents/session` 以外的接口（M5） |
 | `forbidden` | 403 | 当前主体不能做这件事（接口级） |
-| `forbidden_zone` | 403 | 禁区（`tokens:manage`、`policy:manage`、`automation:resume`、`approvals:decide`、`agents:manage`、`units:exec`）：只有人能做，令牌和 AI 无论持有什么都得到它（M5；`units:exec` 自 SPEC-0012，`details.reason_code: exec_human_only`） |
+| `forbidden_zone` | 403 | 禁区（`tokens:manage`、`policy:manage`、`automation:resume`、`approvals:decide`、`agents:manage`、`units:exec`、`notify:manage`）：只有人能做，令牌和 AI 无论持有什么都得到它（M5；`units:exec` 自 SPEC-0012，`details.reason_code: exec_human_only`；`notify:manage` 自 SPEC-0013） |
 | `policy_denied` | 403 | 策略层拒绝，Job 以 `rejected` 记录；`details.reason_code` 写明原因 |
 | `approval_required` | 202 | 保留未用：需要审批的变更直接返回 202 和处于 `pending_approval` 的 Job（带 `approval_id`），不当作错误 |
 | `confirmation_required` | 428 | 操作受保护服务需要 `confirm` |
@@ -242,7 +242,8 @@
 | `POST /discovered/...`（纳管、忽略、取消忽略，单个与批量） | `inbox:manage`（纳管出的单元带执行字段时另需 `units:exec`） | R3 |
 | `GET /alerts`、`GET /alerts/{id}`、`GET /alert-rules`、`GET /silences`、`GET /notify/channels`、`GET /notify/routes` | `alerts:read`（按资源范围过滤） | R0 |
 | `POST /alerts/{id}/ack`、`POST /silences`、`DELETE /silences/{id}` | `alerts:ack` | R1 |
-| `PUT /alert-rules/{name}`、`PUT /notify/channels`、`PUT /notify/routes`、`POST /notify/channels/{name}/test` | `alerts:rules` | R3 |
+| `PUT /alert-rules/{name}` | `alerts:rules` | R3 |
+| `PUT /notify/channels`（含 `public_url`）、`PUT /notify/routes`、`POST /notify/channels/{name}/test` | `notify:manage`（禁区，SPEC-0013） | 禁区 |
 | `GET/POST /tokens`、`DELETE /tokens/{token_id}` | `tokens:manage`（禁区：只有 `user`） | forbidden |
 | `GET /automation`、`POST /policy/explain` | `units:read`（explain 不执行、不写审计） | R0 |
 | `POST /automation/pause` | `automation:pause` | R1 |
@@ -258,6 +259,7 @@
 | `POST /auth/login`、`/auth/logout`、`GET /auth/me`、`GET /healthz`、`POST /auth/password` | `none` | R0 |
 
 - 角色：`admin` 角色持有整个词表（含禁区），`operator` 是运维模板，`viewer` 是只读模板；令牌的 `admin` 模板是词表里除禁区的全部权限。
+- **通知发往哪里由人决定**（SPEC-0013 B2，词表版本 6）：修改通知渠道、路由和面板地址 `public_url`，以及测试渠道，需要禁区权限 `notify:manage`，令牌和 AI 得到 `403 forbidden_zone`，`/policy/explain` 也这样回答；`alerts:rules` 只管告警规则本身（和手册开关）。渠道的 `url` 只接受 `http://`、`https://`（邮件渠道用自己的 SMTP 设置）。服务链接 `links[].url` 只接受 `http://`、`https://`（否则 `validation_failed`，字段错误码 `invalid`）。健康检查和接入通道检查只报告通/不通、状态码和失败的种类（拒绝连接、超时、不是有效的 HTTP 应答等），不把对方返回的内容带进状态消息、事件或告警。
 - **定义里的密钥只给人看**（SPEC-0013 B1）：对不持有 `units:exec` 的主体（令牌、AI、只读的人），所有响应和事件流里出现的服务定义，`env` 的值一律是 `<redacted>`（变量名保留），`command`（以及 systemd 单元属性 `exec_start`）里形似密钥的参数换成 `<redacted>`：脱敏规则和 `secrets.yaml` 能认出的值、名字像密钥的选项的值（`--token X`、`--db-password=X`）、网址里的口令。范围包括服务、任务（`spec`、`spec_before`、步骤）、审批单、审计详情、收件箱、诊断、事件流。`env_file` 只是路径，文件内容从不返回。这类主体把定义原样提交回来时，已有变量的 `<redacted>` 和与清理后相同的命令代表当前值。
 - **执行字段只归人**（SPEC-0012，词表版本 5）：新建带执行字段的单元，或者修改时执行字段的值和当前定义不同，另需禁区权限 `units:exec`。执行字段是自有进程 `process` 下的 `command`、`cwd`、`env`、`env_file`、`runtime`、`runner`，以及 `cmd` 健康检查的 `command`、`cwd`。令牌和 AI 碰到它们时，演练和执行都返回 `403 forbidden_zone`，`details.reason_code: exec_human_only`，`details.fields` 每项的 `code` 为 `exec_human_only`、`field` 是字段路径；不会生成审批单。已有的这类审批单批准时作废（`exec_human_only`），任务记为 `rejected`；`GET /approvals/{id}` 对待审批的单子返回 `exec_fields`。
 - 路由层拒绝返回 `403 forbidden`（`details.permission` 是缺的权限；禁区是 `forbidden_zone`）；任务引擎层的拒绝（例如批量里有未覆盖的目标、条件不满足、自动化已暂停）返回 `policy_denied`，写明是哪个服务，`details.reason_code` 写明原因。

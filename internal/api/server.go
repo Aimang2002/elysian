@@ -269,10 +269,10 @@ func (s *Server) routeTable() []*route {
 		{method: "POST", path: "/silences", action: "silences.create", perm: core.PermAlertsAck, risk: r1, mutating: true, h: s.createSilence},
 		{method: "DELETE", path: "/silences/{silence_id}", action: "silences.delete", perm: core.PermAlertsAck, risk: r1, mutating: true, h: s.deleteSilence},
 		{method: "GET", path: "/notify/channels", action: "notify.channels.get", perm: core.PermAlertsRead, risk: r0, h: s.getChannels},
-		{method: "PUT", path: "/notify/channels", action: "notify.channels.put", perm: core.PermAlertsRules, risk: r3, mutating: true, h: s.putChannels},
+		{method: "PUT", path: "/notify/channels", action: "notify.channels.put", perm: core.PermNotifyManage, risk: rf, mutating: true, h: s.putChannels},
 		{method: "GET", path: "/notify/routes", action: "notify.routes.get", perm: core.PermAlertsRead, risk: r0, h: s.getRoutes},
-		{method: "PUT", path: "/notify/routes", action: "notify.routes.put", perm: core.PermAlertsRules, risk: r3, mutating: true, h: s.putRoutes},
-		{method: "POST", path: "/notify/channels/{name}/test", action: "notify.channels.test", perm: core.PermAlertsRules, risk: r3, mutating: true, h: s.testChannel},
+		{method: "PUT", path: "/notify/routes", action: "notify.routes.put", perm: core.PermNotifyManage, risk: rf, mutating: true, h: s.putRoutes},
+		{method: "POST", path: "/notify/channels/{name}/test", action: "notify.channels.test", perm: core.PermNotifyManage, risk: rf, mutating: true, h: s.testChannel},
 		// M5 (SPEC-0007 A1, A2).
 		{method: "GET", path: "/automation", action: "automation.get", perm: core.PermUnitsRead, risk: r0, h: s.getAutomation},
 		{method: "POST", path: "/automation/pause", action: "automation.pause", perm: core.PermAutomationPause, risk: r1, mutating: true, h: s.setAutomation(true)},

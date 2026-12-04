@@ -131,7 +131,7 @@ func TestExecHumanOnlyTokens(t *testing.T) {
 		t.Fatalf("explain units:exec for a person: %s", x.raw)
 	}
 	// The vocabulary says so.
-	if me := tok.do("GET", "/auth/me", nil, nil); !strings.Contains(string(me.raw), `"version":5`) || strings.Contains(string(me.raw), "units:exec") {
+	if me := tok.do("GET", "/auth/me", nil, nil); !strings.Contains(string(me.raw), `"version":6`) || strings.Contains(string(me.raw), "units:exec") {
 		t.Fatalf("token me %s", me.raw)
 	}
 }

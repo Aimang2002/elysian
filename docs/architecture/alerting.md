@@ -156,8 +156,8 @@ https://ops.example.com/units/local/docker/xunlei
 | `POST /alerts/{id}/ack` | `alerts:ack` |
 | `GET /alert-rules`、`PUT /alert-rules/{name}`（列表带 `not_applicable`） | `alerts:read`、`alerts:rules` |
 | `GET/POST/DELETE /silences` | `alerts:read`、`alerts:ack` |
-| `GET/PUT /notify/channels`、`GET/PUT /notify/routes` | `alerts:read`、`alerts:rules` |
-| `POST /notify/channels/{name}/test` | `alerts:rules` |
+| `GET/PUT /notify/channels`、`GET/PUT /notify/routes` | `alerts:read`、`notify:manage`（禁区，只有人能改：通知发往哪里由人决定，SPEC-0013） |
+| `POST /notify/channels/{name}/test` | `notify:manage`（禁区） |
 
 只读接口按 `alerts:read` 的资源范围过滤：服务的告警要覆盖该服务，来源的告警要覆盖该来源，磁盘、开机、管理器的告警要不受限的 `alerts:read`。
 
