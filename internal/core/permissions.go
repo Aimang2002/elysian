@@ -13,7 +13,7 @@ type Permission string
 
 // PermissionsVersion is the version of the vocabulary. Entries are only
 // ever appended; a rename keeps the old name for two versions.
-const PermissionsVersion = 4
+const PermissionsVersion = 5
 
 // The permission vocabulary.
 const (
@@ -47,6 +47,11 @@ const (
 	// SPEC-0008 (version 4): reading the host's resources (CPU, memory,
 	// GPU, disks, network, power).
 	PermHostRead Permission = "host:read"
+	// SPEC-0012 (version 5): defining what the panel executes (a process
+	// unit's command, environment, working directory, runtime; a cmd
+	// health check). Forbidden zone: managed processes run as the panel's
+	// own system user, so whoever decides what runs owns the panel.
+	PermUnitsExec Permission = "units:exec"
 )
 
 // PermNone marks the operations every authenticated principal may use on
@@ -61,13 +66,13 @@ var AllPermissions = []Permission{
 	PermInboxManage, PermGroupsWrite, PermAccessPathClose, PermJobsRead, PermBootsRead,
 	PermAlertsRead, PermAlertsAck, PermAlertsRules, PermAuditRead,
 	PermTokensManage, PermPolicyManage, PermAutomationResume,
-	PermApprovalsDecide, PermAutomationPause, PermAgentsManage, PermHostRead,
+	PermApprovalsDecide, PermAutomationPause, PermAgentsManage, PermHostRead, PermUnitsExec,
 }
 
 // ForbiddenZone lists the permissions no token, agent or system principal
 // can hold; they cannot be granted (ADR-0014). The list is fixed in code:
 // no configuration changes it.
-var ForbiddenZone = []Permission{PermTokensManage, PermPolicyManage, PermAutomationResume, PermApprovalsDecide, PermAgentsManage}
+var ForbiddenZone = []Permission{PermTokensManage, PermPolicyManage, PermAutomationResume, PermApprovalsDecide, PermAgentsManage, PermUnitsExec}
 
 // PermissionRisk is each permission's risk level.
 var PermissionRisk = map[Permission]Risk{
@@ -77,7 +82,7 @@ var PermissionRisk = map[Permission]Risk{
 	PermAlertsAck: RiskR1, PermAlertsRules: RiskR3, PermAuditRead: RiskR0,
 	PermTokensManage: RiskForbidden, PermPolicyManage: RiskForbidden, PermAutomationResume: RiskForbidden,
 	PermApprovalsDecide: RiskForbidden, PermAutomationPause: RiskR1, PermAgentsManage: RiskForbidden,
-	PermHostRead: RiskR0,
+	PermHostRead: RiskR0, PermUnitsExec: RiskForbidden,
 }
 
 // Change reports whether p changes something (risk R1 and above, the

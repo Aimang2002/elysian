@@ -31,7 +31,7 @@
     },
     {
       "name": "adopt_discovered",
-      "description": "Adopt one object as a unit\n\nBuilds a unit from the object's `suggested` spec fragment and the overrides in the body\n(name defaults to `suggested_name`, enabled to `suggested.enabled`) and submits it as a\n`unit.apply` job: the same validation, `dry_run`, `Idempotency-Key`, `reason` and audit\n(with the complete resulting spec) as creating a unit. Adopting never changes the\nobject (no write request reaches Docker). Errors: `validation_failed` with field\n`metadata.name` and code `invalid_name` (not a valid unit name) or `duplicate` (a unit\nof that name exists); `not_found` when the object is not in the inbox; `conflict` when\nit is ignored.\n\nRisk R3, permission inbox:manage. Two steps: without plan_id this only plans (dry run) and returns plan.id; call again with plan_id to execute exactly that plan. A reason is required.",
+      "description": "Adopt one object as a unit\n\nBuilds a unit from the object's `suggested` spec fragment and the overrides in the body\n(name defaults to `suggested_name`, enabled to `suggested.enabled`) and submits it as a\n`unit.apply` job: the same validation, `dry_run`, `Idempotency-Key`, `reason` and audit\n(with the complete resulting spec) as creating a unit. Adopting never changes the\nobject (no write request reaches Docker). Errors: `validation_failed` with field\n`metadata.name` and code `invalid_name` (not a valid unit name) or `duplicate` (a unit\nof that name exists); `not_found` when the object is not in the inbox; `conflict` when\nit is ignored. Adopting an object as it is needs no `units:exec`: what it runs was set\nup on the machine by a person. The overrides cannot carry execution fields (unknown\nfields are invalid_argument); a unit that would bring one is refused with 403\nforbidden_zone, details.reason_code exec_human_only, for tokens and agents.\n\nRisk R3, permission inbox:manage. Two steps: without plan_id this only plans (dry run) and returns plan.id; call again with plan_id to execute exactly that plan. A reason is required.",
       "method": "POST",
       "path": "/discovered/{provider}/{name}/adopt",
       "permission": "inbox:manage",
@@ -95,7 +95,7 @@
     },
     {
       "name": "adopt_discovered_batch",
-      "description": "Adopt several objects\n\nOne `discovered.adopt` job with one step per object (`step.object`, and `step.spec`,\nthe unit the step writes). A failing step does not stop the others; it carries\n`error_code` (invalid_name, duplicate, not_found, already_adopted, ignored, failed) and\n`error_params`. `summary` counts the steps when the job ends; `targets` lists the units\ncreated. Adopting never changes the objects.\n\nRisk R3, permission inbox:manage. Two steps: without plan_id this only plans (dry run) and returns plan.id; call again with plan_id to execute exactly that plan. A reason is required.",
+      "description": "Adopt several objects\n\nOne `discovered.adopt` job with one step per object (`step.object`, and `step.spec`,\nthe unit the step writes). A failing step does not stop the others; it carries\n`error_code` (invalid_name, duplicate, not_found, already_adopted, ignored, failed) and\n`error_params`. `summary` counts the steps when the job ends; `targets` lists the units\ncreated. Adopting never changes the objects. As for one object, adopting as it is needs\nno `units:exec`; an item whose unit would bring execution fields refuses the request\n(403 forbidden_zone, details.reason_code exec_human_only) for tokens and agents.\n\nRisk R3, permission inbox:manage. Two steps: without plan_id this only plans (dry run) and returns plan.id; call again with plan_id to execute exactly that plan. A reason is required.",
       "method": "POST",
       "path": "/discovered/adopt",
       "permission": "inbox:manage",
@@ -466,7 +466,7 @@
     },
     {
       "name": "create_unit",
-      "description": "Create a unit\n\nCreates a unit from a spec document (JSON, or YAML with Content-Type application/yaml).\nCreating a process unit means running an arbitrary command on the server, hence R3.\nThe spec is validated before the job is created; validation errors name the field and\nunknown fields carry a `suggestion`. With `dry_run=true` the job comes back with a\n`preflight`: warnings (for example a missing executable; computed only for principals\nallowed to create units) and the effects of saving. The job writes units.d/<name>.yaml;\nan enabled unit with auto repair is then started by the reconciler.\n\nRisk R3, permission units:edit. Two steps: without plan_id this only plans (dry run) and returns plan.id; call again with plan_id to execute exactly that plan. A reason is required.",
+      "description": "Create a unit\n\nCreates a unit from a spec document (JSON, or YAML with Content-Type application/yaml).\nCreating a process unit means running an arbitrary command on the server, hence R3.\nCreating a process unit, or any unit with a `cmd` health check, needs `units:exec` as\nwell, which only a person holds: tokens and agents get 403 forbidden_zone\n(details.reason_code exec_human_only, details.fields), dry runs included. Changing the\ncommand, environment or working directory is for a person in a browser session or on\nthe local socket.\nThe spec is validated before the job is created; validation errors name the field and\nunknown fields carry a `suggestion`. With `dry_run=true` the job comes back with a\n`preflight`: warnings (for example a missing executable; computed only for principals\nallowed to create units) and the effects of saving. The job writes units.d/<name>.yaml;\nan enabled unit with auto repair is then started by the reconciler.\n\nRisk R3, permission units:edit. Two steps: without plan_id this only plans (dry run) and returns plan.id; call again with plan_id to execute exactly that plan. A reason is required.",
       "method": "POST",
       "path": "/units",
       "permission": "units:edit",
@@ -904,7 +904,7 @@
                 "unit.stop": null
               },
               "permission": {
-                "description": "A permission of the vocabulary (ADR-0014 section 1), \"resource:action\". The vocabulary is versioned (`EffectivePermissions.version`, 4 since SPEC-0008); unknown names are refused when a token is created, and the forbidden zone (tokens:manage, policy:manage, automation:resume, approvals:decide, agents:manage) can be held by no token or agent.",
+                "description": "A permission of the vocabulary (ADR-0014 section 1), \"resource:action\". The vocabulary is versioned (`EffectivePermissions.version`, 5 since SPEC-0012); unknown names are refused when a token is created, and the forbidden zone (tokens:manage, policy:manage, automation:resume, approvals:decide, agents:manage, units:exec) can be held by no token or agent. units:exec defines what the panel executes (SPEC-0012).",
                 "enum": [
                   "units:read",
                   "logs:read",
@@ -927,7 +927,8 @@
                   "approvals:decide",
                   "automation:pause",
                   "agents:manage",
-                  "host:read"
+                  "host:read",
+                  "units:exec"
                 ],
                 "type": "string"
               },
@@ -2573,7 +2574,7 @@
     },
     {
       "name": "update_unit",
-      "description": "Replace a unit's spec\n\nReplaces the spec (name and provider must match the path). Fields the schemas mark\n`x-ops-immutable` (the provider, `docker.container`, `systemd.scope`, `systemd.unit`)\ncannot change: such a request fails with 400 invalid_argument, `details.reason`\nimmutable_field and `details.field`. Generic fields (title, group,\ntags, links, enabled, protected, auto_repair, depends_on, health) apply at once. Changes the\nprovider marks as process-affecting apply at the next start; while the old process keeps\nrunning the status shows `restart_required`. With `restart=true` the job restarts the unit\nafter saving (\"save and restart\"). `dry_run=true` returns the preflight. R3 because it can\nchange the command that runs.\n\nRisk R3, permission units:edit. Two steps: without plan_id this only plans (dry run) and returns plan.id; call again with plan_id to execute exactly that plan. A reason is required.",
+      "description": "Replace a unit's spec\n\nReplaces the spec (name and provider must match the path). Fields the schemas mark\n`x-ops-immutable` (the provider, `docker.container`, `systemd.scope`, `systemd.unit`)\ncannot change: such a request fails with 400 invalid_argument, `details.reason`\nimmutable_field and `details.field`. Generic fields (title, group,\ntags, links, enabled, protected, auto_repair, depends_on, health) apply at once. Changes the\nprovider marks as process-affecting apply at the next start; while the old process keeps\nrunning the status shows `restart_required`. With `restart=true` the job restarts the unit\nafter saving (\"save and restart\"). `dry_run=true` returns the preflight. R3 because it can\nchange the command that runs. When the request changes an execution field (compared by\nvalue with the current definition: `process.command`, `cwd`, `env`, `env_file`,\n`runtime`, `runner`, a `cmd` health check's `command` and `cwd`) it needs `units:exec`\ntoo, which only a person holds: tokens and agents get 403 forbidden_zone\n(details.reason_code exec_human_only, details.fields listing the fields), dry runs\nincluded. Changing the title, group, restart policy or a tcp/http check needs no\n`units:exec`. Changing the command, environment or working directory is for a person in\na browser session or on the local socket.\n\nRisk R3, permission units:edit. Two steps: without plan_id this only plans (dry run) and returns plan.id; call again with plan_id to execute exactly that plan. A reason is required.",
       "method": "PUT",
       "path": "/units/{node}/{provider}/{name}",
       "permission": "units:edit",

@@ -164,7 +164,7 @@
 | `unauthenticated` | 401 | 未登录、会话过期、令牌无效或已吊销 |
 | `agent_credential_needs_session` | 401 | 用代理的长期凭证（`ops_agt_`）调用了 `POST /agents/session` 以外的接口（M5） |
 | `forbidden` | 403 | 当前主体不能做这件事（接口级） |
-| `forbidden_zone` | 403 | 禁区（`tokens:manage`、`policy:manage`、`automation:resume`、`approvals:decide`）：只有人能做，令牌和 AI 无论持有什么都得到它（M5） |
+| `forbidden_zone` | 403 | 禁区（`tokens:manage`、`policy:manage`、`automation:resume`、`approvals:decide`、`agents:manage`、`units:exec`）：只有人能做，令牌和 AI 无论持有什么都得到它（M5；`units:exec` 自 SPEC-0012，`details.reason_code: exec_human_only`） |
 | `policy_denied` | 403 | 策略层拒绝，Job 以 `rejected` 记录；`details.reason_code` 写明原因 |
 | `approval_required` | 202 | 保留未用：需要审批的变更直接返回 202 和处于 `pending_approval` 的 Job（带 `approval_id`），不当作错误 |
 | `confirmation_required` | 428 | 操作受保护服务需要 `confirm` |
@@ -231,10 +231,10 @@
 | `POST .../actions/start`、`.../actions/restart` | `units:control` | R1 |
 | `POST .../actions/stop`、`.../actions/enable`、`.../actions/disable`、`.../actions/boot-push`、`.../actions/boot-pull` | `units:stop` | R2 |
 | `POST /actions/batch`、整组操作 | `units:control`（停止的步骤另需 `units:stop`） | R2 |
-| `POST /units`、`PUT /units/{id}`、`POST /dev/simulate-boot` | `units:edit` | R3 |
+| `POST /units`、`PUT /units/{id}`、`POST /dev/simulate-boot` | `units:edit`（碰到执行字段时另需 `units:exec`，见下） | R3 |
 | `DELETE /units/{id}` | `units:delete` | R3 |
 | `PUT /groups/{name}`、`DELETE /groups/{name}` | `groups:write` | R2 |
-| `POST /discovered/...`（纳管、忽略、取消忽略，单个与批量） | `inbox:manage` | R3 |
+| `POST /discovered/...`（纳管、忽略、取消忽略，单个与批量） | `inbox:manage`（纳管出的单元带执行字段时另需 `units:exec`） | R3 |
 | `GET /alerts`、`GET /alerts/{id}`、`GET /alert-rules`、`GET /silences`、`GET /notify/channels`、`GET /notify/routes` | `alerts:read`（按资源范围过滤） | R0 |
 | `POST /alerts/{id}/ack`、`POST /silences`、`DELETE /silences/{id}` | `alerts:ack` | R1 |
 | `PUT /alert-rules/{name}`、`PUT /notify/channels`、`PUT /notify/routes`、`POST /notify/channels/{name}/test` | `alerts:rules` | R3 |
@@ -252,7 +252,8 @@
 | `GET /host`、`GET /host/series`、`GET /host/top` | `host:read` | R0 |
 | `POST /auth/login`、`/auth/logout`、`GET /auth/me`、`GET /healthz`、`POST /auth/password` | `none` | R0 |
 
-- 角色：`admin` 持有词表里除禁区的全部权限，`operator` 是运维模板，`viewer` 是只读模板。
+- 角色：`admin` 角色持有整个词表（含禁区），`operator` 是运维模板，`viewer` 是只读模板；令牌的 `admin` 模板是词表里除禁区的全部权限。
+- **执行字段只归人**（SPEC-0012，词表版本 5）：新建带执行字段的单元，或者修改时执行字段的值和当前定义不同，另需禁区权限 `units:exec`。执行字段是自有进程 `process` 下的 `command`、`cwd`、`env`、`env_file`、`runtime`、`runner`，以及 `cmd` 健康检查的 `command`、`cwd`。令牌和 AI 碰到它们时，演练和执行都返回 `403 forbidden_zone`，`details.reason_code: exec_human_only`，`details.fields` 每项的 `code` 为 `exec_human_only`、`field` 是字段路径；不会生成审批单。已有的这类审批单批准时作废（`exec_human_only`），任务记为 `rejected`；`GET /approvals/{id}` 对待审批的单子返回 `exec_fields`。
 - 路由层拒绝返回 `403 forbidden`（`details.permission` 是缺的权限；禁区是 `forbidden_zone`）；任务引擎层的拒绝（例如批量里有未覆盖的目标、条件不满足、自动化已暂停）返回 `policy_denied`，写明是哪个服务，`details.reason_code` 写明原因。
 - **自动处置**（M5）：手册动作的 Job 由 `system:alert/<规则名>` 提交，`reason_code: remediation`（参数 `runbook`、`rule`、`alert_id`、`attempt`、`attempts`）；告警时间线多了 `remediation`、`remediation_failed`、`remediation_refused`、`remediation_exhausted`，`detail` 为 `动作|第几次|共几次|Job ID 或原因码`。
 - **AI 代理**（M5）：会话凭证的主体类型是 `agent`，`principal.chain` 是主体链，`principal.bounds` 是与之取交集的语句（委托人的、会话收窄的）；`GET /audit?chain=agent:<id>` 列出经过它的所有记录。日志、单元事件、事件流和诊断的文字都经过脱敏（`[REDACTED:<类型>]`）。

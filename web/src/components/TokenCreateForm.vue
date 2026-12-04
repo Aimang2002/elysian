@@ -244,6 +244,7 @@ async function submit(): Promise<void> {
           <span class="label">{{ t('settings.permissions') }}</span>
           <span class="hint">{{ t('settings.permissionCount', { count: chosen.length }) }}</span>
         </div>
+        <p class="hint" data-exec-note>{{ t('settings.execNote') }}</p>
         <ul class="perms">
           <li v-for="p in PERMISSIONS" :key="p" class="perm" :data-permission="p">
             <span class="perm-name">

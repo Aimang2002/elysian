@@ -25,7 +25,8 @@ func groupNames(r resp) []string {
 
 func TestGroupsAPI(t *testing.T) {
 	e := newEnv(t, nil)
-	admin := e.client(e.token(core.ScopeAdmin, core.TokenKindToken))
+	// A person: tokens cannot define what a unit executes (SPEC-0012).
+	admin := e.admin()
 	op := e.client(e.token(core.ScopeOperate, core.TokenKindToken))
 	ro := e.client(e.token(core.ScopeRead, core.TokenKindToken))
 
@@ -91,7 +92,8 @@ func TestGroupsAPI(t *testing.T) {
 
 func TestBatchPartialFailureOverAPI(t *testing.T) {
 	e := newEnv(t, nil)
-	admin := e.client(e.token(core.ScopeAdmin, core.TokenKindToken))
+	// A person: tokens cannot define what a unit executes (SPEC-0012).
+	admin := e.admin()
 	broken := "apiVersion: ops/v1\nkind: Unit\nmetadata: {name: broken}\nspec:\n  provider: process\n  process: {command: [/nonexistent/ops-test-binary]}\n"
 	admin.submit("POST", "/units", broken, nil)
 	admin.submit("POST", "/units", unitYAML(t, "dep", false, "  depends_on: [broken]\n"), nil)

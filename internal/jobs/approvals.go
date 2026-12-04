@@ -280,6 +280,12 @@ func (e *Engine) Approve(ctx context.Context, id, comment string) (*core.Approva
 	again := a.Request
 	again.SkipSatisfied = a.SkipSatisfied
 	pr, err := e.prepare(rctx, a.Principal, again)
+	if err != nil && execHumanOnly(err) {
+		// The ticket defines what a unit executes, which no approval can
+		// hand to a token or an agent (SPEC-0012 3.1).
+		e.invalidate(ctx, a, job, user, comment, core.ReasonExecHumanOnly, "only a person can define what a unit executes")
+		return a, err
+	}
 	if err != nil {
 		e.invalidate(ctx, a, job, user, comment, core.ReasonPlanStale, "the plan cannot be made again: "+err.Error())
 		return a, core.Errorf(core.CodeConflict, "the plan cannot be made again: %v", err).WithDetail("reason_code", core.ReasonPlanStale)

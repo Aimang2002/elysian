@@ -92,7 +92,8 @@ func TestUnknownFieldSuggestionOnBothPaths(t *testing.T) {
 
 func TestPreflightOverAPI(t *testing.T) {
 	e := newEnv(t, nil)
-	admin := e.client(e.token(core.ScopeAdmin, core.TokenKindToken))
+	// A person: tokens cannot define what a unit executes (SPEC-0012).
+	admin := e.admin()
 	body := "apiVersion: ops/v1\nkind: Unit\nmetadata: {name: missing}\nspec:\n  provider: process\n  enabled: true\n  process: {command: [/no/such/program]}\n"
 	r := admin.do("POST", "/units?dry_run=true", body, nil)
 	if r.status != 202 || r.body["state"] != "planned" {
@@ -119,7 +120,8 @@ func TestPreflightOverAPI(t *testing.T) {
 
 func TestBootToggleOverAPI(t *testing.T) {
 	e := newEnv(t, nil)
-	admin := e.client(e.token(core.ScopeAdmin, core.TokenKindToken))
+	// A person: tokens cannot define what a unit executes (SPEC-0012).
+	admin := e.admin()
 	admin.submit("POST", "/units", unitYAML(t, "svc", false, "  protected: true\n"), nil)
 	path := "/units/local/process/svc"
 	admin.waitUnit(path, func(s map[string]any) bool { return s["phase"] == "stopped" })
@@ -159,7 +161,8 @@ func TestBootToggleOverAPI(t *testing.T) {
 
 func TestAuditGroupedByJob(t *testing.T) {
 	e := newEnv(t, nil)
-	admin := e.client(e.token(core.ScopeAdmin, core.TokenKindToken))
+	// A person: tokens cannot define what a unit executes (SPEC-0012).
+	admin := e.admin()
 	j := admin.submit("POST", "/units", unitYAML(t, "svc", false, ""), map[string]string{})
 	jobID := j["id"].(string)
 	r := admin.do("GET", "/audit/jobs", nil, nil)

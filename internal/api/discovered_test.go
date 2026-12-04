@@ -352,7 +352,7 @@ func TestAdoptIntentFollowsState(t *testing.T) {
 // gone), which the pre-checks would otherwise report.
 func TestIdempotentRetriesSkipPreChecks(t *testing.T) {
 	e := newEnv(t, nil)
-	c := e.client(e.token(core.ScopeAdmin, core.TokenKindToken))
+	c := e.admin() // a person: tokens cannot define what a unit executes (SPEC-0012)
 	spec := unitYAML(t, "idem", false, "")
 	first := c.submit("POST", "/units", spec, map[string]string{"Idempotency-Key": "create-idem"})
 	again := c.do("POST", "/units", spec, map[string]string{"Idempotency-Key": "create-idem"})

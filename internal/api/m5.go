@@ -231,10 +231,16 @@ func (s *Server) listApprovals(w http.ResponseWriter, r *http.Request) error {
 type approvalDetail struct {
 	Approval core.Approval `json:"approval"`
 	Job      *core.Job     `json:"job,omitempty"`
+	// ExecFields are the execution fields the ticket's change touches
+	// (SPEC-0012): such a ticket is never run.
+	ExecFields []string `json:"exec_fields,omitempty"`
 }
 
 func (s *Server) approvalWithJob(r *http.Request, a *core.Approval) approvalDetail {
 	out := approvalDetail{Approval: *a}
+	if a.State == core.ApprovalPending {
+		out.ExecFields = s.d.Jobs.ExecFields(r.Context(), a.Request)
+	}
 	if j, err := s.d.Jobs.Get(r.Context(), a.JobID); err == nil {
 		out.Job = j
 	}

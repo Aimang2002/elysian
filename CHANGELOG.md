@@ -4,6 +4,10 @@
 
 ## 未发布
 
+### 安全（SPEC-0012：修复两项高危）
+
+- **执行定义只归人**（H-01）：新增禁区权限 `units:exec`（词表版本 5），令牌、AI 代理和系统主体拿不到，审批也放行不了。新建带执行字段的单元（自有进程的 `command`、`cwd`、`env`、`env_file`、`runtime`、`runner`，`cmd` 健康检查的 `command`、`cwd`），或者修改时这些字段的值变了，都需要它；令牌和 AI 的演练和执行都返回 `403 forbidden_zone`、`reason_code: exec_human_only`，`details.fields` 列出字段，不生成审批单。以前持有 `units:edit` 的令牌可以新建一个命令去调本机套接字的服务，借此成为本机管理员。只改标题、分组、重启策略、tcp/http 健康检查，以及原样纳管 Docker 容器和 systemd 单元，不受影响。库里已有的涉及执行字段的审批单，批准时作废、任务记为 `rejected`，审批页整块标红。令牌创建页加了说明；MCP 工具说明写明改命令、环境、工作目录只能由人在网页上做。决策记录见 ADR-0017。
+
 ### 修改（SPEC-0011：改名为 Hearth）
 
 - 项目从 Operations / `ops` 改名为 **Hearth / `hearth`**：Go 模块 `github.com/Aimang2002/hearth`，命令 `cmd/hearth`、二进制 `hearth`（`make install` 保留 `hearth.prev`；`make release` 产出 `hearth-linux-amd64`、`hearth-darwin-arm64`），本机套接字 `run/hearth.sock`，systemd 模板 `deploy/hearth.service`（`HEARTH_HOME=%h/Hearth`，`KillMode=process` 不变），哨兵 `deploy/sentinel/hearth-sentinel.service` 与 `~/.config/hearth-sentinel/`。界面的品牌字、页面标题、OpenAPI `info.title` 和 MCP 服务名（`hearth`，工具名不变）一起改。

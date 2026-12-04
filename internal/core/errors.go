@@ -178,6 +178,7 @@ const (
 	FieldDuplicate      FieldCode = "duplicate"       // value
 	FieldTemplateUnit   FieldCode = "template_unit"   // value: a systemd template (foo@.service) cannot be managed
 	FieldSelfUnit       FieldCode = "self_unit"       // value: the manager's own unit cannot be managed
+	FieldExecHumanOnly  FieldCode = "exec_human_only" // an execution field only a person may set (SPEC-0012)
 )
 
 // P builds a params map from key/value pairs.

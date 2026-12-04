@@ -204,8 +204,10 @@ func TestPreflightWarningsNeedPermission(t *testing.T) {
 		t.Fatalf("admin dry run %+v %v", j.Preflight, err)
 	}
 	op := core.Principal{Kind: core.PrincipalToken, ID: "op", Scopes: []core.Scope{core.ScopeOperate}}
+	// A token cannot even plan an execution definition (SPEC-0012), so
+	// it learns nothing about the file system either.
 	j, err = h.app.Jobs.Submit(core.WithPrincipal(context.Background(), op), core.JobRequest{Action: core.ActionApply, Spec: &u, DryRun: true})
-	if err != nil || j.Decision.Effect != core.EffectDeny || j.Preflight != nil {
+	if !core.IsCode(err, core.CodeForbiddenZone) || j != nil {
 		t.Fatalf("operator dry run must not reveal file system facts: %+v %v", j, err)
 	}
 }

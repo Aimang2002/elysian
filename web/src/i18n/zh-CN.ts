@@ -399,6 +399,9 @@ export default {
     expiring: '即将过期',
     pausedNote: '自动化已暂停：现在不能批准，可以拒绝；也可以先在顶栏恢复自动化。',
     onlyUser: '只有人能批准或拒绝审批单。',
+    execTitle: '涉及执行字段',
+    execText:
+      '这张审批单会改动服务执行的命令、环境或工作目录（{fields}）。这些只能由人在网页上修改，批准后也不会执行。',
     back: '返回待审批',
     detailTitle: '审批单 {id}',
     notFound: '找不到这张审批单',
@@ -560,6 +563,7 @@ export default {
   // Stable reason codes of policy refusals and approval outcomes.
   policyReason: {
     forbidden_zone: '禁区：只有人能做',
+    exec_human_only: '服务执行的命令、环境和工作目录只能由人修改',
     budget_exhausted: '本小时的变更预算已用完',
     cooldown: '同一个服务还在冷却期',
     blast_radius: '一次涉及的服务太多',
@@ -938,6 +942,8 @@ export default {
     permissionNone: '无',
     permissionAllow: '允许',
     permissionForbidden: '禁区',
+    execNote:
+      '令牌不能新建或修改服务的执行命令：命令、环境变量、工作目录、运行环境和命令型健康检查只能由人在网页上修改。',
     permsRequired: '至少给一项权限，否则这个令牌什么也做不了',
     scope: '资源范围',
     scopeAll: '全部',
@@ -1002,6 +1008,7 @@ export default {
       'automation:pause': '暂停自动化',
       'agents:manage': '管理 AI 代理（禁区）',
       'host:read': '查看主机资源',
+      'units:exec': '定义服务执行的命令和环境（禁区）',
     },
   },
   errors: {
@@ -1269,6 +1276,7 @@ export default {
     self_dependency: '不能依赖自己',
     template_unit: '{value} 是模板单元，请填写具体实例（例如 foo@bar.service）',
     self_unit: '{value} 是面板自己所在的单元，面板不能管理自己',
+    exec_human_only: '执行字段只能由人修改',
     const: '必须是 {value}',
     duplicate: '"{value}"已存在',
     invalid: '取值不正确',

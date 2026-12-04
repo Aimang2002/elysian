@@ -215,6 +215,13 @@ async function decide(): Promise<void> {
           <p v-if="detail.job?.error" class="outcome-sub">{{ jobErrorText(detail.job, t, te) }}</p>
         </Card>
 
+        <Card v-if="detail.exec_fields?.length" tone="danger" data-approval-exec>
+          <CardHead code="EXEC" :title="t('approvals.execTitle')" tone="danger" compact />
+          <p class="exec">
+            {{ t('approvals.execText', { fields: detail.exec_fields.join(t('approvals.listSep')) }) }}
+          </p>
+        </Card>
+
         <Card>
           <CardHead code="TICKET" :title="t('approvals.ticket')" compact>
             <NTag
@@ -360,6 +367,12 @@ async function decide(): Promise<void> {
 }
 .body {
   padding: 0.25rem 1.25rem 0.5rem;
+}
+.exec {
+  margin: 0;
+  padding: 0.25rem 1.25rem 0.875rem;
+  font-size: var(--fs-sm);
+  color: var(--danger);
 }
 .night,
 .pad {

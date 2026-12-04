@@ -29,7 +29,8 @@ func TestDockerOnlyToken(t *testing.T) {
 	if j := admin.submit("POST", "/units", "apiVersion: ops/v1\nkind: Unit\nmetadata: {name: web}\nspec:\n  provider: docker\n  enabled: true\n  docker: {container: web}\n", nil); j["state"] != "succeeded" {
 		t.Fatalf("docker unit %v", j)
 	}
-	if j := admin.submit("POST", "/units", unitYAML(t, "svc", false, ""), nil); j["state"] != "succeeded" {
+	// A person defines the process unit (SPEC-0012).
+	if j := e.admin().submit("POST", "/units", unitYAML(t, "svc", false, ""), nil); j["state"] != "succeeded" {
 		t.Fatalf("process unit %v", j)
 	}
 	admin.waitUnit("/units/local/docker/web", func(s map[string]any) bool { return s["phase"] == "running" })

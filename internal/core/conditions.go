@@ -56,7 +56,10 @@ const SourceLocal = "local"
 // Stable reason codes of policy refusals (Decision.ReasonCode). They are
 // part of the API contract.
 const (
-	ReasonForbiddenZone     = "forbidden_zone"
+	ReasonForbiddenZone = "forbidden_zone"
+	// ReasonExecHumanOnly: the change touches execution fields (what the
+	// panel runs and how, SPEC-0012), which only a person may define.
+	ReasonExecHumanOnly     = "exec_human_only"
 	ReasonBudgetExhausted   = "budget_exhausted"
 	ReasonCooldown          = "cooldown"
 	ReasonBlastRadius       = "blast_radius"

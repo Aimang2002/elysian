@@ -625,6 +625,8 @@ const alerts: Array<Record<string, unknown> & { state: string }> = [
 // M5: the automation switch and approval tickets (empty until a test turns them on).
 let automation: Record<string, unknown> = { paused: false, applies_to_me: false }
 let approvalsOn = false
+// SPEC-0012: the execution fields the detail reports for apr_1.
+let ticketExec: string[] = []
 const ticket = {
   id: 'apr_1',
   job_id: 'j_apr',
@@ -1082,7 +1084,11 @@ async function fakeFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
     const items = url.includes('state=pending') ? all.filter((a) => a.state === 'pending') : all
     return jsonResponse(200, { items, counts: { pending }, total: items.length })
   }
-  if (path === '/api/v1/approvals/apr_1') return jsonResponse(200, { approval: ticketState })
+  if (path === '/api/v1/approvals/apr_1')
+    return jsonResponse(200, {
+      approval: ticketState,
+      ...(ticketExec.length ? { exec_fields: ticketExec } : {}),
+    })
   if (path === '/api/v1/approvals/apr_1/approve' && method === 'POST') {
     ticketState = { ...ticketState, state: 'approved', decided_by: { kind: 'user', id: 'u1', name: 'admin' } }
     return jsonResponse(200, { approval: ticketState })
@@ -2109,6 +2115,18 @@ describe('app shell', () => {
     expect(root.querySelector('[data-approval-plan] [data-plan-step]')!.textContent).toContain(
       'local/process/web',
     )
+    expect(root.querySelector('[data-approval-exec]')).toBeNull()
+    // A ticket touching execution fields is marked in red (SPEC-0012).
+    ticketExec = ['spec.process.command']
+    await useApprovalsStore().fetchOne('apr_1')
+    await settle()
+    const exec = root.querySelector('[data-approval-exec]')!
+    expect(exec.textContent).toContain('涉及执行字段')
+    expect(exec.textContent).toContain('spec.process.command')
+    ticketExec = []
+    await useApprovalsStore().fetchOne('apr_1')
+    await settle()
+    expect(root.querySelector('[data-approval-exec]')).toBeNull()
     const st = root.querySelector('[data-approval-statements] [data-statement="2"]')!
     expect(st.textContent).toContain('units:stop')
     expect(st.textContent).toContain('需要审批')

@@ -28,8 +28,9 @@ const BuiltinName = "builtin"
 // Builtin is the built-in policy (ADR-0014 section 2, SPEC-0007 3.1). It
 // decides in this order:
 //
-//  1. the forbidden zone: tokens:manage, policy:manage, automation:resume
-//     and approvals:decide are for user principals only, fixed in code;
+//  1. the forbidden zone (core.ForbiddenZone: tokens:manage, policy:manage,
+//     automation:resume, approvals:decide, agents:manage, units:exec) is
+//     for user principals only, fixed in code;
 //  2. an explicit deny statement covering the permission and a target;
 //  3. coverage: an allow or require_approval statement must hold the
 //     permission and cover every target (default deny), the refusal names

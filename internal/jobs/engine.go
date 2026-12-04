@@ -305,7 +305,7 @@ func (e *Engine) prepare(ctx context.Context, principal core.Principal, req core
 		return nil, core.Errorf(core.CodeInvalidArgument, "unknown action %q", req.Action)
 	}
 	if core.ObjectAction(req.Action) {
-		return e.prepareObjects(principal, req)
+		return e.prepareObjects(ctx, principal, req)
 	}
 	if len(req.Items) > 0 {
 		return nil, core.NewError(core.CodeInvalidArgument, "items are only valid for discovered.* actions")
@@ -327,6 +327,9 @@ func (e *Engine) prepare(ctx context.Context, principal core.Principal, req core
 			}
 		}
 		req = e.normalize(req)
+		if err := e.checkExec(ctx, principal, req.Spec); err != nil {
+			return nil, err
+		}
 		if err := e.checkImmutable(ctx, *req.Spec); err != nil {
 			return nil, err
 		}
@@ -634,7 +637,7 @@ func (e *Engine) Replay(ctx context.Context, req core.JobRequest) (job *core.Job
 
 // prepareObjects plans a discovered.* job: one step per object, one layer
 // (steps are independent; a failure does not stop the others).
-func (e *Engine) prepareObjects(principal core.Principal, req core.JobRequest) (*prepared, error) {
+func (e *Engine) prepareObjects(ctx context.Context, principal core.Principal, req core.JobRequest) (*prepared, error) {
 	if len(req.Targets) > 0 || req.Spec != nil || req.SetEnabled != nil || req.RestartAfter {
 		return nil, core.Errorf(core.CodeInvalidArgument, "%s takes items only", req.Action)
 	}
@@ -669,6 +672,11 @@ func (e *Engine) prepareObjects(principal core.Principal, req core.JobRequest) (
 				spec.Kind = core.KindUnit
 			}
 			it.Spec = &spec
+			// Adopting writes a new unit: it may not bring execution
+			// fields a person did not define (SPEC-0012 3.1).
+			if err := e.checkExecFields(ctx, principal, nil, spec); err != nil {
+				return nil, err
+			}
 			if id, err := core.NewUnitID(e.opts.Units.Node(), spec.Spec.Provider, spec.Metadata.Name); err == nil {
 				targets = append(targets, id)
 				ptargets = append(ptargets, core.PolicyTarget{ID: id, Protected: spec.Spec.Protected || spec.Spec.AccessPath, AccessPath: spec.Spec.AccessPath, Group: spec.Metadata.Group, Tags: spec.Metadata.Tags})

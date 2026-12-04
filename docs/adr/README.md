@@ -36,3 +36,4 @@
 | [0014](0014-fine-grained-permissions.md) | 细粒度权限：权限 × 资源范围 × 效果，面向 AI 运维与告警处置设计 | 已采纳 |
 | [0015](0015-systemd-dbus.md) | systemd 经 D-Bus 对接（引入 godbus/dbus），日志用 journalctl，资源读 cgroup | 已采纳 |
 | [0016](0016-mcp-and-agent-credentials.md) | MCP 由客户端机器上的 `ops mcp` 提供（stdio）；AI 长期凭证只能换会话凭证 | 已采纳 |
+| [0017](0017-exec-definitions-human-only.md) | 执行定义只归人：`units:exec` 进禁区，本机套接字不加凭据，子进程不进沙箱 | 已采纳 |

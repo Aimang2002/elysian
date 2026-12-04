@@ -205,7 +205,8 @@ func TestClientIPAndTrustedProxies(t *testing.T) {
 
 func TestScopesAndPolicy(t *testing.T) {
 	e := newEnv(t, nil)
-	admin := e.client(e.token(core.ScopeAdmin, core.TokenKindToken))
+	// A person: tokens cannot define what a unit executes (SPEC-0012).
+	admin := e.admin()
 	if j := admin.submit("POST", "/units", unitYAML(t, "svc", false, ""), nil); j["state"] != "succeeded" {
 		t.Fatalf("create %v", j)
 	}
@@ -253,7 +254,9 @@ func principalID(c *client) string {
 func TestDryRunIdempotencyAuditAndProtected(t *testing.T) {
 	e := newEnv(t, nil)
 	admin := e.client(e.token(core.ScopeAdmin, core.TokenKindToken))
-	admin.submit("POST", "/units", unitYAML(t, "svc", false, "  protected: true\n"), nil)
+	// A person defines the unit: tokens cannot define what a unit
+	// executes (SPEC-0012).
+	e.admin().submit("POST", "/units", unitYAML(t, "svc", false, "  protected: true\n"), nil)
 	path := "/units/local/process/svc"
 	admin.waitUnit(path, func(s map[string]any) bool { return s["phase"] == "stopped" })
 
@@ -333,7 +336,8 @@ func toStrings(v any) []string {
 
 func TestBatchOrderAndValidation(t *testing.T) {
 	e := newEnv(t, nil)
-	admin := e.client(e.token(core.ScopeAdmin, core.TokenKindToken))
+	// A person: tokens cannot define what a unit executes (SPEC-0012).
+	admin := e.admin()
 	admin.submit("POST", "/units", unitYAML(t, "db", false, ""), nil)
 	admin.submit("POST", "/units", unitYAML(t, "api", false, "  depends_on: [db]\n"), nil)
 	admin.submit("POST", "/units", unitYAML(t, "web", false, "  depends_on: [{unit: api, condition: started}]\n"), nil)
@@ -375,7 +379,8 @@ func TestBatchOrderAndValidation(t *testing.T) {
 
 func TestDeleteStopsFirstAndLogsStatsOverview(t *testing.T) {
 	e := newEnv(t, nil)
-	admin := e.client(e.token(core.ScopeAdmin, core.TokenKindToken))
+	// A person: tokens cannot define what a unit executes (SPEC-0012).
+	admin := e.admin()
 	admin.submit("POST", "/units", unitYAML(t, "svc", true, ""), nil)
 	path := "/units/local/process/svc"
 	st := admin.waitUnit(path, func(s map[string]any) bool { return s["phase"] == "running" })
@@ -438,7 +443,9 @@ func fmtInt(n int) string {
 func TestSSEStreamAndReplay(t *testing.T) {
 	e := newEnv(t, nil)
 	admin := e.client(e.token(core.ScopeAdmin, core.TokenKindToken))
-	admin.submit("POST", "/units", unitYAML(t, "svc", false, ""), nil)
+	// A person defines the unit: tokens cannot define what a unit
+	// executes (SPEC-0012).
+	e.admin().submit("POST", "/units", unitYAML(t, "svc", false, ""), nil)
 	path := "/units/local/process/svc"
 	admin.waitUnit(path, func(s map[string]any) bool { return s["phase"] == "stopped" })
 

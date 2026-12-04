@@ -199,6 +199,11 @@ export interface paths {
          * Create a unit
          * @description Creates a unit from a spec document (JSON, or YAML with Content-Type application/yaml).
          *     Creating a process unit means running an arbitrary command on the server, hence R3.
+         *     Creating a process unit, or any unit with a `cmd` health check, needs `units:exec` as
+         *     well, which only a person holds: tokens and agents get 403 forbidden_zone
+         *     (details.reason_code exec_human_only, details.fields), dry runs included. Changing the
+         *     command, environment or working directory is for a person in a browser session or on
+         *     the local socket.
          *     The spec is validated before the job is created; validation errors name the field and
          *     unknown fields carry a `suggestion`. With `dry_run=true` the job comes back with a
          *     `preflight`: warnings (for example a missing executable; computed only for principals
@@ -238,7 +243,14 @@ export interface paths {
          *     provider marks as process-affecting apply at the next start; while the old process keeps
          *     running the status shows `restart_required`. With `restart=true` the job restarts the unit
          *     after saving ("save and restart"). `dry_run=true` returns the preflight. R3 because it can
-         *     change the command that runs.
+         *     change the command that runs. When the request changes an execution field (compared by
+         *     value with the current definition: `process.command`, `cwd`, `env`, `env_file`,
+         *     `runtime`, `runner`, a `cmd` health check's `command` and `cwd`) it needs `units:exec`
+         *     too, which only a person holds: tokens and agents get 403 forbidden_zone
+         *     (details.reason_code exec_human_only, details.fields listing the fields), dry runs
+         *     included. Changing the title, group, restart policy or a tcp/http check needs no
+         *     `units:exec`. Changing the command, environment or working directory is for a person in
+         *     a browser session or on the local socket.
          */
         put: operations["updateUnit"];
         post?: never;
@@ -922,7 +934,10 @@ export interface paths {
          *     object (no write request reaches Docker). Errors: `validation_failed` with field
          *     `metadata.name` and code `invalid_name` (not a valid unit name) or `duplicate` (a unit
          *     of that name exists); `not_found` when the object is not in the inbox; `conflict` when
-         *     it is ignored.
+         *     it is ignored. Adopting an object as it is needs no `units:exec`: what it runs was set
+         *     up on the machine by a person. The overrides cannot carry execution fields (unknown
+         *     fields are invalid_argument); a unit that would bring one is refused with 403
+         *     forbidden_zone, details.reason_code exec_human_only, for tokens and agents.
          */
         post: operations["adoptDiscovered"];
         delete?: never;
@@ -988,7 +1003,9 @@ export interface paths {
          *     the unit the step writes). A failing step does not stop the others; it carries
          *     `error_code` (invalid_name, duplicate, not_found, already_adopted, ignored, failed) and
          *     `error_params`. `summary` counts the steps when the job ends; `targets` lists the units
-         *     created. Adopting never changes the objects.
+         *     created. Adopting never changes the objects. As for one object, adopting as it is needs
+         *     no `units:exec`; an item whose unit would bring execution fields refuses the request
+         *     (403 forbidden_zone, details.reason_code exec_human_only) for tokens and agents.
          */
         post: operations["adoptDiscoveredBatch"];
         delete?: never;
@@ -1380,8 +1397,11 @@ export interface paths {
          *     unit changed state or definition since), the ticket becomes `invalidated` with
          *     result_code plan_stale, its job is rejected and nothing runs (409, details.reason_code
          *     plan_stale); the requester has to ask again. The access path level and the automation
-         *     switch are checked again; the budget is not charged again. On success the job is queued
-         *     and the answer carries the ticket and the job.
+         *     switch are checked again; the budget is not charged again. A ticket whose change touches
+         *     execution fields (SPEC-0012; it cannot be created any more, but older ones may exist) is
+         *     never run: it becomes `invalidated` with result_code exec_human_only, its job is rejected
+         *     (details.reason_code exec_human_only) and the answer is 403 forbidden_zone. On success
+         *     the job is queued and the answer carries the ticket and the job.
          */
         post: operations["approveApproval"];
         delete?: never;
@@ -2318,10 +2338,10 @@ export interface components {
             confirm_never_expires?: boolean;
         };
         /**
-         * @description A permission of the vocabulary (ADR-0014 section 1), "resource:action". The vocabulary is versioned (`EffectivePermissions.version`, 4 since SPEC-0008); unknown names are refused when a token is created, and the forbidden zone (tokens:manage, policy:manage, automation:resume, approvals:decide, agents:manage) can be held by no token or agent.
+         * @description A permission of the vocabulary (ADR-0014 section 1), "resource:action". The vocabulary is versioned (`EffectivePermissions.version`, 5 since SPEC-0012); unknown names are refused when a token is created, and the forbidden zone (tokens:manage, policy:manage, automation:resume, approvals:decide, agents:manage, units:exec) can be held by no token or agent. units:exec defines what the panel executes (SPEC-0012).
          * @enum {string}
          */
-        Permission: "units:read" | "logs:read" | "units:control" | "units:stop" | "units:edit" | "units:delete" | "inbox:manage" | "groups:write" | "access_path:close" | "jobs:read" | "boots:read" | "alerts:read" | "alerts:ack" | "alerts:rules" | "audit:read" | "tokens:manage" | "policy:manage" | "automation:resume" | "approvals:decide" | "automation:pause" | "agents:manage" | "host:read";
+        Permission: "units:read" | "logs:read" | "units:control" | "units:stop" | "units:edit" | "units:delete" | "inbox:manage" | "groups:write" | "access_path:close" | "jobs:read" | "boots:read" | "alerts:read" | "alerts:ack" | "alerts:rules" | "audit:read" | "tokens:manage" | "policy:manage" | "automation:resume" | "approvals:decide" | "automation:pause" | "agents:manage" | "host:read" | "units:exec";
         /** @description The resource scope of a statement; exactly one of all, providers or units. */
         PermissionResources: {
             /** @description Every unit. */
@@ -2532,7 +2552,7 @@ export interface components {
             field?: string;
             /** @description English fallback text. Clients show their own wording for `code`. */
             message: string;
-            /** @description Stable field error code; clients localise it with `params`. unknown_field (suggestion), required (example), type (expected: string, string_list, map, scalar, integer, boolean, duration, size, mapping; value), one_of (values), absolute_path, empty, invalid_name (value), min (min), range (min, max), not_less (other), unknown_ref (kind: unit, runner, runtime, provider, probe, group; value; known), self_dependency, const (value), duplicate (value), template_unit (value: a systemd template unit such as foo@.service), self_unit (value: the unit the panel itself runs in, which it can never manage), invalid (value; the message is the only detail). */
+            /** @description Stable field error code; clients localise it with `params`. unknown_field (suggestion), required (example), type (expected: string, string_list, map, scalar, integer, boolean, duration, size, mapping; value), one_of (values), absolute_path, empty, invalid_name (value), min (min), range (min, max), not_less (other), unknown_ref (kind: unit, runner, runtime, provider, probe, group; value; known), self_dependency, const (value), duplicate (value), template_unit (value: a systemd template unit such as foo@.service), self_unit (value: the unit the panel itself runs in, which it can never manage), exec_human_only (an execution field only a person may set, in a 403 forbidden_zone refusal; SPEC-0012), invalid (value; the message is the only detail). */
             code?: string;
             params?: {
                 [key: string]: string;
@@ -2736,6 +2756,8 @@ export interface components {
         ApprovalDetail: {
             approval: components["schemas"]["Approval"];
             job?: components["schemas"]["Job"];
+            /** @description For a pending ticket: the execution fields its change touches compared with the current definitions (SPEC-0012, for example spec.process.command). Approving such a ticket never runs it. Absent when there are none. */
+            exec_fields?: string[];
         };
         /** @description One side of an intersection (a delegating user's statements, a session's narrowing). */
         Bound: {
