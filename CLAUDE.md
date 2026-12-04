@@ -40,7 +40,7 @@ Hearth 是一个服务管理面板：把散落在服务器各处的服务（自�
 
 ## Go 规范
 
-- Go 1.27；标准库优先：路由用 `net/http`，日志用 `log/slog`。
+- Go 1.27（1.27.4 及以上）；标准库优先：路由用 `net/http`，日志用 `log/slog`。
 - 允许的第三方依赖：`gopkg.in/yaml.v3`、`modernc.org/sqlite`、`github.com/fsnotify/fsnotify`、`golang.org/x/crypto`、`golang.org/x/sys`、`github.com/godbus/dbus/v5`（ADR-0015）。其它依赖需要 ADR。
 - `context.Context` 是第一个参数；阻塞操作必须可取消、有超时。
 - 错误要带上下文地包装（`fmt.Errorf("...: %w", err)`）；面向 API 的错误用 `core` 里带错误码的类型。

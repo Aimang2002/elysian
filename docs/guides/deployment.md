@@ -17,7 +17,7 @@
 
 ## 首次安装
 
-需要：Linux（带 systemd 用户会话）；编译时需要 Go 1.27+、Node 24+ 和 pnpm。
+需要：Linux（带 systemd 用户会话）；编译时需要 Go 1.27.4+、Node 24+ 和 pnpm。
 
 ```bash
 git clone https://github.com/Aimang2002/hearth.git && cd hearth

@@ -8,8 +8,10 @@ LDFLAGS   := -s -w -X $(PKG)/internal/version.Version=$(VERSION)
 TESTFLAGS ?= -race -timeout 600s
 HEARTH_HOME  ?= $(CURDIR)/.dev
 GO_DIRS   := cmd internal
+# govulncheck: from PATH, else where `go install` puts it.
+GOVULNCHECK ?= $(or $(shell command -v govulncheck 2>/dev/null),$(shell $(GO) env GOPATH 2>/dev/null)/bin/govulncheck)
 
-.PHONY: all build build-go test lint fmt-check vet depcheck names web web-gen web-fixtures web-check check dev install fake-docker fake-systemd fake-notify fake-host clean release mcp-gen
+.PHONY: all build build-go test lint fmt-check vet depcheck vulncheck names web web-gen web-fixtures web-check check dev install fake-docker fake-systemd fake-notify fake-host clean release mcp-gen
 
 all: build
 
@@ -38,6 +40,11 @@ vet:
 depcheck:
 	$(GO) test -count=1 ./internal/archtest/
 
+## vulncheck: fail on known vulnerabilities in the code paths of the module and the toolchain (SPEC-0013 A7)
+vulncheck:
+	@test -x "$(GOVULNCHECK)" || { echo "govulncheck not found: go install golang.org/x/vuln/cmd/govulncheck@latest"; exit 1; }
+	$(GOVULNCHECK) ./...
+
 # --- Web ------------------------------------------------------------------
 # The frontend lives in web/ (pnpm via corepack, Node 24 from nvm). Its
 # production build goes to internal/webui/dist and is embedded into bin/hearth.
@@ -64,7 +71,7 @@ names:
 	scripts/check-names.sh
 
 ## check: everything CI would run
-check: lint names build depcheck test web-check
+check: lint names build depcheck vulncheck test web-check
 
 ## mcp-gen: regenerate internal/mcp/tools.json (the MCP tools) from api/openapi.yaml
 mcp-gen:

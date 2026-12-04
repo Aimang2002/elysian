@@ -1,6 +1,6 @@
 module github.com/Aimang2002/hearth
 
-go 1.27.3
+go 1.27.4
 
 require (
 	github.com/fsnotify/fsnotify v1.10.1

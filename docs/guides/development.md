@@ -10,10 +10,11 @@
 
 | 工具 | 版本 | 说明 |
 |---|---|---|
-| Go | 1.27 | 安装在 `/usr/local/go`；非交互式 shell 里用绝对路径 `/usr/local/go/bin/go` 或先导出 `PATH` |
+| Go | 1.27.4 及以上 | `go.mod` 要求 1.27.4；本机的 `go` 较旧时按 `GOTOOLCHAIN=auto` 自动取用新的工具链。安装在 `/usr/local/go`；非交互式 shell 里用绝对路径 `/usr/local/go/bin/go` 或先导出 `PATH` |
 | Node | 24（nvm） | 使用前先 `source ~/.nvm/nvm.sh`；系统自带的 v12 不可用 |
 | pnpm | 通过 corepack 启用 | `corepack enable pnpm` |
 | Go 模块代理 | `https://goproxy.cn,direct` | |
+| govulncheck | 最新 | `go install golang.org/x/vuln/cmd/govulncheck@latest`，装在 `$(go env GOPATH)/bin`；`make vulncheck` 需要访问漏洞库 `vuln.go.dev` |
 | dbus-daemon | 系统自带（`/usr/bin/dbus-daemon`） | systemd Provider 的测试和 `fake-systemd` 在临时目录里起私有总线；没有它时这些测试失败 |
 
 ## 常用命令
@@ -26,13 +27,14 @@
 | `make build-go` | 只编译 Go 部分，内嵌 `internal/webui/dist` 里现有的内容（只改后端时用） |
 | `make test` | 全部 Go 测试（单元 + Linux 集成测试），默认带 `-race` |
 | `make lint` | `gofmt` 检查 + `go vet` |
+| `make vulncheck` | `govulncheck ./...`：代码实际调用到的依赖或标准库有已知漏洞就失败（升级依赖或工具链后再跑） |
 | `make depcheck` | 依赖方向检查（`internal/archtest`）：`core` 不导入仓库内其它包；Provider 之间互不导入；扩展点实现不导入应用层 |
 | `make web` | 安装前端依赖（`pnpm install --frozen-lockfile`）并构建到 `internal/webui/dist` |
 | `make web-gen` | 从 `api/openapi.yaml` 重新生成 `web/src/api/schema.d.ts` |
 | `make web-check` | 生成的类型是否最新、`vue-tsc` 类型检查、eslint + prettier、像素检查（`pnpm check:px`）、vitest |
 | `make web-fixtures` | 重新生成 `web/src/test/fixtures/schemas.json`（后端实际返回的通用 Schema 与 Provider 信息，前端测试用）；改了 Schema 或模板后运行，`TestFrontendSchemaFixture` 会在它过期时失败 |
 | `make names` | 旧名字检查（`scripts/check-names.sh`，SPEC-0011）：历史文档和保留项之外出现 `Operations`、`ops serve` 之类的命令、`OPS_HOME` 等就失败；例外写在脚本的白名单里 |
-| `make check` | 提交前必须通过：lint、names、build（含前端）、depcheck、test、web-check。需要不走缓存时用 `make check TESTFLAGS="-race -count=1"` |
+| `make check` | 提交前必须通过：lint、names、build（含前端）、depcheck、vulncheck、test、web-check。需要不走缓存时用 `make check TESTFLAGS="-race -count=1"` |
 | `make mcp-gen` | 从 `api/openapi.yaml` 重新生成 MCP 工具表 `internal/mcp/tools.json`；改了接口后运行，`TestCatalog` 会在它过期时失败 |
 | `make release` | 构建 `dist/hearth-linux-amd64`、`dist/hearth-darwin-arm64`（macOS 版只做客户端：`hearth mcp --url`、CLI）和 `SHA256SUMS` |
 | `make dev` | 编译并以 `HEARTH_HOME=.dev` 在 `127.0.0.1:7790` 前台运行开发实例，带 `--dev`（Ctrl-C 退出，被托管的进程不会随之退出） |
