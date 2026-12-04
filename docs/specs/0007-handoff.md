@@ -63,7 +63,7 @@ source ~/.nvm/nvm.sh
 - **SSH**：你在架构师的 Mac 上运行，通过 SSH 操作服务器。服务器有 fail2ban。
   - 一律使用架构师已经建立的共享连接：
     ```bash
-    lan(){ ssh -o ControlMaster=auto -o ControlPath=~/.ssh/cm-%C -o ControlPersist=2h vps.example.com "$@"; }
+    lan(){ ssh -o ControlMaster=auto -o ControlPath=~/.ssh/cm-%C -o ControlPersist=2h <服务器> "$@"; }
     ```
   - 主连接掉线时，等 30 秒再重试，每小时最多重新建立 4 次。连不上就停下来，写进报告。
   - 仓库在服务器上的 `~/workspace/operations`。**不在 Mac 本地存放项目文件。**

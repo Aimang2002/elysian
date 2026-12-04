@@ -372,7 +372,7 @@ mkdir -p ~/.config/hearth-sentinel ~/.config/systemd/user
 cp deploy/sentinel/config.yaml.example ~/.config/hearth-sentinel/config.yaml
 install -m 600 /dev/null ~/.config/hearth-sentinel/secrets.yaml
 # 编辑 secrets.yaml：smtp_password（用 Bark / Server酱 时另填 bark_key / serverchan_key）
-# 编辑 config.yaml：面板地址，以及 channels 里的 smtp_host、username、to 等
+# 编辑 config.yaml：url（面板的健康地址，必填），以及 channels 里的 smtp_host、username、to 等
 ~/.local/bin/hearth sentinel --check     # 校验配置和凭证
 ~/.local/bin/hearth sentinel --test      # 每个渠道发一条测试消息
 cp deploy/sentinel/hearth-sentinel.service ~/.config/systemd/user/

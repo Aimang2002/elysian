@@ -55,7 +55,7 @@
 3. `mv ~/Operations.v2 ~/Hearth`，然后 `ln -s ~/Hearth ~/Operations.v2`。所以就算漏改了哪个旧路径，也照样能用。
 4. 把 `frpc.service` 和 `frpc-panel.service` 里的路径改成 `%h/Hearth/...`，然后 `systemctl --user daemon-reload`。**不重启 frpc**：它们正在运行，挪目录不影响正在运行的进程，下次重启时会用新路径。
 5. 写好 `hearth.service`（`HEARTH_HOME=%h/Hearth`），然后 `disable ops.service`、`enable --now hearth.service`，再删掉 `ops.service`。
-6. 核对：9 个服务的进程号不变；`https://ops.example.com/api/v1/healthz` 正常；新套接字可用；日志没有错误。
+6. 核对：9 个服务的进程号不变；面板的 `/api/v1/healthz` 正常；新套接字可用；日志没有错误。
 7. 回退方案：任何一步出问题，就停 `hearth.service`、删掉符号链接、把目录挪回去，再启动 `ops.service`（备份的二进制是 `ops.prev`）。
 
 符号链接 `~/Operations.v2` 先保留，观察一周没问题后再删。

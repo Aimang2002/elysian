@@ -13,6 +13,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"time"
@@ -23,12 +24,10 @@ import (
 	"github.com/Aimang2002/hearth/internal/notify"
 )
 
-// DefaultURL is the health endpoint the sentinel asks by default.
-const DefaultURL = "https://ops.example.com/api/v1/healthz"
-
 // Config is ~/.config/hearth-sentinel/config.yaml.
 type Config struct {
-	// URL is the health endpoint; any 2xx answer counts as up.
+	// URL is the panel's health endpoint (required, http or https); any
+	// 2xx answer counts as up.
 	URL string `yaml:"url"`
 	// Name is how messages call the server (default "服务器").
 	Name     string        `yaml:"name"`
@@ -98,9 +97,6 @@ func Load(path string) (Config, error) {
 }
 
 func (c *Config) applyDefaults() {
-	if c.URL == "" {
-		c.URL = DefaultURL
-	}
 	if c.Name == "" {
 		c.Name = "服务器"
 	}
@@ -124,6 +120,12 @@ func (c *Config) applyDefaults() {
 
 // Validate checks the config.
 func (c Config) Validate() error {
+	if c.URL == "" {
+		return errors.New("sentinel config: url is required: the panel's health endpoint, for example https://panel.example.com/api/v1/healthz")
+	}
+	if u, err := url.Parse(c.URL); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return fmt.Errorf("sentinel config: url %q must be an absolute http or https address", c.URL)
+	}
 	if len(c.Channels) == 0 {
 		return errors.New("sentinel config: at least one channel (bark, serverchan or email) is required")
 	}

@@ -4,7 +4,7 @@
 #   smtp_password: <the mailbox's SMTP password or authorization code>
 #   bark_key: <your Bark device key>
 #   serverchan_key: <your Server酱 SendKey>
-url: https://ops.example.com/api/v1/healthz
+url: https://panel.example.com/api/v1/healthz   # required: the panel's health endpoint
 name: 服务器
 interval: 60s       # one check per minute
 timeout: 10s        # per check

@@ -170,7 +170,7 @@ https://ops.example.com/units/local/docker/xunlei
 
 服务器整台失联（断电、断网、frpc 全断）时它自己发不出任何通知，所以由服务器之外的机器来盯：`hearth sentinel` 是同一个程序的子命令，在 VPS 上作为 systemd 用户服务运行，不需要数据库，也不需要面板的任何权限。
 
-- 每 60 秒请求一次配置的健康地址（默认 `https://ops.example.com/api/v1/healthz`），超时 10 秒；连续 3 次失败发"服务器失联"（`critical`），失联期间每 30 分钟提醒一次，之后第一次成功发"服务器已恢复"并附失联时长。
+- 每 60 秒请求一次配置的健康地址（`url`，必填，例如 `https://panel.example.com/api/v1/healthz`；没有内置默认值，不填时哨兵拒绝启动），超时 10 秒；连续 3 次失败发"服务器失联"（`critical`），失联期间每 30 分钟提醒一次，之后第一次成功发"服务器已恢复"并附失联时长。
 - 只用不依赖这台服务器的渠道（邮件、Bark、Server酱，可以多个都配；邮件走 SMTP，强制 TLS，明文只允许本机回环地址）；配置在 VPS 上的 `~/.config/hearth-sentinel/config.yaml`，凭证在同目录的 `secrets.yaml`（0600）。
 - 启动时发一条"哨兵已启动"（可关闭）。不受夜间免打扰限制。
 - 哨兵状态不回写面板；设置页的"哨兵说明"只用于展示。部署见[部署指南](../guides/deployment.md)。

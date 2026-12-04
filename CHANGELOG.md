@@ -4,6 +4,10 @@
 
 ## 未发布
 
+### 安全（SPEC-0014：三处小修）
+
+- **哨兵的地址必填**（I-02）：`hearth sentinel` 不再内置默认的健康地址，`config.yaml` 没有 `url` 时（包括 `--check`）拒绝启动并说明原因；`url` 只接受 `http`/`https` 的绝对地址。样例配置改用占位地址 `https://panel.example.com/api/v1/healthz`。已经写了 `url` 的哨兵不受影响。
+
 ### 安全（SPEC-0013：自身加固，第三批）
 
 - **面板可以自己提供 HTTPS**（C1）：`config.yaml` 新增 `tls.cert_file`、`tls.key_file`（绝对路径的 PEM 文件）：证书文件被替换后，面板在下一次握手时（至多每秒检查一次）换用新证书，不用重启；新文件读不了时继续用旧证书并记一条警告。或者用 `tls.acme: {domains, email}` 向 Let's Encrypt 自动申请和续期（TLS-ALPN-01 验证，CA 会连域名的 443 端口；启用即同意 CA 的服务条款），证书和账号密钥存在运行目录的 `acme/`（0700，文件 0600），到期前 30 天续期；`tls.acme.directory_url` 可以换成别的 CA。TLS 1.2 起，只用 HTTP/1.1。握手失败（扫描器、明文请求打到 HTTPS 端口）不逐条记日志，每分钟至多一条汇总。证书文件有问题时面板不启动。

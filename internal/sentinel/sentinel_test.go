@@ -172,10 +172,11 @@ func TestSentinelStartupNoticeAndConfig(t *testing.T) {
 		t.Fatalf("startup notice: %v %v", titles, got.path)
 	}
 	// Only channels that do not depend on the server.
+	const healthURL = "https://panel.example.com/api/v1/healthz"
 	for _, bad := range []Config{
-		{},
-		{Channels: []Channel{{ChannelConfig: core.ChannelConfig{Name: "q", Type: "qq", URL: "http://x", UserID: "1"}}}},
-		{Channels: []Channel{{ChannelConfig: core.ChannelConfig{Name: "b", Type: "bark"}}}}, // no secret_ref
+		{URL: healthURL},
+		{URL: healthURL, Channels: []Channel{{ChannelConfig: core.ChannelConfig{Name: "q", Type: "qq", URL: "http://x", UserID: "1"}}}},
+		{URL: healthURL, Channels: []Channel{{ChannelConfig: core.ChannelConfig{Name: "b", Type: "bark"}}}}, // no secret_ref
 	} {
 		if _, err := New(Options{Config: bad}); err == nil {
 			t.Fatalf("accepted %+v", bad)
@@ -206,5 +207,28 @@ func TestResolveDir(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", base)
 	if got := DefaultDir(); got != newDir {
 		t.Fatalf("DefaultDir with XDG_CONFIG_HOME: %q", got)
+	}
+}
+
+// TestSentinelNeedsURL (SPEC-0014): there is no built-in health address;
+// a config without url, or with one that is not an absolute http(s)
+// address, is refused with a message naming the field.
+func TestSentinelNeedsURL(t *testing.T) {
+	ch := []Channel{{ChannelConfig: core.ChannelConfig{Name: "sc", Type: "serverchan", URL: "http://127.0.0.1:1", SecretRef: "sc"}}}
+	for _, u := range []string{"", "panel.example.com/api/v1/healthz", "ftp://panel.example.com/", "https://"} {
+		_, err := New(Options{Config: Config{URL: u, Channels: ch}})
+		if err == nil || !strings.Contains(err.Error(), "url") {
+			t.Fatalf("url %q: %v", u, err)
+		}
+	}
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(path, []byte("channels:\n  - {name: sc, type: serverchan, secret_ref: sc}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Load(path); err == nil || !strings.Contains(err.Error(), "url is required") {
+		t.Fatalf("load without url: %v", err)
+	}
+	if _, err := New(Options{Config: Config{URL: "https://panel.example.com/api/v1/healthz", Channels: ch}}); err != nil {
+		t.Fatal(err)
 	}
 }
