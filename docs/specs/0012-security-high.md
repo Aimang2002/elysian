@@ -2,7 +2,7 @@
 
 | 项 | 内容 |
 |---|---|
-| 状态 | 已批准 |
+| 状态 | 已完成（2026-12-04；待上线） |
 | 日期 | 2026-12-04 |
 | 依据 | 2026-12-04 安全审核报告（不在仓库里）的 H-01、H-02；所有者 2026-12-04："先修两项高危"；[AI 接入与安全](../architecture/ai-access.md)；[ADR-0016](../adr/0016-mcp-and-agent-credentials.md) |
 
@@ -86,16 +86,16 @@
 
 ## 4. 验收标准
 
-- [ ] H-01 复现脚本失败。复现方法：管理员模板令牌新建一个 process 单元，命令为 `curl --unix-socket …/hearth.sock …/api/v1/tokens`。现在返回 `403 forbidden_zone`、`exec_human_only`；`dry_run` 同样拒绝。
-- [ ] 令牌只改 process 单元的标题或分组：成功。改 `command`、`env`、`cwd`、`env_file`、`runtime` 中任一项：拒绝。新增 `cmd` 健康检查：拒绝。
-- [ ] AI 代理（AI 运维）申请修改执行字段：申请阶段即被拒，不生成审批单。用数据库造一张涉及执行字段的待批单，批准后任务是 `rejected`。
-- [ ] 网页登录会话和本机命令行照常可以新建和修改 process 单元。
-- [ ] 原样纳管一个进程（不覆盖执行字段）：令牌成功；带执行字段覆盖：拒绝。
-- [ ] `units:exec` 不能写进令牌或代理的语句（创建时报错），`/policy/explain` 对代理返回 `forbidden_zone`。
-- [ ] H-02 复现脚本：8 次 900 KB 用户名的登录请求全部返回 413，数据库大小不变。
-- [ ] 64 字节以内的非法用户名记为 `<invalid len=N>`。锁定后再发 100 次：库里只多一条带 `suppressed` 的汇总（窗口结束时）。
-- [ ] 保留期限的测试：过期的事件和审计被删除，未过期的保留；分批删除正确。
-- [ ] `make check TESTFLAGS="-race -count=1"` 依次运行三次都通过。
+- [x] H-01 复现脚本失败。复现方法：管理员模板令牌新建一个 process 单元，命令为 `curl --unix-socket …/hearth.sock …/api/v1/tokens`。现在返回 `403 forbidden_zone`、`exec_human_only`；`dry_run` 同样拒绝。
+- [x] 令牌只改 process 单元的标题或分组：成功。改 `command`、`env`、`cwd`、`env_file`、`runtime` 中任一项：拒绝。新增 `cmd` 健康检查：拒绝。
+- [x] AI 代理（AI 运维）申请修改执行字段：申请阶段即被拒，不生成审批单。用数据库造一张涉及执行字段的待批单，批准后任务是 `rejected`。
+- [x] 网页登录会话和本机命令行照常可以新建和修改 process 单元。
+- [x] 原样纳管一个进程（不覆盖执行字段）：令牌成功；带执行字段覆盖：拒绝。
+- [x] `units:exec` 不能写进令牌或代理的语句（创建时报错），`/policy/explain` 对代理返回 `forbidden_zone`。
+- [x] H-02 复现脚本：8 次 900 KB 用户名的登录请求全部返回 413，数据库大小不变。
+- [x] 64 字节以内的非法用户名记为 `<invalid len=N>`。锁定后再发 100 次：库里只多一条带 `suppressed` 的汇总（窗口结束时）。
+- [x] 保留期限的测试：过期的事件和审计被删除，未过期的保留；分批删除正确。
+- [x] `make check TESTFLAGS="-race -count=1"` 依次运行三次都通过。
 
 ## 5. 不包含
 
@@ -104,3 +104,40 @@
 | 被托管服务改用另一个系统用户运行、沙箱 | 更彻底，但会改变进程托管和接管方式。记入路线图，另立规格 |
 | 报告里的中、低危项（M-01 起） | 下一批；修完高危后再决定哪些开公开 issue |
 | VPS 上 nginx 的实际修改 | 所有者执行脚本 |
+
+## 验收记录
+
+**实现与验收**（实现者：Claude 子代理，2026-12-04；上线由架构师安排）：
+
+| 部分 | 提交 | 验收 |
+|---|---|---|
+| H-01 执行定义只归人 | 746b3e2 | 接口测试 `TestExecHumanOnlyTokens`、`TestExecHumanOnlyPeople`、`TestExecHumanOnlyAgentsAndApprovals`、`TestExecHumanOnlyAdopt`；字段归类测试 `TestExecFieldsReviewed`、`TestExecChanges` |
+| H-02 登录不能写满磁盘 | a506432 | `TestLoginCannotFillTheDisk`、`TestLogName`、`TestLockedAttemptsAreSummed`、`TestLoginLockout` |
+| 保留期限 | 005f72c | `TestPruneEventsAndAudit`（分批 5、3，过期删、未过期留、最新一条事件保留）、`TestRetentionPrunesByConfig`、`TestRetention` |
+
+逐条：
+
+- H-01 复现：管理员模板令牌新建命令为 `curl --unix-socket …/hearth.sock … /api/v1/tokens` 的进程单元，演练和执行都是 403 `forbidden_zone`、`exec_human_only`，`details.fields` 为 `spec.process.command`；单元文件没有写出。测试和临时实例都验证了。
+- 令牌改标题、分组、tcp 健康检查成功；改 `command`、`env`、`cwd`、`env_file`、`runtime` 和新增 `cmd` 健康检查，演练和执行都拒绝，定义不变。
+- AI 运维代理改命令：演练、执行、带 `plan_id` 都在申请阶段被拒，没有审批单。改标题照常生成审批单。把这张单子在库里改成设置命令后，审批页返回 `exec_fields`，批准返回 403，单子 `invalidated`（`exec_human_only`），任务 `rejected`，命令没变。
+- 网页会话新建带 `cmd` 健康检查的进程单元、修改 `cwd` 和 `env`；本机套接字新建、修改命令：都成功。
+- 令牌原样纳管 Docker 容器成功；纳管时带执行字段覆盖（单个、批量）返回 400（覆盖项本来就不含执行字段，见下）；引擎直接收到带 `cmd` 健康检查的纳管任务时返回 403 `exec_human_only`。
+- 令牌和代理的语句写 `units:exec`：创建时 400。`/policy/explain` 对令牌和代理返回 `forbidden_zone`，对人返回允许。
+- H-02 复现：8 次 900 KB 用户名的登录全部 413，审计条数和 `auth.failed` 事件数不变；不带 Content-Length 的也是 413。临时实例上库文件大小前后都是 896488 字节。
+- `Admin!` 记为 `<invalid len=6>`，8000 字节的用户名记为 `<invalid len=8000>`。锁定后再发 100 次：审计和事件都没有增加；锁定结束后多一条审计（结果 `suppressed`，`suppressed: 100`）和一条 `auth.failed` 事件，再取一次不会重复。临时实例上（锁定 5 分钟，每 30 秒检查一次）连发 101 次，74 次被计数，其余 27 次应是先被按来源限速挡掉了（默认每秒 20 次、突发 60；这类请求本来就不写库，没有逐个核对）；锁定期间审计 18 条、`auth.failed` 5 条不变，结束后各多 1 条，`suppressed: 74`。
+- `make check TESTFLAGS="-race -count=1"` 依次运行三次都通过。
+
+**和规格的出入：**
+
+- `details.fields` 沿用接口里已有的字段错误格式：每项是 `{field, code: exec_human_only, message}`，不是纯字符串列表。网页里纳管对话框等处已经按这个格式读 `details.fields`。
+- 执行字段比 3.1 列的多了 `process.runner`（决定进程怎么启动）和 `cmd` 健康检查的 `cwd`。Docker 容器名、systemd 单元名不算：它们指向人在机器上建好的对象。
+- 纳管的覆盖项只有名字、标题、分组、开机自启、受保护，本来就带不进执行字段；带了的请求按未知字段返回 400。引擎仍然按"和当前定义比较（新单元为空）"检查纳管写入的定义，作为兜底。目前能发现对象的只有 Docker 和 systemd，它们的建议定义不含执行字段。
+- 事件表没有时间索引。清理按 id 进行（id 随时间递增，删掉第一条未过期事件之前的全部），不新加索引；审计用已有的 `audit_time` 索引。
+- 锁定期间的计数在面板重启时丢失（只在内存里）。
+- `admin` 角色本来就持有整个词表，所以网页登录的管理员和本机套接字自动获得 `units:exec`；操作员、只读角色没有 `units:edit`，不受影响。
+
+**上线时要做的：**
+
+- 不需要数据迁移；`retention` 不写就用默认值（事件 90 天、审计 400 天），第一次启动会删掉更早的记录，需要保留的话先备份 `data/`。
+- 本机命令行默认走套接字，不受影响；如果有脚本用令牌（`HEARTH_TOKEN` 或 `cli-token`）新建或修改进程单元，会被拒绝，要改为走套接字。
+- VPS 上的 nginx 按样例给登录接口加限速，由所有者执行脚本。
