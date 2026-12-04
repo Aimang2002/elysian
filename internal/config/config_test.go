@@ -94,7 +94,11 @@ func TestInvalid(t *testing.T) {
 		"zero per address":    "http: {limits: {unauthenticated_per_address: 0}}\n",
 		"zero unauth read":    "http: {limits: {unauthenticated_read_timeout: 0s}}\n",
 		"tiny memory limit":   "memory_limit_mib: 32\n",
-		// SPEC-0013 C1.
+		// SPEC-0013 C1, C2.
+		"plain public":         "listen: 0.0.0.0:7778\n",
+		"plain all interfaces": "listen: \":7778\"\n",
+		"plain lan address":    "listen: 192.168.1.5:7778\n",
+		"plain host name":      "listen: panel.example.com:7778\n",
 		"cert without key":     "tls: {cert_file: /etc/hearth/cert.pem}\n",
 		"relative cert":        "tls: {cert_file: cert.pem, key_file: /k.pem}\n",
 		"files and acme":       "tls: {cert_file: /c.pem, key_file: /k.pem, acme: {domains: [a.example.com]}}\n",
@@ -114,12 +118,17 @@ func TestInvalid(t *testing.T) {
 	}
 }
 
-// TestTLSSettings: SPEC-0013 C1 settings that load.
-func TestTLSSettings(t *testing.T) {
+// TestListenAndTLS: SPEC-0013 C1, C2 settings that load.
+func TestListenAndTLS(t *testing.T) {
 	ok := map[string]string{
-		"tls files":     "listen: 127.0.0.1:7443\ntls: {cert_file: /etc/hearth/cert.pem, key_file: /etc/hearth/key.pem}\n",
-		"acme":          "tls: {acme: {domains: [panel.example.com, www.panel.example.com], email: me@example.com}}\n",
-		"local test ca": "tls: {acme: {domains: [panel.example.com], directory_url: \"http://127.0.0.1:14000/dir\"}}\n",
+		"loopback":            "listen: 127.0.0.1:7778\n",
+		"loopback range":      "listen: 127.0.0.2:7778\n",
+		"localhost":           "listen: localhost:7778\n",
+		"ipv6 loopback":       "listen: \"[::1]:7778\"\n",
+		"public with tls":     "listen: 0.0.0.0:443\ntls: {cert_file: /etc/hearth/cert.pem, key_file: /etc/hearth/key.pem}\n",
+		"public with acme":    "listen: \":443\"\ntls: {acme: {domains: [panel.example.com, www.panel.example.com], email: me@example.com}}\n",
+		"public plain opt-in": "listen: 0.0.0.0:7778\nhttp: {allow_plain_public: true}\n",
+		"local test ca":       "tls: {acme: {domains: [panel.example.com], directory_url: \"http://127.0.0.1:14000/dir\"}}\n",
 	}
 	for name, content := range ok {
 		home := t.TempDir()
@@ -128,8 +137,14 @@ func TestTLSSettings(t *testing.T) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
-	if Default(t.TempDir()).TLS.Enabled() {
-		t.Fatal("TLS on by default")
+	// The listen address from the environment is checked as well, and the
+	// message says what to do.
+	_, err := Load(t.TempDir(), env(map[string]string{"HEARTH_LISTEN": "0.0.0.0:7778"}))
+	if err == nil || !strings.Contains(err.Error(), "allow_plain_public") || !strings.Contains(err.Error(), "tls.cert_file") {
+		t.Fatalf("plain public listen from the environment: %v", err)
+	}
+	if Default(t.TempDir()).TLS.Enabled() || Default(t.TempDir()).HTTP.AllowPlainPublic {
+		t.Fatal("TLS or plain public listening on by default")
 	}
 }
 

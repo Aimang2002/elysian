@@ -208,6 +208,11 @@ type HTTPConfig struct {
 	// HSTS); enable it when the panel is reached through a
 	// TLS-terminating proxy. With the panel's own TLS both are always on.
 	SecureCookies bool `yaml:"secure_cookies"`
+	// AllowPlainPublic lets the panel listen on a non-loopback address
+	// without its own TLS (SPEC-0013 C2): only for a TLS proxy in front
+	// of it on another machine. Without it such a listen address refuses
+	// to start.
+	AllowPlainPublic bool `yaml:"allow_plain_public"`
 	// TrustedProxies lists proxy addresses or CIDRs whose
 	// X-Forwarded-For header is believed. Empty means the TCP peer is
 	// always the client.
@@ -576,6 +581,11 @@ func (c Config) Validate() error {
 		v.Add("http.trusted_proxies", "%v", err)
 	}
 	c.validateTLS(v)
+	if host, _, err := net.SplitHostPort(c.Listen); err == nil && !LoopbackHost(host) && !c.TLS.Enabled() && !c.HTTP.AllowPlainPublic {
+		v.Add("listen", "%q is not a loopback address and TLS is off: passwords and session cookies would cross the network "+
+			"in clear text. Turn on the panel's own TLS (tls.cert_file and tls.key_file, or tls.acme), or, when a TLS proxy "+
+			"on another machine forwards to this address, set http.allow_plain_public: true", c.Listen)
+	}
 	if c.HTTP.MaxBodyBytes <= 0 || c.HTTP.RateLimit <= 0 || c.HTTP.RateBurst <= 0 {
 		v.Add("http", "max_body_bytes, rate_limit and rate_burst must be positive")
 	}
