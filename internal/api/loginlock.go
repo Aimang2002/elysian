@@ -13,12 +13,8 @@ const loginSummaryEvery = 30 * time.Second
 // FlushLoginSummaries records the login attempts locked sources made that
 // were only counted (SPEC-0012 3.2): one auth.failed event and one audit
 // entry (action auth.login, result suppressed) per lock, with
-// suppressed: N. The attempts the login limits refused (SPEC-0013 A1) are
-// logged as one warning with their count.
+// suppressed: N.
 func (s *Server) FlushLoginSummaries(ctx context.Context) {
-	if n := s.d.Auth.TakeLoginRefusals(); n > 0 {
-		s.log.Warn("login attempts refused by the login limits", "count", n)
-	}
 	for _, sum := range s.d.Auth.LockSummaries() {
 		data := map[string]any{"username": sum.Username, "source": sum.Source, "locked": true, "suppressed": sum.Suppressed,
 			"locked_until": sum.LockedUntil.UTC().Format(time.RFC3339)}
@@ -36,7 +32,8 @@ func (s *Server) FlushLoginSummaries(ctx context.Context) {
 }
 
 // RunLoginSummaries calls FlushLoginSummaries every 30 seconds until ctx
-// is done, and once more at the end.
+// is done, and once more at the end. Each time it also logs, as one
+// warning, how many attempts the login limits refused (SPEC-0013 A1).
 func (s *Server) RunLoginSummaries(ctx context.Context) {
 	t := s.d.Clock.NewTicker(loginSummaryEvery)
 	defer t.Stop()
@@ -44,9 +41,19 @@ func (s *Server) RunLoginSummaries(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 			s.FlushLoginSummaries(context.WithoutCancel(ctx))
+			s.logLoginRefusals()
 			return
 		case <-t.C():
 			s.FlushLoginSummaries(ctx)
+			s.logLoginRefusals()
 		}
+	}
+}
+
+// logLoginRefusals logs the number of password checks the login limits
+// refused since the last call, if any.
+func (s *Server) logLoginRefusals() {
+	if n := s.d.Auth.TakeLoginRefusals(); n > 0 {
+		s.log.Warn("login attempts refused by the login limits", "count", n)
 	}
 }
