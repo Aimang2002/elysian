@@ -167,8 +167,16 @@ func TestLoginLockout(t *testing.T) {
 	if len(evs) < 5 {
 		t.Fatalf("auth.failed events: %d", len(evs))
 	}
+	// The attempt after the lock is only counted (SPEC-0012 3.2): five
+	// records, the last being the failure that locked the source.
 	audit, _ := e.app.State.ListAudit(context.Background(), core.AuditQuery{})
-	if len(audit) < 6 || audit[0].Action != "auth.login" || !strings.Contains(audit[0].Result, "login_locked") {
+	logins := 0
+	for _, a := range audit {
+		if a.Action == "auth.login" {
+			logins++
+		}
+	}
+	if logins != 5 || audit[0].Action != "auth.login" || !strings.Contains(audit[0].Result, "login_locked") {
 		t.Fatalf("login attempts not audited: %+v", audit[0])
 	}
 	for _, a := range audit {

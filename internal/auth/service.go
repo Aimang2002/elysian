@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
+	"fmt"
 	"log/slog"
 	"regexp"
 	"strings"
@@ -78,6 +79,17 @@ func New(opts Options) (*Service, error) {
 }
 
 var usernameRe = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
+
+// LogName is how the username of a login attempt is written into the
+// audit and the auth.failed event (SPEC-0012 3.2): as it is when it is a
+// valid username, otherwise "<invalid len=N>" with its length in bytes
+// and nothing of its text, so a request cannot fill the database.
+func LogName(username string) string {
+	if usernameRe.MatchString(username) {
+		return username
+	}
+	return fmt.Sprintf("<invalid len=%d>", len(username))
+}
 
 // UserPrincipal maps a user to its principal.
 func UserPrincipal(u *core.User) core.Principal {
@@ -222,10 +234,16 @@ type LoginResult struct {
 }
 
 // Login checks credentials and creates a session. locked reports whether
-// this attempt locked the source.
+// this attempt locked the source. An attempt from a source that was locked
+// already fails with login_locked and locked false: it is only counted in
+// memory, and LockSummaries reports the count once the lock ends or the
+// source logs in (SPEC-0012 3.2).
 func (s *Service) Login(ctx context.Context, username, password, source string) (*LoginResult, bool, error) {
 	u, locked, err := s.CheckPassword(ctx, username, password, source)
 	if err != nil {
+		if !locked && core.IsCode(err, core.CodeLoginLocked) {
+			s.limiter.Suppress(source, LogName(username))
+		}
 		return nil, locked, err
 	}
 	secret, err := randomSecret("")
@@ -242,6 +260,12 @@ func (s *Service) Login(ctx context.Context, username, password, source string) 
 	}
 	return &LoginResult{Principal: UserPrincipal(u), Secret: secret, CSRFToken: csrf, ExpiresAt: sess.ExpiresAt}, false, nil
 }
+
+// LockSummaries returns, once each, the attempts locked sources made that
+// were only counted (SPEC-0012 3.2): for every lock that ended, or whose
+// source has logged in since. The caller records one auth.failed event and
+// one audit entry per summary.
+func (s *Service) LockSummaries() []LockSummary { return s.limiter.TakeSummaries() }
 
 var errBadSession = core.NewError(core.CodeUnauthenticated, "session expired or invalid").WithHint("log in again")
 

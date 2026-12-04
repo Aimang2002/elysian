@@ -1,10 +1,12 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/netip"
@@ -48,6 +50,9 @@ type auditRecord struct {
 	decision  core.Effect
 	jobID     string
 	details   map[string]any
+	// skip: write nothing (a login attempt of a locked source, counted
+	// and recorded once when the lock ends; SPEC-0012 3.2).
+	skip bool
 }
 
 // recorder captures the status for logging and auditing.
@@ -407,6 +412,9 @@ func (s *Server) audit(rt *route, next http.Handler) http.Handler {
 }
 
 func (s *Server) recordAudit(r *http.Request, rt *route, status int, a *auditRecord) {
+	if a.skip {
+		return
+	}
 	{
 		info := infoFrom(r.Context())
 		p := info.principal
@@ -437,6 +445,36 @@ func (s *Server) recordAudit(r *http.Request, rt *route, status int, a *auditRec
 			s.log.Error("append audit", "request_id", info.requestID, "err", err)
 		}
 	}
+}
+
+// limitBody applies a route's own body limit (rt.maxBody): a larger body
+// is refused with 413 payload_too_large before the audit stage, so it is
+// neither recorded nor handled. The body is read here, at most the limit
+// and one byte.
+func (s *Server) limitBody(rt *route, next http.Handler) http.Handler {
+	if rt.maxBody <= 0 {
+		return next
+	}
+	tooLarge := core.Errorf(core.CodePayloadTooLarge, "request body exceeds %d bytes", rt.maxBody)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.ContentLength > rt.maxBody {
+			s.writeError(w, r, tooLarge)
+			return
+		}
+		if r.Body != nil {
+			data, err := io.ReadAll(io.LimitReader(r.Body, rt.maxBody+1))
+			if err != nil {
+				s.writeError(w, r, err)
+				return
+			}
+			if int64(len(data)) > rt.maxBody {
+				s.writeError(w, r, tooLarge)
+				return
+			}
+			r.Body = io.NopCloser(bytes.NewReader(data))
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 // --- rate limiter -------------------------------------------------------------

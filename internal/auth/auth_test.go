@@ -190,3 +190,79 @@ func TestTokens(t *testing.T) {
 		t.Fatal("registry token provider accepted junk")
 	}
 }
+
+// TestLogName: only a valid username is written as it is (SPEC-0012 3.2).
+func TestLogName(t *testing.T) {
+	for in, want := range map[string]string{
+		"admin": "admin", "ops.bot-1": "ops.bot-1", "Admin": "<invalid len=5>", "": "<invalid len=0>",
+		"a b": "<invalid len=3>", "管理员": "<invalid len=9>", strings.Repeat("a", 65): "<invalid len=65>",
+		strings.Repeat("x", 900<<10): "<invalid len=921600>",
+	} {
+		if got := LogName(in); got != want {
+			t.Errorf("LogName(%.20q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+// TestLockedAttemptsAreSummed: attempts from a locked source are only
+// counted; the count comes out once, when the lock ends or the source
+// logs in, and never twice (SPEC-0012 3.2).
+func TestLockedAttemptsAreSummed(t *testing.T) {
+	s, clk := newService(t)
+	ctx := context.Background()
+	if _, err := s.CreateUser(ctx, "admin", "a long password", core.RoleAdmin); err != nil {
+		t.Fatal(err)
+	}
+	lock := func(src string) {
+		t.Helper()
+		var locked bool
+		for i := 0; i < 5; i++ {
+			_, locked, _ = s.Login(ctx, "admin", "wrong pw xx", src)
+		}
+		if !locked {
+			t.Fatal("not locked")
+		}
+	}
+	lock("10.0.0.1")
+	for i := 0; i < 100; i++ {
+		_, locked, err := s.Login(ctx, "Who?", "x", "10.0.0.1")
+		if locked || !core.IsCode(err, core.CodeLoginLocked) {
+			t.Fatalf("attempt %d while locked: %v %v", i, locked, err)
+		}
+	}
+	if got := s.LockSummaries(); len(got) != 0 {
+		t.Fatalf("summary before the lock ended: %+v", got)
+	}
+	clk.Advance(5*time.Minute + time.Second)
+	got := s.LockSummaries()
+	if len(got) != 1 || got[0].Source != "10.0.0.1" || got[0].Suppressed != 100 || got[0].Username != "<invalid len=4>" {
+		t.Fatalf("summary %+v", got)
+	}
+	if again := s.LockSummaries(); len(again) != 0 {
+		t.Fatalf("summary reported twice: %+v", again)
+	}
+	// A lock without further attempts has nothing to sum up.
+	lock("10.0.0.2")
+	clk.Advance(5*time.Minute + time.Second)
+	if got := s.LockSummaries(); len(got) != 0 {
+		t.Fatalf("empty lock summed up: %+v", got)
+	}
+	// A success after the lock sums it up too (the entry is reset).
+	lock("10.0.0.3")
+	_, _, _ = s.Login(ctx, "admin", "a long password", "10.0.0.3")
+	clk.Advance(5*time.Minute + time.Second)
+	if _, _, err := s.Login(ctx, "admin", "a long password", "10.0.0.3"); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.LockSummaries(); len(got) != 1 || got[0].Suppressed != 1 || got[0].Username != "admin" {
+		t.Fatalf("summary after a login %+v", got)
+	}
+	// A new failure after the lock starts afresh and keeps the old count.
+	lock("10.0.0.4")
+	_, _, _ = s.Login(ctx, "admin", "x", "10.0.0.4")
+	clk.Advance(5*time.Minute + time.Second)
+	_, _, _ = s.Login(ctx, "admin", "wrong pw xx", "10.0.0.4")
+	if got := s.LockSummaries(); len(got) != 1 || got[0].Suppressed != 1 {
+		t.Fatalf("summary after a new failure %+v", got)
+	}
+}

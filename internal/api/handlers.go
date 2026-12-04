@@ -88,18 +88,28 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	info := infoFrom(r.Context())
-	info.audit.principal = &core.Principal{Kind: core.PrincipalUser, ID: "-", Name: req.Username}
+	// Only a valid username is written as it is (SPEC-0012 3.2).
+	name := auth.LogName(req.Username)
+	info.audit.principal = &core.Principal{Kind: core.PrincipalUser, ID: "-", Name: name}
 	info.audit.details = map[string]any{"source": info.clientIP}
 	res, locked, err := s.d.Auth.Login(r.Context(), req.Username, req.Password, info.clientIP)
 	if err != nil {
+		if core.IsCode(err, core.CodeLoginLocked) && !locked {
+			// The source was locked already: the attempt is counted in
+			// memory and recorded once, when the lock ends.
+			info.audit.skip = true
+			return err
+		}
 		if core.IsCode(err, core.CodeUnauthenticated) || core.IsCode(err, core.CodeLoginLocked) {
-			s.d.Bus.Publish(core.Event{Type: core.EventAuthFailed, Data: map[string]any{"username": req.Username, "source": info.clientIP, "locked": locked}})
+			s.d.Bus.Publish(core.Event{Type: core.EventAuthFailed, Data: map[string]any{"username": name, "source": info.clientIP, "locked": locked}})
 		}
 		return err
 	}
 	info.audit.principal = &res.Principal
 	info.principal = res.Principal
-	s.d.Bus.Publish(core.Event{Type: core.EventAuthLogin, Actor: res.Principal.String(), Data: map[string]any{"username": req.Username, "source": info.clientIP}})
+	s.d.Bus.Publish(core.Event{Type: core.EventAuthLogin, Actor: res.Principal.String(), Data: map[string]any{"username": name, "source": info.clientIP}})
+	// A lock of this source that ended with this login is summed up now.
+	s.FlushLoginSummaries(r.Context())
 	s.setCookies(w, res.Secret, res.CSRFToken, res.ExpiresAt)
 	writeJSON(w, http.StatusOK, meResponse{Principal: res.Principal, CSRFToken: res.CSRFToken, SessionExpiresAt: res.ExpiresAt,
 		EffectivePermissions: s.effective(res.Principal)})

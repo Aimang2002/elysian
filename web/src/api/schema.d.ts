@@ -41,6 +41,14 @@ export interface paths {
          *     also set in the readable cookie `ops_csrf`. After 5 failed attempts from one client
          *     address, further attempts from that address are refused for 5 minutes
          *     (`login_locked`, with Retry-After).
+         *
+         *     Disk safety (SPEC-0012): the body may be at most 8 KiB; a larger one is refused with 413
+         *     payload_too_large and leaves no audit record or event. The audit and the `auth.failed`
+         *     event write the username as it is only when it is a valid username, otherwise
+         *     `<invalid len=N>` (N in bytes). Attempts from an address that is locked already are not
+         *     recorded one by one: when the lock ends (or the address logs in) one `auth.failed` event
+         *     and one audit record (result `suppressed`) carry `suppressed: N`. The first failure that
+         *     locks the address is recorded as usual.
          */
         post: operations["login"];
         delete?: never;
@@ -3393,6 +3401,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["Error"];
+            413: components["responses"]["Error"];
             429: components["responses"]["Error"];
         };
     };

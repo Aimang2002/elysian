@@ -61,6 +61,12 @@ func killLeftovers(home string) {
 
 func newEnv(t *testing.T, mod func(*config.Config)) *env {
 	t.Helper()
+	return newEnvWith(t, mod, nil)
+}
+
+// newEnvWith is newEnv with changes to the app options too.
+func newEnvWith(t *testing.T, mod func(*config.Config), optMod func(*app.Options)) *env {
+	t.Helper()
 	home := t.TempDir()
 	t.Cleanup(func() { killLeftovers(home) })
 	cfg := config.Default(home)
@@ -82,11 +88,15 @@ func newEnv(t *testing.T, mod func(*config.Config)) *env {
 			SystemBus: "unix:path=" + filepath.Join(home, "no-system-bus")}
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	a, err := app.New(ctx, cfg, app.Options{
+	opts := app.Options{
 		BootID: func() (string, error) { return "boot-1", nil }, DisableHTTP: true,
 		RepairBackoff: 200 * time.Millisecond, LogPoll: 20 * time.Millisecond,
 		PasswordParams: auth.Params{Memory: 64, Time: 1, Threads: 1, KeyLen: 32, SaltLen: 16},
-	})
+	}
+	if optMod != nil {
+		optMod(&opts)
+	}
+	a, err := app.New(ctx, cfg, opts)
 	if err != nil {
 		cancel()
 		t.Fatal(err)

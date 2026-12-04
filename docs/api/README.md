@@ -54,6 +54,7 @@
 - 用会话 Cookie 认证的写请求（POST、PUT、DELETE）必须带请求头 `X-CSRF-Token`，值等于该会话的 CSRF 令牌，否则 `403 csrf_token_invalid`。
 - 程序：`Authorization: Bearer <令牌>`，不需要 CSRF 令牌。令牌形如 `opst_...`，只在创建时返回一次，库里只存哈希。
 - 登录失败按来源地址计数：5 次失败后该地址锁定 5 分钟（`429 login_locked`，带 `Retry-After`）。来源地址默认取 TCP 对端地址；只有配置 `http.trusted_proxies` 列出的代理转发来的请求才使用 `X-Forwarded-For`。
+- 登录接口不会把磁盘写满（SPEC-0012）：请求体最多 8 KiB，超出返回 `413 payload_too_large`，不写审计和事件；审计主体名和 `auth.failed` 事件里的用户名只有合法时才原样写，否则写 `<invalid len=N>`（N 是字节数）；地址被锁定后的尝试只在内存里计数，锁定结束（或这个地址登录成功）时补写一条 `auth.failed` 事件和一条审计（结果 `suppressed`），带 `suppressed: N`。
 
 ### 实时事件（SSE）
 

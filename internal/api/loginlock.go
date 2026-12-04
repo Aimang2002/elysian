@@ -1,0 +1,48 @@
+package api
+
+import (
+	"context"
+	"time"
+
+	"github.com/Aimang2002/hearth/internal/core"
+)
+
+// loginSummaryEvery is how often RunLoginSummaries looks for ended locks.
+const loginSummaryEvery = 30 * time.Second
+
+// FlushLoginSummaries records the login attempts locked sources made that
+// were only counted (SPEC-0012 3.2): one auth.failed event and one audit
+// entry (action auth.login, result suppressed) per lock, with
+// suppressed: N.
+func (s *Server) FlushLoginSummaries(ctx context.Context) {
+	for _, sum := range s.d.Auth.LockSummaries() {
+		data := map[string]any{"username": sum.Username, "source": sum.Source, "locked": true, "suppressed": sum.Suppressed,
+			"locked_until": sum.LockedUntil.UTC().Format(time.RFC3339)}
+		s.d.Bus.Publish(core.Event{Type: core.EventAuthFailed, Data: data})
+		entry := core.AuditEntry{Time: s.d.Clock.Now(), Principal: core.Principal{Kind: core.PrincipalUser, ID: "-", Name: sum.Username},
+			Action: "auth.login", Result: "suppressed", Details: map[string]any{"source": sum.Source, "suppressed": sum.Suppressed,
+				"locked_until": sum.LockedUntil.UTC().Format(time.RFC3339)}}
+		actx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		if err := s.d.State.AppendAudit(actx, entry); err != nil {
+			s.log.Error("append login summary", "source", sum.Source, "err", err)
+		}
+		cancel()
+		s.log.Info("login attempts during a lock", "source", sum.Source, "suppressed", sum.Suppressed)
+	}
+}
+
+// RunLoginSummaries calls FlushLoginSummaries every 30 seconds until ctx
+// is done, and once more at the end.
+func (s *Server) RunLoginSummaries(ctx context.Context) {
+	t := s.d.Clock.NewTicker(loginSummaryEvery)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			s.FlushLoginSummaries(context.WithoutCancel(ctx))
+			return
+		case <-t.C():
+			s.FlushLoginSummaries(ctx)
+		}
+	}
+}

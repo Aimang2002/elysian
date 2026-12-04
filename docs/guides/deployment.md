@@ -114,6 +114,23 @@ http:
 
 改完之后，`http://<内网 IP>:7778` 不再能登录（浏览器不会在明文 HTTP 下发送安全 Cookie）。要退回，把这几项改回去再重启面板。
 
+**登录接口单独限速。** 登录接口谁都能访问，建议在 nginx 上对它单独限速、限制请求体大小（样例里已经写好）：
+
+```nginx
+# 写在 http 块里（conf.d 下的文件本来就在 http 块里）
+limit_req_zone $binary_remote_addr zone=hearth_login:10m rate=2r/s;
+
+# 写在 server 块里，放在 location / 前面
+location = /api/v1/auth/login {
+    limit_req zone=hearth_login burst=10 nodelay;   # 每个地址每秒 2 次，突发 10 次
+    limit_req_status 429;
+    client_max_body_size 16k;
+    proxy_pass http://ops_panel;
+}
+```
+
+面板自己也有防护：登录请求体超过 8 KiB 直接返回 413，不留记录；不合法的用户名在审计里只记长度（`<invalid len=N>`）；同一地址失败 5 次后锁定 5 分钟，锁定期间的尝试不逐条记录，锁定结束时补一条汇总（`suppressed: N`）。
+
 ## 接入通道：别把自己锁在门外
 
 frpc、反向代理这类服务是**接入通道**：面板和 SSH 都要经过它们。一旦在远程把它停掉，你就再也连不进来，只能到机器前面去恢复。

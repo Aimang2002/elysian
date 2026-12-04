@@ -71,6 +71,9 @@ type Options struct {
 	DisableHTTP bool
 	// PasswordParams overrides the argon2id cost (tests use cheap ones).
 	PasswordParams auth.Params
+	// LoginLockout overrides how long a source is locked after too many
+	// failed logins (default 5m; tests shorten it).
+	LoginLockout time.Duration
 	// DevMode enables development-only endpoints (POST /dev/simulate-boot).
 	// Only `hearth serve --dev` sets it; there is no config key for it.
 	DevMode bool
@@ -234,7 +237,7 @@ func New(ctx context.Context, cfg config.Config, opts Options) (_ *App, err erro
 		Usage: a.Usage, Automation: a.Automation})
 	a.Policy, _ = a.Policies.Get(policy.BuiltinName)
 	a.Auth, err = auth.New(auth.Options{Store: a.State, Clock: opts.Clock, Logger: opts.Logger,
-		SessionTTL: cfg.Auth.SessionTTL.D(), Params: opts.PasswordParams})
+		SessionTTL: cfg.Auth.SessionTTL.D(), Params: opts.PasswordParams, LockoutDuration: opts.LoginLockout})
 	if err != nil {
 		return nil, err
 	}
@@ -513,10 +516,14 @@ func (a *App) Run(ctx context.Context) error {
 		}
 	}
 	a.writeManagerState("running")
-	wg.Add(8)
+	wg.Add(9)
 	go func() {
 		defer wg.Done()
 		a.Stats.Run(ctx)
+	}()
+	go func() {
+		defer wg.Done()
+		a.API.RunLoginSummaries(ctx)
 	}()
 	go func() {
 		defer wg.Done()

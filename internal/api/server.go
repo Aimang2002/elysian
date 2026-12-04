@@ -115,8 +115,17 @@ type route struct {
 	// job: the route submits a job, which the engine decides again with
 	// the expanded targets; the route check is then only a gate.
 	job bool
-	h   handlerFunc
+	// maxBody is the route's own request body limit (0: only the
+	// server's http.max_body_bytes). A larger body is refused with 413
+	// before the audit stage, so it leaves no record.
+	maxBody int64
+	h       handlerFunc
 }
+
+// loginBodyLimit is the body limit of POST /auth/login (SPEC-0012 3.2): a
+// username and a password never need more, and the endpoint is open to
+// anyone.
+const loginBodyLimit = 8 << 10
 
 // RouteInfo describes a route (for the OpenAPI consistency test).
 type RouteInfo struct {
@@ -197,7 +206,7 @@ func (s *Server) routeTable() []*route {
 	pNone := core.PermNone
 	return []*route{
 		{method: "GET", path: "/healthz", action: "system.healthz", perm: pNone, risk: r0, public: true, h: s.healthz},
-		{method: "POST", path: "/auth/login", action: "auth.login", perm: pNone, risk: r0, public: true, mutating: true, h: s.login},
+		{method: "POST", path: "/auth/login", action: "auth.login", perm: pNone, risk: r0, public: true, mutating: true, maxBody: loginBodyLimit, h: s.login},
 		{method: "POST", path: "/auth/logout", action: "auth.logout", perm: pNone, risk: r0, mutating: true, h: s.logout},
 		{method: "GET", path: "/auth/me", action: "auth.me", perm: pNone, risk: r0, h: s.me},
 		{method: "POST", path: "/auth/password", action: "auth.password", perm: pNone, risk: r0, mutating: true, h: s.changePassword},
@@ -293,8 +302,10 @@ func (s *Server) build() http.Handler {
 				s.writeError(w, r, err)
 			}
 		})
-		// Spec order: authentication -> principal -> rate limit -> policy -> audit.
+		// Spec order: authentication -> principal -> rate limit -> policy ->
+		// (route body limit) -> audit.
 		h = s.audit(rt, h)
+		h = s.limitBody(rt, h)
 		h = s.policy(rt, h)
 		h = s.rateLimit(rt, h)
 		h = s.requirePrincipal(rt, h)
