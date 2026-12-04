@@ -188,3 +188,43 @@ Hearth 的安全和稳定只靠它自己。前面有没有反向代理，代理�
 - **首次启动会收紧 `~/Hearth` 的权限**：运行目录 0750 → 0700；`config.yaml`、`notify.yaml`、数据库（含 `-wal`、`-shm`）、`units.d`、`groups.d`、`alerts.d`、`logs`、`run` 里 0640 的文件 → 0600、0750 的目录 → 0700，每一项一行 `file permissions tightened` 日志，最后一行汇总。`frp/`、`frp-panel/`、`*.bak-*` 备份和二进制不动；frpc 以同一用户运行，读自己的配置不受影响；被托管服务已打开的日志文件不受影响；套接字照旧 0600、同一用户可用。
 - 启动日志多一行 `soft memory limit set mib=256`。数据盘目前可用 39.9 GiB（17%），不会触发 `data_disk_low`；告警规则列表里多出这条规则（默认启用）。
 - 所有者会注意到的变化：`frpc`、`frpc-panel` 在网页上改开机自启、改 systemd 设置或去掉接入通道标记会得到 403（`access_path_locked`），改标题等照常；AI 只能静默一个服务或一条告警、最长 24 小时，网页上的管理员不受影响；`hearth admin init` 不再生成令牌（不影响已有部署）；只覆盖部分服务的令牌和代理查不到范围外的任务、收不到不属于服务的事件（`claude-local` 是"AI 运维"模板，覆盖全部服务，不受影响）。
+
+### 第三批（C1–C5）
+
+**实现与验收**（实现者：Claude 子代理，2026-12-04；上线由架构师安排。C5 是所有者当天提出的新增项，先以 b2c2800 写进第 3.3 节和第 4 节再实现。状态保持"已批准"，由架构师决定何时改为"已完成"）：
+
+| 项 | 提交 | 验收 |
+|---|---|---|
+| C1 | ae985f7、d777bca | `tlscert.TestFilesReload`（替换证书文件后不重启即换用新证书，有 `tls certificate reloaded` 日志；文件坏了继续用旧证书、只警告一次，修好后再换；只协商 HTTP/1.1，拒绝 TLS 1.1）、`TestLoadFilesRefusesBadFiles`、`TestACMEObtainRenewCache`（模拟 CA `tlscert/acmetest`：经面板自己的监听真正做 TLS-ALPN-01 验证；验证失败时退避重试、不出证书；签发后缓存 0700/0600；证书过了寿命的三分之二即续期，新证书生效；重启后用缓存、不再找 CA；换了域名不用旧缓存）；`app.TestOwnHTTPSFromFiles`（真实监听：HTTPS、HSTS、安全响应头、Cookie 带 `Secure`、网页的 CSP、明文请求 400、换证书不重启）、`TestOwnHTTPSFromACME`（`hearth` 的配置经模拟 CA 拿到证书，`acme/` 0700、三个文件 0600）、`TestBadCertificateRefusesStart`、`TestHandshakeErrorsSummarized`；`api.TestSecurityHeaders`；`config.TestInvalid` / `TestListenTLSAndAllowlist` |
+| C2 | a466cf0 | `config.TestInvalid`（`0.0.0.0`、`:7778`、内网地址、主机名，无 TLS 都拒绝）、`TestListenTLSAndAllowlist`（回环、`localhost`、`[::1]`、有 TLS、写了 `allow_plain_public` 都能加载；`HEARTH_LISTEN` 同样检查，报错说明两种做法） |
+| C3 | 7b52201 | `api.TestClientAddress`（12 种组合：没有可信代理时伪造的头无效；不在名单里的对端无效；从右往左取第一个非可信代理；多行头；不合法的一跳退回对端；IPv6、映射地址）、`TestLoginLimitsByPeer`（没有可信代理或对端不是可信代理时，每次换一个伪造的 `X-Forwarded-For` 也只有突发的 10 次被校验）；原有的 `TestClientIPAndTrustedProxies` |
+| C4 | a8b1209 | 部署指南"远程访问"改为三种形态并列（表格列出每种形态的配置项），加"来源地址白名单"一小节和"面板自己的防护"；删去 nginx 样例和指向证书工具、代理配置的步骤；指南不链接规格和架构文档（`grep` 检查过） |
+| C5 | 7deb47e | `api.TestAllowlist`（没有可信代理时：接口、网页文件、SPA 路由、登录、带令牌的请求，带不带伪造的头都是空的 403；200 次被拒的登录不增加审计和事件，也没有逐条的请求日志；本机套接字照常；启动日志有名单和"只监听本机又没有可信代理"的警告。有可信代理时：转来的允许地址（含 IPv6、多跳）照常，事件流 200；名单外、没有头、不合法的头 403）、`TestAllowlistSummary`（1000 次拒绝只在汇总时写一行，`count=1000`，列 5 个地址；没有拒绝时不写）；`config.TestInvalid`（`office`、带作用域的地址拒绝启动） |
+
+临时实例（`bin/hearth`，`HEARTH_HOME=/tmp/hearth-0013b3-*`，回环端口 7841–7844，Docker 和 systemd 来源关闭，不托管服务；结束后按记录的 pid 停掉、删除目录）：
+
+- **和线上相同的配置**（`listen: 127.0.0.1:7841`、`trusted_proxies: ["127.0.0.1/32"]`、`secure_cookies: true`，没有 `tls`）：照常启动，C2 不触发，没有 ERROR、没有和白名单或 TLS 有关的日志。网页文件和接口都带新的安全响应头和 HSTS；接口的 CSP 是 `default-src 'none'; frame-ancestors 'none'`，网页文件的 CSP 不变。带 `X-Forwarded-For: 198.51.100.7` 登录 200，Cookie 带 `Secure`，请求日志里 `client=198.51.100.7`；同一会话的事件流 200（`text/event-stream`）。`198.51.100.8` 错 5 次后被锁（429），`198.51.100.9` 照常登录。本机套接字的 `hearth status` 可用。经 SSH 端口转发在浏览器里打开：登录、总览、资源、审计页面正常，事件流 200，控制台没有 CSP 报错。
+- **C2**：`listen: 0.0.0.0:7842` 没有 TLS：`hearth serve` 退出码 1，报错原文说明原因和 `tls.cert_file` / `http.allow_plain_public` 两种做法；加 `allow_plain_public: true` 后启动（`addr=[::]:7842`），几秒后停掉。
+- **C1 证书文件**（openssl 生成的自签证书）：`http.addr` 写成 `https://127.0.0.1:7843`；`healthz` 200 带 HSTS；登录的两个 Cookie 带 `Secure`；`curl --http2` 协商到 HTTP/1.1；明文请求打到 HTTPS 端口得到 400；用 `mv` 换上序号不同的证书 1.2 秒后，`openssl s_client` 看到新序号（1001 → 1FFF），进程没有重启，日志 `tls certificate reloaded`。30 次 TLS 1.1 握手和明文请求只留下一行 `tls handshakes failed count=1`（之后的计入下一分钟的汇总）。
+- **C5**：名单里有 `office` 时拒绝启动（`http.allowlist: "office" is neither an address nor a CIDR`）。`allowlist: [203.0.113.0/24]`、`trusted_proxies: [127.0.0.1/32]`：启动日志 `http.allowlist is on ... allowlist=203.0.113.0/24`；`X-Forwarded-For: 203.0.113.5` 访问 `/`、`healthz` 200，`/units` 401（放行后由认证回答）；`198.51.100.1` 和不带头的请求都是 0 字节的 403。300 次名单外的登录后，请求日志只有允许的 3 行；一分钟后一行汇总 `requests refused: client address not in http.allowlist count=306 addresses=198.51.100.1,127.0.0.1,198.51.100.77`。同一时间经套接字 `hearth status` 正常，经 TCP 的 `healthz` 403。
+- ACME 没有在临时实例上联系任何 CA（不碰 Let's Encrypt 正式环境，也没有下载 pebble）；申请、续期、缓存和失败重试由上面的模拟 CA 测试验证，模拟 CA 真正连到面板的监听做 TLS-ALPN-01 检查，但不校验 JWS 签名。
+- `make check TESTFLAGS="-race -count=1"` 依次运行三次都通过。
+
+**和规格的出入：**
+
+- C1 没有用 `autocert`：它依赖 `golang.org/x/net`，属于新的第三方依赖（需要 ADR）。改为直接用 `golang.org/x/crypto/acme`（已允许）写了一个小的管理器 `internal/tlscert`，只支持 TLS-ALPN-01（不需要 80 端口，但 CA 要能连到域名的 443 端口并直接到达面板）。证书缓存在 `HEARTH_HOME/acme/`（B7 的收紧范围也加上了它）。新增配置项 `tls.acme.directory_url`（默认 Let's Encrypt；只接受 https，或指向回环地址的 http，供本机测试 CA 用）。`tls.cert_file` 和 `tls.acme` 不能同时写；证书路径必须是绝对路径。
+- C1 证书文件的"变化时自动重新加载"是握手时按需检查（至多每秒一次，比较修改时间、大小、inode，跟随符号链接），不另开监听文件的循环；文件读不了时继续用旧证书。
+- C1 只用 HTTP/1.1，不开 HTTP/2：A2 的未认证请求上限和读超时是按连接设计的，HTTP/2 一条连接上多路复用会改变它们的含义。代价是直接对外时浏览器对同一主机最多 6 条连接（和现在经 SSH 隧道一样）。
+- C1 HSTS：除了面板自己启用 TLS，配置了 `http.secure_cookies`（即声明浏览器只经 HTTPS 访问）时也发 HSTS（`max-age=31536000`，不带 `includeSubDomains`），这样经代理时不再依赖代理加这个头；浏览器在明文 HTTP 下忽略它。安全响应头在原有的网页文件四项之外，加了 `Cross-Origin-Opener-Policy`、`Cross-Origin-Resource-Policy`，接口的响应另加只允许空内容的 CSP 和 `Cache-Control: no-store`（处理器自己设的值优先，例如事件流）。
+- C1 握手失败（扫描器、明文请求打到 HTTPS 端口、TLS 版本太低）不逐条记日志：第一条记下，之后每分钟至多一条带次数的汇总；最后一分钟的次数在没有新的失败时不会补记。
+- C2 回环地址指 `127.0.0.0/8`、`::1`（含映射形式）和 `localhost`；其它主机名一律按非回环处理，不做解析。
+- C3 原来已经按规格实现（第一批），本批只补测试。
+- C4 删除了 `deploy/nginx/ops-panel.conf.example`（项目外设施的维护样例），README 和架构文档的目录说明随之修改。`deploy/frp/` 的两个样例保留（接入通道的例子在用），部署指南不再引用它们；是否删除请架构师决定。
+- 过程：第一轮 `make check` 的第二次运行里，第一批的 `api.TestUnauthenticatedBound` 失败（"5th request without credentials: 200"）。在本批开始前的 6580871 上单独跑 40 次也失败 4 次，是原有的不稳定：慢速请求经 `http.Client` 的管道发出，不能保证在测试的时间窗内占到名额，加上默认 5 秒的请求体时限在负载高时会把它们断开。b4405bf 改为在原始连接上写出请求行、请求头和半截请求体，这个测试的时限放宽到 1 分钟；修改后准入相关的三个测试各跑 40 次都通过，三次 `make check` 从头重新计。
+- C5 被拒的请求连安全响应头也不加，响应只有状态行、`Content-Length: 0` 和 `Connection: close`。汇总并入原来每分钟一次的准入汇总（`api.admission_log` 循环），不新增循环。启动时除了以 INFO 记名单，面板只监听回环地址又没有可信代理时再记一条警告。白名单在 TLS 握手之后检查：直接对外时名单外的地址仍能完成握手。
+
+**上线时要做的：**
+
+- 不需要配置改动：线上 `listen: 127.0.0.1:7778` 是回环地址，C2 不触发；没有 `tls` 和 `allowlist` 时这两部分不生效；`trusted_proxies: ["127.0.0.1/32"]` 下来源地址的算法没变（临时实例已按线上配置验证）。
+- 所有者会注意到的变化：每个响应多了几个安全响应头（`Cross-Origin-Opener-Policy`、`Cross-Origin-Resource-Policy`，接口另有 `Content-Security-Policy: default-src 'none'; frame-ancestors 'none'` 和 `Cache-Control: no-store`）；线上如果写了 `secure_cookies: true`，面板自己也发 HSTS（和代理加的同值，浏览器只取一个）。启动日志的 `http listening` 多一个字段 `tls=false`。没有新的日志行、没有新的告警。
+- 以后要直接对外时按部署指南"远程访问"的第一种形态写 `tls`；改用证书或白名单都要重启面板（被托管的服务不受影响）。
