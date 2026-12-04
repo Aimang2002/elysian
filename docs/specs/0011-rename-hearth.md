@@ -39,6 +39,7 @@
 | OpenAPI 扩展字段 `x-ops-risk`、`x-ops-permission` | 内部标记，不对用户显示；改动约 450 行，没有收益 |
 | 浏览器里存的设置（`ops.hostRate` 等） | 改了会把每个浏览器的偏好重置 |
 | 域名 `ops.example.com`、frp 代理名 `ops-panel-v2` | 改域名要动 DNS、证书和 VPS 上的 nginx，不在这次范围内 |
+| 数据库文件 `data/ops.db`、服务定义里的 `apiVersion: ops/v1` | 已经存下来的数据格式；改了要做数据迁移，用户也看不到（实现时补充，2026-12-04 架构师确认） |
 | `frpc.service`、`frpc-panel.service` 的名字 | 它们是接入通道，名字里本来就没有 ops；只改它们文件里的路径 |
 
 ### 3.1 代码
