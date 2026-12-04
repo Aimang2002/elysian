@@ -29,13 +29,7 @@ func (e *Engine) preflight(ctx context.Context, req core.JobRequest, job *core.J
 				pf.Warnings = w
 			}
 		}
-		autoRepair := false
-		if d, ok := p.(core.Defaulter); ok {
-			autoRepair = d.Defaults().AutoRepair
-		}
-		if u.Spec.AutoRepair != nil {
-			autoRepair = *u.Spec.AutoRepair
-		}
+		autoRepair := e.autoRepair(u)
 		before := job.SpecBefore
 		if before == nil {
 			if !core.StopsBeforeDelete(p) && !autoRepair {

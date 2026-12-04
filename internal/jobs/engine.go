@@ -302,6 +302,9 @@ type prepared struct {
 	// deferred is a refusal that applies only if the policy allows.
 	frozen   []string
 	deferred error
+	// effects are the further actions the request has the effect of
+	// (sideEffects); the policy is asked for their permissions too.
+	effects []core.Action
 	// views and added are set for unit actions (not discovered.*).
 	views map[string]registry.View
 	added map[string]string
@@ -506,7 +509,7 @@ func (e *Engine) prepare(ctx context.Context, principal core.Principal, req core
 		}
 	}
 	pr := &prepared{req: req, job: job, ptargets: ptargets, risk: risk, closes: closes, frozen: frozen, deferred: deferred,
-		views: views, added: added}
+		views: views, added: added, effects: e.sideEffects(req, job.SpecBefore, views)}
 	job.Plan.Hash = e.planHash(pr)
 	return pr, nil
 }
@@ -521,7 +524,7 @@ func (e *Engine) decide(ctx context.Context, principal core.Principal, req core.
 	planStatus := e.checkPlan(principal, req.PlanID, job.Plan.Hash)
 	decision, extra, err := e.decideAll(ctx, core.PolicyRequest{Principal: principal, Action: req.Action,
 		Risk: pr.risk, Targets: pr.ptargets, Reason: req.Reason, DryRun: req.DryRun,
-		ClosesAccessPath: pr.closes, Source: core.SourceFrom(ctx), Plan: planStatus}, core.RequestPermissions(req))
+		ClosesAccessPath: pr.closes, Source: core.SourceFrom(ctx), Plan: planStatus}, core.RequestPermissions(req, pr.effects...))
 	if err != nil {
 		// Fail closed.
 		decision = core.Decision{Effect: core.EffectDeny, Reason: "policy error: " + err.Error(), Policy: e.opts.Policy.Name(), Risk: pr.risk}
@@ -551,6 +554,56 @@ func (e *Engine) decide(ctx context.Context, principal core.Principal, req core.
 			WithHint("these fields of an access path unit can only be changed on the machine itself")
 	}
 	return out, err
+}
+
+// sideEffects are the further actions a unit request has the effect of in
+// the current state (SPEC-0014 supplement): an apply that changes
+// spec.enabled enables or disables (a new unit counts as not enabled);
+// one after which the reconciler starts the unit at once (a new enabled
+// unit with auto repair, or auto repair turned on for a unit that should
+// run but is stopped) starts; a delete of an active unit its provider
+// stops first stops. Adoption (initial_intent) keeps the object's state
+// and has none.
+func (e *Engine) sideEffects(req core.JobRequest, before *core.Unit, views map[string]registry.View) []core.Action {
+	var out []core.Action
+	switch req.Action {
+	case core.ActionApply:
+		if req.InitialIntent != "" {
+			return nil
+		}
+		u := *req.Spec
+		if was := before != nil && before.Spec.Enabled; u.Spec.Enabled && !was {
+			out = append(out, core.ActionEnable)
+		} else if !u.Spec.Enabled && was {
+			out = append(out, core.ActionDisable)
+		}
+		v := views[u.Metadata.Name]
+		created := before == nil && u.Spec.Enabled
+		repaired := before != nil && !v.AutoRepair && v.Status.Intent == core.IntentRunning && v.Status.Phase == core.PhaseStopped
+		if (created || repaired) && e.autoRepair(u) {
+			out = append(out, core.ActionStart)
+		}
+	case core.ActionDelete:
+		for _, v := range views {
+			if v.DeleteStops && v.Status.Phase.Active() {
+				return []core.Action{core.ActionStop}
+			}
+		}
+	}
+	return out
+}
+
+// autoRepair is u's spec.auto_repair with its provider's default applied.
+func (e *Engine) autoRepair(u core.Unit) bool {
+	if u.Spec.AutoRepair != nil {
+		return *u.Spec.AutoRepair
+	}
+	if p, ok := e.opts.Providers.Get(u.Spec.Provider); ok {
+		if d, ok := p.(core.Defaulter); ok {
+			return d.Defaults().AutoRepair
+		}
+	}
+	return false
 }
 
 // decideAll asks the policy once per permission a request needs

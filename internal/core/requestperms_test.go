@@ -24,4 +24,18 @@ func TestRequestPermissions(t *testing.T) {
 			t.Errorf("%s set_enabled=%v restart_after=%v: %v, want %v", c.req.Action, c.req.SetEnabled, c.req.RestartAfter, got, c.want)
 		}
 	}
+	// Side effects (SPEC-0014 supplement) add their actions' permissions.
+	for _, c := range []struct {
+		req     JobRequest
+		effects []Action
+		want    []Permission
+	}{
+		{JobRequest{Action: ActionApply}, []Action{ActionEnable, ActionStart}, []Permission{PermUnitsEdit, PermUnitsStop, PermUnitsControl}},
+		{JobRequest{Action: ActionApply, RestartAfter: true}, []Action{ActionDisable}, []Permission{PermUnitsEdit, PermUnitsControl, PermUnitsStop}},
+		{JobRequest{Action: ActionDelete}, []Action{ActionStop}, []Permission{PermUnitsDelete, PermUnitsStop}},
+	} {
+		if got := RequestPermissions(c.req, c.effects...); !slices.Equal(got, c.want) {
+			t.Errorf("%s effects %v: %v, want %v", c.req.Action, c.effects, got, c.want)
+		}
+	}
 }

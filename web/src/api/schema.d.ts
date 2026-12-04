@@ -228,6 +228,9 @@ export interface paths {
          *     `preflight`: warnings (for example a missing executable; computed only for principals
          *     allowed to create units) and the effects of saving. The job writes units.d/<name>.yaml;
          *     an enabled unit with auto repair is then started by the reconciler.
+         *     Creating an enabled unit needs `units:stop` as well, like the enable action; one the
+         *     reconciler then starts (enabled, with auto repair: the preflight effect
+         *     `create_and_start`) needs `units:control` too, like the start action (SPEC-0014).
          */
         post: operations["createUnit"];
         delete?: never;
@@ -262,7 +265,10 @@ export interface paths {
          *     provider marks as process-affecting apply at the next start; while the old process keeps
          *     running the status shows `restart_required`. With `restart=true` the job restarts the unit
          *     after saving ("save and restart"), which needs `units:control` as well, like the restart
-         *     action (SPEC-0014). `dry_run=true` returns the preflight. R3 because it can
+         *     action (SPEC-0014). Changing `enabled` needs `units:stop` as well, like the enable and
+         *     disable actions; turning auto repair on for a unit that should run but is stopped (the
+         *     reconciler then starts it) needs `units:control` as well, like the start action
+         *     (SPEC-0014). `dry_run=true` returns the preflight. R3 because it can
          *     change the command that runs. When the request changes an execution field (compared by
          *     value with the current definition: `process.command`, `cwd`, `env`, `env_file`,
          *     `runtime`, `runner`, a `cmd` health check's `command` and `cwd`) it needs `units:exec`
@@ -278,6 +284,8 @@ export interface paths {
          * Delete a unit
          * @description Stops the unit (whole process tree) and then removes its spec, in one job. Refused
          *     while other units depend on it. A protected unit requires `confirm` equal to its name.
+         *     Deleting an active unit (starting, running, stopping or in backoff) that the provider
+         *     stops first needs `units:stop` as well, like the stop action (SPEC-0014).
          */
         delete: operations["deleteUnit"];
         options?: never;

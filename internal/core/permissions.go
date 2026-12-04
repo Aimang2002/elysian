@@ -126,8 +126,12 @@ func ActionPermission(a Action) Permission {
 // action's and, for a combined request, those of each part on its own
 // (SPEC-0014 2.3). start with set_enabled needs what enable needs, stop
 // with set_enabled what disable needs, an apply with restart_after what
-// restart needs. The action's own permission comes first; no repeats.
-func RequestPermissions(req JobRequest) []Permission {
+// restart needs. effects are the further actions the request has the
+// effect of in the units' current state (SPEC-0014 supplement: an apply
+// that enables or starts a unit, a delete that stops it); each needs what
+// it needs on its own. The action's own permission comes first; no
+// repeats.
+func RequestPermissions(req JobRequest, effects ...Action) []Permission {
 	perms := []Permission{ActionPermission(req.Action)}
 	add := func(a Action) {
 		if p := ActionPermission(a); !slices.Contains(perms, p) {
@@ -143,6 +147,9 @@ func RequestPermissions(req JobRequest) []Permission {
 	}
 	if req.RestartAfter {
 		add(ActionRestart)
+	}
+	for _, a := range effects {
+		add(a)
 	}
 	return perms
 }

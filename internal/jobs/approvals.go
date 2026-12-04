@@ -380,7 +380,7 @@ func (e *Engine) Approve(ctx context.Context, id, comment string) (*core.Approva
 // were judged, and the budget charged, when the ticket was created. It
 // returns why not, or "".
 func (e *Engine) stillAllowed(ctx context.Context, p core.Principal, req core.JobRequest, pr *prepared) string {
-	for _, perm := range core.RequestPermissions(req) {
+	for _, perm := range core.RequestPermissions(req, pr.effects...) {
 		d, err := e.opts.Policy.Decide(ctx, core.PolicyRequest{Principal: p, Action: req.Action, Permission: perm, Risk: pr.risk,
 			Targets: pr.ptargets, ClosesAccessPath: pr.closes, Source: core.SourceFrom(ctx), Gate: true})
 		if err != nil {
