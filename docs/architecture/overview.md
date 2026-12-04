@@ -769,7 +769,7 @@ hearth/
 │   └── api/                 # 路由、处理器、SSE、中间件
 ├── api/openapi.yaml         # API 的唯一事实来源
 ├── web/                     # Vue 3 前端
-├── deploy/                  # systemd 用户单元、nginx 片段、部署脚本
+├── deploy/                  # systemd 用户单元、frp 与哨兵的配置样例、部署脚本
 ├── docs/                    # 见 docs/README.md
 ├── CLAUDE.md                # 给 AI 实现者的规则
 └── Makefile

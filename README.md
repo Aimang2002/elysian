@@ -59,7 +59,7 @@ mkdir -p ~/.config/systemd/user && cp deploy/hearth.service ~/.config/systemd/us
 systemctl --user daemon-reload && systemctl --user enable --now hearth
 ```
 
-然后打开 `http://127.0.0.1:7778`。面板只监听本机：要从别的机器访问，用 SSH 隧道，或者像下面的部署架构那样经 nginx 反向代理。完整步骤（升级、回退、备份、告警渠道、外部哨兵）见[部署指南](docs/guides/deployment.md)。
+然后打开 `http://127.0.0.1:7778`。面板默认只监听本机：要从别的机器访问，可以让面板自己提供 HTTPS 直接对外、经自己的反向代理，或者用 SSH 隧道（见部署指南的"远程访问"）。完整步骤（升级、回退、备份、告警渠道、外部哨兵）见[部署指南](docs/guides/deployment.md)。
 
 **让 AI 接入**：在面板的"设置 → AI 代理"里新建一个代理，然后在你用的 AI 客户端里把 `hearth mcp` 注册为 MCP 服务（任何支持 MCP 的客户端都可以），见 [AI 接入指南](docs/guides/ai.md)。
 
@@ -134,7 +134,7 @@ cmd/hearth/     唯一入口：serve、mcp、sentinel 及各个命令行子命�
 internal/       后端实现
 api/            openapi.yaml，接口的唯一事实来源（AI 的工具也由它生成）
 web/            Vue 3 前端
-deploy/         systemd 单元、nginx 与哨兵的配置样例
+deploy/         systemd 单元、frp 与哨兵的配置样例
 docs/           文档
 ```
 
