@@ -51,7 +51,7 @@ func (s *sseWriter) flush() error {
 }
 
 func (s *sseWriter) event(id, typ string, data any) error {
-	b, err := json.Marshal(data)
+	b, err := json.Marshal(cleanFor(s.w, data))
 	if err != nil {
 		return err
 	}

@@ -1767,7 +1767,7 @@ export interface components {
         Capability: "start" | "stop" | "restart" | "logs" | "stats" | "set_boot" | "exec" | "edit" | "delete";
         /** @enum {string} */
         JobState: "planned" | "queued" | "pending_approval" | "running" | "succeeded" | "failed" | "rejected" | "canceled";
-        /** @description A unit document as stored in units.d. Provider-specific sections (for example `spec.process`) follow the provider's schema from /providers. */
+        /** @description A unit document as stored in units.d. Provider-specific sections (for example `spec.process`) follow the provider's schema from /providers. To a principal without units:exec the values of `env` and the secret arguments of `command` read `<redacted>` (SPEC-0013 B1). */
         UnitSpec: {
             /** @enum {string} */
             apiVersion?: "ops/v1";

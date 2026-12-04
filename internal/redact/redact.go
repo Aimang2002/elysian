@@ -97,23 +97,75 @@ func (r *Redactor) secretValues() []string {
 
 // String redacts one text.
 func (r *Redactor) String(s string) string {
+	return r.replace(s, func(kind string) string { return "[REDACTED:" + kind + "]" })
+}
+
+// replace applies the secrets and the rules to s, writing mark(kind) for
+// each match.
+func (r *Redactor) replace(s string, mark func(kind string) string) string {
 	if r == nil || s == "" {
 		return s
 	}
 	for _, v := range r.secretValues() {
 		if strings.Contains(s, v) {
-			s = strings.ReplaceAll(s, v, "[REDACTED:secret]")
+			s = strings.ReplaceAll(s, v, mark("secret"))
 		}
 	}
 	for _, ru := range r.rules {
-		mark := "[REDACTED:" + ru.kind + "]"
+		m := mark(ru.kind)
 		if ru.keep == 0 {
-			s = ru.re.ReplaceAllLiteralString(s, mark)
+			s = ru.re.ReplaceAllLiteralString(s, m)
 			continue
 		}
-		s = ru.re.ReplaceAllString(s, "${1}"+mark)
+		s = ru.re.ReplaceAllString(s, "${1}"+strings.ReplaceAll(m, "$", "$$"))
 	}
 	return s
+}
+
+// Mark stands for a value of a service definition that the caller may not
+// see (SPEC-0013 B1): an environment variable's value, a secret argument
+// of a command line.
+const Mark = "<redacted>"
+
+// secretFlag is an option whose value is a secret: --password,
+// --db-password, -token, --api-key, --client-secret, --auth ...
+var secretFlag = regexp.MustCompile(`(?i)^--?[a-z0-9_.-]*(?:password|passwd|pwd|pass|token|secret|api[_-]?key|access[_-]?key|credentials?|auth)$`)
+
+// urlPassword is the password of a URL's user information.
+var urlPassword = regexp.MustCompile(`(://[^/\s:@]+:)[^/\s@]+@`)
+
+// Args returns a copy of a command line with its secret parts replaced
+// by Mark: what the rules and secrets.yaml find (keeping the "--password="
+// part), the value of a secret-named option (--token X, --db-password=X),
+// and the password in a URL (scheme://user:<redacted>@host). Other
+// arguments are kept, so the command stays readable.
+func (r *Redactor) Args(args []string) []string {
+	out := make([]string, len(args))
+	mark := func(string) string { return Mark }
+	for i, a := range args {
+		switch {
+		case i > 0 && secretFlag.MatchString(args[i-1]) && !strings.HasPrefix(a, "-"):
+			out[i] = Mark
+			continue
+		case strings.HasPrefix(a, "-") && strings.Contains(a, "="):
+			if name, _, _ := strings.Cut(a, "="); secretFlag.MatchString(name) {
+				out[i] = name + "=" + Mark
+				continue
+			}
+		}
+		a = urlPassword.ReplaceAllString(a, "${1}"+Mark+"@")
+		out[i] = r.replace(a, mark)
+	}
+	return out
+}
+
+// CommandLine is Args for a command line kept as one text (a systemd
+// unit's ExecStart as shown): split at spaces, cleaned, joined again.
+func (r *Redactor) CommandLine(s string) string {
+	if s == "" {
+		return s
+	}
+	return strings.Join(r.Args(strings.Split(s, " ")), " ")
 }
 
 // Value redacts every string inside a JSON-like value (maps, slices,

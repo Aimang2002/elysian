@@ -38,6 +38,17 @@ info:
       `details.reason_code` exec_human_only and `details.fields` (FieldError, code exec_human_only), for a dry run too; no
       approval ticket is created. Other fields (title, group, restart policy, tcp/http checks)
       need no `units:exec`.
+    - Secrets of definitions are for people only (SPEC-0013): to a principal without
+      `units:exec` (tokens, agents, a viewer) every response and event shows the values of a
+      unit's `env` as `<redacted>` (the keys stay) and the secret arguments of a `command` (and of
+      a systemd unit's `exec_start` attribute) replaced by `<redacted>`: what the redaction
+      rules and secrets.yaml find, the value of a secret-named option (`--token X`,
+      `--db-password=X`) and the password of a URL. This holds wherever a unit document
+      appears: units, jobs (`spec`, `spec_before`, steps), approvals, audit details,
+      discovered objects, diagnoses, the event stream. `env_file` is a path; its content is
+      never returned. When such a principal sends a definition back, an env value of
+      `<redacted>` for an existing key and a command equal to the cleaned current one stand
+      for the current values.
     - Changes a `require_approval` statement covers return 202 with a job in state
       `pending_approval` and its `approval_id`; a user approves or rejects the ticket on the
       web page (/approvals). With `require_plan`, run the change with `dry_run` first and send
@@ -2341,7 +2352,11 @@ components:
     JobState: {type: string, enum: [planned, queued, pending_approval, running, succeeded, failed, rejected, canceled]}
     UnitSpec:
       type: object
-      description: A unit document as stored in units.d. Provider-specific sections (for example `spec.process`) follow the provider's schema from /providers.
+      description: >-
+        A unit document as stored in units.d. Provider-specific sections (for example
+        `spec.process`) follow the provider's schema from /providers. To a principal without
+        units:exec the values of `env` and the secret arguments of `command` read `<redacted>`
+        (SPEC-0013 B1).
       required: [metadata, spec]
       properties:
         apiVersion: {type: string, enum: [ops/v1]}

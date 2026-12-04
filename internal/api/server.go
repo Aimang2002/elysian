@@ -312,11 +312,13 @@ func (s *Server) build() http.Handler {
 			}
 		})
 		// Spec order: authentication (resolved by withAdmission) ->
-		// principal -> rate limit -> policy -> (route body limit) -> audit.
+		// principal -> (definition secrets, B1) -> rate limit -> policy ->
+		// (route body limit) -> audit.
 		h = s.audit(rt, h)
 		h = s.limitBody(rt, h)
 		h = s.policy(rt, h)
 		h = s.rateLimit(rt, h)
+		h = s.hideSecrets(rt, h)
 		h = s.requirePrincipal(rt, h)
 		h = s.authenticate(rt, h)
 		mux.Handle(rt.method+" "+Prefix+rt.path, h)

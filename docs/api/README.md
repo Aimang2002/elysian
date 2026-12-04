@@ -258,6 +258,7 @@
 | `POST /auth/login`、`/auth/logout`、`GET /auth/me`、`GET /healthz`、`POST /auth/password` | `none` | R0 |
 
 - 角色：`admin` 角色持有整个词表（含禁区），`operator` 是运维模板，`viewer` 是只读模板；令牌的 `admin` 模板是词表里除禁区的全部权限。
+- **定义里的密钥只给人看**（SPEC-0013 B1）：对不持有 `units:exec` 的主体（令牌、AI、只读的人），所有响应和事件流里出现的服务定义，`env` 的值一律是 `<redacted>`（变量名保留），`command`（以及 systemd 单元属性 `exec_start`）里形似密钥的参数换成 `<redacted>`：脱敏规则和 `secrets.yaml` 能认出的值、名字像密钥的选项的值（`--token X`、`--db-password=X`）、网址里的口令。范围包括服务、任务（`spec`、`spec_before`、步骤）、审批单、审计详情、收件箱、诊断、事件流。`env_file` 只是路径，文件内容从不返回。这类主体把定义原样提交回来时，已有变量的 `<redacted>` 和与清理后相同的命令代表当前值。
 - **执行字段只归人**（SPEC-0012，词表版本 5）：新建带执行字段的单元，或者修改时执行字段的值和当前定义不同，另需禁区权限 `units:exec`。执行字段是自有进程 `process` 下的 `command`、`cwd`、`env`、`env_file`、`runtime`、`runner`，以及 `cmd` 健康检查的 `command`、`cwd`。令牌和 AI 碰到它们时，演练和执行都返回 `403 forbidden_zone`，`details.reason_code: exec_human_only`，`details.fields` 每项的 `code` 为 `exec_human_only`、`field` 是字段路径；不会生成审批单。已有的这类审批单批准时作废（`exec_human_only`），任务记为 `rejected`；`GET /approvals/{id}` 对待审批的单子返回 `exec_fields`。
 - 路由层拒绝返回 `403 forbidden`（`details.permission` 是缺的权限；禁区是 `forbidden_zone`）；任务引擎层的拒绝（例如批量里有未覆盖的目标、条件不满足、自动化已暂停）返回 `policy_denied`，写明是哪个服务，`details.reason_code` 写明原因。
 - **自动处置**（M5）：手册动作的 Job 由 `system:alert/<规则名>` 提交，`reason_code: remediation`（参数 `runbook`、`rule`、`alert_id`、`attempt`、`attempts`）；告警时间线多了 `remediation`、`remediation_failed`、`remediation_refused`、`remediation_exhausted`，`detail` 为 `动作|第几次|共几次|Job ID 或原因码`。

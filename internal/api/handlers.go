@@ -642,6 +642,11 @@ func (s *Server) updateUnit(w http.ResponseWriter, r *http.Request) error {
 	if u.Metadata.Name != v.ID.Name || u.Spec.Provider != v.ID.Provider {
 		return core.NewError(core.CodeInvalidArgument, "metadata.name and spec.provider must match the unit in the path")
 	}
+	if !s.holdsExec(r) {
+		// What this principal was shown in place of the secrets stands
+		// for the current values (SPEC-0013 B1).
+		restoreSecrets(s.d.Redactor, v.Unit, &u)
+	}
 	reason, err := reasonParam(r, "")
 	if err != nil {
 		return err

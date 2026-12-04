@@ -11,6 +11,7 @@
 - **长连接有上限**（A3）：事件流（含主机实时采样）和日志跟随每个主体最多 8 条、全局最多 64 条，超出返回 429，断开后名额立即释放。
 - 上面的上限都在 `config.yaml` 的 `http.limits` 里（`login_rate`、`login_burst`、`login_global_rate`、`login_concurrency`、`unauthenticated`、`streams_per_principal`、`streams_total`），默认值即受保护，只用来放宽。
 - **依赖漏洞**（A7）：Go 工具链升到 1.27.4；`make check` 加上 `govulncheck`，有已知漏洞即失败。
+- **定义里的密钥只给人看**（B1，M-01）：令牌、AI 代理和只读的人看到的服务定义里，`env` 的值是 `<redacted>`，命令里形似密钥的参数（`--token X`、`--password=X`、网址里的口令、`secrets.yaml` 里的值等）也换成 `<redacted>`；服务、任务、审批单、审计详情、诊断、收件箱、事件流和 MCP 工具都一样。持有 `units:exec` 的人看到原值。令牌把读到的定义改了别的字段再提交照样可以，`<redacted>` 代表原值。
 
 ### 安全（SPEC-0012：修复两项高危）
 

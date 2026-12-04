@@ -478,7 +478,7 @@
       "input_schema": {
         "properties": {
           "body": {
-            "description": "A unit document as stored in units.d. Provider-specific sections (for example `spec.process`) follow the provider's schema from /providers.",
+            "description": "A unit document as stored in units.d. Provider-specific sections (for example `spec.process`) follow the provider's schema from /providers. To a principal without units:exec the values of `env` and the secret arguments of `command` read `<redacted>` (SPEC-0013 B1).",
             "properties": {
               "apiVersion": {
                 "enum": [
@@ -2591,7 +2591,7 @@
       "input_schema": {
         "properties": {
           "body": {
-            "description": "A unit document as stored in units.d. Provider-specific sections (for example `spec.process`) follow the provider's schema from /providers.",
+            "description": "A unit document as stored in units.d. Provider-specific sections (for example `spec.process`) follow the provider's schema from /providers. To a principal without units:exec the values of `env` and the secret arguments of `command` read `<redacted>` (SPEC-0013 B1).",
             "properties": {
               "apiVersion": {
                 "enum": [

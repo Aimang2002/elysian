@@ -58,3 +58,28 @@ func TestRedact(t *testing.T) {
 		t.Error("nil redactor changed text")
 	}
 }
+
+// TestArgs: SPEC-0013 B1, the secret arguments of a command line become
+// <redacted>; everything else stays readable.
+func TestArgs(t *testing.T) {
+	r, err := New(nil, func() ([]string, error) { return []string{"value-from-secrets-yaml"}, nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	in := []string{"/usr/bin/bot", "--token", "tok-123", "--db-password=pw-456", "-p", "8080",
+		"--api-key", "k-789", "password=pw-0ab", "https://bob:urlpw-1@example.test/x", "--config", "/etc/bot.yaml",
+		"sk-abcdefghijklmnopqrstuv", "--name=value-from-secrets-yaml", "--verbose", "--secret", "--debug"}
+	got := r.Args(in)
+	want := []string{"/usr/bin/bot", "--token", Mark, "--db-password=" + Mark, "-p", "8080",
+		"--api-key", Mark, "password=" + Mark, "https://bob:" + Mark + "@example.test/x", "--config", "/etc/bot.yaml",
+		Mark, "--name=" + Mark, "--verbose", "--secret", "--debug"}
+	if strings.Join(got, " ") != strings.Join(want, " ") {
+		t.Fatalf("args\n got %q\nwant %q", got, want)
+	}
+	if in[2] != "tok-123" {
+		t.Fatal("Args changed its input")
+	}
+	if got := r.CommandLine("/bin/app --token abc --port 1"); got != "/bin/app --token "+Mark+" --port 1" {
+		t.Fatalf("command line %q", got)
+	}
+}
