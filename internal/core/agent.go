@@ -91,6 +91,9 @@ type AgentStore interface {
 	TouchAgentCredential(ctx context.Context, id string, at time.Time, ip string) error
 	CreateAgentSession(ctx context.Context, s AgentSession) error
 	GetAgentSessionByHash(ctx context.Context, hash string) (*AgentSession, error)
+	// GetAgentSession returns a session by id, revoked or expired ones
+	// included (CodeNotFound when there is none).
+	GetAgentSession(ctx context.Context, id string) (*AgentSession, error)
 	TouchAgentSession(ctx context.Context, id string, at time.Time) error
 }
 

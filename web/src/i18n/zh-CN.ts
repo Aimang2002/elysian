@@ -575,6 +575,8 @@ export default {
     approval_not_supported: '这个操作不经过任务，不能走审批',
     approval_rejected: '审批被拒绝',
     approval_expired: '审批超时未处理',
+    requester_gone: '申请人已不存在，或它的凭证已被吊销',
+    requester_narrowed: '申请人现在的权限已不允许这项变更',
     access_path_locked: '接入通道已由部署者锁定',
     access_path_needs_permission: '没有关闭接入通道的权限',
     access_path: '接入通道服务不做自动处置',

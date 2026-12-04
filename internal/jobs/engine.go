@@ -82,6 +82,10 @@ type Options struct {
 	// ApprovalSweep is how often expired tickets are looked for (default
 	// 15s).
 	ApprovalSweep time.Duration
+	// Principals finds a ticket's requester as it is now when the ticket
+	// is approved (SPEC-0014 2.2); nil: the snapshot taken when it asked
+	// is used.
+	Principals core.PrincipalResolver
 }
 
 // Engine is the job engine. It implements core.JobSubmitter.

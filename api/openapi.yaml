@@ -1837,8 +1837,18 @@ paths:
         switch are checked again; the budget is not charged again. A ticket whose change touches
         execution fields (SPEC-0012; it cannot be created any more, but older ones may exist) is
         never run: it becomes `invalidated` with result_code exec_human_only, its job is rejected
-        (details.reason_code exec_human_only) and the answer is 403 forbidden_zone. On success
-        the job is queued and the answer carries the ticket and the job.
+        (details.reason_code exec_human_only) and the answer is 403 forbidden_zone.
+
+        The requester is judged as it is now, not as it was when it asked (SPEC-0014): a user
+        that was deleted or disabled, a token that was revoked or expired, an agent that was
+        deleted or whose credential or session was revoked makes the ticket `invalidated` with
+        result_code requester_gone (409, details.reason_code requester_gone); an agent
+        session's own expiry does not count. When the requester's current statements no longer
+        grant every permission the change needs on its targets (deny, coverage, the bounds of
+        delegation and narrowed sessions), the result_code is requester_narrowed (409). Either
+        way the job is rejected and nothing runs; the conditions (budgets, time windows) are not
+        judged again. On success the job is queued, runs as the requester is now, and the answer
+        carries the ticket and the job.
       x-ops-risk: forbidden
       x-ops-permission: approvals:decide
       parameters:
@@ -3509,7 +3519,8 @@ components:
           type: string
           description: >-
             approval_rejected, approval_expired, or why an approved ticket was invalidated
-            (plan_stale, access_path_locked, access_path_needs_permission).
+            (plan_stale, access_path_locked, access_path_needs_permission, exec_human_only,
+            requester_gone, requester_narrowed).
     ApprovalDetail:
       type: object
       required: [approval]

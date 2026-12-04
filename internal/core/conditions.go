@@ -75,6 +75,13 @@ const (
 	// Outcomes of approval tickets recorded on their jobs.
 	ReasonApprovalRejected = "approval_rejected"
 	ReasonApprovalExpired  = "approval_expired"
+	// ReasonRequesterGone: when the ticket was approved, its requester no
+	// longer existed (deleted, disabled) or its credential was revoked or
+	// had expired (SPEC-0014 2.2).
+	ReasonRequesterGone = "requester_gone"
+	// ReasonRequesterNarrowed: when the ticket was approved, its
+	// requester's current statements no longer allowed the change.
+	ReasonRequesterNarrowed = "requester_narrowed"
 )
 
 var weekdays = []string{"sun", "mon", "tue", "wed", "thu", "fri", "sat"}

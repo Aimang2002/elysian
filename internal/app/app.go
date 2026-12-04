@@ -334,7 +334,7 @@ func New(ctx context.Context, cfg config.Config, opts Options) (_ *App, err erro
 			}
 			return a.Alerts.QuietUntil(t)
 		},
-		Paused: a.Automation.Paused,
+		Paused: a.Automation.Paused, Principals: a.Auth,
 	})
 	intervals := map[string]time.Duration{}
 	for kind, pc := range cfg.Providers {

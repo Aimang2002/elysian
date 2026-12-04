@@ -241,10 +241,21 @@ func (s *Store) CreateAgentSession(ctx context.Context, x core.AgentSession) err
 
 // GetAgentSessionByHash implements core.AgentStore.
 func (s *Store) GetAgentSessionByHash(ctx context.Context, hash string) (*core.AgentSession, error) {
+	return s.scanAgentSession(ctx, "secret_hash", hash)
+}
+
+// GetAgentSession implements core.AgentStore.
+func (s *Store) GetAgentSession(ctx context.Context, id string) (*core.AgentSession, error) {
+	return s.scanAgentSession(ctx, "id", id)
+}
+
+// scanAgentSession reads the session whose column (id or secret_hash)
+// equals arg.
+func (s *Store) scanAgentSession(ctx context.Context, column, arg string) (*core.AgentSession, error) {
 	var x core.AgentSession
 	var cred, deleg, stmts, created, expires, revoked, used sql.NullString
 	err := s.db.QueryRowContext(ctx, `SELECT id, agent_id, credential_id, delegator_id, secret_hash, statements, created_at, expires_at, revoked_at, last_used_at
-		FROM agent_sessions WHERE secret_hash = ?`, hash).Scan(&x.ID, &x.AgentID, &cred, &deleg, &x.SecretHash, &stmts, &created, &expires, &revoked, &used)
+		FROM agent_sessions WHERE `+column+` = ?`, arg).Scan(&x.ID, &x.AgentID, &cred, &deleg, &x.SecretHash, &stmts, &created, &expires, &revoked, &used)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, core.NewError(core.CodeNotFound, "agent session not found")
 	}

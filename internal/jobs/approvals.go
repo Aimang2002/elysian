@@ -295,10 +295,27 @@ func (e *Engine) Approve(ctx context.Context, id, comment string) (*core.Approva
 	if closed {
 		return nil, core.NewError(core.CodeUnavailable, "job engine is shutting down")
 	}
-	rctx := core.WithPrincipal(ctx, a.Principal)
+	// The requester as it is now (SPEC-0014 2.2): deleted, disabled or
+	// revoked, the ticket cannot run; otherwise its current statements
+	// judge the change, and the job runs as it.
+	requester := a.Principal
+	if e.opts.Principals != nil {
+		cur, err := e.opts.Principals.Current(ctx, a.Principal)
+		if core.IsCode(err, core.CodeNotFound) {
+			msg := "the requester no longer exists or its credential was revoked: " + err.Error()
+			e.invalidate(ctx, a, job, user, comment, core.ReasonRequesterGone, msg)
+			return a, core.NewError(core.CodeConflict, msg).WithDetail("reason_code", core.ReasonRequesterGone).
+				WithHint("the ticket was invalidated; nothing ran")
+		}
+		if err != nil {
+			return nil, err
+		}
+		requester = cur
+	}
+	rctx := core.WithPrincipal(ctx, requester)
 	again := a.Request
 	again.SkipSatisfied = a.SkipSatisfied
-	pr, err := e.prepare(rctx, a.Principal, again)
+	pr, err := e.prepare(rctx, requester, again)
 	if err != nil && execHumanOnly(err) {
 		// The ticket defines what a unit executes, which no approval can
 		// hand to a token or an agent (SPEC-0012 3.1).
@@ -315,7 +332,7 @@ func (e *Engine) Approve(ctx context.Context, id, comment string) (*core.Approva
 			WithDetail("reason_code", core.ReasonPlanStale)
 	}
 	if rc, ok := e.opts.Policy.(core.Rechecker); ok {
-		if r := rc.Recheck(ctx, core.PolicyRequest{Principal: a.Principal, Action: a.Action, Permission: core.ActionPermission(a.Action),
+		if r := rc.Recheck(ctx, core.PolicyRequest{Principal: requester, Action: a.Action, Permission: core.ActionPermission(a.Action),
 			Risk: pr.risk, Targets: pr.ptargets, ClosesAccessPath: pr.closes}); r != nil {
 			if r.Code == core.ReasonAutomationPaused {
 				return nil, core.NewError(core.CodeConflict, "automation is paused").WithDetail("reason_code", r.Code)
@@ -324,6 +341,13 @@ func (e *Engine) Approve(ctx context.Context, id, comment string) (*core.Approva
 			return a, core.Errorf(core.CodeForbidden, "%s", r.Message).WithDetail("reason_code", r.Code)
 		}
 	}
+	if why := e.stillAllowed(ctx, requester, again, pr); why != "" {
+		msg := "the requester's current permissions no longer allow this change: " + why
+		e.invalidate(ctx, a, job, user, comment, core.ReasonRequesterNarrowed, msg)
+		return a, core.NewError(core.CodeConflict, msg).WithDetail("reason_code", core.ReasonRequesterNarrowed).
+			WithHint("the ticket was invalidated; nothing ran")
+	}
+	job.Principal = requester
 	job.Targets, job.Plan.Layers, job.Plan.Warnings, job.Steps = pr.job.Targets, pr.job.Plan.Layers, pr.job.Plan.Warnings, pr.job.Steps
 	if pr.views != nil {
 		job.Preflight = e.preflight(rctx, again, job, pr.views)
@@ -347,6 +371,26 @@ func (e *Engine) Approve(ctx context.Context, id, comment string) (*core.Approva
 	e.wg.Add(1)
 	go e.run(job)
 	return a, nil
+}
+
+// stillAllowed checks, when a ticket is approved, that the requester's
+// current statements still allow every permission the change needs on
+// its targets: the forbidden zone, deny, coverage and the bounds of
+// delegation and narrowed sessions (a gate decision). The conditions
+// were judged, and the budget charged, when the ticket was created. It
+// returns why not, or "".
+func (e *Engine) stillAllowed(ctx context.Context, p core.Principal, req core.JobRequest, pr *prepared) string {
+	for _, perm := range core.RequestPermissions(req) {
+		d, err := e.opts.Policy.Decide(ctx, core.PolicyRequest{Principal: p, Action: req.Action, Permission: perm, Risk: pr.risk,
+			Targets: pr.ptargets, ClosesAccessPath: pr.closes, Source: core.SourceFrom(ctx), Gate: true})
+		if err != nil {
+			return "policy error: " + err.Error()
+		}
+		if d.Effect == core.EffectDeny {
+			return d.Reason
+		}
+	}
+	return ""
 }
 
 // Reject rejects a ticket on behalf of the user in ctx; comment (why) is

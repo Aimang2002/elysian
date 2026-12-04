@@ -75,6 +75,22 @@ type Approval struct {
 	ResultCode string `json:"result_code,omitempty"`
 }
 
+// PrincipalResolver finds a principal as it is now: approving a ticket
+// judges the change with the requester's current identity and
+// permissions, not with the snapshot taken when it asked (SPEC-0014 2.2).
+//
+// Contract for implementers: Current returns p rebuilt from the stored
+// accounts, tokens and agents (statements, bounds and chain as an
+// authentication would build them now; Channel kept), or an error with
+// CodeNotFound when p no longer exists, is disabled, or its credential
+// was revoked or has expired. An agent session's own expiry does not
+// count: sessions are short-lived and renewed, tickets outlive them. Any
+// other error means the answer is unknown. System principals are returned
+// as they are. It must not change anything.
+type PrincipalResolver interface {
+	Current(ctx context.Context, p Principal) (Principal, error)
+}
+
 // MatchedStatement is a statement as a decision used it.
 type MatchedStatement struct {
 	Index     int       `json:"index"`

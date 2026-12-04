@@ -352,8 +352,18 @@ func (s *Service) authenticateAgentSession(ctx context.Context, secret string) (
 // agent's statements, bounded by the delegating user's and by the
 // session's own narrowing.
 func (s *Service) sessionPrincipal(ctx context.Context, x *core.AgentSession) (core.Principal, error) {
+	if !s.opts.Clock.Now().Before(x.ExpiresAt) {
+		return core.Principal{}, errBadToken
+	}
+	return s.sessionGrant(ctx, x)
+}
+
+// sessionGrant is sessionPrincipal without the session's own expiry:
+// approving a ticket judges the session's requester as it is now
+// (Current), and the ticket outlives the session.
+func (s *Service) sessionGrant(ctx context.Context, x *core.AgentSession) (core.Principal, error) {
 	now := s.opts.Clock.Now()
-	if !x.RevokedAt.IsZero() || !now.Before(x.ExpiresAt) {
+	if !x.RevokedAt.IsZero() {
 		return core.Principal{}, errBadToken
 	}
 	a, err := s.opts.Store.GetAgent(ctx, x.AgentID)
@@ -385,4 +395,62 @@ func (s *Service) sessionPrincipal(ctx context.Context, x *core.AgentSession) (c
 		p.Bounds = append(p.Bounds, core.Bound{Label: "session", Statements: x.Statements})
 	}
 	return p, nil
+}
+
+// Current implements core.PrincipalResolver (SPEC-0014 2.2): p rebuilt
+// from what is stored now. A user must exist and be enabled; a token must
+// be neither revoked nor expired; an agent session must not be revoked,
+// its agent must exist, a credential's session needs that credential to
+// be the agent's current valid one, and a delegated session needs its
+// user (sessionGrant). The session's own expiry does not count.
+func (s *Service) Current(ctx context.Context, p core.Principal) (core.Principal, error) {
+	gone := func(why string) (core.Principal, error) {
+		return core.Principal{}, core.Errorf(core.CodeNotFound, "%s %s", p, why)
+	}
+	var cur core.Principal
+	switch {
+	case p.Kind == core.PrincipalSystem:
+		return p, nil
+	case p.Kind == core.PrincipalUser:
+		u, err := s.opts.Store.GetUser(ctx, p.ID)
+		switch {
+		case core.IsCode(err, core.CodeNotFound):
+			return gone("no longer exists")
+		case err != nil:
+			return core.Principal{}, err
+		case u.Disabled:
+			return gone("is disabled")
+		}
+		cur = UserPrincipal(u)
+	case p.Kind == core.PrincipalAgent && p.Credential == core.CredentialSession:
+		x, err := s.opts.Store.GetAgentSession(ctx, p.TokenID)
+		switch {
+		case core.IsCode(err, core.CodeNotFound):
+			return gone("no longer exists")
+		case err != nil:
+			return core.Principal{}, err
+		}
+		if cur, err = s.sessionGrant(ctx, x); err != nil {
+			return gone("was deleted, or its credential or session was revoked")
+		}
+	case p.Kind == core.PrincipalToken || (p.Kind == core.PrincipalAgent && p.Credential == ""):
+		t, err := s.opts.Store.GetToken(ctx, p.TokenID)
+		switch {
+		case core.IsCode(err, core.CodeNotFound):
+			return gone("no longer exists")
+		case err != nil:
+			return core.Principal{}, err
+		case !t.RevokedAt.IsZero() || (!t.ExpiresAt.IsZero() && !s.opts.Clock.Now().Before(t.ExpiresAt)):
+			return gone("is revoked or expired")
+		}
+		cur = TokenPrincipal(t)
+	default:
+		// An agent's long-lived credential only opens sessions.
+		return gone("cannot ask for changes")
+	}
+	if cur.Kind != p.Kind || cur.ID != p.ID {
+		return gone("is no longer the same principal")
+	}
+	cur.Channel = p.Channel
+	return cur, nil
 }
