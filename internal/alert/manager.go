@@ -55,6 +55,9 @@ type Options struct {
 	Units     Units
 	Providers ProviderStates
 	Disk      DiskSource
+	// Storage is the panel's data disk guard (data_disk_low, SPEC-0013
+	// A5); nil: the rule raises nothing.
+	Storage core.StorageGuard
 	// Host is the host sampler of the host rules (SPEC-0008 3.4); nil:
 	// they raise nothing.
 	Host      HostSource
@@ -239,6 +242,7 @@ func (m *Manager) builtinEvaluators() []core.AlertEvaluator {
 		&bootRule{units: u, boots: m.opts.Boots, report: m.bootReport},
 		managerRule{},
 		&diskRule{disk: m.opts.Disk},
+		&storageRule{guard: m.opts.Storage},
 		m.access,
 	}
 	for _, r := range newHostRules(m.opts.Host) {

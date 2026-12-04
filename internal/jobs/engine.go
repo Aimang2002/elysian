@@ -201,7 +201,10 @@ func (e *Engine) Recover(ctx context.Context) error {
 			}
 		}
 		if err := e.opts.Store.SaveJob(ctx, j); err != nil {
-			return err
+			// SPEC-0013 A5: a failed write never stops the panel; the
+			// job stays as it was and is marked again on the next start.
+			e.log.Error("mark interrupted job", "job", j.ID, "err", err)
+			continue
 		}
 		e.log.Warn("job interrupted by manager restart", "job", j.ID)
 	}

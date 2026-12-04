@@ -33,6 +33,9 @@ type Store struct {
 
 var _ core.StateStore = (*Store)(nil)
 
+// maxOpenConns is the size of the connection pool.
+const maxOpenConns = 4
+
 // Open opens (creating if needed) the database at path and migrates it to
 // the latest schema version.
 func Open(ctx context.Context, path string, clock core.Clock) (*Store, error) {
@@ -49,7 +52,7 @@ func Open(ctx context.Context, path string, clock core.Clock) (*Store, error) {
 	if err != nil {
 		return nil, fmt.Errorf("open database %s: %w", path, err)
 	}
-	db.SetMaxOpenConns(4)
+	db.SetMaxOpenConns(maxOpenConns)
 	s := &Store{db: db, clock: clock}
 	if err := s.migrate(ctx); err != nil {
 		_ = db.Close()
@@ -104,6 +107,31 @@ func (s *Store) migrate(ctx context.Context) error {
 
 // Close closes the database.
 func (s *Store) Close() error { return s.db.Close() }
+
+// SetQueryOnly makes every connection refuse writes (on) or accept them
+// again (off), with SQLite's query_only pragma. It exists for
+// fault-injection tests (SPEC-0013 A5: a failed write never stops the
+// panel); the panel itself never calls it.
+func (s *Store) SetQueryOnly(ctx context.Context, on bool) error {
+	conns := make([]*sql.Conn, 0, maxOpenConns)
+	defer func() {
+		for _, c := range conns {
+			_ = c.Close()
+		}
+	}()
+	// Holding every connection of the pool reaches each of them once.
+	for range maxOpenConns {
+		c, err := s.db.Conn(ctx)
+		if err != nil {
+			return err
+		}
+		conns = append(conns, c)
+		if _, err := c.ExecContext(ctx, fmt.Sprintf("PRAGMA query_only = %t", on)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
 
 func ts(t time.Time) any {
 	if t.IsZero() {

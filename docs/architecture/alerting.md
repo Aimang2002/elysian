@@ -62,6 +62,7 @@ pending ──(持续满 for 时长)──▶ firing ──(人确认)──▶ 
 | `boot_not_ready` 开机未就绪 | 最近一次开机会话结束时有服务没就绪，且其中仍有没起来的 | 会话结束时，`critical` |
 | `manager_restarted` 管理器异常重启 | 同一次开机内，上次管理器没有正常退出（`run/manager.state` 仍是 `running`） | 启动时，`warning` |
 | `disk_usage` 磁盘使用率 | `mounts`（默认 `/` 和 `$HEARTH_HOME`，同一分区只算一次）用 `statfs` 每分钟采样，超过 `warning_percent` / `critical_percent` | 90% / 95% |
+| `data_disk_low` 数据盘空间不足 | 面板数据目录（`data/`）所在磁盘的可用空间低于 1 GiB 或 5%（面板自己的磁盘守卫每分钟测一次，SPEC-0013 A5）：面板此时已停止写资源历史；低于 256 MiB 时审计也只记拒绝和失败。没有参数，阈值固定 | 立即，`critical` |
 | `access_path_degraded` 接入通道断开 | 有 `access_check` 的接入通道单元：每 30 秒探测一次（复用看门狗的 `frp_all_running` 判定），有代理不在运行（`ignore_proxies` 里的除外，例如 `samba`）或探测失败；没有 `access_check` 的：单元不在运行 | 2 分钟，`critical` |
 | `host_memory_low` 内存不足 | 可用内存（`MemAvailable`）占比低于 `warning_available_percent`；低于 `critical_available_percent` 时升为 `critical` | 10% / 5%，5 分钟 |
 | `host_cpu_saturated` CPU 持续满载 | CPU 总使用率（最近 1 分钟平均，避免一次空闲采样打断计时）高于 `percent` | 95%，10 分钟，`warning` |

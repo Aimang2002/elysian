@@ -3647,7 +3647,7 @@ components:
       properties:
         id: {type: string}
         fingerprint: {type: string, description: Rule and target; one active alert per fingerprint.}
-        rule: {type: string, description: Rule name (unit_down, unit_should_stop, unit_unhealthy, unit_flapping, unit_missing, provider_unavailable, boot_not_ready, manager_restarted, disk_usage, access_path_degraded).}
+        rule: {type: string, description: Rule name (unit_down, unit_should_stop, unit_unhealthy, unit_flapping, unit_missing, provider_unavailable, boot_not_ready, manager_restarted, disk_usage, data_disk_low, access_path_degraded, host_memory_low, host_cpu_saturated, gpu_overheat, power_on_battery).}
         unit: {type: string, description: Unit id for alerts about a unit.}
         target: {type: string, description: "Unit id, provider kind, path, boot id or `manager`."}
         severity: {$ref: "#/components/schemas/Severity"}

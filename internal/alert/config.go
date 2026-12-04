@@ -29,6 +29,9 @@ const (
 	RuleManagerRestarted    = "manager_restarted"
 	RuleDiskUsage           = "disk_usage"
 	RuleAccessPathDegraded  = "access_path_degraded"
+	// RuleDataDiskLow: the disk of the panel's data directory is below
+	// the low mark of the disk guard (SPEC-0013 A5).
+	RuleDataDiskLow = "data_disk_low"
 	// RuleBootReport is not an alert rule: routes match it to send the
 	// boot report of a boot where every unit became ready.
 	RuleBootReport = "boot_report"
@@ -63,6 +66,7 @@ func BuiltinRules(home string) []core.AlertRule {
 			Params: map[string]any{"mounts": mounts, "warning_percent": 90.0, "critical_percent": 95.0}},
 		{ID: RuleAccessPathDegraded, Severity: core.SeverityCritical, For: d(2 * time.Minute),
 			Params: map[string]any{"ignore_proxies": []any{}}},
+		{ID: RuleDataDiskLow, Severity: core.SeverityCritical, For: d(0)},
 		// SPEC-0008 3.4: the host itself.
 		{ID: RuleHostMemoryLow, Severity: core.SeverityWarning, For: d(5 * time.Minute),
 			Params: map[string]any{"warning_available_percent": 10.0, "critical_available_percent": 5.0}},

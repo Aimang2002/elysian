@@ -73,6 +73,9 @@ type Deps struct {
 	Boot BootSimulator
 	// DevMode is set only by `hearth serve --dev`.
 	DevMode bool
+	// Storage is the data disk's guard (SPEC-0013 A5; nil: always ok):
+	// at the critical level successful dry runs are not audited.
+	Storage core.StorageGuard
 	// AccessPathLevel is policy.access_path (ADR-0013, SPEC-0005 A4).
 	AccessPathLevel core.AccessPathLevel
 	// Alerts is the alerting subsystem (SPEC-0006); nil disables its routes.

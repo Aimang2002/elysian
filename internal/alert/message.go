@@ -22,6 +22,7 @@ var RuleTitles = map[string]string{
 	RuleManagerRestarted:    "管理器异常重启",
 	RuleDiskUsage:           "磁盘使用率",
 	RuleAccessPathDegraded:  "接入通道断开",
+	RuleDataDiskLow:         "数据盘空间不足",
 	RuleBootReport:          "开机报告",
 	RuleHostMemoryLow:       "内存不足",
 	RuleHostCPUSaturated:    "CPU 持续满载",

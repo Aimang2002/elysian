@@ -30,6 +30,8 @@ export function alertTarget(a: Alert, units: Record<string, UnitView | undefined
       return t('alerts.target.manager')
     case 'disk_usage':
       return t('alerts.target.disk', { path: a.target })
+    case 'data_disk_low':
+      return t('alerts.target.dataDisk', { path: a.target })
     case 'host_memory_low':
       return t('alerts.target.memory')
     case 'host_cpu_saturated':

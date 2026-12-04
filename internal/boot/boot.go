@@ -122,11 +122,14 @@ func (t *Tracker) Detect(ctx context.Context) (core.BootSession, bool, error) {
 		}
 	}
 	b := core.BootSession{ID: id, StartedAt: started, DetectedAt: now}
+	// SPEC-0013 A5: a failed write never stops the panel. Without the
+	// cleared intents the caller ignores the stored ones on a new boot;
+	// an unsaved session is detected as new again on the next start.
 	if err := t.opts.Intents.ClearIntents(ctx); err != nil {
-		return core.BootSession{}, false, err
+		t.log.Error("clear intents of the previous boot", "boot_id", id, "err", err)
 	}
 	if err := t.opts.Store.SaveBoot(ctx, b); err != nil {
-		return core.BootSession{}, false, err
+		t.log.Error("save boot session", "boot_id", id, "err", err)
 	}
 	t.opts.Bus.Publish(core.Event{Type: core.EventBootStarted, Data: map[string]any{"boot_id": id, "started_at": started}})
 	t.log.Info("new boot session", "boot_id", id, "booted_at", started)

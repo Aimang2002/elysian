@@ -359,6 +359,43 @@ func humanBytes(b uint64) string {
 	return fmt.Sprintf("%.1f %ciB", float64(b)/float64(div), "KMGTPE"[exp])
 }
 
+// --- data_disk_low ------------------------------------------------------------------
+
+// storageRule is active while the panel's own disk guard is below its low
+// mark (SPEC-0013 A5): the panel has stopped writing data it can lose.
+type storageRule struct {
+	guard core.StorageGuard
+}
+
+func (r *storageRule) Kind() string { return RuleDataDiskLow }
+
+func (r *storageRule) Evaluate(context.Context, core.AlertRule, core.Event) ([]core.AlertSignal, error) {
+	return nil, nil
+}
+
+func (r *storageRule) Resync(_ context.Context, rule core.AlertRule) []core.AlertSignal {
+	if r.guard == nil {
+		return nil
+	}
+	st := r.guard.StorageStatus()
+	if !st.Known || st.Level < core.StorageLow {
+		return []core.AlertSignal{}
+	}
+	pct := 0.0
+	if st.TotalBytes > 0 {
+		pct = float64(st.AvailableBytes) * 100 / float64(st.TotalBytes)
+	}
+	what := "面板已停止写入资源历史"
+	if st.Level >= core.StorageCritical {
+		what = "面板已停止写入资源历史，审计只记拒绝和失败"
+	}
+	return []core.AlertSignal{{Fingerprint: fingerprint(rule.ID, st.Path), RuleID: rule.ID, Target: st.Path, Active: true,
+		ReasonCode: "data_disk_" + st.Level.String(),
+		Summary:    fmt.Sprintf("数据目录 %s 所在磁盘只剩 %s（%.1f%%），%s", st.Path, humanBytes(st.AvailableBytes), pct, what),
+		ReasonParams: map[string]string{"path": st.Path, "available_bytes": fmt.Sprint(st.AvailableBytes),
+			"level": st.Level.String()}}}
+}
+
 // --- boot_not_ready ----------------------------------------------------------------
 
 // bootRule is active while the latest settled boot session left units

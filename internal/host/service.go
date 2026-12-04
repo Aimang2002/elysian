@@ -56,6 +56,9 @@ type Options struct {
 	Attribute func(ctx context.Context, pids []int) map[int]string
 	// Units returns the managed units' latest usage (GET /host/top).
 	Units func() []UnitUsage
+	// Storage is the data disk's guard (SPEC-0013 A5; nil: always ok):
+	// below its low mark the minutes are not written.
+	Storage core.StorageGuard
 	// Nvidia overrides the NVIDIA reader's timing (tests); its Path,
 	// Clock, Logger and Attribute are filled in.
 	Nvidia NvidiaOptions
@@ -275,6 +278,9 @@ func (s *Service) SampleOnce(ctx context.Context) {
 }
 
 func (s *Service) save(ctx context.Context, m minuteData) {
+	if core.StorageLevelOf(s.o.Storage) >= core.StorageLow {
+		return // the resource history is the first thing to give up on a full disk
+	}
 	data, err := m.encode()
 	if err != nil {
 		s.o.Logger.Warn("encode host minute", "err", err)

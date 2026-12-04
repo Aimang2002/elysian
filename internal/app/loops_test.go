@@ -74,7 +74,7 @@ func TestLoopsSurvivePanics(t *testing.T) {
 	}
 	defer live.Close()
 
-	want := []string{"events.recorder", "stats.sampler", "api.admission_log", "retention", "api.login_summaries",
+	want := []string{"events.recorder", "storage.guard", "stats.sampler", "api.admission_log", "retention", "api.login_summaries",
 		"host.sampler", "host.live", "jobs.approvals", "alerts", "alerts.access", "discovery",
 		"discovery.systemd", "specs.watcher", "reconciler", "reconciler.watch.process", "reconciler.watch.systemd",
 		"systemd.watch.user", "systemd.watch.system", "systemd.signals", "boot", "health", "process.rotate"}

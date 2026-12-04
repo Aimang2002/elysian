@@ -30,6 +30,7 @@ import (
 	"github.com/Aimang2002/hearth/internal/config"
 	"github.com/Aimang2002/hearth/internal/core"
 	"github.com/Aimang2002/hearth/internal/discovery"
+	"github.com/Aimang2002/hearth/internal/diskguard"
 	"github.com/Aimang2002/hearth/internal/events"
 	"github.com/Aimang2002/hearth/internal/host"
 	"github.com/Aimang2002/hearth/internal/jobs"
@@ -130,9 +131,11 @@ type App struct {
 	Auth       *auth.Service
 	Stats      *stats.Sampler
 	// Host samples the machine itself (SPEC-0008).
-	Host   *host.Service
-	Alerts *alert.Manager
-	API    *api.Server
+	Host *host.Service
+	// Storage watches the data directory's disk (SPEC-0013 A5).
+	Storage *diskguard.Guard
+	Alerts  *alert.Manager
+	API     *api.Server
 	// BootSession is the current boot; NewBoot reports whether this
 	// manager start is the first one of the boot.
 	BootSession core.BootSession
@@ -290,9 +293,13 @@ func New(ctx context.Context, cfg config.Config, opts Options) (_ *App, err erro
 	if err != nil {
 		return nil, err
 	}
-	intents, err := a.State.LoadIntents(ctx)
-	if err != nil {
-		return nil, err
+	// On a new boot every unit starts from its spec (Detect cleared the
+	// stored intents; if that write failed, they are ignored here).
+	intents := map[core.UnitID]core.Intent{}
+	if !a.NewBoot {
+		if intents, err = a.State.LoadIntents(ctx); err != nil {
+			return nil, err
+		}
 	}
 	a.Units = registry.NewUnits(registry.Options{
 		Node: cfg.Node, Providers: a.Providers, Bus: a.Bus, Intents: a.State, Clock: opts.Clock, Logger: opts.Logger,
@@ -322,6 +329,12 @@ func New(ctx context.Context, cfg config.Config, opts Options) (_ *App, err erro
 	_ = a.Jobs.RegisterObjectExecutor(core.ActionAdopt, a.Discovery.ExecAdopt)
 	_ = a.Jobs.RegisterObjectExecutor(core.ActionIgnore, a.Discovery.ExecIgnore)
 	_ = a.Jobs.RegisterObjectExecutor(core.ActionUnignore, a.Discovery.ExecUnignore)
+	statfs := diskguard.Statfs(nil)
+	if cfg.Host.StatfsFile != "" {
+		statfs = diskguard.FixtureStatfs(cfg.Host.StatfsFile)
+	}
+	a.Storage = diskguard.New(diskguard.Options{Path: filepath.Dir(cfg.DatabasePath()), Statfs: statfs, Clock: opts.Clock,
+		Logger: opts.Logger.With("component", "diskguard")})
 	a.Stats = stats.New(stats.Options{Units: a.Units, Providers: a.Providers, Clock: opts.Clock, Logger: opts.Logger,
 		Interval: cfg.Stats.Interval.D(), Keep: cfg.Stats.Keep})
 	a.Host = a.newHost()
@@ -339,7 +352,7 @@ func New(ctx context.Context, cfg config.Config, opts Options) (_ *App, err erro
 		Policy: a.Policy, Auth: a.Auth, Stats: a.Stats, Discovery: a.Discovery, Ready: a.ready, Static: webui.Handler(),
 		AccessPathLevel: a.AccessPathLevel,
 		Boot:            a.Boot, DevMode: opts.DevMode, Alerts: a.Alerts, Automation: a.Automation, Redactor: redactor,
-		Host: a.Host,
+		Host: a.Host, Storage: a.Storage,
 	})
 	if err != nil {
 		return nil, err
@@ -363,7 +376,7 @@ func (a *App) newHost() *host.Service {
 	attr := &host.Attributor{ProcRoot: hc.ProcRoot, Units: a.Units.List, Providers: a.Providers}
 	return host.New(host.Options{
 		ProcRoot: hc.ProcRoot, SysRoot: hc.SysRoot, NvidiaSMI: hc.NvidiaSMI, NetExclude: hc.NetExclude, StatfsFile: hc.StatfsFile,
-		Interval: hc.Interval.D(), Store: a.State, Bus: a.Bus, Clock: a.Clock, Logger: a.Log, Attribute: attr.Attribute,
+		Interval: hc.Interval.D(), Store: a.State, Bus: a.Bus, Clock: a.Clock, Logger: a.Log, Attribute: attr.Attribute, Storage: a.Storage,
 		Units: func() []host.UnitUsage {
 			latest := a.Stats.Latest(3 * a.Stats.Interval())
 			out := make([]host.UnitUsage, 0, len(latest))
@@ -403,6 +416,9 @@ func (a *App) newAlerts() *alert.Manager {
 	}
 	if o.Host == nil {
 		o.Host = a.Host
+	}
+	if o.Storage == nil {
+		o.Storage = a.Storage
 	}
 	if o.Providers == nil {
 		o.Providers = func() map[string]string {
@@ -444,7 +460,8 @@ func (a *App) migrateTokens(ctx context.Context) error {
 			Decision: core.EffectAllow, Result: "migrated",
 			Details: map[string]any{"token_id": t.ID, "token_name": t.Name, "scopes": t.Scopes, "template": t.Template, "permissions_version": core.PermissionsVersion}}
 		if err := a.State.AppendAudit(ctx, entry); err != nil {
-			return fmt.Errorf("audit token migration: %w", err)
+			// SPEC-0013 A5: a failed write never stops the panel.
+			a.Log.Error("audit token migration", "token", t.ID, "err", err)
 		}
 	}
 	return nil
@@ -465,7 +482,7 @@ func (a *App) migrateHostRead(ctx context.Context) error {
 			Details: map[string]any{"kind": string(g.Kind), "id": g.ID, "name": g.Name, "template": g.Template,
 				"added": string(g.Permission), "permissions_version": core.PermissionsVersion}}
 		if err := a.State.AppendAudit(ctx, entry); err != nil {
-			return fmt.Errorf("audit grant migration: %w", err)
+			a.Log.Error("audit grant migration", "id", g.ID, "err", err)
 		}
 	}
 	return nil
@@ -540,6 +557,7 @@ func (a *App) Run(ctx context.Context) error {
 			}
 		}
 	}
+	core.GoLoop(ctx, &wg, "storage.guard", a.Storage.Run)
 	core.GoLoop(ctx, &wg, "stats.sampler", a.Stats.Run)
 	core.GoLoop(ctx, &wg, "api.admission_log", a.API.RunAdmissionLog)
 	core.GoLoop(ctx, &wg, "retention", a.runRetention)

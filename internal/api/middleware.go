@@ -528,6 +528,11 @@ func (s *Server) recordAudit(r *http.Request, rt *route, status int, a *auditRec
 	if a.skip {
 		return
 	}
+	if status < 400 && a.details["dry_run"] == true && core.StorageLevelOf(s.d.Storage) >= core.StorageCritical {
+		// SPEC-0013 A5: with almost no disk left the audit keeps only
+		// refusals and failures; a successful dry run changed nothing.
+		return
+	}
 	{
 		info := infoFrom(r.Context())
 		p := info.principal
