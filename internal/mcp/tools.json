@@ -282,7 +282,7 @@
                 "type": "boolean"
               },
               "enable_boot": {
-                "description": "start only: also set spec.enabled to true (the job is then at least R2).",
+                "description": "start only: also set spec.enabled to true (the job is then at least R2). Needs units:stop as well, like the enable action (SPEC-0014).",
                 "type": "boolean"
               },
               "restore_in": {
@@ -348,7 +348,7 @@
                 "type": "boolean"
               },
               "enable_boot": {
-                "description": "start only: also set spec.enabled to true (the job is then at least R2).",
+                "description": "start only: also set spec.enabled to true (the job is then at least R2). Needs units:stop as well, like the enable action (SPEC-0014).",
                 "type": "boolean"
               },
               "restore_in": {
@@ -777,7 +777,7 @@
                 "type": "boolean"
               },
               "enable_boot": {
-                "description": "start only: also set spec.enabled to true (the job is then at least R2).",
+                "description": "start only: also set spec.enabled to true (the job is then at least R2). Needs units:stop as well, like the enable action (SPEC-0014).",
                 "type": "boolean"
               },
               "restore_in": {
@@ -843,7 +843,7 @@
                 "type": "boolean"
               },
               "enable_boot": {
-                "description": "start only: also set spec.enabled to true (the job is then at least R2).",
+                "description": "start only: also set spec.enabled to true (the job is then at least R2). Needs units:stop as well, like the enable action (SPEC-0014).",
                 "type": "boolean"
               },
               "restore_in": {
@@ -2168,7 +2168,7 @@
                 "type": "boolean"
               },
               "enable_boot": {
-                "description": "start only: also set spec.enabled to true (the job is then at least R2).",
+                "description": "start only: also set spec.enabled to true (the job is then at least R2). Needs units:stop as well, like the enable action (SPEC-0014).",
                 "type": "boolean"
               },
               "restore_in": {
@@ -2234,7 +2234,7 @@
                 "type": "boolean"
               },
               "enable_boot": {
-                "description": "start only: also set spec.enabled to true (the job is then at least R2).",
+                "description": "start only: also set spec.enabled to true (the job is then at least R2). Needs units:stop as well, like the enable action (SPEC-0014).",
                 "type": "boolean"
               },
               "restore_in": {
@@ -2300,7 +2300,7 @@
                 "type": "boolean"
               },
               "enable_boot": {
-                "description": "start only: also set spec.enabled to true (the job is then at least R2).",
+                "description": "start only: also set spec.enabled to true (the job is then at least R2). Needs units:stop as well, like the enable action (SPEC-0014).",
                 "type": "boolean"
               },
               "restore_in": {
@@ -2383,7 +2383,7 @@
     },
     {
       "name": "update_unit",
-      "description": "Replace a unit's spec\n\nReplaces the spec (name and provider must match the path). Fields the schemas mark\n`x-ops-immutable` (the provider, `docker.container`, `systemd.scope`, `systemd.unit`)\ncannot change: such a request fails with 400 invalid_argument, `details.reason`\nimmutable_field and `details.field`. Generic fields (title, group,\ntags, links, enabled, protected, auto_repair, depends_on, health) apply at once. Changes the\nprovider marks as process-affecting apply at the next start; while the old process keeps\nrunning the status shows `restart_required`. With `restart=true` the job restarts the unit\nafter saving (\"save and restart\"). `dry_run=true` returns the preflight. R3 because it can\nchange the command that runs. When the request changes an execution field (compared by\nvalue with the current definition: `process.command`, `cwd`, `env`, `env_file`,\n`runtime`, `runner`, a `cmd` health check's `command` and `cwd`) it needs `units:exec`\ntoo, which only a person holds: tokens and agents get 403 forbidden_zone\n(details.reason_code exec_human_only, details.fields listing the fields), dry runs\nincluded. Changing the title, group, restart policy or a tcp/http check needs no\n`units:exec`. Changing the command, environment or working directory is for a person in\na browser session or on the local socket.\n\nRisk R3, permission units:edit. Two steps: without plan_id this only plans (dry run) and returns plan.id; call again with plan_id to execute exactly that plan. A reason is required.",
+      "description": "Replace a unit's spec\n\nReplaces the spec (name and provider must match the path). Fields the schemas mark\n`x-ops-immutable` (the provider, `docker.container`, `systemd.scope`, `systemd.unit`)\ncannot change: such a request fails with 400 invalid_argument, `details.reason`\nimmutable_field and `details.field`. Generic fields (title, group,\ntags, links, enabled, protected, auto_repair, depends_on, health) apply at once. Changes the\nprovider marks as process-affecting apply at the next start; while the old process keeps\nrunning the status shows `restart_required`. With `restart=true` the job restarts the unit\nafter saving (\"save and restart\"), which needs `units:control` as well, like the restart\naction (SPEC-0014). `dry_run=true` returns the preflight. R3 because it can\nchange the command that runs. When the request changes an execution field (compared by\nvalue with the current definition: `process.command`, `cwd`, `env`, `env_file`,\n`runtime`, `runner`, a `cmd` health check's `command` and `cwd`) it needs `units:exec`\ntoo, which only a person holds: tokens and agents get 403 forbidden_zone\n(details.reason_code exec_human_only, details.fields listing the fields), dry runs\nincluded. Changing the title, group, restart policy or a tcp/http check needs no\n`units:exec`. Changing the command, environment or working directory is for a person in\na browser session or on the local socket.\n\nRisk R3, permission units:edit. Two steps: without plan_id this only plans (dry run) and returns plan.id; call again with plan_id to execute exactly that plan. A reason is required.",
       "method": "PUT",
       "path": "/units/{node}/{provider}/{name}",
       "permission": "units:edit",
@@ -2573,7 +2573,7 @@
           },
           "restart": {
             "default": false,
-            "description": "Restart the unit after saving if it is running.",
+            "description": "Restart the unit after saving if it is running. Needs units:control as well, like the restart action (SPEC-0014).",
             "type": "boolean"
           },
           "unit": {

@@ -261,7 +261,8 @@ export interface paths {
          *     tags, links, enabled, protected, auto_repair, depends_on, health) apply at once. Changes the
          *     provider marks as process-affecting apply at the next start; while the old process keeps
          *     running the status shows `restart_required`. With `restart=true` the job restarts the unit
-         *     after saving ("save and restart"). `dry_run=true` returns the preflight. R3 because it can
+         *     after saving ("save and restart"), which needs `units:control` as well, like the restart
+         *     action (SPEC-0014). `dry_run=true` returns the preflight. R3 because it can
          *     change the command that runs. When the request changes an execution field (compared by
          *     value with the current definition: `process.command`, `cwd`, `env`, `env_file`,
          *     `runtime`, `runner`, a `cmd` health check's `command` and `cwd`) it needs `units:exec`
@@ -1930,7 +1931,7 @@ export interface components {
             dry_run?: boolean;
             /** @description Stop of an access path unit at the confirm level: also schedule an automatic restore this long from now (for example 10m). The timer is held by the provider's own system (systemd), so it fires even if the panel is stopped. Wrong for any other action. */
             restore_in?: string;
-            /** @description start only: also set spec.enabled to true (the job is then at least R2). */
+            /** @description start only: also set spec.enabled to true (the job is then at least R2). Needs units:stop as well, like the enable action (SPEC-0014). */
             enable_boot?: boolean;
             /** @description stop only: also set spec.enabled to false. */
             disable_boot?: boolean;
@@ -3696,7 +3697,7 @@ export interface operations {
     updateUnit: {
         parameters: {
             query?: {
-                /** @description Restart the unit after saving if it is running. */
+                /** @description Restart the unit after saving if it is running. Needs units:control as well, like the restart action (SPEC-0014). */
                 restart?: boolean;
                 /** @description With restart=true on a protected unit: the unit name. */
                 confirm?: string;

@@ -122,6 +122,31 @@ func ActionPermission(a Action) Permission {
 	return PermUnitsEdit
 }
 
+// RequestPermissions are the permissions a job request needs: its
+// action's and, for a combined request, those of each part on its own
+// (SPEC-0014 2.3). start with set_enabled needs what enable needs, stop
+// with set_enabled what disable needs, an apply with restart_after what
+// restart needs. The action's own permission comes first; no repeats.
+func RequestPermissions(req JobRequest) []Permission {
+	perms := []Permission{ActionPermission(req.Action)}
+	add := func(a Action) {
+		if p := ActionPermission(a); !slices.Contains(perms, p) {
+			perms = append(perms, p)
+		}
+	}
+	if req.SetEnabled != nil {
+		if *req.SetEnabled {
+			add(ActionEnable)
+		} else {
+			add(ActionDisable)
+		}
+	}
+	if req.RestartAfter {
+		add(ActionRestart)
+	}
+	return perms
+}
+
 // Resources is the resource scope of a statement: exactly one of all, a
 // list of providers or a list of unit ids.
 type Resources struct {

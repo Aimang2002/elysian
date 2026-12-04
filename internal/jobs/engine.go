@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"log/slog"
 	"runtime/debug"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -514,14 +515,14 @@ func (e *Engine) decide(ctx context.Context, principal core.Principal, req core.
 	job := pr.job
 	job.PlanID = req.PlanID
 	planStatus := e.checkPlan(principal, req.PlanID, job.Plan.Hash)
-	decision, err := e.opts.Policy.Decide(ctx, core.PolicyRequest{Principal: principal, Action: req.Action,
-		Permission: core.ActionPermission(req.Action), Risk: pr.risk, Targets: pr.ptargets, Reason: req.Reason, DryRun: req.DryRun,
-		ClosesAccessPath: pr.closes, Source: core.SourceFrom(ctx), Plan: planStatus})
+	decision, extra, err := e.decideAll(ctx, core.PolicyRequest{Principal: principal, Action: req.Action,
+		Risk: pr.risk, Targets: pr.ptargets, Reason: req.Reason, DryRun: req.DryRun,
+		ClosesAccessPath: pr.closes, Source: core.SourceFrom(ctx), Plan: planStatus}, core.RequestPermissions(req))
 	if err != nil {
 		// Fail closed.
 		decision = core.Decision{Effect: core.EffectDeny, Reason: "policy error: " + err.Error(), Policy: e.opts.Policy.Name(), Risk: pr.risk}
 	}
-	if decision.Effect == core.EffectDeny && len(pr.added) > 0 {
+	if decision.Effect == core.EffectDeny && !extra && len(pr.added) > 0 {
 		decision = e.blameAdded(ctx, principal, req, pr.risk, pr.views, pr.added, decision)
 	}
 	job.Decision = &decision
@@ -546,6 +547,56 @@ func (e *Engine) decide(ctx context.Context, principal core.Principal, req core.
 			WithHint("these fields of an access path unit can only be changed on the machine itself")
 	}
 	return out, err
+}
+
+// decideAll asks the policy once per permission a request needs
+// (core.RequestPermissions, SPEC-0014 2.3) and combines the answers: the
+// first refusal refuses the whole request (extra reports that it was one
+// of the further permissions of a combined request); otherwise approval
+// is needed when any answer asks for it. The statements and the budget
+// charges are the union, each statement charged once per unit.
+func (e *Engine) decideAll(ctx context.Context, req core.PolicyRequest, perms []core.Permission) (core.Decision, bool, error) {
+	var out core.Decision
+	for i, perm := range perms {
+		req.Permission = perm
+		d, err := e.opts.Policy.Decide(ctx, req)
+		if err != nil {
+			return d, i > 0, err
+		}
+		if d.Effect == core.EffectDeny {
+			if i > 0 {
+				d.Reason = fmt.Sprintf("%s combined with this request also needs %s: %s", req.Action, perm, d.Reason)
+			}
+			return d, i > 0, nil
+		}
+		if i == 0 {
+			out = d
+			continue
+		}
+		if d.Effect == core.EffectRequireApproval && out.Effect != core.EffectRequireApproval {
+			out.Effect, out.Reason = d.Effect, d.Reason
+		}
+		out.Risk = max(out.Risk, d.Risk)
+		for _, st := range d.Statements {
+			if !slices.Contains(out.Statements, st) {
+				out.Statements = append(out.Statements, st)
+			}
+		}
+		slices.Sort(out.Statements)
+		for _, u := range d.Usage {
+			j := slices.IndexFunc(out.Usage, func(x core.StatementUse) bool { return x.Key == u.Key })
+			if j < 0 {
+				out.Usage = append(out.Usage, u)
+				continue
+			}
+			for _, id := range u.Units {
+				if !slices.Contains(out.Usage[j].Units, id) {
+					out.Usage[j].Units = append(out.Usage[j].Units, id)
+				}
+			}
+		}
+	}
+	return out, false, nil
 }
 
 // enqueue finishes a submission: dry runs return the plan; otherwise the

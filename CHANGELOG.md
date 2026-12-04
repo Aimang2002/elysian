@@ -7,6 +7,7 @@
 ### 安全（SPEC-0014：三处小修）
 
 - **哨兵的地址必填**（I-02）：`hearth sentinel` 不再内置默认的健康地址，`config.yaml` 没有 `url` 时（包括 `--check`）拒绝启动并说明原因；`url` 只接受 `http`/`https` 的绝对地址。样例配置改用占位地址 `https://panel.example.com/api/v1/healthz`。已经写了 `url` 的哨兵不受影响。
+- **组合请求要齐各部分的权限**（I-04）：启动并设为开机自启（`start` + `enable_boot`）除了 `units:control` 还要 `units:stop`，和单独的"设为开机自启"一样；保存定义并重启（`PUT` + `restart=true`）除了 `units:edit` 还要 `units:control`，和单独的重启一样。缺任何一个就整体拒绝（`403 policy_denied`，理由写明缺的权限）；额外的权限要求批准时，整个请求等待批准。人（管理员、操作员）和按"运维""管理员"模板建的令牌都持有这些权限，不受影响；只给了其中一个权限的自定义令牌和代理会被拒绝。
 
 ### 安全（SPEC-0013：自身加固，第三批）
 

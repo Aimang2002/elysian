@@ -233,10 +233,10 @@
 | 接口 | `x-ops-permission` | 风险 |
 |---|---|---|
 | 所有 GET（含 SSE、日志、统计、审计、任务、开机记录） | `units:read`、`logs:read`、`jobs:read`、`boots:read`、`audit:read` | R0 |
-| `POST .../actions/start`、`.../actions/restart` | `units:control` | R1 |
+| `POST .../actions/start`、`.../actions/restart` | `units:control`（`start` 带 `enable_boot` 时另需 `units:stop`） | R1 |
 | `POST .../actions/stop`、`.../actions/enable`、`.../actions/disable`、`.../actions/boot-push`、`.../actions/boot-pull` | `units:stop` | R2 |
 | `POST /actions/batch`、整组操作 | `units:control`（停止的步骤另需 `units:stop`） | R2 |
-| `POST /units`、`PUT /units/{id}`、`POST /dev/simulate-boot` | `units:edit`（碰到执行字段时另需 `units:exec`，见下） | R3 |
+| `POST /units`、`PUT /units/{id}`、`POST /dev/simulate-boot` | `units:edit`（碰到执行字段时另需 `units:exec`，见下；`PUT` 带 `restart=true` 时另需 `units:control`） | R3 |
 | `DELETE /units/{id}` | `units:delete` | R3 |
 | `PUT /groups/{name}`、`DELETE /groups/{name}` | `groups:write` | R2 |
 | `POST /discovered/...`（纳管、忽略、取消忽略，单个与批量） | `inbox:manage`（纳管出的单元带执行字段时另需 `units:exec`） | R3 |
