@@ -8,6 +8,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -52,12 +53,12 @@ func leafOf(c *tls.Certificate) (*x509.Certificate, error) {
 // describe is what the logs say about a certificate: its names and when
 // it expires (never key material).
 func describe(leaf *x509.Certificate) []any {
-	names := leaf.DNSNames
-	if len(names) == 0 && leaf.Subject.CommonName != "" {
-		names = []string{leaf.Subject.CommonName}
-	}
+	names := slices.Clone(leaf.DNSNames)
 	for _, ip := range leaf.IPAddresses {
 		names = append(names, ip.String())
+	}
+	if len(names) == 0 && leaf.Subject.CommonName != "" {
+		names = []string{leaf.Subject.CommonName}
 	}
 	return []any{"names", strings.Join(names, ","), "not_after", leaf.NotAfter.UTC().Format(time.RFC3339)}
 }
