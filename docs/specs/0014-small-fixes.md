@@ -119,3 +119,23 @@
 - 纳管不算：新服务的意图沿用对象现在的状态（`initial_intent`），不会被拉起，开机自启默认取对象自己的设置。
 - 策略解释不变，仍按单个权限或动作解释；这类请求分别解释它的各个动作。MCP 工具仍按主权限显示，说明里写明额外的权限。
 - 文档：接口说明（创建、修改、删除；随之重新生成 MCP 工具表和前端类型）、架构文档里 2.3 那一段、`CHANGELOG.md`。
+
+### 补充的验收
+
+- [x] 三处各有允许和拒绝的测试：只有 `units:edit` 的令牌新建 `enabled: true` 的服务被拒、新建不自启的照常；会被立即拉起的新服务缺 `units:control` 被拒、三个权限都有时照常；`PUT` 改 `enabled` 缺 `units:stop` 被拒且 `enabled` 不变、有时照常、不改 `enabled` 照常；打开自动修复让停着的服务被拉起缺 `units:control` 被拒、有时照常；删除运行中的服务只有 `units:delete` 被拒且没有停止，`units:stop` 要批准时等待批准，有 `units:stop` 时照常，删除已停止的服务只要 `units:delete`。
+- [x] `make check TESTFLAGS="-race -count=1"` 依次运行三次都通过。
+
+**补充的验收记录**（实现者：Claude 子代理，2026-12-05；上线由架构师安排）：
+
+| 项 | 验收 |
+|---|---|
+| 三处副作用 | `jobs.TestSideEffectsNeedTheirPermissions`（上面每一条，拒绝的理由都写明缺的权限）；`core.TestRequestPermissions` 加了效果带来的权限。原有的 `api.TestCombinedRequestsNeedEveryPart`、审批的测试不变 |
+
+- 实现：引擎在计划时按服务当时的状态算出请求还有哪些动作的效果（`sideEffects`），`core.RequestPermissions` 把这些动作的权限加进去；提交时和批准时都用它。拒绝理由沿用 2.3 的格式（"`unit.delete combined with this request also needs units:stop: …`"）。
+- 查过的其它同类，没有改，留给所有者决定：
+  - 停止带 `restore_in`（接入通道的停止）会在到时后由 systemd 计时器重新启动，只要 `units:stop`（另有 `access_path:close`）；这是关掉接入通道时的保险，加 `units:control` 反而可能让人不用它。
+  - 纳管时把 `enabled` 改成和对象自己的设置不同，等于设或取消开机自启，只要 `inbox:manage` 和 `units:edit`。
+  - `PUT` 把 `health.on_unhealthy` 改成 `restart`：对一个已经不健康的运行中服务，调和器随后会重启它，只要 `units:edit`。
+  - `POST /dev/simulate-boot` 只要 `units:edit`，以系统主体停止并启动全部服务；只在 `--dev` 实例上可用。
+  - 告警处置手册启用后由系统主体执行动作，按 `alerts:rules` 授权；这是事先授权的自动化，不是同一类。
+- 上线：不需要配置改动和数据迁移。人和"运维""管理员"模板不受影响。"AI 运维"模板里 `units:edit`、`units:delete`、`units:stop` 在同一条要审批的语句里，所以改开机自启和删除运行中的服务看起来没有变化；新建会被立即拉起的服务时，除了照旧等审批，还要占用 `units:control` 那条语句的预算（每小时 10 次）和冷却（同一服务 10 分钟）。只给了部分权限的自定义令牌和代理会被拒（403），可以拆开做或补上权限。
