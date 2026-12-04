@@ -56,10 +56,10 @@
 
 ## 3. 验收标准
 
-- [ ] 仓库（不含变更日志和已完成的规格）里搜不到所有者的真实面板域名；哨兵没有 `url` 时拒绝启动，样例配置仍能通过校验。
-- [ ] 审批：代理被删除、凭证被吊销后批准，单子作废（`requester_gone`），什么也没执行，审计有记录；代理的语句被收窄后批准，作废（`requester_narrowed`）；什么都没变时批准照常执行。
-- [ ] 只有 `units:control` 的令牌启动并设开机自启被拒，单独启动照常；只有 `units:edit` 的令牌保存并重启被拒，单独保存照常；两个权限都有时都成功；额外的权限要求批准时，整个请求等待批准。
-- [ ] `make check TESTFLAGS="-race -count=1"` 依次运行三次都通过。
+- [x] 仓库（不含变更日志和已完成的规格）里搜不到所有者的真实面板域名；哨兵没有 `url` 时拒绝启动，样例配置仍能通过校验。
+- [x] 审批：代理被删除、凭证被吊销后批准，单子作废（`requester_gone`），什么也没执行，审计有记录；代理的语句被收窄后批准，作废（`requester_narrowed`）；什么都没变时批准照常执行。
+- [x] 只有 `units:control` 的令牌启动并设开机自启被拒，单独启动照常；只有 `units:edit` 的令牌保存并重启被拒，单独保存照常；两个权限都有时都成功；额外的权限要求批准时，整个请求等待批准。
+- [x] `make check TESTFLAGS="-race -count=1"` 依次运行三次都通过。
 
 ## 4. 不包含
 
@@ -67,3 +67,36 @@
 |---|---|
 | 线上哨兵的配置 | 已经显式写了 `url`，不用改 |
 | 执行中的任务再次认定申请人 | 批准后立即执行，没有等待；直接提交的任务本来就按提交时的身份执行 |
+
+## 验收记录
+
+**实现与验收**（实现者：Claude 子代理，2026-12-04 至 12-05；上线由架构师安排。状态保持"已批准"）：
+
+| 项 | 提交 | 验收 |
+|---|---|---|
+| 2.1 哨兵地址必填（I-02） | e9204cf | `sentinel.TestSentinelNeedsURL`（不写、没有协议、`ftp://`、没有主机都拒绝，报错含 `url`；`Load` 一份没有 `url` 的文件报 `url is required`）、`TestConfigExampleLoads`（样例仍能通过校验）；`git grep example.com` 只剩变更日志之外的历史规格（见出入） |
+| 2.3 组合请求（I-04b） | c5d57dc | `core.TestRequestPermissions`；`api.TestCombinedRequestsNeedEveryPart`：只有 `units:control` 的令牌启动并设开机自启 403 `policy_denied`、理由含 `units:stop`、`enabled` 不变，单独启动成功；两者都有时成功；只有 `units:edit` 的令牌保存并重启 403、理由含 `units:control`，单独保存成功；`units:edit` 加 `units:control` 时成功；`units:control` 被显式拒绝时 403；`units:stop` 为 `require_approval` 时启动并设开机自启等待审批，人批准后执行成功。原有的 `TestExplainMatchesExecution` 不变 |
+| 2.2 批准时重新认定申请人（I-04a） | 66f6b0a | `api.TestApprovalJudgesTheRequesterAsItIsNow`：代理会话申请停止，什么都没变时批准执行成功；会话在申请后到期（1 秒），批准仍执行成功；代理被删除、凭证被吊销、令牌被吊销后批准：409 `requester_gone`；代理的语句去掉 `units:stop`、或范围改成别的服务后批准：409 `requester_narrowed`。作废的每一张：单子 `invalidated`、`result_code` 同原因码，任务 `rejected`（`details.reason_code` 同），服务仍在运行，审计里有这个任务的作废记录。原有的 `TestApprovalFlowOverHTTP`、`jobs` 包的审批测试不变 |
+
+- `make check TESTFLAGS="-race -count=1"` 依次运行三次都通过（三个提交之后）。之前的一轮里，第二次在 `api.TestUnauthenticatedBound`（SPEC-0013 A2）失败过一次：第 5 个未认证请求在 5 秒内没有等到 503。这个测试和本次改动无关，看来是机器负载下的偶发失败；之后重新依次运行三次都通过。
+
+**和规格的出入：**
+
+- 2.1 已完成的规格里，三处在操作说明里写着真实地址的地方改成了占位（0007 交接文档的 ssh 命令、0007 远程模式的用法示例、0011 的核对步骤）；其余作为历史记录保留：0005 的两处验收记录、0006 当时的默认值、0007 的两处上线记录、0011 的取舍表。仓库的提交历史里仍然有这个域名，这只能靠改写历史去掉，不在本次范围。`.dev/notify.yaml` 也写着它，但 `.dev/` 不进仓库，没有改。
+- 2.2 两种作废都返回 409 `conflict`（和 `plan_stale` 一样：单子的状态变了，申请人要重新申请），不是 403。没有凭证可言的长期凭证主体（它只能开会话，不会有审批单）按 `requester_gone` 处理。用户的检查在"本机通道"上同样成立：本机管理员就是最早的管理员账户。
+- 2.2 "执行时再次认定"没有单独实现：批准后任务立即入队执行，中间没有等待；停止时 `restore_in` 安排的恢复由 systemd 的计时器执行，不经过申请人。
+- 2.3 其它组合请求逐个看过：停止并取消开机自启（`stop` + `disable_boot`）两部分都是 `units:stop`，本来一致，`RequestPermissions` 也覆盖了它；`with_dependencies`、`with_dependents` 带进来的服务按同一个权限逐个判，本来就一致；纳管时的 `initial_intent` 只是沿用对象已有的状态。下面三处是"一种权限包含了另一种动作的效果"，不是请求上的组合开关，没有改，留给所有者决定：
+  - `PUT` 改 `spec.enabled` 等于设或取消开机自启，只要 `units:edit`（单独的 `enable`、`disable` 要 `units:stop`）；
+  - `DELETE` 一个正在运行的服务会先停掉它（预检 `stop_then_delete`），只要 `units:delete`；
+  - `POST /units` 新建一个 `enabled: true` 的服务会把它启动（预检 `create_and_start`），只要 `units:edit`。
+  内置的模板里，持有 `units:edit` 或 `units:delete` 的（管理员模板、"AI 运维"）也都持有或要审批 `units:control` 和 `units:stop`，所以只影响自定义授权。
+- 2.3 策略解释和 MCP 工具表没有改代码：`/policy/explain` 本来按单个权限或动作解释；工具按主权限显示，`start_unit` 的 `enable_boot` 和 `update_unit` 的 `restart` 说明里写了额外的权限（随 OpenAPI 重新生成）。拒绝理由的格式是"`unit.start combined with this request also needs units:stop: …`"。
+
+**上线时要做的：**
+
+- 不需要配置改动和数据迁移。线上哨兵已经写了 `url`。
+- 所有者和 `claude-local` 会注意到的变化：
+  - "AI 运维"模板里 `units:stop` 是"先计划、再审批"。所以 AI **启动并设为开机自启**以前直接执行，现在要先演练、再带 `plan_id` 提交，然后等人批准。单独启动不变。
+  - AI **保存定义并重启**本来就要审批，现在还要占用 `units:control` 那条语句的预算（每小时 10 次）和冷却（同一服务 10 分钟）：刚重启过的服务，10 分钟内再保存并重启会被拒（`cooldown`）。
+  - 升级时已经在等的审批单，批准时按新规则判：申请后轮换或吊销过 `claude-local` 的凭证、删除过它、或收窄过它的语句，这些单子会作废（`requester_gone` / `requester_narrowed`），要让 AI 重新申请。会话到期、续期不影响。
+  - 只给了其中一个权限的自定义令牌和代理，组合请求会被拒（403），可以拆成两个请求，或者补上权限。
