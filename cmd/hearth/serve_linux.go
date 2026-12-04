@@ -38,6 +38,7 @@ func serve(args []string, stderr io.Writer) int {
 	_ = level.UnmarshalText([]byte(cfg.LogLevel))
 	logger := slog.New(slog.NewTextHandler(stderr, &slog.HandlerOptions{Level: level}))
 	logger.Info("starting hearth", "version", version.Version, "home", cfg.Home, "pid", os.Getpid())
+	app.SetMemoryLimit(cfg, os.Getenv, logger)
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()

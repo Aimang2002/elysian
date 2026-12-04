@@ -35,6 +35,9 @@ func TestDefaults(t *testing.T) {
 	if c.HTTP.Limits != want || c.HTTP.ReadHeaderTimeout.D() != 5*time.Second {
 		t.Fatalf("limits %+v, want %+v", c.HTTP.Limits, want)
 	}
+	if c.MemoryLimitMiB != 256 {
+		t.Fatalf("memory limit %d MiB, want 256", c.MemoryLimitMiB)
+	}
 }
 
 func TestFileAndEnvOverrides(t *testing.T) {
@@ -90,6 +93,7 @@ func TestInvalid(t *testing.T) {
 		"negative login cpus": "http: {limits: {login_concurrency: -1}}\n",
 		"zero per address":    "http: {limits: {unauthenticated_per_address: 0}}\n",
 		"zero unauth read":    "http: {limits: {unauthenticated_read_timeout: 0s}}\n",
+		"tiny memory limit":   "memory_limit_mib: 32\n",
 	}
 	for name, content := range cases {
 		home := t.TempDir()

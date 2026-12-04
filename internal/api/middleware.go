@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/Aimang2002/hearth/internal/auth"
+	"github.com/Aimang2002/hearth/internal/bounded"
 	"github.com/Aimang2002/hearth/internal/core"
 )
 
@@ -596,9 +597,15 @@ type rateLimiter struct {
 	burst float64
 	clock core.Clock
 
-	mu      sync.Mutex
-	buckets map[string]*bucket
+	mu sync.Mutex
+	// buckets are per principal or client address, bounded (SPEC-0013
+	// A4): beyond maxRateBuckets the least recently used is dropped (it
+	// starts full again when that key comes back).
+	buckets *bounded.Map[string, *bucket]
 }
+
+// maxRateBuckets bounds the general rate limiter's table.
+const maxRateBuckets = 10000
 
 type bucket struct {
 	tokens float64
@@ -606,24 +613,19 @@ type bucket struct {
 }
 
 func newRateLimiter(rate float64, burst int, clock core.Clock) *rateLimiter {
-	return &rateLimiter{rate: rate, burst: float64(burst), clock: clock, buckets: map[string]*bucket{}}
+	return &rateLimiter{rate: rate, burst: float64(burst), clock: clock, buckets: bounded.New[string, *bucket](maxRateBuckets)}
 }
 
 func (l *rateLimiter) allow(key string) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	now := l.clock.Now()
-	if len(l.buckets) > 10000 {
-		for k, b := range l.buckets {
-			if now.Sub(b.last) > time.Minute {
-				delete(l.buckets, k)
-			}
-		}
-	}
-	b, ok := l.buckets[key]
-	if !ok {
+	b, ok := l.buckets.Get(key)
+	if ok {
+		l.buckets.Touch(key)
+	} else {
 		b = &bucket{tokens: l.burst, last: now}
-		l.buckets[key] = b
+		l.buckets.Put(key, b)
 	}
 	b.tokens += now.Sub(b.last).Seconds() * l.rate
 	if b.tokens > l.burst {
@@ -635,6 +637,20 @@ func (l *rateLimiter) allow(key string) bool {
 	}
 	b.tokens--
 	return true
+}
+
+// size is the number of keys on record; takeEvicted how many the bound
+// dropped since the last call.
+func (l *rateLimiter) size() int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.buckets.Len()
+}
+
+func (l *rateLimiter) takeEvicted() int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.buckets.TakeEvicted()
 }
 
 // bodyError is the answer to a request body that could not be read: too

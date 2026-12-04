@@ -64,7 +64,15 @@ type Config struct {
 	// Retention bounds how long events and audit records are kept
 	// (SPEC-0012 3.3).
 	Retention RetentionConfig `yaml:"retention"`
+	// MemoryLimitMiB is the Go runtime's soft memory limit in MiB
+	// (SPEC-0013 A4; default 256, at least 64). Near it the garbage
+	// collector works harder instead of letting the heap grow; it is not
+	// a hard cap. An explicit GOMEMLIMIT environment variable wins.
+	MemoryLimitMiB int `yaml:"memory_limit_mib"`
 }
+
+// DefaultMemoryLimitMiB is the default soft memory limit.
+const DefaultMemoryLimitMiB = 256
 
 // RetentionConfig is how long the events and audit tables keep their
 // rows; older rows are deleted every hour.
@@ -366,8 +374,9 @@ func Default(home string) Config {
 		Stats:  StatsConfig{Interval: core.Duration(10 * time.Second), Keep: 360},
 		Approvals: ApprovalsConfig{Expiry: core.Duration(core.DefaultApprovalExpiry),
 			NightExpiry: core.Duration(core.DefaultNightApprovalExpiry)},
-		Host:      HostConfig{Interval: core.Duration(5 * time.Second)},
-		Retention: RetentionConfig{Events: Period(90 * 24 * time.Hour), Audit: Period(400 * 24 * time.Hour)},
+		Host:           HostConfig{Interval: core.Duration(5 * time.Second)},
+		Retention:      RetentionConfig{Events: Period(90 * 24 * time.Hour), Audit: Period(400 * 24 * time.Hour)},
+		MemoryLimitMiB: DefaultMemoryLimitMiB,
 	}
 }
 
@@ -577,6 +586,9 @@ func (c Config) Validate() error {
 	}
 	if c.Retention.Audit.D() < MinAuditRetention {
 		v.Add("retention.audit", "must be at least 30d")
+	}
+	if c.MemoryLimitMiB < 64 {
+		v.Add("memory_limit_mib", "must be at least 64")
 	}
 	for name, d := range map[string]time.Duration{"approvals.expiry": c.Approvals.Expiry.D(), "approvals.night_expiry": c.Approvals.NightExpiry.D()} {
 		if d < core.MinApprovalExpiry || d > core.MaxApprovalExpiry {

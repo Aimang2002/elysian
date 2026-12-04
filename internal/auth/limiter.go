@@ -4,6 +4,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Aimang2002/hearth/internal/bounded"
 	"github.com/Aimang2002/hearth/internal/core"
 )
 
@@ -17,8 +18,11 @@ type Limiter struct {
 	window    time.Duration
 	lockFor   time.Duration
 
-	mu      sync.Mutex
-	entries map[string]*limitEntry
+	mu sync.Mutex
+	// entries are bounded (maxLimitEntries, SPEC-0013 A4): beyond it the
+	// least recently used source is forgotten (its attempts counted
+	// during a lock go to the summaries first).
+	entries *bounded.Map[string, *limitEntry]
 	// done are the summaries of locks that ended (or whose source logged
 	// in) and that nobody took yet.
 	done []LockSummary
@@ -45,19 +49,23 @@ type LockSummary struct {
 }
 
 // maxSummaries bounds the summaries kept between two TakeSummaries; the
-// oldest are dropped beyond it.
-const maxSummaries = 10000
+// oldest are dropped beyond it. maxLimitEntries bounds the sources with
+// failures on record.
+const (
+	maxSummaries    = 10000
+	maxLimitEntries = 10000
+)
 
 // NewLimiter creates a limiter (threshold 5, lock 5 minutes per the spec).
 func NewLimiter(clock core.Clock, threshold int, window, lockFor time.Duration) *Limiter {
-	return &Limiter{clock: clock, threshold: threshold, window: window, lockFor: lockFor, entries: map[string]*limitEntry{}}
+	return &Limiter{clock: clock, threshold: threshold, window: window, lockFor: lockFor, entries: bounded.New[string, *limitEntry](maxLimitEntries)}
 }
 
 // Locked reports whether source is locked and until when.
 func (l *Limiter) Locked(source string) (time.Time, bool) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	e, ok := l.entries[source]
+	e, ok := l.entries.Get(source)
 	now := l.clock.Now()
 	if !ok || !now.Before(e.lockedUntil) {
 		return time.Time{}, false
@@ -71,7 +79,7 @@ func (l *Limiter) Locked(source string) (time.Time, bool) {
 func (l *Limiter) Suppress(source, name string) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	e, ok := l.entries[source]
+	e, ok := l.entries.Get(source)
 	if !ok || !l.clock.Now().Before(e.lockedUntil) {
 		return false
 	}
@@ -85,14 +93,15 @@ func (l *Limiter) Fail(source string) (time.Time, bool) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	now := l.clock.Now()
-	l.pruneLocked(now)
-	e, ok := l.entries[source]
+	e, ok := l.entries.Get(source)
 	if !ok || now.Sub(e.first) > l.window || (!e.lockedUntil.IsZero() && !now.Before(e.lockedUntil)) {
 		if ok {
 			l.retire(source, e)
 		}
 		e = &limitEntry{first: now}
-		l.entries[source] = e
+	}
+	if k, old, dropped := l.entries.Put(source, e); dropped {
+		l.retire(k, old)
 	}
 	e.fails++
 	if e.fails >= l.threshold {
@@ -107,10 +116,10 @@ func (l *Limiter) Fail(source string) (time.Time, bool) {
 func (l *Limiter) Reset(source string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if e, ok := l.entries[source]; ok {
+	if e, ok := l.entries.Get(source); ok {
 		l.retire(source, e)
 	}
-	delete(l.entries, source)
+	l.entries.Delete(source)
 }
 
 // TakeSummaries returns the summaries of the locks that are over (ended,
@@ -119,11 +128,12 @@ func (l *Limiter) TakeSummaries() []LockSummary {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	now := l.clock.Now()
-	for src, e := range l.entries {
+	l.entries.Range(func(src string, e *limitEntry) bool {
 		if e.suppressed > 0 && !now.Before(e.lockedUntil) {
 			l.retire(src, e)
 		}
-	}
+		return true
+	})
 	out := l.done
 	l.done = nil
 	return out
@@ -141,14 +151,17 @@ func (l *Limiter) retire(source string, e *limitEntry) {
 	e.suppressed, e.name = 0, ""
 }
 
-func (l *Limiter) pruneLocked(now time.Time) {
-	if len(l.entries) < 10000 {
-		return
-	}
-	for k, e := range l.entries {
-		if now.Sub(e.first) > l.window && !now.Before(e.lockedUntil) {
-			l.retire(k, e)
-			delete(l.entries, k)
-		}
-	}
+// size is the number of sources on record.
+func (l *Limiter) size() int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.entries.Len()
+}
+
+// takeEvicted returns how many sources the bound dropped since the last
+// call.
+func (l *Limiter) takeEvicted() int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.entries.TakeEvicted()
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/Aimang2002/hearth/internal/auth"
 	"github.com/Aimang2002/hearth/internal/core"
 )
 
@@ -33,7 +34,8 @@ func (s *Server) FlushLoginSummaries(ctx context.Context) {
 
 // RunLoginSummaries calls FlushLoginSummaries every 30 seconds until ctx
 // is done, and once more at the end. Each time it also logs, as one
-// warning, how many attempts the login limits refused (SPEC-0013 A1).
+// warning, how many attempts the login limits refused (SPEC-0013 A1), and
+// one warning per in-memory table that dropped entries at its bound (A4).
 func (s *Server) RunLoginSummaries(ctx context.Context) {
 	t := s.d.Clock.NewTicker(loginSummaryEvery)
 	defer t.Stop()
@@ -42,10 +44,12 @@ func (s *Server) RunLoginSummaries(ctx context.Context) {
 		case <-ctx.Done():
 			s.FlushLoginSummaries(context.WithoutCancel(ctx))
 			s.logLoginRefusals()
+			s.logEvictions()
 			return
 		case <-t.C():
 			s.FlushLoginSummaries(ctx)
 			s.logLoginRefusals()
+			s.logEvictions()
 		}
 	}
 }
@@ -55,5 +59,18 @@ func (s *Server) RunLoginSummaries(ctx context.Context) {
 func (s *Server) logLoginRefusals() {
 	if n := s.d.Auth.TakeLoginRefusals(); n > 0 {
 		s.log.Warn("login attempts refused by the login limits", "count", n)
+	}
+}
+
+// logEvictions logs one warning per in-memory table (the login tables and
+// the general rate limiter) that dropped entries at its bound since the
+// last call.
+func (s *Server) logEvictions() {
+	evs := s.d.Auth.TakeEvictions()
+	if n := s.limiter.takeEvicted(); n > 0 {
+		evs = append(evs, auth.TableEviction{Table: "rate_limit", Dropped: n, Limit: maxRateBuckets})
+	}
+	for _, e := range evs {
+		s.log.Warn("in-memory table full: least recently used entries dropped", "table", e.Table, "dropped", e.Dropped, "limit", e.Limit)
 	}
 }

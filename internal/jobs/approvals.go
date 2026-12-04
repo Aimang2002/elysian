@@ -70,19 +70,38 @@ func (e *Engine) planHash(pr *prepared) string {
 
 // rememberPlan gives a dry run's plan an id its principal can execute
 // within PlanTTL.
+//
+// The table is bounded (maxPlans, SPEC-0013 A4): expired plans go first
+// (they are the oldest, every plan lives PlanTTL); beyond the bound the
+// oldest live plan is dropped and its id answers "expired". One warning
+// per minute counts the dropped plans.
 func (e *Engine) rememberPlan(p core.Principal, hash string) string {
 	now := e.opts.Clock.Now()
 	id := "plan_" + randomHex(10)
 	e.mu.Lock()
-	defer e.mu.Unlock()
-	for k, r := range e.plans {
-		if !r.expires.After(now) {
-			delete(e.plans, k)
+	for {
+		k, r, ok := e.plans.Oldest()
+		if !ok || r.expires.After(now) {
+			break
+		}
+		e.plans.Delete(k)
+	}
+	e.plans.Put(id, planRecord{principal: p.String(), hash: hash, expires: now.Add(core.PlanTTL)})
+	dropped := 0
+	if now.Sub(e.plansWarned) >= time.Minute {
+		if dropped = e.plans.TakeEvicted(); dropped > 0 {
+			e.plansWarned = now
 		}
 	}
-	e.plans[id] = planRecord{principal: p.String(), hash: hash, expires: now.Add(core.PlanTTL)}
+	e.mu.Unlock()
+	if dropped > 0 {
+		e.log.Warn("in-memory table full: least recently used entries dropped", "table", "plans", "dropped", dropped, "limit", maxPlans)
+	}
 	return id
 }
+
+// maxPlans bounds the dry runs' plan ids kept in memory.
+const maxPlans = 10000
 
 // checkPlan judges a request's plan_id against the plan it would run now.
 func (e *Engine) checkPlan(p core.Principal, id, hash string) core.PlanStatus {
@@ -91,7 +110,7 @@ func (e *Engine) checkPlan(p core.Principal, id, hash string) core.PlanStatus {
 	}
 	now := e.opts.Clock.Now()
 	e.mu.Lock()
-	r, ok := e.plans[id]
+	r, ok := e.plans.Get(id)
 	e.mu.Unlock()
 	switch {
 	case !ok || !r.expires.After(now) || r.principal != p.String():

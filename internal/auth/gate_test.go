@@ -192,3 +192,47 @@ func TestLoginGateBounded(t *testing.T) {
 		t.Fatalf("tables %d sources, %d known", n, k)
 	}
 }
+
+// TestLoginTablesBounded100k (SPEC-0013 A4): 100 000 different addresses
+// trying to log in and failing keep every login table at its bound, drop
+// the least recently used entries, and report the drops for one warning
+// per table.
+func TestLoginTablesBounded100k(t *testing.T) {
+	clk := &testClock{now: time.Now()}
+	s := &Service{gate: newLoginGate(clk, LoginLimits{GlobalRate: 1e9, Concurrency: 4}),
+		limiter: NewLimiter(clk, 5, 15*time.Minute, 5*time.Minute)}
+	for i := range 100_000 {
+		src := fmt.Sprintf("10.%d.%d.%d", i>>16&255, i>>8&255, i&255)
+		if done, err := s.gate.enter(src); err == nil {
+			done()
+		}
+		s.limiter.Fail(src)
+		if i%7 == 0 {
+			s.gate.succeeded(src)
+		}
+		clk.Advance(time.Millisecond)
+	}
+	if n, k := s.gate.size(); n != maxSourceBuckets || k != maxKnownSources {
+		t.Fatalf("gate tables %d sources, %d known", n, k)
+	}
+	if n := s.limiter.size(); n != maxLimitEntries {
+		t.Fatalf("limiter table %d", n)
+	}
+	got := map[string]int{}
+	for _, e := range s.TakeEvictions() {
+		got[e.Table] = e.Dropped
+	}
+	if got["login_rate_sources"] != 100_000-maxSourceBuckets || got["login_failures"] != 100_000-maxLimitEntries ||
+		got["login_known_sources"] != 100_000/7+1-maxKnownSources {
+		t.Fatalf("evictions %v", got)
+	}
+	if len(s.TakeEvictions()) != 0 {
+		t.Fatal("evictions reported twice")
+	}
+	// The most recent sources are still on record: a recent offender is
+	// still counted, the owner's address is still known.
+	last := fmt.Sprintf("10.%d.%d.%d", 99_999>>16&255, 99_999>>8&255, 99_999&255)
+	if _, ok := s.limiter.entries.Get(last); !ok || !s.gate.isKnown(fmt.Sprintf("10.%d.%d.%d", 99_995>>16&255, 99_995>>8&255, 99_995&255)) {
+		t.Fatal("recent entries were dropped")
+	}
+}

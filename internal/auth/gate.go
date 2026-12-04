@@ -5,6 +5,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Aimang2002/hearth/internal/bounded"
 	"github.com/Aimang2002/hearth/internal/core"
 )
 
@@ -46,7 +47,10 @@ func (l LoginLimits) withDefaults() LoginLimits {
 }
 
 // Bounds of the gate's tables: per-source buckets and the sources that
-// logged in successfully.
+// logged in successfully (SPEC-0013 A4). Beyond them the least recently
+// used entry is dropped: a dropped bucket starts full again (at most one
+// more burst for an address that was idle the longest), a dropped known
+// source counts against the global rate again.
 const (
 	maxSourceBuckets = 10000
 	maxKnownSources  = 1024
@@ -61,9 +65,9 @@ type loginGate struct {
 	sem   chan struct{}
 
 	mu      sync.Mutex
-	sources map[string]*tokenBucket
+	sources *bounded.Map[string, *tokenBucket]
 	global  tokenBucket
-	known   map[string]time.Time
+	known   *bounded.Map[string, time.Time]
 	refused int
 }
 
@@ -89,7 +93,7 @@ func (b *tokenBucket) take(now time.Time, rate float64, burst int) bool {
 func newLoginGate(clock core.Clock, lim LoginLimits) *loginGate {
 	lim = lim.withDefaults()
 	return &loginGate{clock: clock, lim: lim, sem: make(chan struct{}, lim.Concurrency),
-		sources: map[string]*tokenBucket{}, known: map[string]time.Time{}}
+		sources: bounded.New[string, *tokenBucket](maxSourceBuckets), known: bounded.New[string, time.Time](maxKnownSources)}
 }
 
 // enter admits one password check from source. It returns the function
@@ -97,11 +101,12 @@ func newLoginGate(clock core.Clock, lim LoginLimits) *loginGate {
 func (g *loginGate) enter(source string) (func(), error) {
 	g.mu.Lock()
 	now := g.clock.Now()
-	b, ok := g.sources[source]
-	if !ok {
-		g.makeRoom(now)
+	b, ok := g.sources.Get(source)
+	if ok {
+		g.sources.Touch(source)
+	} else {
 		b = &tokenBucket{}
-		g.sources[source] = b
+		g.sources.Put(source, b)
 	}
 	if !b.take(now, g.lim.Rate, g.lim.Burst) {
 		g.refused++
@@ -109,7 +114,7 @@ func (g *loginGate) enter(source string) (func(), error) {
 		g.mu.Unlock()
 		return nil, limitedError("too many login attempts from this address", wait)
 	}
-	if _, known := g.known[source]; !known && !g.global.take(now, g.lim.GlobalRate, max(1, int(g.lim.GlobalRate))) {
+	if _, known := g.known.Get(source); !known && !g.global.take(now, g.lim.GlobalRate, max(1, int(g.lim.GlobalRate))) {
 		g.refused++
 		g.mu.Unlock()
 		return nil, limitedError("too many login attempts on this panel right now", 1)
@@ -126,43 +131,12 @@ func (g *loginGate) enter(source string) (func(), error) {
 	}
 }
 
-// makeRoom keeps the per-source table under its bound: buckets that have
-// refilled completely carry no state and go first; then any. Callers hold
-// mu.
-func (g *loginGate) makeRoom(now time.Time) {
-	if len(g.sources) < maxSourceBuckets {
-		return
-	}
-	full := time.Duration(float64(g.lim.Burst) / g.lim.Rate * float64(time.Second))
-	for k, b := range g.sources {
-		if now.Sub(b.last) >= full {
-			delete(g.sources, k)
-		}
-	}
-	for k := range g.sources {
-		if len(g.sources) < maxSourceBuckets {
-			break
-		}
-		delete(g.sources, k)
-	}
-}
-
 // succeeded remembers source as one that logged in successfully: its
 // checks are no longer counted against the global rate.
 func (g *loginGate) succeeded(source string) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	now := g.clock.Now()
-	if _, ok := g.known[source]; !ok && len(g.known) >= maxKnownSources {
-		oldest, at := "", now
-		for k, t := range g.known {
-			if !t.After(at) {
-				oldest, at = k, t
-			}
-		}
-		delete(g.known, oldest)
-	}
-	g.known[source] = now
+	g.known.Put(source, g.clock.Now())
 }
 
 // isKnown reports whether source logged in successfully before (and is
@@ -170,7 +144,7 @@ func (g *loginGate) succeeded(source string) {
 func (g *loginGate) isKnown(source string) bool {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	_, ok := g.known[source]
+	_, ok := g.known.Get(source)
 	return ok
 }
 
@@ -186,7 +160,15 @@ func (g *loginGate) takeRefused() int {
 func (g *loginGate) size() (sources, known int) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	return len(g.sources), len(g.known)
+	return g.sources.Len(), g.known.Len()
+}
+
+// takeEvicted returns how many entries each table's bound dropped since
+// the last call.
+func (g *loginGate) takeEvicted() (sources, known int) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.sources.TakeEvicted(), g.known.TakeEvicted()
 }
 
 func limitedError(msg string, waitSeconds float64) *core.Error {

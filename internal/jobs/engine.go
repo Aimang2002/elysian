@@ -19,6 +19,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Aimang2002/hearth/internal/bounded"
 	"github.com/Aimang2002/hearth/internal/core"
 	"github.com/Aimang2002/hearth/internal/events"
 	"github.com/Aimang2002/hearth/internal/registry"
@@ -97,8 +98,10 @@ type Engine struct {
 	objects   map[core.Action]ObjectStepFunc
 	closed    bool
 	// plans are the dry runs' plan ids (require_plan), in memory: they
-	// live PlanTTL.
-	plans map[string]planRecord
+	// live PlanTTL, at most maxPlans of them (SPEC-0013 A4).
+	plans *bounded.Map[string, planRecord]
+	// plansWarned is when a full plan table was last logged.
+	plansWarned time.Time
 	// deciding serializes approval decisions.
 	deciding sync.Mutex
 }
@@ -138,7 +141,7 @@ func New(opts Options) *Engine {
 	ctx, cancel := context.WithCancel(context.Background())
 	e := &Engine{opts: opts, log: opts.Logger.With("component", "jobs"), ctx: ctx, cancel: cancel,
 		active: map[core.UnitID]string{}, executors: map[core.Action]StepFunc{}, objects: map[core.Action]ObjectStepFunc{},
-		plans: map[string]planRecord{}}
+		plans: bounded.New[string, planRecord](maxPlans)}
 	e.executors[core.ActionStart] = e.execStart
 	e.executors[core.ActionStop] = e.execStop
 	e.executors[core.ActionRestart] = e.execRestart

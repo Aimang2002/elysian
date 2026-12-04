@@ -210,6 +210,30 @@ func (s *Service) KnownSource(source string) bool { return s.gate.isKnown(source
 // refused since the last call (logged as one line, not one per attempt).
 func (s *Service) TakeLoginRefusals() int { return s.gate.takeRefused() }
 
+// TableEviction is how many entries one in-memory table dropped at its
+// bound (SPEC-0013 A4).
+type TableEviction struct {
+	Table   string
+	Dropped int
+	Limit   int
+}
+
+// TakeEvictions returns, for each of the login tables (per-source rate
+// buckets, sources that logged in, sources with failures), how many
+// entries its bound dropped since the last call; tables that dropped none
+// are left out. The caller logs them as one warning per table.
+func (s *Service) TakeEvictions() []TableEviction {
+	var out []TableEviction
+	src, known := s.gate.takeEvicted()
+	for _, e := range []TableEviction{{"login_rate_sources", src, maxSourceBuckets}, {"login_known_sources", known, maxKnownSources},
+		{"login_failures", s.limiter.takeEvicted(), maxLimitEntries}} {
+		if e.Dropped > 0 {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
 func lockedError(until, now time.Time) *core.Error {
 	secs := int(until.Sub(now).Seconds()) + 1
 	return core.Errorf(core.CodeLoginLocked, "too many failed logins from this address").
