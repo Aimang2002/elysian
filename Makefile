@@ -9,7 +9,7 @@ TESTFLAGS ?= -race -timeout 600s
 HEARTH_HOME  ?= $(CURDIR)/.dev
 GO_DIRS   := cmd internal
 
-.PHONY: all build build-go test lint fmt-check vet depcheck web web-gen web-fixtures web-check check dev install fake-docker fake-systemd fake-notify fake-host clean release mcp-gen
+.PHONY: all build build-go test lint fmt-check vet depcheck names web web-gen web-fixtures web-check check dev install fake-docker fake-systemd fake-notify fake-host clean release mcp-gen
 
 all: build
 
@@ -59,8 +59,12 @@ web-fixtures:
 web-check:
 	$(WEB_ENV) pnpm install --frozen-lockfile && pnpm run gen:check && pnpm run typecheck && pnpm run lint && pnpm run check:px && pnpm run test
 
+## names: no old project names outside history and the kept identifiers (SPEC-0011)
+names:
+	scripts/check-names.sh
+
 ## check: everything CI would run
-check: lint build depcheck test web-check
+check: lint names build depcheck test web-check
 
 ## mcp-gen: regenerate internal/mcp/tools.json (the MCP tools) from api/openapi.yaml
 mcp-gen:

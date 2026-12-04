@@ -10,6 +10,7 @@
 - 环境变量改为 `HEARTH_*`。只设了旧的 `OPS_*` 时照样生效，并在日志里记一行改名提示；两个都设时以 `HEARTH_*` 为准，兼容到下一个大版本。被托管的进程拿不到两种前缀的变量。
 - 迁移期间的兼容：`run/hearth.sock` 不存在时命令行和 `hearth mcp --agent` 改连 `run/ops.sock`；`~/.config/hearth-sentinel/` 不存在时哨兵用 `~/.config/ops-sentinel/`。
 - 不改：凭证前缀 `ops_pat_` / `ops_agt_` / `ops_ses_`、`x-ops-*`、浏览器设置的键、域名与 frp 名字、数据库文件 `data/ops.db`、服务定义的 `apiVersion: ops/v1`。
+- 新增 `scripts/check-names.sh`（接进 `make check`）：仓库里除了保留项和历史文档，出现旧名字就失败。
 
 ### 新增（SPEC-0010 第二批：数据多的列表分页）
 
