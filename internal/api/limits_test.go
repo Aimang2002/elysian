@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"strings"
 	"sync"
@@ -153,26 +154,28 @@ func TestLoginLimitsFlood(t *testing.T) {
 // deadline cuts it.
 func slowRequest(t *testing.T, e *env, addr string) (stop func()) {
 	t.Helper()
-	pr, pw := io.Pipe()
-	req, _ := http.NewRequest("POST", e.srv.URL+"/api/v1/auth/login", pr)
-	req.Header.Set("Content-Type", "application/json")
-	if addr != "" {
-		req.Header.Set("X-Forwarded-For", addr)
+	// A raw connection: the request line, the headers and the start of
+	// the body are on the wire at once (an http.Client may hold them in
+	// its buffer), the rest never comes.
+	conn, err := net.Dial("tcp", strings.TrimPrefix(e.srv.URL, "http://"))
+	if err != nil {
+		t.Fatal(err)
 	}
-	tr := &http.Transport{}
+	head := "POST /api/v1/auth/login HTTP/1.1\r\nHost: hearth.test\r\nContent-Type: application/json\r\nContent-Length: 100\r\n"
+	if addr != "" {
+		head += "X-Forwarded-For: " + addr + "\r\n"
+	}
+	if _, err := io.WriteString(conn, head+"\r\n"+`{"username":`); err != nil {
+		t.Fatal(err)
+	}
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		if res, err := (&http.Client{Transport: tr}).Do(req); err == nil {
-			_, _ = io.Copy(io.Discard, res.Body)
-			res.Body.Close()
-		}
+		_, _ = io.Copy(io.Discard, conn) // the answer, if any, until closed
 	}()
-	_, _ = pw.Write([]byte(`{"username":`))
 	return func() {
-		_ = pw.CloseWithError(io.ErrUnexpectedEOF)
+		_ = conn.Close()
 		<-done
-		tr.CloseIdleConnections()
 	}
 }
 
@@ -213,6 +216,9 @@ func TestUnauthenticatedBound(t *testing.T) {
 	e := newEnv(t, func(c *config.Config) {
 		trustLocalProxy(c)
 		c.HTTP.Limits.Unauthenticated, c.HTTP.Limits.UnauthenticatedPerAddress = 4, 2
+		// The slow requests must hold their places for the whole test,
+		// also on a loaded machine (the default cuts them off after 5s).
+		c.HTTP.Limits.UnauthenticatedReadTimeout = core.Duration(time.Minute)
 	})
 	user := e.client("")
 	if r := user.login("admin", adminPassword); r.status != 200 {
