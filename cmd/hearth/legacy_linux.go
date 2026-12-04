@@ -97,7 +97,7 @@ func importLegacy(args []string, stdout, stderr io.Writer) error {
 		return errors.New("nothing written")
 	}
 	if !*dry {
-		if err := os.MkdirAll(out, 0o750); err != nil {
+		if err := os.MkdirAll(out, 0o700); err != nil {
 			return err
 		}
 	}
@@ -114,7 +114,7 @@ func importLegacy(args []string, stdout, stderr io.Writer) error {
 		if _, err := os.Stat(target); err == nil && !*force {
 			return fmt.Errorf("%s exists; use --force to overwrite", target)
 		}
-		if err := fsutil.AtomicWrite(target, content, 0o640); err != nil {
+		if err := fsutil.AtomicWrite(target, content, 0o600); err != nil {
 			return err
 		}
 		fmt.Fprintf(stdout, "%s -> %s\n", filepath.Base(r.Source), target)

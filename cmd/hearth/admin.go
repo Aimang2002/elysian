@@ -27,7 +27,7 @@ func loadConfig() (config.Config, error) {
 // openAuth opens the state database directly (the manager may be running;
 // SQLite handles concurrent access).
 func openAuth(ctx context.Context, cfg config.Config) (*auth.Service, *sqlite.Store, error) {
-	if err := os.MkdirAll(filepath.Dir(cfg.DatabasePath()), 0o750); err != nil {
+	if err := os.MkdirAll(filepath.Dir(cfg.DatabasePath()), 0o700); err != nil {
 		return nil, nil, err
 	}
 	st, err := sqlite.Open(ctx, cfg.DatabasePath(), core.SystemClock{})

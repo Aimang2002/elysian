@@ -107,7 +107,7 @@ func New(opts Options) (*Provider, error) {
 		opts.HomeDir = h
 	}
 	for _, d := range []string{opts.RunDir, opts.LogsDir} {
-		if err := os.MkdirAll(d, 0o750); err != nil {
+		if err := os.MkdirAll(d, 0o700); err != nil {
 			return nil, fmt.Errorf("process provider: %w", err)
 		}
 	}

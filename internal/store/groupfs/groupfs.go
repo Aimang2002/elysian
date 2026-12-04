@@ -124,7 +124,7 @@ func (s *Store) PutGroup(_ context.Context, g core.Group) (core.Group, error) {
 	defer s.mu.Unlock()
 	// A definition written as name.yml by hand is replaced, not duplicated.
 	alt := filepath.Join(s.dir, g.Metadata.Name+".yml")
-	if err := fsutil.AtomicWrite(filepath.Join(s.dir, g.Metadata.Name+".yaml"), buf.Bytes(), 0o640); err != nil {
+	if err := fsutil.AtomicWrite(filepath.Join(s.dir, g.Metadata.Name+".yaml"), buf.Bytes(), 0o600); err != nil {
 		return core.Group{}, err
 	}
 	if _, err := os.Stat(alt); err == nil {

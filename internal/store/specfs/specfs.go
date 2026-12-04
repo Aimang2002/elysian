@@ -77,7 +77,7 @@ func Open(opts Options) (*Store, error) {
 	if opts.Debounce <= 0 {
 		opts.Debounce = 200 * time.Millisecond
 	}
-	if err := os.MkdirAll(opts.Dir, 0o750); err != nil {
+	if err := os.MkdirAll(opts.Dir, 0o700); err != nil {
 		return nil, fmt.Errorf("create spec directory: %w", err)
 	}
 	s := &Store{opts: opts, files: map[string]*fileState{}, subs: map[*subscriber]struct{}{}}
@@ -429,7 +429,7 @@ func (s *Store) writeFile(file string, docs []core.Unit) error {
 	if err := enc.Close(); err != nil {
 		return fmt.Errorf("encode %s: %w", file, err)
 	}
-	return fsutil.AtomicWrite(filepath.Join(s.opts.Dir, file), buf.Bytes(), 0o640)
+	return fsutil.AtomicWrite(filepath.Join(s.opts.Dir, file), buf.Bytes(), 0o600)
 }
 
 // --- loading ------------------------------------------------------------------

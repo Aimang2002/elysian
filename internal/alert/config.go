@@ -209,7 +209,7 @@ func saveRuleOverride(home, rule string, o RuleOverride) error {
 		}
 		return nil
 	}
-	if err := os.MkdirAll(dir, 0o750); err != nil {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return fmt.Errorf("create %s: %w", dir, err)
 	}
 	data, err := yaml.Marshal(o)
@@ -217,7 +217,7 @@ func saveRuleOverride(home, rule string, o RuleOverride) error {
 		return fmt.Errorf("encode rule: %w", err)
 	}
 	header := "# Override of the built-in alert rule " + rule + " (SPEC-0006); only changed fields.\n"
-	return fsutil.AtomicWrite(path, append([]byte(header), data...), 0o640)
+	return fsutil.AtomicWrite(path, append([]byte(header), data...), 0o600)
 }
 
 // diffOverride returns the override that turns the default def into r.
@@ -468,7 +468,7 @@ func saveNotifyConfig(home string, c NotifyConfig) error {
 	}
 	header := "# Notification channels, routes and quiet hours (SPEC-0006 3.4).\n" +
 		"# Secrets are never written here: secret_ref names an entry of secrets.yaml (mode 0600).\n"
-	return fsutil.AtomicWrite(filepath.Join(home, NotifyFileName), append([]byte(header), data...), 0o640)
+	return fsutil.AtomicWrite(filepath.Join(home, NotifyFileName), append([]byte(header), data...), 0o600)
 }
 
 // parseQuiet returns the window's start and end as minutes after midnight.

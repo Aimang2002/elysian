@@ -182,7 +182,7 @@ func New(ctx context.Context, cfg config.Config, opts Options) (_ *App, err erro
 		}
 	}()
 	for _, d := range []string{cfg.Home, cfg.UnitsDir(), cfg.RunDir(), cfg.LogsDir(), filepath.Dir(cfg.DatabasePath())} {
-		if err := os.MkdirAll(d, 0o750); err != nil {
+		if err := os.MkdirAll(d, 0o700); err != nil {
 			return nil, fmt.Errorf("create %s: %w", d, err)
 		}
 	}
@@ -194,6 +194,7 @@ func New(ctx context.Context, cfg config.Config, opts Options) (_ *App, err erro
 	if err != nil {
 		return nil, err
 	}
+	tightenRuntime(cfg, opts.Logger)
 	lastID, err := a.State.LastEventID(ctx)
 	if err != nil {
 		return nil, err

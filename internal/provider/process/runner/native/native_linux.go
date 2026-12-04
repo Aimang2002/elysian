@@ -67,7 +67,7 @@ func (r *Runner) Start(_ context.Context, req runner.StartRequest) (runner.Insta
 	if err != nil {
 		return nil, err
 	}
-	logf, err := os.OpenFile(req.LogPath, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o640)
+	logf, err := os.OpenFile(req.LogPath, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600)
 	if err != nil {
 		return nil, fmt.Errorf("open log file: %w", err)
 	}
