@@ -172,9 +172,14 @@ func NewRecorder(bus *Bus, store core.EventLog, log *slog.Logger) *Recorder {
 }
 
 // Run writes events until ctx is done, then flushes what is buffered.
+// A failed write is logged and the batch dropped; the recorder goes on
+// (SPEC-0013 A5): while writes keep failing, one line per minute counts
+// the lost events. Run may run again after a panic (the subscription is
+// closed only when ctx ends).
 func (r *Recorder) Run(ctx context.Context) {
-	defer r.sub.Close()
 	batch := make([]core.Event, 0, 256)
+	var lost int
+	var lastLog time.Time
 	flush := func() {
 		if len(batch) == 0 {
 			return
@@ -182,7 +187,14 @@ func (r *Recorder) Run(ctx context.Context) {
 		wctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
 		if err := r.store.AppendEvents(wctx, batch); err != nil {
-			r.log.Error("persist events", "count", len(batch), "err", err)
+			lost += len(batch)
+			if now := time.Now(); now.Sub(lastLog) >= time.Minute {
+				r.log.Error("persist events", "lost", lost, "err", err)
+				lost, lastLog = 0, now
+			}
+		} else if lost > 0 {
+			r.log.Error("persist events", "lost", lost)
+			lost, lastLog = 0, time.Time{}
 		}
 		batch = batch[:0]
 	}
@@ -204,6 +216,7 @@ func (r *Recorder) Run(ctx context.Context) {
 					batch = append(batch, ev)
 				default:
 					flush()
+					r.sub.Close()
 					return
 				}
 			}

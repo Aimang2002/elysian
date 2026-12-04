@@ -25,15 +25,8 @@ import (
 // system manager sends signals only to subscribers.
 func (p *Provider) Watch(ctx context.Context, sink chan<- core.Observation) error {
 	var wg sync.WaitGroup
-	wg.Add(2)
-	go func() {
-		defer wg.Done()
-		p.watchScope(ctx, ScopeUser, p.user.bus, sink)
-	}()
-	go func() {
-		defer wg.Done()
-		p.watchScope(ctx, ScopeSystem, p.system, sink)
-	}()
+	core.GoLoop(ctx, &wg, "systemd.watch.user", func(ctx context.Context) { p.watchScope(ctx, ScopeUser, p.user.bus, sink) })
+	core.GoLoop(ctx, &wg, "systemd.watch.system", func(ctx context.Context) { p.watchScope(ctx, ScopeSystem, p.system, sink) })
 	wg.Wait()
 	return nil
 }

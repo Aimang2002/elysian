@@ -80,6 +80,10 @@ type Options struct {
 	// Alert overrides the alerting manager's timing and dependencies
 	// (tests); Home, stores, bus, clock, units and boot facts are filled in.
 	Alert alert.Options
+	// Loops supervises the background loops (SPEC-0013 A6); tests set
+	// its backoff and fault injection. Default: logs to Logger, backoff
+	// 1s to 1m.
+	Loops *core.Loops
 }
 
 // App is the assembled manager. Fields are ready after New; background
@@ -135,6 +139,7 @@ type App struct {
 	NewBoot     bool
 
 	opts     Options
+	loops    *core.Loops
 	recorder *events.Recorder
 	process  *process.Provider
 	systemd  *systemd.Provider
@@ -161,7 +166,13 @@ func New(ctx context.Context, cfg config.Config, opts Options) (_ *App, err erro
 			return time.Unix(s, 0), err
 		}
 	}
-	a := &App{Config: cfg, Clock: opts.Clock, Log: opts.Logger, ready: make(chan struct{}), opts: opts}
+	if opts.Loops == nil {
+		opts.Loops = &core.Loops{}
+	}
+	if opts.Loops.Logger == nil {
+		opts.Loops.Logger = opts.Logger
+	}
+	a := &App{Config: cfg, Clock: opts.Clock, Log: opts.Logger, ready: make(chan struct{}), opts: opts, loops: opts.Loops}
 	defer func() {
 		if err != nil {
 			a.closeStores()
@@ -199,7 +210,7 @@ func New(ctx context.Context, cfg config.Config, opts Options) (_ *App, err erro
 		a.process, err = process.New(process.Options{
 			RunDir: cfg.RunDir(), LogsDir: cfg.LogsDir(), Clock: opts.Clock, Logger: opts.Logger,
 			Runners: a.Runners, Runtimes: a.Runtimes, LogSource: fileLogs,
-			RotateCheck: cfg.Logs.RotateCheck.D(), BootID: opts.BootID,
+			RotateCheck: cfg.Logs.RotateCheck.D(), BootID: opts.BootID, Loops: a.loops,
 		})
 		if err != nil {
 			return nil, err
@@ -288,6 +299,7 @@ func New(ctx context.Context, cfg config.Config, opts Options) (_ *App, err erro
 		FlapRestarts: cfg.Flapping.Restarts, FlapWindow: cfg.Flapping.Window.D(),
 	}, intents)
 	a.Health = probe.NewScheduler(a.Probes, a.Units, a.Units.InstanceState, opts.Clock, opts.Logger)
+	a.Health.Supervise(a.loops)
 	a.Jobs = jobs.New(jobs.Options{
 		Units: a.Units, Providers: a.Providers, Policy: a.Policy, Store: a.State, Specs: a.Specs, Bus: a.Bus, Clock: opts.Clock,
 		Logger: opts.Logger, StepTimeout: cfg.Jobs.StepTimeout.D(), IdempotencyTTL: cfg.Jobs.IdempotencyTTL.D(),
@@ -487,10 +499,13 @@ func (a *App) Ready() <-chan struct{} { return a.ready }
 // down. Shutting down never stops supervised services (ADR-0006).
 func (a *App) Run(ctx context.Context) error {
 	defer a.closeStores()
+	// Every background loop runs supervised (SPEC-0013 A6): a panic is
+	// logged and the loop runs again after a pause; the panel goes on.
+	ctx = core.WithLoops(ctx, a.loops)
 	var wg sync.WaitGroup
-	recCtx, stopRecorder := context.WithCancel(context.Background())
+	recCtx, stopRecorder := context.WithCancel(core.WithLoops(context.Background(), a.loops))
 	recDone := make(chan struct{})
-	go func() { a.recorder.Run(recCtx); close(recDone) }()
+	go func() { core.RunLoop(recCtx, "events.recorder", a.recorder.Run); close(recDone) }()
 
 	if err := a.Jobs.Recover(ctx); err != nil {
 		stopRecorder()
@@ -518,57 +533,24 @@ func (a *App) Run(ctx context.Context) error {
 		}
 	}
 	a.writeManagerState("running")
-	wg.Add(11)
-	go func() {
-		defer wg.Done()
-		a.Stats.Run(ctx)
-	}()
-	go func() {
-		defer wg.Done()
-		a.API.RunAdmissionLog(ctx)
-	}()
-	go func() {
-		defer wg.Done()
-		a.runRetention(ctx)
-	}()
-	go func() {
-		defer wg.Done()
-		a.API.RunLoginSummaries(ctx)
-	}()
-	go func() {
-		defer wg.Done()
-		a.Host.Run(ctx)
-	}()
-	go func() {
-		defer wg.Done()
-		a.Jobs.RunApprovals(ctx)
-	}()
-	go func() {
-		defer wg.Done()
-		a.Alerts.Run(ctx)
-	}()
-	go func() {
-		defer wg.Done()
-		if err := a.Discovery.Run(ctx); err != nil {
-			a.Log.Error("discovery stopped", "err", err)
+	withErr := func(what string, run func(context.Context) error) func(context.Context) {
+		return func(ctx context.Context) {
+			if err := run(ctx); err != nil {
+				a.Log.Error(what+" stopped", "err", err)
+			}
 		}
-	}()
-	go func() {
-		defer wg.Done()
-		if err := a.Specs.Run(ctx); err != nil {
-			a.Log.Error("spec watcher stopped", "err", err)
-		}
-	}()
-	go func() {
-		defer wg.Done()
-		if err := a.Reconciler.Run(ctx); err != nil {
-			a.Log.Error("reconciler stopped", "err", err)
-		}
-	}()
-	go func() {
-		defer wg.Done()
-		a.Boot.Serve(ctx, a.BootSession, a.Units, a.Jobs)
-	}()
+	}
+	core.GoLoop(ctx, &wg, "stats.sampler", a.Stats.Run)
+	core.GoLoop(ctx, &wg, "api.admission_log", a.API.RunAdmissionLog)
+	core.GoLoop(ctx, &wg, "retention", a.runRetention)
+	core.GoLoop(ctx, &wg, "api.login_summaries", a.API.RunLoginSummaries)
+	core.GoLoop(ctx, &wg, "host.sampler", a.Host.Run)
+	core.GoLoop(ctx, &wg, "jobs.approvals", a.Jobs.RunApprovals)
+	core.GoLoop(ctx, &wg, "alerts", a.Alerts.Run)
+	core.GoLoop(ctx, &wg, "discovery", withErr("discovery", a.Discovery.Run))
+	core.GoLoop(ctx, &wg, "specs.watcher", withErr("spec watcher", a.Specs.Run))
+	core.GoLoop(ctx, &wg, "reconciler", withErr("reconciler", a.Reconciler.Run))
+	core.GoLoop(ctx, &wg, "boot", func(ctx context.Context) { a.Boot.Serve(ctx, a.BootSession, a.Units, a.Jobs) })
 
 	<-ctx.Done()
 	a.Log.Info("manager shutting down; supervised services keep running")

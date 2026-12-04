@@ -213,11 +213,7 @@ func (s *Service) startLiveLocked(interval time.Duration) {
 	l.running, l.interval, l.cancel = true, interval, cancel
 	l.reset = make(chan time.Duration, 1)
 	reset := l.reset
-	l.wg.Add(1)
-	go func() {
-		defer l.wg.Done()
-		s.liveLoop(ctx, interval, reset)
-	}()
+	core.GoLoop(ctx, &l.wg, "host.live", func(ctx context.Context) { s.liveLoop(ctx, interval, reset) })
 	s.o.Logger.Debug("live host sampler started", "interval", interval)
 }
 

@@ -144,6 +144,8 @@ type Manager struct {
 	bootActive   bool
 	queues       map[string]*queue
 	nextResync   time.Time
+	// started: start ran (Run runs again after a recovered panic).
+	started bool
 	// remed is the remediation state of alerts (SPEC-0007 3.6).
 	remed map[string]*remediation
 
@@ -207,7 +209,7 @@ func New(opts Options) *Manager {
 	for _, e := range m.builtinEvaluators() {
 		m.evals[e.Kind()] = e
 	}
-	m.deliverCtx, m.cancelDel = context.WithCancel(context.Background())
+	m.deliverCtx, m.cancelDel = context.WithCancel(core.WithLoops(context.Background(), &core.Loops{Logger: m.log}))
 	if opts.Bus != nil {
 		// Subscribe now, so that nothing published before Run is missed.
 		m.sub = opts.Bus.Subscribe("alert", 4096, loopEvents)
@@ -279,17 +281,25 @@ var loopEvents = func() events.Filter {
 // Run processes events, ticks and operations until ctx is done.
 func (m *Manager) Run(ctx context.Context) {
 	sub := m.sub
-	defer sub.Close()
-	m.start(ctx)
+	if !m.started {
+		// A run after a recovered panic (SPEC-0013 A6) keeps the state
+		// the loop already holds instead of loading it again.
+		m.start(ctx)
+		m.started = true
+	}
 	ticker := m.opts.Clock.NewTicker(m.opts.Tick)
 	defer ticker.Stop()
-	accessDone := make(chan struct{})
-	go func() { defer close(accessDone); m.accessLoop(ctx) }()
+	actx, stopAccess := context.WithCancel(ctx)
+	var access sync.WaitGroup
+	defer func() { stopAccess(); access.Wait() }()
+	core.GoLoop(actx, &access, "alerts.access", m.accessLoop)
 	for {
 		select {
 		case <-ctx.Done():
 			m.shutdown()
-			<-accessDone
+			stopAccess()
+			access.Wait()
+			sub.Close()
 			return
 		case ev, ok := <-sub.C():
 			if !ok {
@@ -297,17 +307,21 @@ func (m *Manager) Run(ctx context.Context) {
 			}
 			m.handleEvent(ctx, ev)
 		case o := <-m.ops:
-			o.fn(m.opts.Clock.Now())
-			m.snapshot()
-			close(o.done)
+			m.runOp(o)
 		case <-ticker.C():
 			m.tick(ctx, m.opts.Clock.Now())
 		}
 	}
 }
 
-// shutdown sends what is queued and gives deliveries a few seconds (real
-// time: this only bounds the exit).
+// runOp runs an operation of the loop; its caller is released even when
+// the operation panics.
+func (m *Manager) runOp(o op) {
+	defer close(o.done)
+	o.fn(m.opts.Clock.Now())
+	m.snapshot()
+}
+
 func (m *Manager) shutdown() {
 	ctx := context.Background()
 	for ch, q := range m.queues {
@@ -966,7 +980,9 @@ func (m *Manager) flush(ctx context.Context, ch string, q *queue) {
 	m.deliveries.Add(1)
 	go func() {
 		defer m.deliveries.Done()
-		m.deliver(m.deliverCtx, ch, n, msg, refs)
+		// A panic while sending (a notifier's bug) loses this message,
+		// not the panel (SPEC-0013 A6).
+		core.Guard(m.deliverCtx, "alerts.deliver", func(ctx context.Context) { m.deliver(ctx, ch, n, msg, refs) })
 	}()
 }
 

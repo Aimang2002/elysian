@@ -161,20 +161,20 @@ func (r *Reconciler) remove(ctx context.Context, u core.Unit) {
 
 // Run processes changes until ctx is done.
 func (r *Reconciler) Run(ctx context.Context) error {
-	defer r.sub.Close()
 	obsCh := make(chan core.Observation, 256)
+	// The watchers end with this run, also when it panics (it runs again,
+	// SPEC-0013 A6); the subscription is closed only when ctx ends.
+	wctx, stopWatchers := context.WithCancel(ctx)
 	var wg sync.WaitGroup
-	defer wg.Wait()
+	defer func() { stopWatchers(); wg.Wait() }()
 	for _, name := range r.opts.Providers.Names() {
 		p, _ := r.opts.Providers.Get(name)
 		if w, ok := p.(core.Watcher); ok {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
+			core.GoLoop(wctx, &wg, "reconciler.watch."+name, func(ctx context.Context) {
 				if err := w.Watch(ctx, obsCh); err != nil {
 					r.log.Error("provider watch ended", "provider", name, "err", err)
 				}
-			}()
+			})
 		}
 	}
 	r.evaluateAll(ctx)
@@ -183,19 +183,19 @@ func (r *Reconciler) Run(ctx context.Context) error {
 	for {
 		select {
 		case <-ctx.Done():
-			return nil
+			return r.finish()
 		case obs := <-obsCh:
 			r.opts.Units.Observe(obs)
 			r.evaluate(ctx, obs.ID)
 			r.evaluateWaiting(ctx, obs.ID)
 		case c, ok := <-r.specCh:
 			if !ok {
-				return nil
+				return r.finish()
 			}
 			r.applySpec(ctx, c)
 		case ev, ok := <-r.sub.C():
 			if !ok {
-				return nil
+				return r.finish()
 			}
 			r.evaluate(ctx, ev.Unit)
 			r.evaluateWaiting(ctx, ev.Unit)
@@ -205,6 +205,13 @@ func (r *Reconciler) Run(ctx context.Context) error {
 			r.resync(ctx)
 		}
 	}
+}
+
+// finish ends Run normally: the subscription is closed (not when a run
+// panics, so that the next run can go on with it).
+func (r *Reconciler) finish() error {
+	r.sub.Close()
+	return nil
 }
 
 func (r *Reconciler) applySpec(ctx context.Context, c core.SpecChange) {

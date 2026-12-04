@@ -69,6 +69,14 @@ func NewScheduler(probes *Registry, sink HealthSink, state StateFunc, clock core
 	return &Scheduler{probes: probes, sink: sink, state: state, clock: clock, log: log, ctx: ctx, cancel: cancel, checks: map[core.UnitID]*check{}}
 }
 
+// Supervise runs the checks under l (SPEC-0013 A6): a check that panics
+// is logged and runs again after a pause. Call it before the first Set.
+func (s *Scheduler) Supervise(l *core.Loops) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.ctx = core.WithLoops(s.ctx, l)
+}
+
 // Set starts, replaces or (h == nil) removes the check of a unit.
 func (s *Scheduler) Set(id core.UnitID, h *core.HealthSpec) {
 	s.mu.Lock()
@@ -92,7 +100,12 @@ func (s *Scheduler) Set(id core.UnitID, h *core.HealthSpec) {
 			c = &check{cancel: cancel, done: make(chan struct{}), spec: *h}
 			s.checks[id] = c
 			s.wg.Add(1)
-			go s.loop(ctx, id, *h, p, c.done)
+			spec := *h
+			go func() {
+				defer s.wg.Done()
+				defer close(c.done)
+				core.RunLoop(ctx, "health", func(ctx context.Context) { s.loop(ctx, id, spec, p) })
+			}()
 		}
 	}
 	s.mu.Unlock()
@@ -119,9 +132,7 @@ func sameConfig(a, b map[string]any) bool {
 	return true
 }
 
-func (s *Scheduler) loop(ctx context.Context, id core.UnitID, h core.HealthSpec, p core.Probe, done chan struct{}) {
-	defer s.wg.Done()
-	defer close(done)
+func (s *Scheduler) loop(ctx context.Context, id core.UnitID, h core.HealthSpec, p core.Probe) {
 	interval := h.EffectiveInterval()
 	threshold := h.EffectiveFailures()
 	first := interval

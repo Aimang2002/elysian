@@ -155,13 +155,13 @@ func (s *Service) Run(ctx context.Context) error {
 		sub = s.opts.Bus.Subscribe("discovery", 256, events.TypeFilter(core.EventUnitSpecChanged))
 		defer sub.Close()
 	}
+	// The per-provider loops end with this run, also when it panics (it
+	// runs again, SPEC-0013 A6).
+	lctx, stopLoops := context.WithCancel(ctx)
 	var wg sync.WaitGroup
+	defer func() { stopLoops(); wg.Wait() }()
 	for kind, d := range s.discoverers() {
-		wg.Add(1)
-		go func(kind string, d core.Discoverer) {
-			defer wg.Done()
-			s.loop(ctx, kind, d)
-		}(kind, d)
+		core.GoLoop(lctx, &wg, "discovery."+kind, func(ctx context.Context) { s.loop(ctx, kind, d) })
 	}
 	if sub != nil {
 		// A unit added or removed moves an object out of or back into

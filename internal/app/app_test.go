@@ -73,6 +73,12 @@ func startFull(t *testing.T, home, bootID string, resync, settle time.Duration, 
 
 func startCfg(t *testing.T, home, bootID string, resync, settle time.Duration, dev bool, mod func(*config.Config)) *harness {
 	t.Helper()
+	return startOpts(t, home, bootID, resync, settle, dev, mod, nil)
+}
+
+// startOpts is startCfg with a hook on the manager's options.
+func startOpts(t *testing.T, home, bootID string, resync, settle time.Duration, dev bool, mod func(*config.Config), omod func(*Options)) *harness {
+	t.Helper()
 	cfg := config.Default(home)
 	// The docker provider connects as soon as it runs: never to the real
 	// daemon (a dial of the default socket panics in tests).
@@ -96,13 +102,17 @@ func startCfg(t *testing.T, home, bootID string, resync, settle time.Duration, d
 	}
 	cfg.Logs.RotateCheck = core.Duration(100 * time.Millisecond)
 	ctx, cancel := context.WithCancel(context.Background())
-	a, err := New(ctx, cfg, Options{
+	opts := Options{
 		BootID:        func() (string, error) { return bootID, nil },
 		RepairBackoff: 200 * time.Millisecond,
 		LogPoll:       20 * time.Millisecond,
 		DisableHTTP:   true,
 		DevMode:       dev,
-	})
+	}
+	if omod != nil {
+		omod(&opts)
+	}
+	a, err := New(ctx, cfg, opts)
 	if err != nil {
 		cancel()
 		t.Fatal(err)

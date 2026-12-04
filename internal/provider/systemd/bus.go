@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"github.com/godbus/dbus/v5"
+
+	"github.com/Aimang2002/hearth/internal/core"
 )
 
 // D-Bus names of the systemd manager.
@@ -240,7 +242,9 @@ func (b *bus) get(ctx context.Context, force bool) (*dbus.Conn, error) {
 	b.conn, b.lastErr = conn, nil
 	b.gen++
 	b.wg.Add(1)
-	go b.dispatch(conn, sigs)
+	// The routing loop outlives the caller's ctx (it ends with the
+	// connection) but runs under the same supervisor (SPEC-0013 A6).
+	go b.dispatch(core.WithLoops(context.Background(), core.LoopsFrom(ctx, b.o.log)), conn, sigs)
 	signal(b.state)
 	return conn, nil
 }
@@ -452,8 +456,27 @@ func (e *systemdError) Error() string { return e.name + ": " + e.msg }
 
 // dispatch routes the signals of one connection until it closes, then
 // marks the bus down and fails the jobs waiting on it.
-func (b *bus) dispatch(conn *dbus.Conn, sigs chan *dbus.Signal) {
+func (b *bus) dispatch(ctx context.Context, conn *dbus.Conn, sigs chan *dbus.Signal) {
 	defer b.wg.Done()
+	core.RunLoop(ctx, "systemd.signals", func(context.Context) { b.route(conn, sigs) })
+	b.mu.Lock()
+	if b.conn == conn {
+		b.conn = nil
+		b.lastErr = &unavailableError{scope: b.o.scope, cause: causeDisconnected, detail: "connection to the bus was lost"}
+		b.lastDial = time.Now()
+	}
+	for path, ch := range b.jobs {
+		ch <- jobResult{err: b.lastErr}
+		delete(b.jobs, path)
+	}
+	b.mu.Unlock()
+	signal(b.state)
+}
+
+// route handles the signals of one connection until the channel closes;
+// after a recovered panic it is called again and goes on with the next
+// signal.
+func (b *bus) route(conn *dbus.Conn, sigs chan *dbus.Signal) {
 	for s := range sigs {
 		switch s.Name {
 		case sigJobRemoved:
@@ -484,18 +507,6 @@ func (b *bus) dispatch(conn *dbus.Conn, sigs chan *dbus.Signal) {
 			_ = conn.Close()
 		}
 	}
-	b.mu.Lock()
-	if b.conn == conn {
-		b.conn = nil
-		b.lastErr = &unavailableError{scope: b.o.scope, cause: causeDisconnected, detail: "connection to the bus was lost"}
-		b.lastDial = time.Now()
-	}
-	for path, ch := range b.jobs {
-		ch <- jobResult{err: b.lastErr}
-		delete(b.jobs, path)
-	}
-	b.mu.Unlock()
-	signal(b.state)
 }
 
 // jobDone delivers a JobRemoved to its waiter or keeps it for a waiter

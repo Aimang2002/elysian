@@ -265,10 +265,11 @@ func (n *NvidiaCollector) Run(ctx context.Context) {
 	if path == "" {
 		return
 	}
+	ctx, stopApps := context.WithCancel(ctx)
 	var wg sync.WaitGroup
+	defer func() { stopApps(); wg.Wait() }()
 	if !n.o.NoApps {
-		wg.Add(1)
-		go func() { defer wg.Done(); n.appsLoop(ctx) }()
+		core.GoLoop(ctx, &wg, "host.gpu.apps", n.appsLoop)
 	}
 	backoff := n.o.BackoffMin
 	for ctx.Err() == nil {
@@ -287,7 +288,6 @@ func (n *NvidiaCollector) Run(ctx context.Context) {
 		}
 		n.set(func() { n.nextStart = time.Time{} })
 	}
-	wg.Wait()
 }
 
 // sleep waits d on the clock; false when ctx ended first.

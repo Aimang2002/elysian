@@ -171,7 +171,9 @@ func (u *unit) attachLocked(inst runner.Instance) {
 	stop := make(chan struct{})
 	u.stopRotate = stop
 	go u.watch(inst, gen)
-	go u.rotateLoop(inst, u.spec.Logs, stop)
+	logSpec := u.spec.Logs
+	go core.RunLoop(core.WithLoops(context.Background(), u.p.opts.Loops), "process.rotate",
+		func(context.Context) { u.rotateLoop(inst, logSpec, stop) })
 }
 
 func (u *unit) watch(inst runner.Instance, gen uint64) {

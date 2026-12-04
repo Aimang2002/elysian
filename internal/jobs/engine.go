@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"runtime/debug"
 	"sort"
 	"strings"
 	"sync"
@@ -1003,7 +1004,7 @@ func (e *Engine) run(j *core.Job) {
 				e.persist(cloneJob(j))
 				mu.Unlock()
 				e.publishStep(j, running)
-				err := e.runStep(ctx, j, step, item)
+				err := e.guardedStep(ctx, j, step, item)
 				mu.Lock()
 				j.Steps[idx].FinishedAt = e.opts.Clock.Now()
 				if err != nil {
@@ -1238,6 +1239,20 @@ func stepLabel(s core.JobStep) string {
 		return s.Object.String()
 	}
 	return s.Unit.Name
+}
+
+// guardedStep runs a step and turns a panic in it (a provider's bug)
+// into a failed step, so that it costs the step, not the panel
+// (SPEC-0013 A6).
+func (e *Engine) guardedStep(ctx context.Context, j *core.Job, step core.PlanStep, item core.JobItem) (err error) {
+	defer func() {
+		if v := recover(); v != nil {
+			e.log.Error("job step panicked", "job", j.ID, "unit", step.Unit, "action", step.Action, "panic", fmt.Sprint(v),
+				"stack", string(debug.Stack()))
+			err = fmt.Errorf("internal error while running the step: %v", v)
+		}
+	}()
+	return e.runStep(ctx, j, step, item)
 }
 
 func (e *Engine) runStep(ctx context.Context, j *core.Job, step core.PlanStep, item core.JobItem) error {

@@ -43,6 +43,9 @@ type Options struct {
 	RotateCheck time.Duration
 	// BootID returns the kernel boot id (default procfs.BootID).
 	BootID func() (string, error)
+	// Loops supervises the log rotation loops (SPEC-0013 A6; default:
+	// logs to Logger).
+	Loops *core.Loops
 }
 
 // Provider is the process provider.
@@ -86,6 +89,9 @@ func New(opts Options) (*Provider, error) {
 	}
 	if opts.RotateCheck <= 0 {
 		opts.RotateCheck = 10 * time.Second
+	}
+	if opts.Loops == nil {
+		opts.Loops = &core.Loops{Logger: opts.Logger}
 	}
 	if opts.BootID == nil {
 		opts.BootID = procfs.BootID

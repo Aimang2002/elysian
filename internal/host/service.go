@@ -184,21 +184,23 @@ func (s *Service) Run(ctx context.Context) {
 	s.mu.Lock()
 	s.gpus = active
 	s.mu.Unlock()
+	// The GPU collectors and the live sampler end with this run, also
+	// when it panics (it runs again, SPEC-0013 A6).
+	gctx, stopGPUs := context.WithCancel(ctx)
 	var wg sync.WaitGroup
+	defer func() { stopGPUs(); wg.Wait() }()
 	for _, g := range active {
-		wg.Add(1)
-		go func() { defer wg.Done(); g.Run(ctx) }()
+		core.GoLoop(gctx, &wg, "host.gpu", g.Run)
 	}
 	t := s.o.Clock.NewTicker(s.o.Interval)
 	defer t.Stop()
 	s.SampleOnce(ctx)
 	s.startLive(ctx)
+	defer s.endLive()
 	for {
 		select {
 		case <-ctx.Done():
 			s.flushMinute()
-			s.endLive()
-			wg.Wait()
 			return
 		case <-t.C():
 			s.SampleOnce(ctx)
