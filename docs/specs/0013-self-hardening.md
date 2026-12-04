@@ -141,3 +141,48 @@ Hearth 的安全和稳定只靠它自己。前面有没有反向代理，代理�
 - 所有者会注意到的变化：请求头的时限默认 5 秒（原 10 秒）；按"管理员"模板或带 `alerts:rules` 建的令牌不能再改通知渠道、路由和面板地址，也不能测试渠道（`forbidden_zone`），只能在网页上改；令牌、AI 和只读角色读到的环境变量值和命令里的密钥参数是 `<redacted>`；同一地址 1 秒内连续登录超过 10 次会收到 429。
 - 按地址的限速和锁定以面板看到的来源地址为准。面板前面有代理却没配 `http.trusted_proxies` 时，所有人共用代理的地址：大家合起来每秒 2 次口令校验，主人登录成功过一次后全局限速对这个地址不再生效（并发上限仍在）。这一点在第三批（C3、C4）的文档里写清楚。
 - 未认证请求：单个地址最多占 4 个名额；要占满全局 32 个需要至少 8 个地址，而且每个连接 5 秒后就被断开。占满时，没登录成功过的新地址会收到 503，登录成功过的地址和已经登录的会话不受影响。面板前面有代理却没配 `http.trusted_proxies` 时，所有人共用一个地址，未登录的接口请求（包括登录）合起来同时只能有 4 个；网页文件不受影响。
+
+### 第二批（A4、A5、A6、B3–B8）
+
+**实现与验收**（实现者：Claude 子代理，2026-12-04；上线由架构师安排。状态保持"已批准"，第三批完成后再改）：
+
+| 项 | 提交 | 验收 |
+|---|---|---|
+| A6 | 3c9b62f | `app.TestLoopsSurvivePanics`：用监督者的 `Fault` 钩子给每个循环的第一次运行注入 panic（事件落库、磁盘守卫、资源采样、准入与登录汇总日志、保留期清理、主机采样、实时采样、审批过期、告警、接入通道检查、发现及各来源、定义目录监听、调和器及各来源的监听、systemd 两条总线的监听与信号分发、开机会话、健康检查、进程日志轮转，测试列出的 23 个，另外 Docker 来源的监听和发现等运行过的循环也都被注入并要求重跑），面板不退出，每个循环都再次运行、日志里各有一条带调用栈的记录，之后进程服务照常运行和报告健康、systemd 单元的状态变化照常收到、新写的定义文件被接管、任务的事件照常落库、实时采样照常发出；`core.TestRunLoopRecovers`（真实的运行时 panic，退避加倍、封顶）、`TestRunLoopFault`、`TestGuard` |
+| A4 | b8c02bf | `auth.TestLoginTablesBounded100k`（10 万个地址：按地址令牌桶 10000、登录成功过的地址 1024、失败记录 10000，最近的条目还在，丢弃数按表报告一次）、`api.TestRateLimiterBounded`、`jobs.TestPlansBounded`、`bounded.TestMapBound`、`TestMapMany`、`app.TestSetMemoryLimit`（默认 256 MiB、可配置、`GOMEMLIMIT` 优先）、`config.TestDefaults`、`TestInvalid` |
+| A5 | e0aa473 | `diskguard.TestLevel`、`TestGuardTransitions`、`TestFixtureStatfs`；`app.TestDataDiskLow`（可用 600 MiB：资源历史不写、`data_disk_low` 以 `critical` 触发；可用 10 GiB：照写、不告警）；`api.TestCriticalDiskAudit`（可用 100 MiB：成功的演练不进审计，失败和真正的变更照记）；`app.TestWriteFailuresKeepPanelUp`（数据库拒绝一切写入 2.5 秒：面板不退出、服务照常运行、任务被拒；恢复后任务成功）；`boot.TestDetectSurvivesWriteFailures` |
+| B7 | b6f30b0、c6e89f3 | `fsutil.TestTighten`（去掉组和其他人的权限，可执行的保留执行位，不跟随符号链接，不动别人的文件）；`app.TestRuntimePermissionsTightened`（运行目录 0755、数据库 0644、定义和日志放宽后重启：收紧为 0700 / 0600，日志逐条记录；`frp/` 和符号链接指向的外部文件不变；被托管的进程照常运行） |
+| B3 | 91f9b89 | `api.TestAccessPathLockedSpecEdits`（`locked`：管理员会话、带 `access_path:close` 的令牌、AI 代理改 `systemd.unit`、`enabled`、去掉标记都返回 403 `access_path_locked`，`details.fields` 列出字段，演练给出同样的拒绝；网页的做法——读出单元、改标题、整份提交——成功，令牌改链接成功；另建一个管理 `frpc.service` 的普通单元返回 422 `duplicate`）、`core.TestAccessPathSpecChanges`；原有的 `TestAccessPathLocked`、`Confirm`、`Off` 不变 |
+| B4 | 739dd59 | `api.TestScopedJobsAndEvents`（只覆盖一个服务的令牌：查另一个服务的任务 404、自己的 200；实时和用 `Last-Event-ID` 补发的事件流里没有另一个服务的事件、没有不属于任何服务的事件，有自己服务的事件和任务事件；只读全部的令牌照常看到这些） |
+| B5 | 3d6d7bb、f0bb634 | `api.TestSilenceLimits`（带 `alerts:rules` 的令牌、AI 代理、操作员：一个服务、服务加规则 24 小时、一条主机告警、一个来源的不可用告警都 201；整条 `unit_down`、按严重程度、两个服务、按来源、25 小时都 403；管理员都可以，包括一周的全局静默）；`TestAlertEndpointsPermissions` 改为静默一个服务并验证整条规则被拒 |
+| B6 | eafbfa4 | `cmd/hearth.TestCLIEndToEnd`：`admin init` 不生成 `cli-token`、库里没有任何令牌；`admin init --cli-token` 生成 0600 的令牌，模板 `operate`，89–90 天后过期；之后的命令行流程（经套接字、经令牌看事件流）照常 |
+| B8 | 38a0c56 | 评估后不实现，结论见下方出入；部署指南新增"安全须知" |
+
+临时实例（`bin/hearth`，`HEARTH_HOME=/tmp/hearth-0013b2-*`，随机回环端口，Docker 和 systemd 来源关闭，`policy.access_path: locked`，`trusted_proxies: [127.0.0.1/32]` 以便用 `X-Forwarded-For` 模拟多个地址，`host.statfs_file` 让数据盘只剩 600 MiB）：
+
+- A4 10 万个不同地址各登录一次（8 个并发连接，22.9 秒）：99770 次 429、230 次 401；面板 RSS 从 40 MiB 到 68 MiB（峰值 78 MiB），远低于 256 MiB 的软上限（日志 `soft memory limit set mib=256`）。停止时汇总三行：`login attempts refused ... count=99770`、`in-memory table full ... table=login_rate_sources dropped=90000 limit=10000`、`table=rate_limit dropped=90001 limit=10000`；没有 ERROR 行。之前 2 万个地址的一轮：4.4 秒，RSS 42 → 68 MiB，丢弃 10000 / 10001 条。
+- A5 启动即记 `data disk low: resource history is no longer written ... available_mib=600 total_mib=20480`；8 秒后 `GET /alerts` 有 `data_disk_low`，`critical`、`firing`，摘要"数据目录 … 所在磁盘只剩 600.0 MiB（2.9%），面板已停止写入资源历史"。
+- B7 停面板，把运行目录改成 0755、数据库和 `config.yaml` 改成 0644、`units.d`、`logs` 改成 0755，再放一个 0755 的 `frp/` 和 0644 的 `frp/frpc.toml`；重启后运行目录、`data`、`units.d`、`logs`、`run` 为 0700，数据库、`config.yaml`、套接字为 0600，`frp/` 和其中的文件不变；日志逐条记录（例如 `path=…/data/ops.db from=-rw-r--r-- to=-rw-------`）并汇总 `count=5`。同一用户的 `hearth status` 经套接字照常可用。
+- B6 `hearth admin init` 输出"no CLI token created …"，运行目录里没有 `cli-token`。
+- B3 本机通道（本机管理员）把接入通道单元的 `enabled` 从 false 改成 true：403 `access_path_locked`，`details.fields: ["spec.enabled"]`；只改标题：任务排队执行。
+- `make check TESTFLAGS="-race -count=1"` 依次运行三次都通过。
+
+**和规格的出入：**
+
+- A4 有上限的表：登录的按地址令牌桶（10000）、登录成功过的地址（1024）、登录失败记录（10000，以前在锁定窗口内不受限）、通用限速（10000，以前一分钟内涌入的地址不受限）、演练的计划号（10000，以前 10 分钟内不受限）。都按"最久没用"丢弃，日志每张表一条（登录和限速的表随 30 秒一次的登录汇总记，计划号每分钟至多一条）。其余随输入增长的表看过了，由别的上限约束，没有再加：长连接名额（64）、未认证请求的按地址计数（只记进行中的请求）、策略账本（只记带预算或冷却的语句，数量受预算限制）、告警、健康检查、采样等按服务、规则或渠道的表。软内存上限的配置项是 `memory_limit_mib`（整数 MiB，默认 256，至少 64），由 `hearth serve` 设置。
+- A5 事件没有"调试级"，所以低于低水位时只停写资源历史（`host_minutes`），事件照写。审计平时只记变更类请求，没有"成功的读"；低于 256 MiB 时不记的是成功的演练（`dry_run`）。阈值按规格写死，不做配置。新告警规则叫 `data_disk_low`（数据盘空间不足，`critical`，没有参数），读面板自己的磁盘守卫；没有复用 `disk_usage`，因为那条按使用率、可被所有者调高或关掉，而这条表示面板已经在丢数据。"写库失败不退出"：运行中的写入原本都只记日志（事件落库失败改为每分钟汇总一条丢失条数）；启动时写开机会话、清空上次开机的意图（失败时新开机忽略库里的意图）、标记被中断的任务、迁移的审计，以前失败会让面板起不来，现在只记日志。打开数据库和结构迁移失败仍然起不来。
+- A6 范围：长期运行的循环都经 `core.RunLoop`；一次性的工作不重启，只恢复：发送一条通知（`core.Guard`，丢这条通知）、任务的一个步骤（记为失败）。没有包的：进程服务每个实例的等待退出和接管后的轮询（一次性的，panic 时可能持着单元的锁，重跑没有意义）、事件流和 MCP 的每连接转发（HTTP 处理器原本就有恢复）。GPU 读取循环（`host.gpu`、`host.gpu.apps`）同样经 `GoLoop` 启动，但测试夹具里没有 GPU，它们不运行，没有被注入。注入点在每次运行的开头（由监督者调用），不是循环体中间；循环体中途 panic 的重跑安全靠代码保证：子任务用自己的 context 在退出时取消并等待，订阅只在正常结束时关闭，告警的初始化只做一次，调用方等待的操作在 panic 时也会放行。
+- B3 规格写的是 `locked`。实现成"这类修改算关闭"，所以三个档位一致：`locked` 对所有人 403，`confirm` 和停止一样需要管理员或 `access_path:close`，`off` 按普通权限。冻结的字段：`spec.access_path`（不能改成 false）、`spec.enabled`、`spec.provider`，以及来源自己的一节（`spec.systemd`、`spec.docker`、`spec.process` 整节）。标题、分组、标签、`protected`、链接、健康检查、依赖、`notify`、`auto_repair`、`access_check` 都可以改。`systemd.unit`、`docker.container` 本来就"创建后不可改"（400 `immutable_field`），对接入通道单元改为先由档位回答（403），档位放行时仍是 400。另外加了规格没写的一条：接入通道单元管理的对象不能再被另一个单元管理（校验器 422 `duplicate`，只对能发现对象的来源），否则另建一个普通单元就能把同一个 frpc 停掉。
+- B4 范围受限的主体除了收不到不属于任何服务的事件，仍能收到自己能看到的任务的 `job.*` 事件（这类事件没有 `unit` 字段，按事件里的 `targets` 判断），否则它自己提交的任务的进度也收不到。补发（`Last-Event-ID`）以前完全不按范围过滤，一并修正。判断"受限"：不是人或系统，且没有一条对全部资源授予 `units:read` 的语句（或有拒绝 `units:read` 的语句）。
+- B5 "一个告警"按网页告警详情页的做法定义：一条不按服务的规则（主机、磁盘、管理器、开机类），可再带一个来源；`unit_*` 和 `access_path_degraded` 单独一条规则等于所有服务，算全局。"只有人能做"：令牌和 AI 即使持有 `alerts:rules` 也不能做全局或超过 24 小时的静默；人要持有 `alerts:rules`（管理员），操作员只能做小范围的。
+- B6 默认不生成任何令牌；需要时 `--cli-token`，生成的是"运维"模板（`operate`）、90 天过期的令牌，不再是管理员模板。`--no-cli-token` 仍接受，不起作用。
+- B7 只动面板自己的路径：运行目录本身（不递归），`config.yaml`、`secrets.yaml`、`notify.yaml`、`cli-token`，以及 `units.d`、`groups.d`、`alerts.d`、`data`、`logs`、`run`（递归）。`frp/`、`frp-panel/`、备份文件、二进制不在范围内，运行目录 0700 已经挡住其他用户。"收紧"是去掉组和其他人的权限位，所以可执行文件是 0700 而不是 0600。只动属于面板用户的文件，不跟随符号链接。
+- B8 评估后不实现：在这台机器上，从 `/proc/net/tcp` 和各进程的 `/proc/<pid>/fd` 找到本机连接的对端进程一次约 18 毫秒（367 个进程，其中 251 个属于其他用户、无权读取）。不做的理由：被托管的服务和面板是同一个系统用户，被攻破时它本来就能经本机套接字成为本机管理员、直接改数据库，伪造来源地址不会多给它什么；Docker 容器的进程属于 root，识别不了；面板前面的代理本身常常是托管的接入通道单元（例如 frpc），按规格原样实现会把所有访问者都当成 `127.0.0.1`，按地址的限速就失效了。残余风险写进部署指南"安全须知"，留给托管进程沙箱化的后续规格。
+- 过程：B5 的提交单独没有通过 `TestAlertEndpointsPermissions`（它用 `alerts:ack` 静默整条规则），由 f0bb634 改测试；B7 第一版在打开数据库之后才收紧，数据库自己的权限被打开数据库时悄悄改掉、没有日志，由 c6e89f3 改成先收紧。
+
+**上线时要做的：**
+
+- 不需要配置改动。新的配置项只有 `memory_limit_mib`（默认 256），不写即可。
+- **首次启动会收紧 `~/Hearth` 的权限**：运行目录 0750 → 0700；`config.yaml`、`notify.yaml`、数据库（含 `-wal`、`-shm`）、`units.d`、`groups.d`、`alerts.d`、`logs`、`run` 里 0640 的文件 → 0600、0750 的目录 → 0700，每一项一行 `file permissions tightened` 日志，最后一行汇总。`frp/`、`frp-panel/`、`*.bak-*` 备份和二进制不动；frpc 以同一用户运行，读自己的配置不受影响；被托管服务已打开的日志文件不受影响；套接字照旧 0600、同一用户可用。
+- 启动日志多一行 `soft memory limit set mib=256`。数据盘目前可用 39.9 GiB（17%），不会触发 `data_disk_low`；告警规则列表里多出这条规则（默认启用）。
+- 所有者会注意到的变化：`frpc`、`frpc-panel` 在网页上改开机自启、改 systemd 设置或去掉接入通道标记会得到 403（`access_path_locked`），改标题等照常；AI 只能静默一个服务或一条告警、最长 24 小时，网页上的管理员不受影响；`hearth admin init` 不再生成令牌（不影响已有部署）；只覆盖部分服务的令牌和代理查不到范围外的任务、收不到不属于服务的事件（`claude-local` 是"AI 运维"模板，覆盖全部服务，不受影响）。
