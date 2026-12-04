@@ -141,14 +141,14 @@ func (s *Server) streamEvents(w http.ResponseWriter, r *http.Request) error {
 			recorded = s.d.Host.Interval()
 		}
 	}
-	see := s.visible(r)
+	visible := s.eventVisible(r)
 	match := func(e core.Event) bool {
 		if e.Type.Transient() {
 			// Transient events (host.sample) only when asked for by type,
 			// and not from the bus when the live sampler serves them.
 			return typeSet[e.Type] && unit.IsZero() && liveC == nil
 		}
-		return (unit.IsZero() || e.Unit == unit) && (len(typeSet) == 0 || typeSet[e.Type]) && (e.Unit.IsZero() || see(e.Unit))
+		return (unit.IsZero() || e.Unit == unit) && (len(typeSet) == 0 || typeSet[e.Type]) && visible(e)
 	}
 	sub := s.d.Bus.Subscribe("sse:"+infoFrom(r.Context()).requestID, 256, events.Filter(match))
 	defer sub.Close()
@@ -161,7 +161,7 @@ func (s *Server) streamEvents(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
 	sent := last
 	if last > 0 && last < head {
-		if err := s.replay(ctx, out, unit, types, &sent, head); err != nil {
+		if err := s.replay(ctx, out, unit, types, visible, &sent, head); err != nil {
 			return nil
 		}
 	}
@@ -259,7 +259,8 @@ func liveEvent(ls host.LiveSample, interval time.Duration) core.Event {
 
 // replay sends persisted events after *sent up to head. Events are
 // persisted asynchronously, so it waits briefly for the store to catch up.
-func (s *Server) replay(ctx context.Context, out *sseWriter, unit core.UnitID, types []core.EventType, sent *uint64, head uint64) error {
+func (s *Server) replay(ctx context.Context, out *sseWriter, unit core.UnitID, types []core.EventType, visible func(core.Event) bool,
+	sent *uint64, head uint64) error {
 	deadline := time.Now().Add(2 * time.Second)
 	for {
 		stored, err := s.d.State.LastEventID(ctx)
@@ -284,6 +285,10 @@ func (s *Server) replay(ctx context.Context, out *sseWriter, unit core.UnitID, t
 			if e.ID > head {
 				return nil
 			}
+			if !visible(e) {
+				*sent = e.ID
+				continue
+			}
 			if err := out.event(strconv.FormatUint(e.ID, 10), string(e.Type), s.redactEvent(e)); err != nil {
 				return err
 			}
@@ -293,6 +298,62 @@ func (s *Server) replay(ctx context.Context, out *sseWriter, unit core.UnitID, t
 			return nil
 		}
 	}
+}
+
+// eventVisible returns whether the request's principal may receive an
+// event (live or replayed): an event of a unit needs that unit to be in
+// its scope. A principal with a limited scope (SPEC-0013 B4) gets no
+// event that belongs to no unit (boot, alert, inbox, approval, auth
+// events), except the job events of jobs it may see (every target in its
+// scope, no inbox objects).
+func (s *Server) eventVisible(r *http.Request) func(core.Event) bool {
+	see := s.visible(r)
+	scoped := s.scoped(r)
+	return func(e core.Event) bool {
+		switch {
+		case !e.Unit.IsZero():
+			return see(e.Unit)
+		case !scoped:
+			return true
+		case e.JobID == "" || e.Data["objects"] != nil:
+			return false
+		}
+		targets := eventTargets(e.Data["targets"])
+		if len(targets) == 0 {
+			return false
+		}
+		for _, t := range targets {
+			if !see(t) {
+				return false
+			}
+		}
+		return true
+	}
+}
+
+// eventTargets reads a job event's targets: unit ids as published, or
+// their JSON form when replayed from the store. An unreadable target
+// yields nil.
+func eventTargets(v any) []core.UnitID {
+	switch ts := v.(type) {
+	case []core.UnitID:
+		return ts
+	case []any:
+		out := make([]core.UnitID, 0, len(ts))
+		for _, x := range ts {
+			str, ok := x.(string)
+			if !ok {
+				return nil
+			}
+			id, err := core.ParseUnitID(str)
+			if err != nil {
+				return nil
+			}
+			out = append(out, id)
+		}
+		return out
+	}
+	return nil
 }
 
 // redactEvent cleans the strings of an event's details (SPEC-0007 3.4).

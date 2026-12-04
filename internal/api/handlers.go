@@ -968,17 +968,7 @@ func (s *Server) listJobs(w http.ResponseWriter, r *http.Request) error {
 		q.States = append(q.States, core.JobState(st))
 	}
 	// A job is listed when the principal may read every unit it touched.
-	see := s.visible(r)
-	jobVisible := func(j *core.Job) bool {
-		ok := true
-		for _, t := range j.Targets {
-			ok = ok && see(t)
-		}
-		for _, o := range j.Objects {
-			ok = ok && see(core.UnitID{Node: s.d.Units.Node(), Provider: o.Provider, Name: o.Name})
-		}
-		return ok
-	}
+	jobVisible := s.jobVisible(r)
 	// total: a COUNT for people; for others, the visible ones of all.
 	var total int
 	var all []*core.Job
@@ -1052,6 +1042,11 @@ func (s *Server) getJob(w http.ResponseWriter, r *http.Request) error {
 	j, err := s.d.Jobs.Get(r.Context(), r.PathValue("job_id"))
 	if err != nil {
 		return err
+	}
+	if !s.seesAll(r) && !s.jobVisible(r)(j) {
+		// Outside the principal's resource scope: as if it did not exist
+		// (SPEC-0013 B4).
+		return core.Errorf(core.CodeNotFound, "job %q not found", j.ID)
 	}
 	writeJSON(w, http.StatusOK, j)
 	return nil

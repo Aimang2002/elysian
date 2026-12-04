@@ -1148,7 +1148,7 @@
     },
     {
       "name": "get_job",
-      "description": "Get one job\n\nReturns the job with its plan, policy decision, per-step state and error. Poll until `state` is terminal (succeeded, failed, rejected, canceled).\n\nRisk R0, permission jobs:read.",
+      "description": "Get one job\n\nReturns the job with its plan, policy decision, per-step state and error. Poll until `state` is terminal (succeeded, failed, rejected, canceled). A caller whose resource scope does not cover every unit the job touched gets 404, as if the job did not exist.\n\nRisk R0, permission jobs:read.",
       "method": "GET",
       "path": "/jobs/{job_id}",
       "permission": "jobs:read",

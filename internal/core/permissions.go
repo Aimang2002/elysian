@@ -142,6 +142,27 @@ func (r Resources) Covers(id UnitID) bool {
 	}
 }
 
+// ReadsEveryUnit reports whether statements let their holder read every
+// unit: an allow statement grants units:read on all resources and no
+// deny statement takes any of it back. A principal for whom this is false
+// has a limited resource scope (SPEC-0013 B4): it sees no job outside it
+// and no event that does not belong to a unit it may read.
+func ReadsEveryUnit(stmts []Statement) bool {
+	all := false
+	for _, s := range stmts {
+		if !slices.Contains(s.Permissions, PermUnitsRead) {
+			continue
+		}
+		switch s.Effect {
+		case EffectDeny:
+			return false
+		case EffectAllow:
+			all = all || s.Resources.All
+		}
+	}
+	return all
+}
+
 // CoversProvider reports whether every unit of a provider is inside the
 // scope (for objects that are not units yet, such as discovered ones).
 func (r Resources) CoversProvider(provider string) bool {

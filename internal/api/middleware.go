@@ -496,6 +496,34 @@ func (s *Server) seesAll(r *http.Request) bool {
 	return k == core.PrincipalUser || k == core.PrincipalSystem
 }
 
+// scoped reports whether the request's principal has a limited resource
+// scope (SPEC-0013 B4): not a person or the system, and its statements do
+// not grant units:read on everything. Such a principal sees no job that
+// touches a unit outside its scope and no event that belongs to no unit.
+func (s *Server) scoped(r *http.Request) bool {
+	p := infoFrom(r.Context()).principal
+	if p.Kind == core.PrincipalUser || p.Kind == core.PrincipalSystem {
+		return false
+	}
+	return !core.ReadsEveryUnit(p.EffectiveStatements())
+}
+
+// jobVisible returns whether the request's principal may see a job: it
+// may read every unit the job touched.
+func (s *Server) jobVisible(r *http.Request) func(*core.Job) bool {
+	see := s.visible(r)
+	return func(j *core.Job) bool {
+		ok := true
+		for _, t := range j.Targets {
+			ok = ok && see(t)
+		}
+		for _, o := range j.Objects {
+			ok = ok && see(core.UnitID{Node: s.d.Units.Node(), Provider: o.Provider, Name: o.Name})
+		}
+		return ok
+	}
+}
+
 func (s *Server) visible(r *http.Request) func(core.UnitID) bool {
 	p := infoFrom(r.Context()).principal
 	if p.Kind == core.PrincipalUser || p.Kind == core.PrincipalSystem {

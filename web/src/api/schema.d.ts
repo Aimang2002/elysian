@@ -651,6 +651,12 @@ export interface paths {
          *     data is `time` and `values` (the series keys of /host/series with their current values).
          *     Asking for it needs `host:read` as well (403 without it).
          *
+         *     Events are filtered by the caller's resource scope, live and replayed alike: an event of a
+         *     unit needs that unit in the scope. A caller whose scope does not cover every unit (a token
+         *     or agent limited to some providers or units) receives no event that belongs to no unit
+         *     (boot, alert, inbox, approval, auth and automation events) except the `job.*` events of jobs
+         *     whose every target is in its scope.
+         *
          *     `host_interval` (SPEC-0009) sets this connection's own interval for `host.sample`: a
          *     duration such as `100ms`, `250ms`, `1s` or `1m`, limited to 100 ms–60 s (an unparsable or
          *     non-positive value is a 400). Below the recording interval (5 s) the samples come from a
@@ -706,7 +712,7 @@ export interface paths {
         };
         /**
          * Get one job
-         * @description Returns the job with its plan, policy decision, per-step state and error. Poll until `state` is terminal (succeeded, failed, rejected, canceled).
+         * @description Returns the job with its plan, policy decision, per-step state and error. Poll until `state` is terminal (succeeded, failed, rejected, canceled). A caller whose resource scope does not cover every unit the job touched gets 404, as if the job did not exist.
          */
         get: operations["getJob"];
         put?: never;
