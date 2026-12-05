@@ -32,7 +32,7 @@ afterEach(() => {
 
 describe('Pager', () => {
   it('is not shown when everything fits on the smallest page', () => {
-    const { el } = mount({ total: 20, page: 1, size: 20 })
+    const { el } = mount({ total: 10, page: 1, size: 10 })
     expect(el.querySelector('[data-pager]')).toBeNull()
   })
 
@@ -94,7 +94,7 @@ describe('Pager', () => {
     expect(go).not.toHaveBeenCalled()
   })
 
-  it('offers 20, 50 and 100 per page', () => {
+  it('offers 10, 20, 50 and 100 per page', () => {
     const { el } = mount({ total: 120, page: 1, size: 50 })
     expect(el.querySelector('[data-pager-size]')).not.toBeNull()
   })

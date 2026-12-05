@@ -1,8 +1,8 @@
 // Paging (SPEC-0010 3.2): the arithmetic behind the Pager component.
 
-/** The page sizes a list offers; 20 unless the user chose another. */
-export const PAGE_SIZES = [20, 50, 100] as const
-export const DEFAULT_PAGE_SIZE = 20
+/** The page sizes a list offers; 10 unless the user chose another. */
+export const PAGE_SIZES = [10, 20, 50, 100] as const
+export const DEFAULT_PAGE_SIZE = 10
 
 /** Number of pages (at least 1, so an empty list is "page 1 of 1"). */
 export function pageCount(total: number, size: number): number {
