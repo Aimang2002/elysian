@@ -6,6 +6,7 @@ import { NButton, NForm, NFormItem, NIcon, NInput, NModal, NSpace, NTag, useMess
 import { ArrowDownOutline, ArrowUpOutline, ReorderThreeOutline } from '@vicons/ionicons5'
 import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { useRoute, useRouter } from 'vue-router'
 
 import { api } from '@/api/client'
 import { ApiError } from '@/api/http'
@@ -18,6 +19,8 @@ import { fieldErrorText } from '@/utils/messages'
 const { t, te } = useI18n()
 const message = useMessage()
 const units = useUnitsStore()
+const route = useRoute()
+const router = useRouter()
 
 const items = ref<Group[]>([])
 const loading = ref(true)
@@ -145,7 +148,15 @@ async function remove(): Promise<void> {
   }
 }
 
-onMounted(load)
+// ?group=new (the units page's 新建分组) opens the create form once; the
+// query is dropped so a reload does not open it again.
+onMounted(async () => {
+  await load()
+  if (route.query.group === 'new') {
+    openCreate()
+    void router.replace({ query: { ...route.query, group: undefined } })
+  }
+})
 </script>
 
 <template>

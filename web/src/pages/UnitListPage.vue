@@ -214,6 +214,10 @@ const columns = computed<DataTableColumns<UnitView>>(() => [
       :summary="t('units.count', { count: rows.length })"
     >
       <template #actions>
+        <!-- Groups are defined in the settings; this opens the form there. -->
+        <RouterLink :to="{ name: 'settings', query: { group: 'new' } }">
+          <NButton data-new-group>{{ t('groups.create') }}</NButton>
+        </RouterLink>
         <RouterLink :to="{ name: 'unit-new' }">
           <NButton type="primary" data-new-unit>{{ t('edit.newUnit') }}</NButton>
         </RouterLink>

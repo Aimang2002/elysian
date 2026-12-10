@@ -1782,6 +1782,17 @@ describe('app shell', () => {
     )
   })
 
+  it('opens the new-group form from the units page', async () => {
+    const { router } = await import('@/router')
+    await router.push('/units')
+    await settle()
+    root.querySelector<HTMLElement>('[data-new-group]')!.click()
+    await settle()
+    expect(router.currentRoute.value.name).toBe('settings')
+    expect(router.currentRoute.value.query.group).toBeUndefined()
+    expect(document.querySelector('[data-group-form]')).not.toBeNull()
+  })
+
   it('lists boots and shows one with the units that did not come up first', async () => {
     const { router } = await import('@/router')
     await router.push('/boots')
