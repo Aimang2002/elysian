@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import { i18n } from '@/i18n'
 
-import { jobActionLabel } from './messages'
+import { capabilityNoteText, jobActionLabel } from './messages'
 
 const { t, te } = i18n.global as unknown as {
   t: (k: string, v?: Record<string, unknown>) => string
@@ -29,5 +29,12 @@ describe('jobActionLabel', () => {
   })
   it('falls back to the raw name only for an action it does not know', () => {
     expect(jobActionLabel('future.thing', t, te)).toBe('future.thing')
+  })
+})
+
+describe('capabilityNoteText', () => {
+  it('names the account the system does not allow to control a system unit', () => {
+    const n = { capability: 'stop', code: 'system_scope_not_permitted', params: { user: 'alice' } }
+    expect(capabilityNoteText(n, t, te)).toBe('面板以 alice 运行，系统不允许它操作这个服务')
   })
 })

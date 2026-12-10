@@ -22,8 +22,8 @@ const schema = `{
       "properties": {
         "scope": {
           "type": "string", "enum": ["user", "system"], "default": "user", "title": "作用域",
-          "description": "用户级单元可以启停、改开机自启；系统级单元只观测（需要 root 的操作面板不做）。创建后不能修改。",
-          "x-ops-enum-labels": {"user": "用户级（systemctl --user）", "system": "系统级（只读）"},
+          "description": "用户级单元可以启停、改开机自启；系统级单元能否启停取决于面板运行账户的系统权限。创建后不能修改。",
+          "x-ops-enum-labels": {"user": "用户级（systemctl --user）", "system": "系统级"},
           "x-ops-immutable": true, "x-ops-order": 10
         },
         "unit": {

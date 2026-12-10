@@ -2569,7 +2569,7 @@ components:
             required: [capability, code]
             properties:
               capability: {$ref: "#/components/schemas/Capability"}
-              code: {type: string, description: "log_driver_unsupported (params.driver); system_scope_read_only (a systemd system unit: no start, stop, restart or set_boot)."}
+              code: {type: string, description: "log_driver_unsupported (params.driver); system_scope_not_permitted (a systemd system unit: the system does not allow the account the panel runs as, params.user, this control; SPEC-0015)."}
               params: {type: object, additionalProperties: {type: string}}
         observed_at: {type: string, format: date-time}
     UnitView:

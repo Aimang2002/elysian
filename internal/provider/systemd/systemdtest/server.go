@@ -3,9 +3,11 @@
 // org.freedesktop.systemd1 Manager, Unit and Service interfaces the
 // provider uses, on a private dbus-daemon (never the real session or
 // system bus). Every method call is recorded; a call outside the
-// whitelist of ADR-0015 (or a control method on the system scope) is
-// recorded as a violation and refused, which is how the tests prove the
-// provider's method whitelist. Units carry a fake secret in their
+// whitelist of ADR-0015 and ADR-0018 (or a user-only method on the system
+// scope) is recorded as a violation and refused, which is how the tests
+// prove the provider's method whitelist. The system scope refuses control
+// methods with AccessDenied unless SetDenyControl(false), as systemd does
+// for an account polkit does not allow. Units carry a fake secret in their
 // environment, which the fake never serves, so tests can assert it never
 // leaves the provider.
 package systemdtest
@@ -42,14 +44,14 @@ const (
 // Secret is the fake secret in every seeded unit's environment.
 const Secret = "fake-secret-5d2e8b17-not-a-real-key"
 
-// ReadMethods are allowed on both scopes; UserMethods only on the user
-// scope (ADR-0015).
+// ReadMethods and ControlMethods are allowed on both scopes; UserMethods
+// only on the user scope (ADR-0015, ADR-0018).
 var (
 	ReadMethods = []string{IfaceManager + ".GetUnit", IfaceManager + ".LoadUnit", IfaceManager + ".ListUnitsByPatterns",
 		IfaceProps + ".Get", IfaceProps + ".GetAll"}
-	UserMethods = []string{IfaceManager + ".ListUnitFilesByPatterns", IfaceManager + ".Subscribe", IfaceManager + ".StartUnit",
-		IfaceManager + ".StopUnit", IfaceManager + ".RestartUnit", IfaceManager + ".EnableUnitFiles",
-		IfaceManager + ".DisableUnitFiles", IfaceManager + ".Reload"}
+	ControlMethods = []string{IfaceManager + ".StartUnit", IfaceManager + ".StopUnit", IfaceManager + ".RestartUnit",
+		IfaceManager + ".EnableUnitFiles", IfaceManager + ".DisableUnitFiles", IfaceManager + ".Reload"}
+	UserMethods = []string{IfaceManager + ".ListUnitFilesByPatterns", IfaceManager + ".Subscribe"}
 )
 
 // Unit is a fake service unit. Fields mirror systemd's properties.
@@ -133,6 +135,11 @@ type Server struct {
 	cpu        map[string]uint64
 	ticks      int
 	allowed    map[string]bool
+	control    map[string]bool
+	// denyControl refuses control methods with AccessDenied (the system
+	// scope's default: the panel's account is not root and polkit does
+	// not allow it).
+	denyControl bool
 }
 
 // New creates a fake for scope serving on the bus d (it connects at once).
@@ -140,12 +147,17 @@ func New(scope string, d *Daemon) (*Server, error) {
 	s := &Server{scope: scope, daemon: d, jobDelay: 20 * time.Millisecond, units: map[string]*Unit{}, subscribers: map[string]bool{},
 		logs: map[string][]LogEntry{}, followers: map[string][]chan LogEntry{}, flapping: map[string]bool{}, cpu: map[string]uint64{},
 		failStarts: map[string]bool{},
-		allowed:    map[string]bool{}, pidSeq: 40000}
+		allowed:    map[string]bool{}, control: map[string]bool{}, pidSeq: 40000}
 	if scope == ScopeSystem {
 		s.pidSeq = 30000
+		s.denyControl = true
 	}
 	for _, m := range ReadMethods {
 		s.allowed[m] = true
+	}
+	for _, m := range ControlMethods {
+		s.allowed[m] = true
+		s.control[m] = true
 	}
 	if scope == ScopeUser {
 		for _, m := range UserMethods {
@@ -163,6 +175,10 @@ func (s *Server) SetJobDelay(d time.Duration) { s.mu.Lock(); s.jobDelay = d; s.m
 // SetSignalBeforeReply makes jobs finish and send JobRemoved before the
 // method reply (a reordering test).
 func (s *Server) SetSignalBeforeReply(on bool) { s.mu.Lock(); s.signalBeforeReply = on; s.mu.Unlock() }
+
+// SetDenyControl makes control methods fail with AccessDenied (on by
+// default for the system scope).
+func (s *Server) SetDenyControl(on bool) { s.mu.Lock(); s.denyControl = on; s.mu.Unlock() }
 
 // SetGC makes the fake unload inactive units shortly after they were
 // loaded, as systemd does for units nobody references.
@@ -527,13 +543,22 @@ func (s *Server) Tick() {
 // called Subscribe).
 func (s *Server) emit(p dbus.ObjectPath, name string, values ...any) {
 	s.mu.Lock()
-	c := s.conn
 	subscribed := len(s.subscribers) > 0
 	s.mu.Unlock()
-	if c == nil || !subscribed {
-		return
+	if subscribed {
+		s.emitAlways(p, name, values...)
 	}
-	_ = c.Emit(p, name, values...)
+}
+
+// emitAlways sends a signal whether or not anyone subscribed: systemd
+// sends JobRemoved to the client that queued the job in any case.
+func (s *Server) emitAlways(p dbus.ObjectPath, name string, values ...any) {
+	s.mu.Lock()
+	c := s.conn
+	s.mu.Unlock()
+	if c != nil {
+		_ = c.Emit(p, name, values...)
+	}
 }
 
 // changed announces a unit's new properties.
@@ -618,10 +643,14 @@ func (s *Server) serve(m *method) ([]any, error) {
 	s.mu.Lock()
 	s.calls = append(s.calls, full)
 	allowed := s.allowed[full]
+	denied := s.control[full] && s.denyControl
 	s.mu.Unlock()
 	if !allowed {
 		s.violation(fmt.Sprintf("%s: %s on %s (not allowed on the %s bus)", s.scope, full, m.path, s.scope))
 		return nil, dbusErr("org.freedesktop.DBus.Error.UnknownMethod", "%s is not available in the fake systemd", full)
+	}
+	if denied {
+		return nil, dbusErr("org.freedesktop.DBus.Error.AccessDenied", "Access denied")
 	}
 	var a args = m.body
 	switch full {
@@ -801,7 +830,7 @@ func (s *Server) job(member, name string) ([]any, error) {
 	jp := dbus.ObjectPath(fmt.Sprintf("/org/freedesktop/systemd1/job/%d", id))
 	run := func(wait time.Duration) {
 		result := s.runJob(member, name, wait)
-		s.emit(ManagerPath, IfaceManager+".JobRemoved", id, jp, name, result)
+		s.emitAlways(ManagerPath, IfaceManager+".JobRemoved", id, jp, name, result)
 	}
 	if before {
 		run(0)

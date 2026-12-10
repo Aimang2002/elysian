@@ -1,6 +1,7 @@
 package api_test
 
 import (
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -59,7 +60,8 @@ func controlCalls(f *systemdtest.Fake) int {
 // TestSystemdAPI covers SPEC-0005 A1 through the API on the fake systemd:
 // the board's display, the inbox (only the user's own units, never the
 // system's), adopting without touching the unit, control of user units,
-// read-only system units (unsupported, no buttons), logs and their
+// system units the panel's account may not control (no buttons, a
+// forced control fails forbidden; SPEC-0015), logs and their
 // failure, and validation.
 func TestSystemdAPI(t *testing.T) {
 	_, f, c := systemdEnv(t)
@@ -138,22 +140,31 @@ func TestSystemdAPI(t *testing.T) {
 	}
 	c.waitUnit("/units/local/systemd/inbox-notes", func(s map[string]any) bool { return s["phase"] == "stopped" && s["sync"] == "held" })
 
-	// A system unit registered by hand is read-only.
+	// A system unit registered by hand: the fake system manager refuses
+	// controls and there is no polkit to ask, so none is offered.
 	sysYAML := "apiVersion: ops/v1\nkind: Unit\nmetadata: {name: cron}\nspec:\n  provider: systemd\n  enabled: true\n  systemd: {scope: system, unit: cron.service}\n"
 	if j := c.submit("POST", "/units", sysYAML, nil); j["state"] != "succeeded" {
 		t.Fatalf("create system unit %v", j)
 	}
-	c.waitUnit("/units/local/systemd/cron", func(s map[string]any) bool { return s["phase"] == "running" })
+	st = c.waitUnit("/units/local/systemd/cron", func(s map[string]any) bool {
+		n, _ := s["capability_notes"].([]any)
+		return s["phase"] == "running" && len(n) == 4
+	})
+	if n := st["capability_notes"].([]any)[0].(map[string]any); n["code"] != "system_scope_not_permitted" || n["params"].(map[string]any)["user"] == "" {
+		t.Fatalf("system unit notes %v", st["capability_notes"])
+	}
 	cs := caps("/units/local/systemd/cron")
 	for _, no := range []string{"start", "stop", "restart", "set_boot"} {
 		if slices.Contains(cs, no) {
 			t.Errorf("system unit has %s: %v", no, cs)
 		}
 	}
-	for _, action := range []string{"start", "stop", "restart", "enable", "disable", "boot-push"} {
-		r := c.do("POST", "/units/local/systemd/cron/actions/"+action, nil, nil)
-		if r.status != http.StatusNotImplemented || r.code() != "unsupported" {
-			t.Errorf("%s on a system unit: %d %s", action, r.status, r.raw)
+	// Forced anyway: systemd decides, and says no.
+	for _, action := range []string{"start", "stop", "restart", "disable"} {
+		j := c.submit("POST", "/units/local/systemd/cron/actions/"+action, nil, nil)
+		steps, _ := j["steps"].([]any)
+		if j["state"] != "failed" || len(steps) != 1 || !strings.Contains(fmt.Sprint(steps[0].(map[string]any)["error"]), "the system does not allow it to "+action+" cron.service") {
+			t.Errorf("%s on a system unit: %v", action, j)
 		}
 	}
 	if u, _ := f.System.Get("cron.service"); u.ActiveState != "active" || u.UnitFileState != "enabled" {

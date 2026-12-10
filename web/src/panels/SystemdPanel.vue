@@ -4,8 +4,8 @@
 // SPEC-0005 3.1), the boot-mismatch banner with its two resolutions, and
 // the note that unregistering leaves the unit alone. Whether the
 // resolutions are offered follows the unit's capabilities (set_boot),
-// never its scope; the page says once why a system unit is read-only
-// (its capability notes).
+// never its scope; the page says once why the system does not allow a
+// control on a system unit (its capability notes).
 import { NButton, NModal, NSpace, useMessage } from 'naive-ui'
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'

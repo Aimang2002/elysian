@@ -210,8 +210,8 @@ func bootEnabled(state string) bool {
 	return state == "enabled" || state == "enabled-runtime"
 }
 
-// controlCaps are what a system unit never has, and what a missing or
-// unreachable unit cannot do now.
+// controlCaps are what a missing or unreachable unit cannot do now, and
+// what the system may not allow the panel on a system unit.
 var controlCaps = []core.Capability{core.CapStart, core.CapStop, core.CapRestart, core.CapSetBoot}
 
 // mapProps turns properties into an observation (spec 3.1 table).
@@ -272,11 +272,6 @@ func mapProps(id core.UnitID, ref unitRef, p props, now time.Time) core.Observat
 	}
 	o.BootSetting = &core.BootSetting{Kind: "unit_file_state", Value: p.UnitFileState, Enabled: bootEnabled(p.UnitFileState),
 		OnValue: "enabled", OffValue: "disabled"}
-	if ref.Scope == ScopeSystem {
-		for _, c := range controlCaps {
-			o.CapabilityNotes = append(o.CapabilityNotes, core.CapabilityNote{Capability: c, Code: "system_scope_read_only"})
-		}
-	}
 	o.Attributes = attributes(ref, p)
 	return o
 }

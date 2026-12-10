@@ -400,7 +400,7 @@
             "properties": {
               "scope": {
                 "default": "user",
-                "description": "用户级单元可以启停、改开机自启；系统级单元只观测（需要 root 的操作面板不做）。创建后不能修改。",
+                "description": "用户级单元可以启停、改开机自启；系统级单元能否启停取决于面板运行账户的系统权限。创建后不能修改。",
                 "enum": [
                   "user",
                   "system"
@@ -408,7 +408,7 @@
                 "title": "作用域",
                 "type": "string",
                 "x-ops-enum-labels": {
-                  "system": "系统级（只读）",
+                  "system": "系统级",
                   "user": "用户级（systemctl --user）"
                 },
                 "x-ops-immutable": true,

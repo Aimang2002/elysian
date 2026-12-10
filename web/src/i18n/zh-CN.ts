@@ -1065,7 +1065,7 @@ export default {
     start_failed_other: '启动失败，原因见技术细节',
   },
   capNote: {
-    system_scope_read_only: '系统级单元只读：面板只观测、看日志和资源，不能启停或改开机自启',
+    system_scope_not_permitted: '面板以 {user} 运行，系统不允许它操作这个服务',
     log_driver_unsupported: '这个容器的日志驱动 {driver} 不支持读取，因此没有日志',
   },
   bootSetting: { restart_policy: '重启策略', unit_file_state: '单元启用状态' },

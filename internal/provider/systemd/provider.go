@@ -3,11 +3,13 @@
 // their logs with journalctl and their resource usage from cgroup v2.
 //
 // User units (scope user, the user bus) can be started, stopped, restarted
-// and enabled or disabled; system units (scope system, the system bus) are
-// read-only. Every D-Bus call goes through a method whitelist, and the
-// system bus is only ever asked read methods. The provider never creates,
-// edits or removes unit files, and never manages the unit the panel itself
-// runs in.
+// and enabled or disabled. System units (scope system, the system bus) can
+// be controlled as far as the account the panel runs as may (SPEC-0015,
+// ADR-0018): as root everything, otherwise what polkit allows that
+// account; the provider asks beforehand and offers only what is allowed,
+// and systemd decides in the end. Every D-Bus call goes through a method
+// whitelist. The provider never creates, edits or removes unit files, and
+// never manages the unit the panel itself runs in.
 package systemd
 
 import (
@@ -16,6 +18,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"time"
 
@@ -55,6 +58,19 @@ type Options struct {
 	// sends no signals without Subscribe, which is not on its whitelist
 	// (default 10s).
 	SystemPoll time.Duration
+	// Account is the name of the account the panel runs as, shown when
+	// the system refuses a control (default: the current user).
+	Account string
+	// Euid returns the effective user id (default os.Geteuid); root may
+	// control every system unit.
+	Euid func() int
+	// Authorize asks whether the panel may do a polkit action with
+	// details (default: polkit's CheckAuthorization on the system bus,
+	// without interaction). An error counts as not allowed.
+	Authorize func(ctx context.Context, action string, details map[string]string) (bool, error)
+	// PermissionTTL is how long an answer of Authorize is kept (default
+	// 1m).
+	PermissionTTL time.Duration
 	// LogsProbe is how long Logs waits for journalctl to fail before it
 	// treats the stream as readable (default 500ms).
 	LogsProbe time.Duration
@@ -84,6 +100,10 @@ type Provider struct {
 	system *bus
 	self   unitRef
 
+	// permMu guards perms, the cached answers of Authorize.
+	permMu sync.Mutex
+	perms  map[string]permAnswer
+
 	mu    sync.Mutex
 	units map[core.UnitID]*tracked
 	prev  map[core.UnitID]cpuSample
@@ -103,7 +123,8 @@ type Provider struct {
 	hook func(point string)
 }
 
-// userBus is the user manager: the only bus with control methods.
+// userBus is the user manager: the bus the watcher subscribes on and
+// discovery lists unit files from.
 type userBus struct{ *bus }
 
 var (
@@ -177,7 +198,16 @@ func New(opts Options) *Provider {
 	if opts.Logger == nil {
 		opts.Logger = slog.New(slog.DiscardHandler)
 	}
-	p := &Provider{opts: opts, log: opts.Logger.With("provider", Kind), units: map[core.UnitID]*tracked{},
+	if opts.Account == "" {
+		opts.Account = currentAccount()
+	}
+	if opts.Euid == nil {
+		opts.Euid = os.Geteuid
+	}
+	if opts.PermissionTTL <= 0 {
+		opts.PermissionTTL = time.Minute
+	}
+	p := &Provider{opts: opts, log: opts.Logger.With("provider", Kind), units: map[core.UnitID]*tracked{}, perms: map[string]permAnswer{},
 		prev: map[core.UnitID]cpuSample{}, loaded: map[string]time.Time{}, discovered: map[dbus.ObjectPath]string{},
 		changed:  map[string]chan struct{}{ScopeUser: make(chan struct{}, 1), ScopeSystem: make(chan struct{}, 1)},
 		discover: make(chan struct{}, 1)}
@@ -195,10 +225,13 @@ func New(opts Options) *Provider {
 	if a := os.Getenv("DBUS_SYSTEM_BUS_ADDRESS"); sysDef && a != "" {
 		sysAddr = a
 	}
-	p.user = &userBus{newBus(busOptions{scope: ScopeUser, addr: userAddr, isDef: userDef, allowed: append(append([]string{}, readMethods...), userMethods...),
+	p.user = &userBus{newBus(busOptions{scope: ScopeUser, addr: userAddr, isDef: userDef, allowed: slices.Concat(readMethods, controlMethods, userMethods),
 		timeout: opts.Timeout, minRedial: time.Second, log: p.log, subscribe: true, onLoad: p.onLoad(ScopeUser)})}
-	p.system = newBus(busOptions{scope: ScopeSystem, addr: sysAddr, isDef: sysDef, allowed: readMethods,
+	p.system = newBus(busOptions{scope: ScopeSystem, addr: sysAddr, isDef: sysDef, allowed: slices.Concat(readMethods, controlMethods, systemMethods),
 		timeout: opts.Timeout, minRedial: time.Second, log: p.log, onLoad: p.onLoad(ScopeSystem)})
+	if p.opts.Authorize == nil {
+		p.opts.Authorize = p.system.checkAuthorization
+	}
 	return p
 }
 
@@ -248,12 +281,9 @@ func (p *Provider) Defaults() core.ProviderDefaults { return core.ProviderDefaul
 func (p *Provider) StopsBeforeDelete() bool { return false }
 
 // DeniedCapabilities implements core.CapabilityLimiter: no exec for any
-// unit, and system units are read-only (no start, stop, restart or boot
-// toggle; ADR-0015).
-func (p *Provider) DeniedCapabilities(ref core.Ref) []core.Capability {
-	if refOf(ref.Spec).Scope == ScopeSystem {
-		return append([]core.Capability{core.CapExec}, controlCaps...)
-	}
+// unit. What the system does not allow on a system unit depends on the
+// moment and is withheld per observation instead (permissions.go).
+func (p *Provider) DeniedCapabilities(core.Ref) []core.Capability {
 	return []core.Capability{core.CapExec}
 }
 
@@ -310,7 +340,7 @@ func (p *Provider) Forget(_ context.Context, id core.UnitID) {
 	p.mu.Unlock()
 }
 
-// busFor returns the (read) bus of a scope.
+// busFor returns the bus of a scope.
 func (p *Provider) busFor(scope string) *bus {
 	if scope == ScopeSystem {
 		return p.system
@@ -342,7 +372,7 @@ func (p *Provider) observe(ctx context.Context, id core.UnitID, u unitRef) core.
 		}
 		return core.Observation{ID: id, Phase: core.PhaseUnknown, ObservedAt: now, Message: "cannot read unit " + u.Unit + ": " + err.Error()}
 	}
-	return mapProps(id, u, pr, now)
+	return p.withPermissions(ctx, u, mapProps(id, u, pr, now))
 }
 
 // observeLoaded observes a unit only if systemd has it loaded; ok is false
@@ -361,11 +391,12 @@ func (p *Provider) observeLoaded(ctx context.Context, id core.UnitID, u unitRef)
 	if err != nil {
 		return core.Observation{}, false
 	}
-	return mapProps(id, u, pr, p.opts.Clock.Now()), true
+	return p.withPermissions(ctx, u, mapProps(id, u, pr, p.opts.Clock.Now())), true
 }
 
-// controlErr turns bus errors into core errors.
-func controlErr(u unitRef, err error) error {
+// controlErr turns bus errors into core errors; verb names what was
+// tried, for the message when the system refuses.
+func (p *Provider) controlErr(u unitRef, verb string, err error) error {
 	var ue *unavailableError
 	var jf *jobFailed
 	var se *systemdError
@@ -386,34 +417,27 @@ func controlErr(u unitRef, err error) error {
 			return core.Errorf(core.CodeNotFound, "unit %s does not exist", u.Unit)
 		}
 		if se.name == "org.freedesktop.DBus.Error.AccessDenied" || se.name == "org.freedesktop.DBus.Error.InteractiveAuthorizationRequired" {
-			return core.Errorf(core.CodeForbidden, "systemd refused: %s", se.msg)
+			return core.Errorf(core.CodeForbidden, "the panel runs as %s and the system does not allow it to %s %s (%s)", p.opts.Account, verb, u.Unit, se.msg).
+				WithHint("run the panel as root, or allow the account " + p.opts.Account + " to manage this unit with a polkit rule (see the deployment guide)")
 		}
 		return core.Errorf(core.CodeConflict, "systemd: %s", se.msg)
 	}
 	return err
 }
 
-// control checks that a unit may be controlled: user scope only (the
-// system bus has no control methods at all).
-func (p *Provider) control(ref core.Ref) (unitRef, error) {
-	u := p.remember(ref)
-	if u.Scope != ScopeUser {
-		return u, core.Errorf(core.CodeUnsupported, "unit %s is a system unit; the panel only observes system units", u.Unit).
-			WithHint("system units are read-only (ADR-0015)")
-	}
-	return u, nil
-}
+// verbs name the job methods in messages.
+var verbs = map[string]string{mStartUnit: "start", mStopUnit: "stop", mRestartUnit: "restart"}
 
+// job runs a start, stop or restart on the unit's own bus. Whether a
+// system unit may be controlled is the system's decision: a refusal is
+// forbidden. The panel's own unit never gets here (Validate refuses it).
 func (p *Provider) job(ctx context.Context, ref core.Ref, method string) error {
-	u, err := p.control(ref)
-	if err != nil {
-		return err
-	}
-	err = p.user.runJob(ctx, p.opts.JobTimeout, method, u.Unit, "replace")
+	u := p.remember(ref)
+	err := p.busFor(u.Scope).runJob(ctx, p.opts.JobTimeout, method, u.Unit, "replace")
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return err
 	}
-	return controlErr(u, err)
+	return p.controlErr(u, verbs[method], err)
 }
 
 // Start implements core.Provider: StartUnit(name, "replace"), waiting for
@@ -445,39 +469,41 @@ type unitFileChange struct {
 // enabled one, each followed by Reload. A unit without an [Install]
 // section (static) cannot be toggled.
 func (p *Provider) SetBoot(ctx context.Context, ref core.Ref, on bool) error {
-	u, err := p.control(ref)
-	if err != nil {
-		return err
+	u := p.remember(ref)
+	b := p.busFor(u.Scope)
+	verb := "disable"
+	if on {
+		verb = "enable"
 	}
-	path, pr, err := p.user.unitProps(ctx, u.Unit)
+	path, pr, err := b.unitProps(ctx, u.Unit)
 	if err != nil {
-		return controlErr(u, err)
+		return p.controlErr(u, verb, err)
 	}
 	p.setPath(ref.ID, path)
 	if pr.LoadState == "not-found" {
-		return controlErr(u, errNoSuchUnit)
+		return p.controlErr(u, verb, errNoSuchUnit)
 	}
 	if bootEnabled(pr.UnitFileState) == on {
 		return nil
 	}
 	if on {
-		c, err := p.user.call(ctx, managerPath, mEnable, []string{u.Unit}, false, false)
+		c, err := b.call(ctx, managerPath, mEnable, []string{u.Unit}, false, false)
 		if err != nil {
-			return controlErr(u, err)
+			return p.controlErr(u, verb, err)
 		}
 		var carries bool
 		var changes []unitFileChange
 		if err := c.Store(&carries, &changes); err != nil {
-			return controlErr(u, err)
+			return p.controlErr(u, verb, err)
 		}
 		if !carries && len(changes) == 0 {
 			return core.Errorf(core.CodeUnsupported, "unit %s has no [Install] section (%s); it cannot be enabled", u.Unit, pr.UnitFileState)
 		}
-	} else if _, err := p.user.call(ctx, managerPath, mDisable, []string{u.Unit}, false); err != nil {
-		return controlErr(u, err)
+	} else if _, err := b.call(ctx, managerPath, mDisable, []string{u.Unit}, false); err != nil {
+		return p.controlErr(u, verb, err)
 	}
-	_, err = p.user.call(ctx, managerPath, mReload)
-	return controlErr(u, err)
+	_, err = b.call(ctx, managerPath, mReload)
+	return p.controlErr(u, "reload the unit files for", err)
 }
 
 // Preflight implements core.Preflighter: a unit systemd does not know

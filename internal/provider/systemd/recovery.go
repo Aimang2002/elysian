@@ -50,11 +50,13 @@ func (p *Provider) CheckRecovery(ctx context.Context, ref core.Ref) error {
 //	    systemctl --user start <unit>
 //
 // The timer lives in systemd, not in the panel, so the start happens even
-// if the panel is stopped or crashes in between.
+// if the panel is stopped or crashes in between. The timer runs in the
+// user manager, so only user units can be restored this way.
 func (p *Provider) ScheduleRestore(ctx context.Context, ref core.Ref, d time.Duration) (core.Restore, error) {
-	u, err := p.control(ref)
-	if err != nil {
-		return core.Restore{}, err
+	u := p.remember(ref)
+	if u.Scope != ScopeUser {
+		return core.Restore{}, core.Errorf(core.CodeUnsupported, "unit %s is a system unit; automatic restore is only available for user units", u.Unit).
+			WithHint("stop it without an automatic restore, or start it again by hand")
 	}
 	if d <= 0 {
 		return core.Restore{}, core.NewError(core.CodeInvalidArgument, "the restore delay must be positive")

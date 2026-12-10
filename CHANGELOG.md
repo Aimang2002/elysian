@@ -4,6 +4,10 @@
 
 ## 未发布
 
+### 变更（SPEC-0015：系统级服务按面板运行账户的系统权限操作）
+
+- **系统级 systemd 服务不再写死只读**（ADR-0018，修订 ADR-0015 第 3 条）：面板能不能启动、停止、重启系统级服务、改它的开机自启，等于运行面板的账户能不能做。面板以 root 运行时全部能管；以普通账户运行时问 polkit（`org.freedesktop.systemd1.manage-units`，带单元名和操作；开机自启另问 `manage-unit-files` 和 `reload-daemon`），回答缓存约 1 分钟，polkit 问不到按不允许。不允许的操作不显示按钮，能力说明由 `system_scope_read_only` 改为 `system_scope_not_permitted`（参数 `user`），页面写"面板以 <账户> 运行，系统不允许它操作这个服务"。系统总线的方法白名单加上控制方法和 polkit 的 `CheckAuthorization`，仍不调 `Subscribe`。强行请求时由 systemd 拒绝，任务失败，错误是 `forbidden` 并写明账户、操作和单元名。表单里作用域的"系统级（只读）"改为"系统级"。不放 polkit 规则、以普通账户运行的部署行为不变：系统级服务照旧只能看。部署指南新增"管理系统级服务"。
+
 ### 安全（SPEC-0014：三处小修）
 
 - **哨兵的地址必填**（I-02）：`hearth sentinel` 不再内置默认的健康地址，`config.yaml` 没有 `url` 时（包括 `--check`）拒绝启动并说明原因；`url` 只接受 `http`/`https` 的绝对地址。样例配置改用占位地址 `https://panel.example.com/api/v1/healthz`。已经写了 `url` 的哨兵不受影响。

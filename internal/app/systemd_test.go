@@ -56,7 +56,9 @@ func calls(f *systemdtest.Fake, member string) int {
 }
 
 // TestSystemdUnits: user units are observed, pushed, controlled and not
-// auto-repaired; system units are read-only; the bus going away only
+// auto-repaired; system units offer only what the system allows the
+// panel's account (here nothing) and a forced control fails forbidden;
+// the bus going away only
 // affects systemd units; unregistering stops nothing.
 func TestSystemdUnits(t *testing.T) {
 	home := t.TempDir()
@@ -106,11 +108,18 @@ func TestSystemdUnits(t *testing.T) {
 		return s.BootSetting != nil && s.BootSetting.Value == "disabled" && !s.BootMismatch
 	})
 
-	// System units: refused before any job exists; a batch skips them.
+	// System units: the fake system manager refuses controls as systemd
+	// does for an account polkit does not allow, and there is no polkit
+	// to ask (SPEC-0015). No control is offered, a forced one fails
+	// with the system's refusal, a batch skips the unit.
 	ctx := core.WithPrincipal(context.Background(), admin)
-	for _, a := range []core.Action{core.ActionStart, core.ActionStop, core.ActionRestart, core.ActionEnable, core.ActionDisable} {
-		if _, err := h.app.Jobs.Submit(ctx, core.JobRequest{Action: a, Targets: []core.UnitID{sysdID("cron")}}); !core.IsCode(err, core.CodeUnsupported) {
-			t.Fatalf("%s on a system unit: %v", a, err)
+	h.waitSysd("cron", "not permitted", 3*time.Second, func(s core.Status) bool {
+		return len(s.CapabilityNotes) == 4 && s.CapabilityNotes[0].Code == "system_scope_not_permitted"
+	})
+	for _, a := range []core.Action{core.ActionStart, core.ActionStop, core.ActionRestart, core.ActionDisable} {
+		j := h.job(a, sysdID("cron"))
+		if j.State != core.JobFailed || len(j.Steps) != 1 || !strings.Contains(j.Steps[0].Error, "the system does not allow it to") {
+			t.Fatalf("%s on a system unit: %+v", a, j)
 		}
 	}
 	j, err := h.app.Jobs.Submit(ctx, core.JobRequest{Action: core.ActionStop, Targets: []core.UnitID{sysdID("cron"), sysdID("web")}, SkipSatisfied: true})
@@ -125,11 +134,6 @@ func TestSystemdUnits(t *testing.T) {
 	}
 	if u, _ := f.System.Get("cron.service"); u.ActiveState != "active" {
 		t.Fatal("the system unit was stopped")
-	}
-	for _, c := range f.System.Calls() {
-		if !strings.HasSuffix(c, ".GetUnit") && !strings.HasSuffix(c, ".LoadUnit") && !strings.HasSuffix(c, ".Get") && !strings.HasSuffix(c, ".GetAll") && !strings.HasSuffix(c, ".ListUnitsByPatterns") {
-			t.Fatalf("system bus was asked %s", c)
-		}
 	}
 
 	// The user bus goes away: only user units are unknown.

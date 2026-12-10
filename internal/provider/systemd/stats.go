@@ -23,11 +23,11 @@ func (p *Provider) Stats(ctx context.Context, ref core.Ref) (core.Stats, error) 
 	b := p.busFor(u.Scope)
 	path, err := b.unitPath(ctx, u.Unit)
 	if err != nil {
-		return core.Stats{}, controlErr(u, err)
+		return core.Stats{}, p.controlErr(u, "read", err)
 	}
 	v, err := b.getProp(ctx, path, ifaceService, "ControlGroup")
 	if err != nil {
-		return core.Stats{}, controlErr(u, err)
+		return core.Stats{}, p.controlErr(u, "read", err)
 	}
 	cg, _ := v.Value().(string)
 	if cg == "" {

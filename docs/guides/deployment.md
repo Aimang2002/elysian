@@ -300,6 +300,46 @@ spec:
 - **重启时有看门狗**：停止 → 启动 → 等待恢复在服务器上一次完成；规定时间内没恢复就再启动一次。
 - **自动恢复**：`confirm` 档下停止时可以选"N 分钟后自动恢复"。它由 systemd 的临时定时器执行，这期间面板被关掉也照样会恢复。
 
+## 管理系统级服务
+
+面板对 systemd 系统级服务（`scope: system`）能做什么，和运行面板的账户在这台机器上能做什么一样，由系统自己判断，面板不另设规则（SPEC-0015）。面板观测系统级服务时事先问系统，不允许的操作不显示按钮，服务详情里写明"面板以 <账户> 运行，系统不允许它操作这个服务"。万一事先的判断和实际不一致（例如规则刚改），操作在 systemd 拒绝时失败，错误写明账户、操作和单元名。用户级服务不受这些影响；面板自己所在的单元任何时候都不能管。
+
+**默认：普通账户运行时只能看。** 按上文作为用户服务运行时，系统级服务可以纳管、看状态、日志（读系统日志要 `adm` 组）和资源，不能启动、停止、重启，也不能改开机自启。
+
+**推荐：用 polkit 只给面板运行账户放行需要的几个服务。** 规则由管理员自己放在 `/etc/polkit-1/rules.d/`（需要 root，面板不替你写），例如 `/etc/polkit-1/rules.d/50-hearth.rules`：
+
+```javascript
+// 允许面板运行账户启动、停止、重启这几个系统服务
+polkit.addRule(function (action, subject) {
+    var units = ["example.service", "example-worker.service"];
+    if (action.id == "org.freedesktop.systemd1.manage-units" &&
+        subject.user == "<面板运行账户>" &&
+        units.indexOf(action.lookup("unit")) >= 0) {
+        var verb = action.lookup("verb");
+        if (verb == "start" || verb == "stop" || verb == "restart") {
+            return polkit.Result.YES;
+        }
+    }
+});
+```
+
+- polkit 自动读取新规则，不用重启面板。面板把系统的回答缓存约 1 分钟，之后按钮出现或消失。
+- 要在面板里改这些服务的开机自启，还要放行 `org.freedesktop.systemd1.manage-unit-files` 和随后的重新加载 `org.freedesktop.systemd1.reload-daemon`。这两项不区分单元：放行后这个账户能启用、禁用任何单元文件，并让 systemd 重新加载配置。确实需要时再加：
+
+```javascript
+polkit.addRule(function (action, subject) {
+    if ((action.id == "org.freedesktop.systemd1.manage-unit-files" ||
+         action.id == "org.freedesktop.systemd1.reload-daemon") &&
+        subject.user == "<面板运行账户>") {
+        return polkit.Result.YES;
+    }
+});
+```
+
+**以 root 运行面板：** 能管所有系统服务，不需要 polkit 规则。代价是面板和它启动的所有服务都以 root 运行（见"安全须知"：被托管的服务和面板是同一个系统用户），面板或任何一个被托管的服务一旦被攻破，就等于整台主机被攻破。只在能接受这个代价时这样做。
+
+**提醒：** 运行账户在 `docker` 组里时，它本身就接近 root 权限（见"安全须知"）。给它放行系统服务之前，先想清楚它现在已经能做什么。
+
 ## Docker
 
 面板通过 unix socket 直接调用 Docker Engine API，要求运行面板的用户能访问 `docker.sock`（通常是在 `docker` 组里）。面板只会列出、查看、启停、重启、改重启策略、读日志和资源，没有创建、删除容器或在容器里执行命令的功能。

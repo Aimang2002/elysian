@@ -31,7 +31,7 @@ func options(f *systemdtest.Fake) Options {
 	return Options{UserBus: f.User.Address(), SystemBus: f.System.Address(), Journalctl: f.Journalctl(), CgroupRoot: f.CgroupDir(),
 		UserUnitDir: f.UnitDir, SelfCgroup: func() (string, error) { return selfCgroup, nil },
 		Timeout: 2 * time.Second, JobTimeout: 5 * time.Second, Reconnect: 50 * time.Millisecond, SystemPoll: 200 * time.Millisecond,
-		LogsProbe: 300 * time.Millisecond}
+		LogsProbe: 300 * time.Millisecond, Account: "tester", Euid: func() int { return 1000 }}
 }
 
 func setup(t *testing.T) (*systemdtest.Fake, *Provider) {
@@ -220,8 +220,13 @@ func TestStateMapping(t *testing.T) {
 			return ""
 		}},
 		{"l", ScopeSystem, "cron.service", core.PhaseRunning, "", func(o core.Observation) string {
-			if len(o.CapabilityNotes) != 4 || o.CapabilityNotes[0].Code != "system_scope_read_only" || o.Attributes["scope"] != "system" {
+			// No polkit on the fake bus: nothing is allowed.
+			if len(o.CapabilityNotes) != 4 || o.CapabilityNotes[0].Code != "system_scope_not_permitted" ||
+				o.CapabilityNotes[0].Params["user"] != "tester" || o.Attributes["scope"] != "system" {
 				return fmt.Sprintf("system notes %+v", o.CapabilityNotes)
+			}
+			if !slices.Equal(o.Unavailable, controlCaps) {
+				return fmt.Sprintf("system unavailable %v", o.Unavailable)
 			}
 			return ""
 		}},
@@ -252,13 +257,13 @@ func TestCapabilities(t *testing.T) {
 			t.Errorf("user unit lacks %s", c)
 		}
 	}
+	// What the system allows is decided per observation (SPEC-0015), not
+	// declared: the declared set of a system unit is the user unit's.
 	sys := core.UnitCapabilities(p, ref("b", ScopeSystem, "cron.service"))
-	for _, c := range []core.Capability{core.CapStart, core.CapStop, core.CapRestart, core.CapSetBoot, core.CapExec} {
-		if sys.Has(c) {
-			t.Errorf("system unit has %s", c)
-		}
+	if sys.Has(core.CapExec) || user.Has(core.CapExec) {
+		t.Error("a systemd unit has exec")
 	}
-	for _, c := range []core.Capability{core.CapLogs, core.CapStats, core.CapEdit, core.CapDelete} {
+	for _, c := range []core.Capability{core.CapStart, core.CapStop, core.CapRestart, core.CapSetBoot, core.CapLogs, core.CapStats, core.CapEdit, core.CapDelete} {
 		if !sys.Has(c) {
 			t.Errorf("system unit lacks %s", c)
 		}
@@ -319,23 +324,262 @@ func TestControl(t *testing.T) {
 	if err := p.Start(ctx, ref("gone", ScopeUser, "gone.service"), core.StartOptions{}); !core.IsCode(err, core.CodeNotFound) {
 		t.Fatalf("missing unit: %v", err)
 	}
-	// System units are read-only: nothing is even sent.
-	before := len(f.System.Calls())
-	for _, fn := range []func() error{
-		func() error { return p.Start(ctx, ref("cron", ScopeSystem, "cron.service"), core.StartOptions{}) },
-		func() error { return p.Stop(ctx, ref("cron", ScopeSystem, "cron.service"), core.StopOptions{}) },
-		func() error { return p.Restart(ctx, ref("cron", ScopeSystem, "cron.service")) },
-		func() error { return p.SetBoot(ctx, ref("cron", ScopeSystem, "cron.service"), false) },
+}
+
+// TestSystemControl: controls of a system unit go over the system bus;
+// systemd refusing them is forbidden with a message naming the account,
+// the verb and the unit (SPEC-0015 2.3); allowed, they work like the
+// user unit's.
+func TestSystemControl(t *testing.T) {
+	f, p := setup(t)
+	f.System.Add(systemdtest.Unit{Name: "cron.service", ActiveState: "active", UnitFileState: "enabled", FragmentPath: "/lib/systemd/system/cron.service"})
+	ctx := context.Background()
+	r := ref("cron", ScopeSystem, "cron.service")
+	for verb, fn := range map[string]func() error{
+		"start":   func() error { return p.Start(ctx, r, core.StartOptions{}) },
+		"stop":    func() error { return p.Stop(ctx, r, core.StopOptions{}) },
+		"restart": func() error { return p.Restart(ctx, r) },
+		"disable": func() error { return p.SetBoot(ctx, r, false) },
 	} {
-		if err := fn(); !core.IsCode(err, core.CodeUnsupported) {
-			t.Fatalf("system control: %v", err)
+		err := fn()
+		var ce *core.Error
+		if !errors.As(err, &ce) || ce.Code != core.CodeForbidden {
+			t.Fatalf("%s refused by systemd: %v", verb, err)
+		}
+		if want := "the panel runs as tester and the system does not allow it to " + verb + " cron.service"; !strings.Contains(ce.Message, want) ||
+			!strings.Contains(ce.Hint, "root") || !strings.Contains(ce.Hint, "polkit") {
+			t.Fatalf("%s: %q (hint %q), want %q", verb, ce.Message, ce.Hint, want)
 		}
 	}
-	if len(f.System.Calls()) != before {
-		t.Fatalf("system bus was asked: %v", f.System.Calls()[before:])
+	if u, _ := f.System.Get("cron.service"); u.ActiveState != "active" || u.UnitFileState != "enabled" {
+		t.Fatalf("a refused control changed the unit: %+v", u)
 	}
-	if u, _ := f.System.Get("cron.service"); u.ActiveState != "active" {
-		t.Fatal("system unit changed")
+	if n := f.User.CountCalls(systemdtest.IfaceManager + ".StopUnit"); n != 0 {
+		t.Fatalf("a system control went to the user bus (%d)", n)
+	}
+
+	// Allowed: start, stop, restart and the boot toggle over the system bus,
+	// waiting for the job without Subscribe.
+	f.System.SetDenyControl(false)
+	phase := func() core.Phase {
+		o, _ := p.Observe(ctx, r)
+		return o.Phase
+	}
+	if err := p.Stop(ctx, r, core.StopOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if ph := phase(); ph != core.PhaseStopped {
+		t.Fatalf("after stop: %s", ph)
+	}
+	if err := p.Start(ctx, r, core.StartOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if ph := phase(); ph != core.PhaseRunning {
+		t.Fatalf("after start: %s", ph)
+	}
+	if err := p.Restart(ctx, r); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.SetBoot(ctx, r, false); err != nil {
+		t.Fatal(err)
+	}
+	if u, _ := f.System.Get("cron.service"); u.UnitFileState != "disabled" {
+		t.Fatalf("after disable %+v", u)
+	}
+	if err := p.SetBoot(ctx, r, true); err != nil {
+		t.Fatal(err)
+	}
+	if u, _ := f.System.Get("cron.service"); u.UnitFileState != "enabled" || u.ActiveState != "active" {
+		t.Fatalf("after enable %+v", u)
+	}
+	for _, m := range []string{"StartUnit", "StopUnit", "RestartUnit", "EnableUnitFiles", "DisableUnitFiles", "Reload"} {
+		if f.System.CountCalls(systemdtest.IfaceManager+"."+m) == 0 {
+			t.Errorf("%s never reached the system bus", m)
+		}
+	}
+	if n := f.System.CountCalls(systemdtest.IfaceManager + ".Subscribe"); n != 0 {
+		t.Fatal("the system bus was subscribed")
+	}
+	if _, err := p.ScheduleRestore(ctx, r, time.Minute); !core.IsCode(err, core.CodeUnsupported) {
+		t.Fatalf("automatic restore of a system unit: %v", err)
+	}
+}
+
+// testClock is the system clock with a settable Now.
+type testClock struct {
+	core.SystemClock
+	mu  sync.Mutex
+	now time.Time
+}
+
+func (c *testClock) Now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.now
+}
+
+func (c *testClock) advance(d time.Duration) {
+	c.mu.Lock()
+	c.now = c.now.Add(d)
+	c.mu.Unlock()
+}
+
+// TestSystemPermissions: which controls a system unit offers follows the
+// account's permissions (SPEC-0015 2.2): root everything, otherwise what
+// polkit allows, polkit unreachable nothing; answers are kept a minute.
+func TestSystemPermissions(t *testing.T) {
+	f := systemdtest.Start(t)
+	f.System.Add(systemdtest.Unit{Name: "cron.service", ActiveState: "active", UnitFileState: "enabled", FragmentPath: "/lib/systemd/system/cron.service"})
+	ctx := context.Background()
+	type question struct {
+		action string
+		unit   string
+		verb   string
+	}
+	var mu sync.Mutex
+	var asked []question
+	answer := func(action string, details map[string]string) (bool, error) { return false, nil }
+	clock := &testClock{now: time.Unix(1700000000, 0)}
+	euid := 1000
+	opts := options(f)
+	opts.Clock = clock
+	opts.Euid = func() int { return euid }
+	opts.Authorize = func(_ context.Context, action string, details map[string]string) (bool, error) {
+		mu.Lock()
+		asked = append(asked, question{action, details["unit"], details["verb"]})
+		a := answer
+		mu.Unlock()
+		return a(action, details)
+	}
+	p := New(opts)
+	t.Cleanup(p.Close)
+	r := ref("cron", ScopeSystem, "cron.service")
+	denied := func() []core.Capability {
+		t.Helper()
+		o, err := p.Observe(ctx, r)
+		if err != nil || o.Phase != core.PhaseRunning {
+			t.Fatalf("observe: %v %+v", err, o)
+		}
+		var out []core.Capability
+		for _, n := range o.CapabilityNotes {
+			if n.Code != noteNotPermitted || n.Params["user"] != "tester" {
+				t.Fatalf("note %+v", n)
+			}
+			out = append(out, n.Capability)
+		}
+		if !slices.Equal(out, o.Unavailable) {
+			t.Fatalf("notes %v, unavailable %v", out, o.Unavailable)
+		}
+		return out
+	}
+	reset := func(a func(string, map[string]string) (bool, error)) {
+		mu.Lock()
+		answer, asked = a, nil
+		mu.Unlock()
+		clock.advance(time.Minute) // the cache is outdated
+	}
+	nAsked := func() int {
+		mu.Lock()
+		defer mu.Unlock()
+		return len(asked)
+	}
+
+	// Root: everything, polkit is never asked.
+	euid = 0
+	if d := denied(); len(d) != 0 || nAsked() != 0 {
+		t.Fatalf("root: denied %v, asked %d", d, nAsked())
+	}
+	euid = 1000
+
+	// polkit says no: nothing; the questions are systemd's own.
+	reset(func(string, map[string]string) (bool, error) { return false, nil })
+	if d := denied(); !slices.Equal(d, controlCaps) {
+		t.Fatalf("polkit no: denied %v", d)
+	}
+	mu.Lock()
+	want := []question{{actionManageUnits, "cron.service", "start"}, {actionManageUnits, "cron.service", "stop"},
+		{actionManageUnits, "cron.service", "restart"}, {actionManageUnitFiles, "", ""}}
+	got := slices.Clone(asked)
+	mu.Unlock()
+	if !slices.Equal(got, want) {
+		t.Fatalf("questions %v, want %v", got, want)
+	}
+
+	// polkit says yes to everything.
+	reset(func(string, map[string]string) (bool, error) { return true, nil })
+	if d := denied(); len(d) != 0 {
+		t.Fatalf("polkit yes: denied %v", d)
+	}
+	// Partly: starting only, and unit files without reloading.
+	reset(func(action string, d map[string]string) (bool, error) {
+		return action == actionManageUnitFiles || d["verb"] == "start", nil
+	})
+	if d := denied(); !slices.Equal(d, []core.Capability{core.CapStop, core.CapRestart, core.CapSetBoot}) {
+		t.Fatalf("polkit partly: denied %v", d)
+	}
+
+	// polkit unreachable: nothing.
+	reset(func(string, map[string]string) (bool, error) {
+		return false, errors.New("org.freedesktop.DBus.Error.ServiceUnknown")
+	})
+	if d := denied(); !slices.Equal(d, controlCaps) {
+		t.Fatalf("polkit unreachable: denied %v", d)
+	}
+
+	// Answers are kept: a new rule shows after the cache expires.
+	reset(func(string, map[string]string) (bool, error) { return false, nil })
+	_ = denied()
+	n := nAsked()
+	mu.Lock()
+	answer = func(string, map[string]string) (bool, error) { return true, nil }
+	mu.Unlock()
+	clock.advance(30 * time.Second)
+	if d := denied(); !slices.Equal(d, controlCaps) || nAsked() != n {
+		t.Fatalf("within the minute: denied %v, asked %d more", d, nAsked()-n)
+	}
+	clock.advance(31 * time.Second)
+	if d := denied(); len(d) != 0 || nAsked() == n {
+		t.Fatalf("after the minute: denied %v, asked %d more", d, nAsked()-n)
+	}
+
+	// User units never ask.
+	userUnit(f, systemdtest.Unit{Name: "app.service", ActiveState: "active"})
+	reset(func(string, map[string]string) (bool, error) { return false, nil })
+	if o, _ := p.Observe(ctx, ref("app", ScopeUser, "app.service")); len(o.CapabilityNotes) != 0 || nAsked() != 0 {
+		t.Fatalf("user unit: notes %v, asked %d", o.CapabilityNotes, nAsked())
+	}
+}
+
+// TestPolkitQuestion: the default Authorize asks polkit on the system bus
+// about the provider's own connection, without interaction.
+func TestPolkitQuestion(t *testing.T) {
+	f, p := setup(t)
+	f.System.Add(systemdtest.Unit{Name: "cron.service", ActiveState: "active", UnitFileState: "enabled", FragmentPath: "/lib/systemd/system/cron.service"})
+	pk, err := systemdtest.StartPolkit(f.System, func(action string, d map[string]string) bool {
+		return action == actionManageUnits && d["unit"] == "cron.service" && d["verb"] != "stop"
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pk.Close()
+	o, err := p.Observe(context.Background(), ref("cron", ScopeSystem, "cron.service"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(o.Unavailable, []core.Capability{core.CapStop, core.CapSetBoot}) {
+		t.Fatalf("unavailable %v (notes %v)", o.Unavailable, o.CapabilityNotes)
+	}
+	asked := pk.Asked()
+	if len(asked) != 4 {
+		t.Fatalf("questions %+v", asked)
+	}
+	for _, q := range asked {
+		if q.Subject != "system-bus-name" || !strings.HasPrefix(q.Name, ":") || q.Flags != 0 {
+			t.Fatalf("question %+v", q)
+		}
+	}
+	if q := asked[0]; q.Action != actionManageUnits || q.Details["unit"] != "cron.service" || q.Details["verb"] != "start" {
+		t.Fatalf("first question %+v", q)
 	}
 }
 
@@ -831,8 +1075,8 @@ func TestPreflight(t *testing.T) {
 }
 
 // TestWhitelist runs everything the provider does and checks the fake
-// systemd saw only whitelisted methods (ADR-0015): read methods on the
-// system bus, the user list on the user bus.
+// systemd saw only whitelisted methods (ADR-0015, ADR-0018): read and
+// control methods on both buses, the user list only on the user bus.
 func TestWhitelist(t *testing.T) {
 	if want := []string{
 		"org.freedesktop.systemd1.Manager.GetUnit", "org.freedesktop.systemd1.Manager.LoadUnit",
@@ -841,13 +1085,21 @@ func TestWhitelist(t *testing.T) {
 		t.Fatalf("read whitelist changed: %v (update ADR-0015 first)", readMethods)
 	}
 	if want := []string{
-		"org.freedesktop.systemd1.Manager.ListUnitFilesByPatterns", "org.freedesktop.systemd1.Manager.Subscribe",
 		"org.freedesktop.systemd1.Manager.StartUnit", "org.freedesktop.systemd1.Manager.StopUnit", "org.freedesktop.systemd1.Manager.RestartUnit",
 		"org.freedesktop.systemd1.Manager.EnableUnitFiles", "org.freedesktop.systemd1.Manager.DisableUnitFiles", "org.freedesktop.systemd1.Manager.Reload",
+	}; !slices.Equal(controlMethods, want) {
+		t.Fatalf("control whitelist changed: %v (update ADR-0018 first)", controlMethods)
+	}
+	if want := []string{
+		"org.freedesktop.systemd1.Manager.ListUnitFilesByPatterns", "org.freedesktop.systemd1.Manager.Subscribe",
 	}; !slices.Equal(userMethods, want) {
 		t.Fatalf("user whitelist changed: %v (update ADR-0015 first)", userMethods)
 	}
-	if !slices.Equal(systemdtest.ReadMethods, readMethods) || !slices.Equal(systemdtest.UserMethods, userMethods) {
+	if want := []string{"org.freedesktop.PolicyKit1.Authority.CheckAuthorization"}; !slices.Equal(systemMethods, want) {
+		t.Fatalf("system whitelist changed: %v (update ADR-0018 first)", systemMethods)
+	}
+	if !slices.Equal(systemdtest.ReadMethods, readMethods) || !slices.Equal(systemdtest.ControlMethods, controlMethods) ||
+		!slices.Equal(systemdtest.UserMethods, userMethods) {
 		t.Fatal("the fake's whitelist differs from the provider's")
 	}
 
@@ -879,8 +1131,11 @@ func TestWhitelist(t *testing.T) {
 	}
 	time.Sleep(300 * time.Millisecond)
 	// The guard itself: a member outside the whitelist is never sent.
-	if _, err := p.system.call(ctx, managerPath, mStartUnit, "cron.service", "replace"); err == nil {
-		t.Fatal("StartUnit was allowed on the system bus")
+	if _, err := p.system.call(ctx, managerPath, mSubscribe); err == nil {
+		t.Fatal("Subscribe was allowed on the system bus")
+	}
+	if _, err := p.user.call(ctx, polkitPath, mCheckAuthorization); err == nil {
+		t.Fatal("CheckAuthorization was allowed on the user bus")
 	}
 	if _, err := p.user.call(ctx, managerPath, ifaceManager+".KillUnit", "demo-sysd-web.service", "all", int32(9)); err == nil {
 		t.Fatal("KillUnit was allowed")
@@ -890,18 +1145,18 @@ func TestWhitelist(t *testing.T) {
 		t.Fatal("nothing was called")
 	}
 	for _, c := range userCalls {
-		if !slices.Contains(readMethods, c) && !slices.Contains(userMethods, c) {
+		if !slices.Contains(readMethods, c) && !slices.Contains(controlMethods, c) && !slices.Contains(userMethods, c) {
 			t.Errorf("user bus: %s is not whitelisted", c)
 		}
 	}
 	for _, c := range sysCalls {
-		if !slices.Contains(readMethods, c) {
-			t.Errorf("system bus: %s is not a read method", c)
+		if !slices.Contains(readMethods, c) && !slices.Contains(controlMethods, c) {
+			t.Errorf("system bus: %s is not whitelisted", c)
 		}
 	}
-	for _, m := range userMethods {
+	for _, m := range append(slices.Clone(userMethods), controlMethods...) {
 		if !slices.Contains(userCalls, m) {
-			t.Errorf("the exercise never called %s", m)
+			t.Errorf("the exercise never called %s on the user bus", m)
 		}
 	}
 	if v := append(f.User.Violations(), f.System.Violations()...); len(v) > 0 {

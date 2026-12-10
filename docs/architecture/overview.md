@@ -296,7 +296,7 @@ type Execer     interface { Exec(ctx, ref Ref, cmd []string) (ExecSession, error
 type Adopter    interface { Adopt(ctx, ref Ref) (Observation, error) }       // 管理器启动时重新接管存活的实例
 type Forgetter  interface { Forget(ctx, id UnitID) }                         // Unit 被删除后释放监督状态（不停止任何东西）
 type Defaulter  interface { Defaults() ProviderDefaults }                   // 通用字段的 Provider 级默认值（如 auto_repair）
-type CapabilityLimiter interface { DeniedCapabilities(ref Ref) []Capability } // 按 Unit 收回能力（如只读的系统级单元）
+type CapabilityLimiter interface { DeniedCapabilities(ref Ref) []Capability } // 按 Unit 收回能力（如 systemd 单元没有 exec）
 type Templater  interface { Templates() []Template }                        // 新建表单的起步模板
 type Preflighter interface { Preflight(ctx, spec RawSpec) []PreflightIssue } // 保存前检查文件、目录等，只产生警告
 type ConfigFingerprinter interface { Fingerprint(spec RawSpec) (string, error) } // 进程相关配置的指纹，决定哪些修改需要重启才生效
@@ -350,11 +350,11 @@ Provider 在启动时向注册表登记。核心对 Provider 的调用都带超�
 对接方式见 [ADR-0015](../adr/0015-systemd-dbus.md)，行为规格见 [SPEC-0005](../specs/0005-m3-systemd.md) 3.1。
 
 - **Spec** 是 `spec.systemd: {scope, unit}`：`scope: user` 走用户总线（面板自己的用户管理器），`scope: system` 走系统总线；`unit` 以 `.service` 结尾，不能是模板单元。`Validate` 只查格式；单元不存在是预检警告。
-- **D-Bus 用 `github.com/godbus/dbus/v5`，方法有白名单**：两条总线都只能调用读取方法（`GetUnit`、`LoadUnit`、`ListUnitsByPatterns`、`Properties.Get` / `GetAll`）；用户总线另外可以调用 `ListUnitFilesByPatterns`、`Subscribe`、`StartUnit`、`StopUnit`、`RestartUnit`、`EnableUnitFiles`、`DisableUnitFiles`、`Reload`。白名单在调用处强制，测试用的伪造 systemd 记录收到的每个调用并证明没有白名单外的成员。控制方法只经用户总线的类型调用，系统总线的对象上没有这些方法。
-- **系统级单元只读**：`CapabilityLimiter` 收回启动、停止、重启、开机自启，`capability_notes` 写明 `system_scope_read_only`，界面按能力自动不显示这些按钮；对单个服务请求这些动作时，任务引擎在提交时就按能力返回 `unsupported`（对所有 Provider 都成立）。将来要控制系统级单元，先改 ADR-0015。
+- **D-Bus 用 `github.com/godbus/dbus/v5`，方法有白名单**：两条总线都可以调用读取方法（`GetUnit`、`LoadUnit`、`ListUnitsByPatterns`、`Properties.Get` / `GetAll`）和控制方法（`StartUnit`、`StopUnit`、`RestartUnit`、`EnableUnitFiles`、`DisableUnitFiles`、`Reload`）；用户总线另外可以调用 `ListUnitFilesByPatterns`、`Subscribe`，系统总线另外只能问 polkit 的 `CheckAuthorization`。白名单在调用处强制，测试用的伪造 systemd 记录收到的每个调用并证明没有白名单外的成员。
+- **系统级单元按面板运行账户的系统权限操作**（[ADR-0018](../adr/0018-systemd-os-permissions.md)、[SPEC-0015](../specs/0015-systemd-os-permissions.md)）：控制经系统总线，由 systemd 决定能不能做。面板观测系统级单元时事先判断：进程的有效用户是 root 则全部允许；否则问 polkit（主体是面板在系统总线上的连接，不允许交互），启停、重启问 `org.freedesktop.systemd1.manage-units`（带 `unit`、`verb`），开机自启问 `manage-unit-files` 和 `reload-daemon`；回答缓存约 1 分钟，问不到按不允许。不允许的能力在这次观测里不可用，`capability_notes` 写 `system_scope_not_permitted`（`params.user` 是运行账户），界面因此不显示这些按钮。声明的能力（`CapabilityLimiter`）不随系统权限变，所以单独请求这些动作仍会生成任务，systemd 拒绝时任务失败，错误是 `forbidden`，写明账户、操作和单元名，提示用 root 运行面板或用 polkit 授权。批量和整组操作按当前能力把它们记为"不支持"跳过。
 - **状态映射**：`active`→运行，`activating` / `reloading`→启动中（子状态 `auto-restart` 是 systemd 按 `Restart=` 等待重启→等待重试），`deactivating`→停止中，`inactive` 且 `Result=success`→已停止，其余 `inactive` 与 `failed`→失败（`ExecMainStatus` 为退出码），单元不存在（`LoadState=not-found`）→未知（`unit_not_found`，与 `container_missing` 同样处理），总线不可用→未知（`systemd_unavailable`，`provider_unavailable`）。`NRestarts` 是重启次数，`UnitFileState` 是开机设置（`boot_setting.kind: unit_file_state`）。
 - **Watcher**：每次连上总线，先订阅信号（Manager 的 `JobRemoved`、`UnitNew`、`UnitRemoved`，单元对象的 `PropertiesChanged`，以及 systemd 的总线名换主人；用户总线再调 `Subscribe`），再全量观测，再按信号重读对应单元（不信任信号里的值，所以信号乱序无害）。systemd 会卸载没人引用的不活动单元并为此发信号，重新加载又会发信号；面板自己加载引起的这类信号不算变化，按信号重读时也不加载单元，避免"加载—卸载"循环。总线断开时只把这条总线上的单元标为未知，每次断开只发一次观测、只记一次日志，按退避重连（1 秒起，最长 30 秒），重连后全量观测。系统总线不调 `Subscribe`（不在它的白名单里），系统级单元因此另外每 10 秒观测一次。
-- **控制**（只限用户级）：`StartUnit` / `StopUnit` / `RestartUnit`（模式 `replace`，实现 `Restarter`），每个都等对应 job 的 `JobRemoved`（带超时，信号先于回复到达也能对上），以 job 结果为成败；开机自启是 `EnableUnitFiles` / `DisableUnitFiles` 后 `Reload`（实现 `BootToggler`）。自动修复默认关闭（`Defaulter`），systemd 有自己的 `Restart=`；删除只移除面板配置（`DeletePolicy`）。
+- **控制**（用户级经用户总线，系统级经系统总线）：`StartUnit` / `StopUnit` / `RestartUnit`（模式 `replace`，实现 `Restarter`），每个都等对应 job 的 `JobRemoved`（带超时，信号先于回复到达也能对上；系统总线不订阅，systemd 照样把 job 的结束信号发给提交它的连接），以 job 结果为成败；开机自启是 `EnableUnitFiles` / `DisableUnitFiles` 后 `Reload`（实现 `BootToggler`）。自动修复默认关闭（`Defaulter`），systemd 有自己的 `Restart=`；删除只移除面板配置（`DeletePolicy`）。
 - **日志**：`journalctl [--user] -u <单元> -o json --no-pager`，带行数、起始时间，跟随时加 `-f`；参数由代码固定拼装、不经 shell。`PRIORITY` ≤ 3 的行标为错误。journalctl 不存在、失败或没有权限读系统日志时返回 `logs_unavailable` 并写明原因。可执行文件路径可配置，测试和开发实例用假的 journalctl。
 - **资源**：按单元的 `ControlGroup` 读 `/sys/fs/cgroup/<路径>` 下的 `cpu.stat`、`memory.current`、`cgroup.procs`，接入现有采样器。
 - **发现**：只列出单元文件在 `~/.config/systemd/user/` 下的用户级 service 单元（模板单元不列，它们已加载的实例列出）；系统自带的单元和系统级单元不列。**面板自己所在的单元**（由 `/proc/self/cgroup` 得出）永不发现，手写的 Spec 指向它时校验失败。纳管按 `UnitFileState` 预选开机自启，既不启动也不停止单元，也不改单元文件。
@@ -408,7 +408,7 @@ Provider 在启动时向注册表登记。核心对 Provider 的调用都带超�
 
 依赖跨出本次操作的范围时（SPEC-0005 3.2，任务引擎提交时由 `jobs.Expand` 计算）：
 
-- **启动**（单个、批量、整组）：请求带 `with_dependencies` 时，目标依赖闭包里所有没在运行的服务一起加入本次 Job（步骤标 `added: dependency`，界面写"因依赖加入"），按拓扑分层、照常等 `condition: healthy`；面板不能启动的依赖（没有 `start` 能力，例如只读的系统级单元）不加入，只给警告。不带时计划只给警告"依赖 X 未在运行"。API 默认不带，界面默认勾选。
+- **启动**（单个、批量、整组）：请求带 `with_dependencies` 时，目标依赖闭包里所有没在运行的服务一起加入本次 Job（步骤标 `added: dependency`，界面写"因依赖加入"），按拓扑分层、照常等 `condition: healthy`；面板不能启动的依赖（没有 `start` 能力，例如系统不允许面板启动的系统级单元）不加入，只给警告。不带时计划只给警告"依赖 X 未在运行"。API 默认不带，界面默认勾选。
 - **停止**：计划列出所有正在运行、且直接或间接依赖目标的服务作为警告；带 `with_dependents` 时它们一起停止（`added: dependent`），按反向拓扑先停依赖方；受保护的依赖方同样要确认名称。
 - 加入的服务和目标一起经过策略层；任何一个不被允许，整个计划被拒绝，拒绝理由写明是哪一个。加入的服务也记在 Job 的 `targets` 里。
 - 计划的 `warnings` 只是提示，不阻止执行。

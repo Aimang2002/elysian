@@ -1,8 +1,8 @@
 // @vitest-environment happy-dom
 //
 // The systemd source card (SPEC-0005 3.1): scope, unit file, ExecStart,
-// Restart=, NRestarts and UnitFileState; system units never offer to
-// change the unit's enablement.
+// Restart=, NRestarts and UnitFileState; a system unit the system does
+// not allow the panel to change offers no change of its enablement.
 import { NMessageProvider } from 'naive-ui'
 import { createPinia } from 'pinia'
 import { describe, expect, it } from 'vitest'
@@ -56,7 +56,8 @@ function view(scope: 'user' | 'system', extra: Partial<UnitView['status']> = {})
       capability_notes: system
         ? (['start', 'stop', 'restart', 'set_boot'] as const).map((c) => ({
             capability: c,
-            code: 'system_scope_read_only',
+            code: 'system_scope_not_permitted',
+            params: { user: 'alice' },
           }))
         : undefined,
       ...extra,
@@ -114,7 +115,7 @@ describe('SystemdPanel', () => {
     expect(el.querySelector('[data-boot-pull]')).not.toBeNull()
   })
 
-  it('never offers to change a system unit', async () => {
+  it('offers no change the system does not allow on a system unit', async () => {
     const el = await mount(view('system', { boot_mismatch: true }))
     expect(fact(el, 'scope')).toBe('系统级')
     expect(el.querySelector('[data-boot-mismatch]')).toBeNull()

@@ -27,9 +27,14 @@ const (
 	ifaceUnit    = "org.freedesktop.systemd1.Unit"
 	ifaceService = "org.freedesktop.systemd1.Service"
 	ifaceProps   = "org.freedesktop.DBus.Properties"
+	// polkit, which systemd asks before it lets a client control a
+	// system unit; the provider asks it the same question beforehand.
+	polkitName      = "org.freedesktop.PolicyKit1"
+	polkitPath      = dbus.ObjectPath("/org/freedesktop/PolicyKit1/Authority")
+	ifacePolkitAuth = "org.freedesktop.PolicyKit1.Authority"
 )
 
-// The method whitelist (ADR-0015). Every call to systemd goes through
+// The method whitelist (ADR-0015, ADR-0018). Every call goes through
 // bus.call, which refuses any member that is not in the bus's set; the
 // tests check the fake systemd never sees anything else.
 const (
@@ -46,13 +51,23 @@ const (
 	mSubscribe     = ifaceManager + ".Subscribe"
 	mGet           = ifaceProps + ".Get"
 	mGetAll        = ifaceProps + ".GetAll"
+	// mCheckAuthorization goes to polkit, not to systemd.
+	mCheckAuthorization = ifacePolkitAuth + ".CheckAuthorization"
 )
 
 // readMethods may be called on either bus; they never change anything.
 var readMethods = []string{mGetUnit, mLoadUnit, mListUnits, mGet, mGetAll}
 
+// controlMethods may be called on either bus. On the system bus systemd
+// itself decides whether the panel's account may (SPEC-0015).
+var controlMethods = []string{mStartUnit, mStopUnit, mRestartUnit, mEnable, mDisable, mReload}
+
 // userMethods may additionally be called on the user bus, and only there.
-var userMethods = []string{mListUnitFiles, mSubscribe, mStartUnit, mStopUnit, mRestartUnit, mEnable, mDisable, mReload}
+var userMethods = []string{mListUnitFiles, mSubscribe}
+
+// systemMethods may additionally be called on the system bus, and only
+// there: the question to polkit whether a control would be allowed.
+var systemMethods = []string{mCheckAuthorization}
 
 // Signals the provider listens to.
 const (
@@ -130,6 +145,8 @@ type busOptions struct {
 	minRedial time.Duration
 	log       *slog.Logger
 	// subscribe asks the manager for signals after connecting (user bus).
+	// Without it systemd still sends JobRemoved for the jobs this
+	// connection queued, which is all the system bus needs.
 	subscribe bool
 	// onLoad is told every unit name LoadUnit was called for.
 	onLoad func(name string)
@@ -347,7 +364,8 @@ func (b *bus) dial(ctx context.Context) (*dbus.Conn, chan *dbus.Signal, error) {
 			return fail(err)
 		}
 	} else if err := b.callOn(dctx, conn, managerPath, mGet, ifaceManager, "Version").Err; err != nil {
-		// The system bus gets no Subscribe (not on its whitelist); asking
+		// The system bus gets no Subscribe (not on its whitelist), so it
+		// is not flooded with every unit's changes; asking
 		// for a property proves the manager is there.
 		return fail(err)
 	}
@@ -397,7 +415,51 @@ func (b *bus) callOn(ctx context.Context, conn *dbus.Conn, path dbus.ObjectPath,
 			b.o.onLoad(name)
 		}
 	}
-	return conn.Object(busName, path).CallWithContext(ctx, method, 0, args...)
+	dest := busName
+	if method == mCheckAuthorization {
+		dest = polkitName
+	}
+	return conn.Object(dest, path).CallWithContext(ctx, method, 0, args...)
+}
+
+// polkitSubject is polkit's subject, (sa{sv}).
+type polkitSubject struct {
+	Kind    string
+	Details map[string]dbus.Variant
+}
+
+// polkitResult is CheckAuthorization's reply, (bba{ss}).
+type polkitResult struct {
+	Authorized bool
+	Challenge  bool
+	Details    map[string]string
+}
+
+// checkAuthorization asks polkit whether this connection may do action
+// with details, without interaction (flags 0): a question that needs a
+// password is a no.
+func (b *bus) checkAuthorization(ctx context.Context, action string, details map[string]string) (bool, error) {
+	conn, err := b.get(ctx, false)
+	if err != nil {
+		return false, err
+	}
+	names := conn.Names()
+	if len(names) == 0 {
+		return false, errors.New("the connection has no unique bus name")
+	}
+	if details == nil {
+		details = map[string]string{}
+	}
+	subject := polkitSubject{Kind: "system-bus-name", Details: map[string]dbus.Variant{"name": dbus.MakeVariant(names[0])}}
+	c, err := b.call(ctx, polkitPath, mCheckAuthorization, subject, action, details, uint32(0), "")
+	if err != nil {
+		return false, err
+	}
+	var r polkitResult
+	if err := c.Store(&r); err != nil {
+		return false, fmt.Errorf("CheckAuthorization: unexpected reply: %w", err)
+	}
+	return r.Authorized, nil
 }
 
 // call calls a whitelisted method with the call timeout. Connection

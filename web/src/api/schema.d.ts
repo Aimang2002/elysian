@@ -1923,7 +1923,7 @@ export interface components {
             /** @description Why a capability the provider normally has is not offered for this unit. */
             capability_notes?: {
                 capability: components["schemas"]["Capability"];
-                /** @description log_driver_unsupported (params.driver); system_scope_read_only (a systemd system unit: no start, stop, restart or set_boot). */
+                /** @description log_driver_unsupported (params.driver); system_scope_not_permitted (a systemd system unit: the system does not allow the account the panel runs as, params.user, this control; SPEC-0015). */
                 code: string;
                 params?: {
                     [key: string]: string;
