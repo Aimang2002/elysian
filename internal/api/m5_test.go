@@ -90,9 +90,7 @@ func TestApprovalFlowOverHTTP(t *testing.T) {
 	admin.waitUnit("/units/local/process/svc", func(s map[string]any) bool { return s["phase"] == "running" })
 	r = ai.do("POST", "/units/local/process/svc/actions/stop", nil, nil)
 	jobID, aprID = r.body["id"].(string), r.body["approval_id"].(string)
-	if r := admin.do("POST", "/approvals/"+aprID+"/reject", map[string]any{}, nil); r.status != 400 {
-		t.Fatalf("reject without a reason: %d %s", r.status, r.raw)
-	}
+	// The reason is optional (jobs.TestRejectAndExpire rejects without one).
 	if r := admin.do("POST", "/approvals/"+aprID+"/reject", map[string]any{"comment": "not now"}, nil); r.status != 200 ||
 		r.body["approval"].(map[string]any)["state"] != "rejected" {
 		t.Fatalf("reject %d %s", r.status, r.raw)

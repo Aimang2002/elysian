@@ -3,6 +3,7 @@ package jobs
 import (
 	"context"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -196,9 +197,6 @@ func TestRejectAndExpire(t *testing.T) {
 	f := setupApprovals(t, nil)
 	id := f.running("svc")
 	j, a := f.ask(id)
-	if _, err := f.engine.Reject(asAdmin(), a.ID, " "); !core.IsCode(err, core.CodeInvalidArgument) {
-		t.Fatalf("reject without a reason: %v", err)
-	}
 	got, err := f.engine.Reject(asAdmin(), a.ID, "not now")
 	if err != nil || got.State != core.ApprovalRejected || got.ResultCode != core.ReasonApprovalRejected {
 		t.Fatalf("reject %+v %v", got, err)
@@ -206,6 +204,15 @@ func TestRejectAndExpire(t *testing.T) {
 	jj, _ := f.engine.Get(context.Background(), j.ID)
 	if jj.State != core.JobRejected || jj.Error == nil || jj.Error.Details["reason_code"] != core.ReasonApprovalRejected {
 		t.Fatalf("job %+v", jj)
+	}
+	// The reason is optional: a blank one rejects all the same.
+	jb, ab := f.ask(id)
+	got, err = f.engine.Reject(asAdmin(), ab.ID, " ")
+	if err != nil || got.State != core.ApprovalRejected {
+		t.Fatalf("reject without a reason %+v %v", got, err)
+	}
+	if jj, _ := f.engine.Get(context.Background(), jb.ID); jj.State != core.JobRejected || jj.Error == nil || strings.HasSuffix(jj.Error.Message, ": ") {
+		t.Fatalf("job without a reason %+v", jj)
 	}
 	// Expiry: 30 minutes by default.
 	j2, a2 := f.ask(id)

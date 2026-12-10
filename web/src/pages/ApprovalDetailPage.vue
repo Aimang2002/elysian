@@ -2,11 +2,11 @@
 // One approval ticket (SPEC-0007 3.2, 3.7): what would run (the plan), who
 // asked and why, the statements that sent it here; for a pending ticket
 // the two decisions: approve (the plan is computed again first) or reject
-// with a reason. Live through approval.* and job events.
+// (a reason is optional); either one returns to the list. Live through approval.* and job events.
 import { NButton, NInput, NModal, NTag, useMessage } from 'naive-ui'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { RouterLink } from 'vue-router'
+import { RouterLink, useRouter } from 'vue-router'
 
 import { ApiError } from '@/api/http'
 import StateView from '@/components/StateView.vue'
@@ -122,6 +122,7 @@ onMounted(load)
 watch(() => props.id, load)
 
 // --- decisions ---------------------------------------------------------------
+const router = useRouter()
 const asking = ref<'approve' | 'reject' | null>(null)
 const comment = ref('')
 const deciding = ref(false)
@@ -144,11 +145,14 @@ async function decide(): Promise<void> {
       message.success(t('approvals.rejectedToast'))
     }
     asking.value = null
+    // The ticket is decided: back to the list (the outcome stays in the toast).
+    void router.push({ name: 'approvals' })
   } catch (e) {
     asking.value = null
-    if (e instanceof ApiError && e.details?.reason_code === 'plan_stale')
+    if (e instanceof ApiError && e.details?.reason_code === 'plan_stale') {
       message.warning(t('approvals.staleToast'))
-    else message.error(errorMessage(e, t, te))
+      void router.push({ name: 'approvals' })
+    } else message.error(errorMessage(e, t, te))
   } finally {
     deciding.value = false
   }
@@ -302,7 +306,6 @@ async function decide(): Promise<void> {
           <NButton
             v-if="asking === 'reject'"
             type="error"
-            :disabled="comment.trim() === ''"
             :loading="deciding"
             data-decide-confirm
             @click="decide"

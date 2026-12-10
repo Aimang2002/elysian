@@ -1884,7 +1884,7 @@ paths:
       tags: [approvals]
       summary: Reject a ticket
       description: >-
-        Only a user can reject (403 forbidden_zone otherwise), with a reason (`comment`, required).
+        Only a user can reject (403 forbidden_zone otherwise), optionally with a reason (`comment`).
         Rejecting works while automation is paused. The job is rejected with reason_code
         approval_rejected; the requester learns it from GET /jobs/{id} or job.finished.
       x-ops-risk: forbidden
@@ -1892,14 +1892,13 @@ paths:
       parameters:
         - {name: approval_id, in: path, required: true, schema: {type: string}}
       requestBody:
-        required: true
+        required: false
         content:
           application/json:
             schema:
               type: object
-              required: [comment]
               properties:
-                comment: {type: string, minLength: 1, maxLength: 500}
+                comment: {type: string, maxLength: 500}
       responses:
         "200":
           description: Rejected.

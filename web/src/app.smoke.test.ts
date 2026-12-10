@@ -2142,11 +2142,11 @@ describe('app shell', () => {
     expect(st.textContent).toContain('units:stop')
     expect(st.textContent).toContain('需要审批')
     expect(st.textContent).toContain('先预览计划，再按计划执行')
-    // Rejecting needs a reason: the confirm button stays disabled without one.
+    // Rejecting needs no reason: the confirm button is enabled without one.
     root.querySelector<HTMLButtonElement>('[data-reject]')!.click()
     await settle()
     const confirm = document.querySelector<HTMLButtonElement>('[data-decide-confirm]')!
-    expect(confirm.disabled).toBe(true)
+    expect(confirm.disabled).toBe(false)
     document.querySelector<HTMLButtonElement>('[data-decide-dialog] .n-button')!.click()
     await settle()
     root.querySelector<HTMLButtonElement>('[data-approve]')!.click()
@@ -2154,7 +2154,8 @@ describe('app shell', () => {
     document.querySelector<HTMLButtonElement>('[data-decide-confirm]')!.click()
     await settle()
     expect(requests.some((r) => r.method === 'POST' && r.url.includes('/approvals/apr_1/approve'))).toBe(true)
-    expect(root.querySelector('[data-approval-outcome]')!.textContent).toContain('已批准')
+    // A decision returns to the list.
+    expect(router.currentRoute.value.name).toBe('approvals')
     approvalsOn = false
     await useApprovalsStore().loadCount()
     await router.push('/')

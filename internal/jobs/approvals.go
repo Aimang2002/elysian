@@ -394,14 +394,11 @@ func (e *Engine) stillAllowed(ctx context.Context, p core.Principal, req core.Jo
 }
 
 // Reject rejects a ticket on behalf of the user in ctx; comment (why) is
-// required. Rejecting works while automation is paused.
+// optional (owner, 2026-12-10). Rejecting works while automation is paused.
 func (e *Engine) Reject(ctx context.Context, id, comment string) (*core.Approval, error) {
 	user, err := decider(ctx)
 	if err != nil {
 		return nil, err
-	}
-	if strings.TrimSpace(comment) == "" {
-		return nil, core.NewError(core.CodeInvalidArgument, "a rejection needs a reason")
 	}
 	e.deciding.Lock()
 	defer e.deciding.Unlock()
@@ -414,7 +411,11 @@ func (e *Engine) Reject(ctx context.Context, id, comment string) (*core.Approval
 	if err := e.opts.Approvals.SaveApproval(ctx, *a); err != nil {
 		return nil, err
 	}
-	e.finishUnapproved(job, core.ReasonApprovalRejected, "rejected by "+user.String()+": "+comment, map[string]any{"rejected_by": user.String(), "comment": comment})
+	msg := "rejected by " + user.String()
+	if comment = strings.TrimSpace(comment); comment != "" {
+		msg += ": " + comment
+	}
+	e.finishUnapproved(job, core.ReasonApprovalRejected, msg, map[string]any{"rejected_by": user.String(), "comment": comment})
 	e.publishApproval(core.EventApprovalUpdated, *a)
 	return a, nil
 }

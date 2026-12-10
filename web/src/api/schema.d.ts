@@ -1471,7 +1471,7 @@ export interface paths {
         put?: never;
         /**
          * Reject a ticket
-         * @description Only a user can reject (403 forbidden_zone otherwise), with a reason (`comment`, required). Rejecting works while automation is paused. The job is rejected with reason_code approval_rejected; the requester learns it from GET /jobs/{id} or job.finished.
+         * @description Only a user can reject (403 forbidden_zone otherwise), optionally with a reason (`comment`). Rejecting works while automation is paused. The job is rejected with reason_code approval_rejected; the requester learns it from GET /jobs/{id} or job.finished.
          */
         post: operations["rejectApproval"];
         delete?: never;
@@ -5330,10 +5330,10 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody: {
+        requestBody?: {
             content: {
                 "application/json": {
-                    comment: string;
+                    comment?: string;
                 };
             };
         };
