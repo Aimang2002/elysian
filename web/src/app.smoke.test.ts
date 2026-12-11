@@ -1310,9 +1310,9 @@ describe('app shell', () => {
       '审计',
       '设置',
     ])
-    // The overview badge counts what needs attention; the sign-off carries the version.
+    // The overview badge counts what needs attention; the version sits in the bottom-right corner.
     expect(root.querySelector('[data-nav="overview"] [data-nav-badge]')!.textContent).toBe('1')
-    expect(root.querySelector('[data-sidenav] .foot')!.textContent).toBe('HEARTH · v0.4')
+    expect(root.querySelector('[data-version]')!.textContent).toBe('HEARTH · v0.4')
     expect(nav[0]!.getAttribute('aria-current')).toBe('page')
   })
 

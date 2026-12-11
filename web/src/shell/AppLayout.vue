@@ -2,10 +2,14 @@
 // The application shell (design guide section 6.1), from top to bottom: the
 // glass top bar, then the side navigation next to the content column (max
 // 1340px wide with the navigation), and on a phone the floating tab bar.
-// The background layer is drawn once in App.vue, under all of it.
+// The background layer is drawn once in App.vue, under all of it. The build
+// version sits in the bottom-right corner on every page (not on a phone, where
+// the tab bar is; the overview sign-off carries it there).
+import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { RouterView } from 'vue-router'
 
+import { useMetaStore } from '@/stores/meta'
 import { useUnitsStore } from '@/stores/units'
 
 import PausedBanner from './PausedBanner.vue'
@@ -15,6 +19,8 @@ import TopBar from './TopBar.vue'
 
 const { t } = useI18n()
 const units = useUnitsStore()
+const meta = useMetaStore()
+const version = computed(() => ['HEARTH', meta.versionLabel].filter(Boolean).join(' · '))
 </script>
 
 <template>
@@ -29,6 +35,7 @@ const units = useUnitsStore()
       </main>
     </div>
     <TabBar />
+    <span class="version" data-version>{{ version }}</span>
   </div>
 </template>
 
@@ -53,6 +60,18 @@ const units = useUnitsStore()
   gap: var(--card-gap);
   min-width: 0;
 }
+.version {
+  position: fixed;
+  right: 1rem;
+  bottom: 0.75rem;
+  z-index: 20;
+  font-family: var(--font-mono);
+  font-size: var(--fs-mono-xs);
+  letter-spacing: 0.2em;
+  color: var(--text-3);
+  white-space: nowrap;
+  pointer-events: none;
+}
 .outage {
   padding: 0.625rem 1rem;
   border: 1px solid var(--warn-line);
@@ -69,6 +88,9 @@ const units = useUnitsStore()
   }
   .main {
     gap: 0.875rem;
+  }
+  .version {
+    display: none;
   }
 }
 </style>

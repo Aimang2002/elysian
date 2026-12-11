@@ -10,7 +10,6 @@ import { RouterLink, useRoute } from 'vue-router'
 import { useAlertsStore } from '@/stores/alerts'
 import { useApprovalsStore } from '@/stores/approvals'
 import { useDiscoveryStore } from '@/stores/discovery'
-import { useMetaStore } from '@/stores/meta'
 import { useUnitsStore } from '@/stores/units'
 
 import { navGroups, navOf, type NavName } from './nav'
@@ -21,10 +20,8 @@ const discovery = useDiscoveryStore()
 const alerts = useAlertsStore()
 const approvals = useApprovalsStore()
 const units = useUnitsStore()
-const meta = useMetaStore()
 
 const active = computed(() => navOf(route.name))
-const foot = computed(() => ['HEARTH', meta.versionLabel].filter(Boolean).join(' · '))
 
 /** Badge counts: what needs attention on the overview, what is unmanaged in the inbox. */
 const badges = computed<Partial<Record<NavName, number>>>(() => ({
@@ -55,7 +52,6 @@ const badges = computed<Partial<Record<NavName, number>>>(() => ({
         <span v-if="(badges[n.name] ?? 0) > 0" class="badge" data-nav-badge>{{ badges[n.name] }}</span>
       </RouterLink>
     </template>
-    <span class="foot">{{ foot }}</span>
   </nav>
 </template>
 
@@ -135,17 +131,6 @@ const badges = computed<Partial<Record<NavName, number>>>(() => ({
   font-weight: 600;
   line-height: 1;
 }
-.foot {
-  margin-top: 1.25rem;
-  padding: 0.75rem 0.75rem 0.25rem;
-  border-top: 1px solid var(--line);
-  font-family: var(--font-mono);
-  font-size: var(--fs-mono-xs);
-  letter-spacing: 0.2em;
-  color: var(--text-3);
-  white-space: nowrap;
-}
-
 /* 768-1199px: codes only, names as tooltips, badges as dots. */
 @media (min-width: 48em) and (max-width: 74.9375em) {
   .side {
@@ -205,9 +190,6 @@ const badges = computed<Partial<Record<NavName, number>>>(() => ({
     padding: 0;
     overflow: hidden;
     font-size: 0;
-  }
-  .foot {
-    display: none;
   }
 }
 @media (max-width: 47.9375em) {
