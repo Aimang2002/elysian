@@ -233,7 +233,8 @@ function spy(): void {
   frame = 0
   const bar = tocEl.value
   if (!bar) return
-  const line = bar.getBoundingClientRect().bottom + 24
+  // Below the gap a jumped-to card stops at (scroll-margin-top), with room to spare.
+  const line = bar.getBoundingClientRect().bottom + 48
   let cur: string = SECTIONS[0].id
   for (const x of SECTIONS) {
     const el = document.getElementById(x.id)
