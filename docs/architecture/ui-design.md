@@ -66,6 +66,7 @@
 | `--accent` | `#A396FF` | `#5A45DD` | 编号、当前导航、链接、焦点环、迷你曲线 |
 | `--accent-soft` | `rgba(163,150,255,.13)` | `rgba(90,69,221,.10)` | 当前导航底色 |
 | `--accent-line` | `rgba(163,150,255,.45)` | `rgba(90,69,221,.50)` | 标志外圈 |
+| `--seal-a`、`--seal-b` | `#d4a5c8`、`#d6b680` | `#b07c9c`、`#c4a068` | 标志的状态点渐变（玫瑰粉到香槟金） |
 | `--primary` | `#E8EAF3` | `#16172A` | 主按钮底色 |
 | `--on-primary` | `#0F1118` | `#FFFFFF` | 主按钮文字 |
 | `--terminal-bg` | `#0B0D13` | `#0B0D13` | 日志区（两种主题都用深色） |
@@ -148,7 +149,7 @@
 | **保持像素** | 1–2px 的边框和分隔线、阴影的偏移、聚焦描边、模糊半径、SVG 的笔画粗细 | `border: 1px solid var(--line)`、`outline: 2px solid var(--accent)` |
 
 - 换算按 16px = 1rem 精确换算（13px 是 `0.8125rem`，不四舍五入成 `0.81rem`），所以默认字号下的效果与改之前完全一样。
-- 只接受数字的接口（uPlot 的画布字号和坐标轴留白、Naive UI 表格的列宽和 `scroll-x`、虚拟列表的行高）用 `utils/rem.ts` 的 `remPx()` 把 `rem` 按当前根字号换成像素；按旧的像素单位传尺寸的组件属性（`StatusDot`、`Sparkline`、`OrbitLogo` 的 `size` / `width` / `height`）在组件里换成 `rem`。
+- 只接受数字的接口（uPlot 的画布字号和坐标轴留白、Naive UI 表格的列宽和 `scroll-x`、虚拟列表的行高）用 `utils/rem.ts` 的 `remPx()` 把 `rem` 按当前根字号换成像素；按旧的像素单位传尺寸的组件属性（`StatusDot`、`Sparkline`、`SealLogo` 的 `size` / `width` / `height`）在组件里换成 `rem`。
 - Naive UI 内部的尺寸只通过 `styles/theme.ts` 的主题变量设置，不改它的源码：字号、控件高度、圆角写 `rem`；按钮、输入框、下拉框、标签、开关、复选框、单选按钮、表格这几个组件的全部尺寸变量（内边距、高度、宽度、图标大小、间距）由 `remSizes()` 从 Naive UI 自己的主题值换算成 `rem` 覆盖（默认字号下数值不变），边框和阴影保持像素。`NSpace` 的 `size` 仍是数字：它把字符串按像素解析，写 `rem` 会出错。
 - `web/scripts/check-px.mjs`（`pnpm check:px`，`make check` 里会跑）在 `web/src` 里发现用像素写的宽、高、字号、间距、位置、圆角或断点就报错；允许的例外写在脚本开头：0–2px 的值、上表"保持像素"的属性、测试文件、生成的接口类型和注释。
 
@@ -174,7 +175,7 @@
 
 | 元素 | 规格 |
 |---|---|
-| 标志 | 轨道图形（32×32 viewBox）：外圈 `--accent-line`，倾斜 -28° 的椭圆轨道为 `--accent`，中心实心圆为 `--accent`，一颗小卫星为 `--text`。旁边两行等宽字：`ELYSIAN`（13px，600，字距 .28em）和 `SHINE · NODE 01`（10px，字距 .22em，`--text-3`）。节点名取自后端 |
+| 标志 | 圆印（`SealLogo.vue`，32×32 viewBox）：外圈 `--accent`，内圈 `--accent-line`，像印章的双边。印面是一个 E：一根竖线伸出三根短枝（`--accent`），枝头各挂一个状态点，填色为 `--seal-a` 到 `--seal-b` 的渐变（玫瑰粉到香槟金），寓意一个面板管着各自带状态的服务。浏览器标签页图标（`public/favicon.svg`）不能跟随主题，固定为黑底（`#15131c`）配香槟金线条和同样的粉金点，线条加粗，保证 16px 下也清楚。旁边两行等宽字：`ELYSIAN`（13px，600，字距 .28em）和 `SHINE · NODE 01`（10px，字距 .22em，`--text-3`）。节点名取自后端 |
 | 顶栏右侧 | 依次为：等宽时钟（`--text-3`）、"自动化"状态灯（M5：胶囊，运行中为 ok 圆点；暂停时为 danger 圆点、`--danger-soft` 底、`--danger-line` 边；点开是一个小面板，说明含义、谁在什么时候为什么暂停，并给出"暂停自动化"（danger 描边，可写理由）或"恢复自动化"（主按钮，只有人能用）；手机上只留圆点和状态字）、"实时"胶囊（连接正常为 ok 圆点；断开为 warn 圆点并显示"已断开"）、主题切换按钮、账号按钮 |
 | 主题切换 | 按钮图标显示切换后的主题（夜间显示太阳，白天显示月亮），`aria-label` 写"切换到白天 / 切换到夜间"。首次访问跟随系统；用户点过后写入 `localStorage`，并设置 `<html data-theme>`。切换时不闪白：`index.html` 内联一小段脚本，在应用加载前设置 `data-theme` |
 | 导航 | 玻璃卡片。分组标题为 12px `--text-3`（概览、记录、系统）。每项依次为：两位编号（等宽 11px）、名称、角标（warn 底，`--on-warn` 字）。当前项用 `--accent-soft` 底、编号为 `--accent`、名称为 `--text`，并设 `aria-current="page"`。导航里不放版本号 |

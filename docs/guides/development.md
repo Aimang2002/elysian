@@ -380,7 +380,7 @@ npm 镜像配置在用户级 `~/.npmrc`，仓库里不提交 `.npmrc`。
 ### 基础组件与外壳
 
 - `src/ui/`：`PageHead`、`Card`、`CardHead`、`Readout`、`StatusDot`、`Eyebrow`、`Colophon`、`Sparkline`。页面只组合这些，不自己写卡片、标题区或迷你曲线。
-- `src/shell/`：`AppLayout`（路由里的布局）、`TopBar`、`SideNav`、`TabBar`、`MoreSheet`、`Atmosphere`（在 `App.vue` 里画一次，登录页也有）、`OrbitLogo`、`LivePill`、`ThemeToggle`、`AccountMenu`。导航的编号和分组在 `shell/nav.ts`，新页面接在后面，不重排。
+- `src/shell/`：`AppLayout`（路由里的布局）、`TopBar`、`SideNav`、`TabBar`、`MoreSheet`、`Atmosphere`（在 `App.vue` 里画一次，登录页也有）、`SealLogo`、`LivePill`、`ThemeToggle`、`AccountMenu`。导航的编号和分组在 `shell/nav.ts`，新页面接在后面，不重排。
 - 总览专属的组件在 `src/pages/overview/`（`StatusCard`、`AttentionCard`、`AttentionRow`、`SourceBoard`、`verdict.ts`）。
 
 ### 图表与资源数据

@@ -5,7 +5,7 @@ import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 
 import { ApiError } from '@/api/http'
-import OrbitLogo from '@/shell/OrbitLogo.vue'
+import SealLogo from '@/shell/SealLogo.vue'
 import ThemeToggle from '@/shell/ThemeToggle.vue'
 import { useSessionStore } from '@/stores/session'
 import { errorMessage } from '@/utils/errors'
@@ -52,7 +52,7 @@ async function submit(): Promise<void> {
     <div class="corner"><ThemeToggle /></div>
     <main class="glass" :aria-label="t('auth.title')">
       <div class="brand">
-        <OrbitLogo :size="40" />
+        <SealLogo :size="40" />
         <span class="names">
           <span class="word">{{ word }}</span>
           <span class="sub">{{ t('auth.signIn') }}</span>

@@ -74,6 +74,8 @@
   --glow-a: rgba(196, 150, 186, 0.2);
   --glow-b: rgba(214, 182, 128, 0.09);
   --spot: rgba(206, 168, 196, 0.12);
+  --seal-a: #d4a5c8;
+  --seal-b: #d6b680;
   --text: #e8eaf3;
   --text-2: #a9aec3;
   --text-3: #8c92a9;
@@ -140,6 +142,8 @@
   --glow-a: rgba(176, 124, 156, 0.14);
   --glow-b: rgba(196, 160, 104, 0.12);
   --spot: rgba(176, 124, 156, 0.09);
+  --seal-a: #b07c9c;
+  --seal-b: #c4a068;
   --text: #16172a;
   --text-2: #474b61;
   --text-3: #5c6177;
@@ -208,6 +212,8 @@
     --glow-a: rgba(176, 124, 156, 0.14);
     --glow-b: rgba(196, 160, 104, 0.12);
     --spot: rgba(176, 124, 156, 0.09);
+    --seal-a: #b07c9c;
+    --seal-b: #c4a068;
     --text: #16172a;
     --text-2: #474b61;
     --text-3: #5c6177;

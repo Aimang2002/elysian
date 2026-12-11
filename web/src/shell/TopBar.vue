@@ -15,7 +15,7 @@ import { pad2 } from '@/utils/format'
 import AccountMenu from './AccountMenu.vue'
 import AutomationLight from './AutomationLight.vue'
 import LivePill from './LivePill.vue'
-import OrbitLogo from './OrbitLogo.vue'
+import SealLogo from './SealLogo.vue'
 import ThemeToggle from './ThemeToggle.vue'
 
 const { t } = useI18n()
@@ -31,7 +31,7 @@ const nodeLine = computed(() => {
 <template>
   <header class="top" data-topbar>
     <RouterLink to="/" class="brand" :aria-label="t('app.name')">
-      <OrbitLogo class="logo" />
+      <SealLogo class="logo" />
       <span class="names">
         <span class="word">{{ word }}</span>
         <span v-if="nodeLine" class="node" data-node-line>{{ nodeLine }}</span>
