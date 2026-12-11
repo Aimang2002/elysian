@@ -73,6 +73,17 @@ const version = computed(() => ['ELYSIAN', meta.versionLabel].filter(Boolean).jo
   letter-spacing: 0.2em;
   color: var(--text-3);
   white-space: nowrap;
+  /* A small glass chip, so rows scrolling underneath never collide with the text. */
+  padding: 0.3rem 0.65rem;
+  border: 1px solid var(--line);
+  border-radius: var(--r-pill);
+  background: var(--glass);
+  backdrop-filter: blur(14px) saturate(1.2);
+}
+@supports not (backdrop-filter: blur(1px)) {
+  .version {
+    background: var(--card);
+  }
 }
 /* A line that shows only while the pointer rests on the version. */
 .egg {
