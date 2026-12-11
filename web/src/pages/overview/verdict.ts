@@ -1,5 +1,5 @@
 // The one-sentence verdict of the overview's status card (design guide
-// section 6.2): OPS · NOMINAL, ATTENTION or DEGRADED. Pure, so every
+// section 6.2): REALM · SERENE, ATTENTION or DEGRADED. Pure, so every
 // combination is tested.
 import type { Group } from '@/status/present'
 
@@ -14,7 +14,7 @@ export interface VerdictInput {
 
 export interface Verdict {
   kind: VerdictKind
-  /** The monospace eyebrow, never translated: OPS · NOMINAL. */
+  /** The monospace eyebrow, never translated: REALM · SERENE. */
   eyebrow: string
   /** Colour of the eyebrow. */
   tone: 'ok' | 'warn'
@@ -26,13 +26,13 @@ export interface Verdict {
  * - a source cannot be asked → DEGRADED (it explains why units are unknown;
  *   units that need attention are mentioned in the explanation);
  * - otherwise units need attention → ATTENTION;
- * - otherwise NOMINAL: "全部 N 个服务运行正常" counts the units that are fine.
+ * - otherwise SERENE (all is well): "全部 N 个服务运行正常" counts the units that are fine.
  */
 export function verdictOf(v: VerdictInput): Verdict {
   if (v.unreachable.length > 0) {
     return {
       kind: 'degraded',
-      eyebrow: 'OPS · DEGRADED',
+      eyebrow: 'REALM · DEGRADED',
       tone: 'warn',
       sentence: { key: 'overview.verdict.degraded', count: v.unreachable.reduce((n, p) => n + p.units, 0) },
     }
@@ -40,14 +40,14 @@ export function verdictOf(v: VerdictInput): Verdict {
   if (v.counts.attention > 0) {
     return {
       kind: 'attention',
-      eyebrow: 'OPS · ATTENTION',
+      eyebrow: 'REALM · ATTENTION',
       tone: 'warn',
       sentence: { key: 'overview.verdict.attention', count: v.counts.attention },
     }
   }
   return {
     kind: 'nominal',
-    eyebrow: 'OPS · NOMINAL',
+    eyebrow: 'REALM · SERENE',
     tone: 'ok',
     sentence: { key: 'overview.verdict.nominal', count: v.counts.ok },
   }

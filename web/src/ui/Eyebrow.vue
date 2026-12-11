@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// The small monospace upper-case label: `OPS · ATTENTION`, `DOCKER`,
+// The small monospace upper-case label: `REALM · ATTENTION`, `DOCKER`,
 // `METRICS · 资源`. Letter-spaced; Chinese text in it is not.
 withDefaults(defineProps<{ tone?: 'accent' | 'ok' | 'warn' | 'danger' | 'muted'; small?: boolean }>(), {
   tone: 'accent',

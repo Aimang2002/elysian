@@ -12,10 +12,10 @@ const counts = (c: Partial<Record<'ok' | 'attention' | 'busy' | 'held' | 'unknow
 })
 
 describe('verdictOf', () => {
-  it('is NOMINAL when nothing needs attention, counting the units that are fine', () => {
+  it('is SERENE when nothing needs attention, counting the units that are fine', () => {
     expect(verdictOf({ counts: counts({ ok: 7, held: 2 }), unreachable: [] })).toEqual({
       kind: 'nominal',
-      eyebrow: 'OPS · NOMINAL',
+      eyebrow: 'REALM · SERENE',
       tone: 'ok',
       sentence: { key: 'overview.verdict.nominal', count: 7 },
     })
@@ -24,7 +24,7 @@ describe('verdictOf', () => {
   it('is ATTENTION when something needs attention, counting those units', () => {
     expect(verdictOf({ counts: counts({ ok: 3, attention: 2 }), unreachable: [] })).toMatchObject({
       kind: 'attention',
-      eyebrow: 'OPS · ATTENTION',
+      eyebrow: 'REALM · ATTENTION',
       tone: 'warn',
       sentence: { key: 'overview.verdict.attention', count: 2 },
     })
@@ -39,7 +39,7 @@ describe('verdictOf', () => {
           { provider: 'systemd', units: 2 },
         ],
       }),
-    ).toMatchObject({ kind: 'degraded', eyebrow: 'OPS · DEGRADED', sentence: { count: 5 } })
+    ).toMatchObject({ kind: 'degraded', eyebrow: 'REALM · DEGRADED', sentence: { count: 5 } })
   })
 
   it('treats units still in progress as fine', () => {

@@ -1232,7 +1232,7 @@ describe('app shell', () => {
   it('shows the overview with the verdict, the attention card and an honest boot line', async () => {
     const card = root.querySelector('[data-status-card]')!
     expect(card.getAttribute('data-verdict')).toBe('attention')
-    expect(card.textContent).toContain('OPS · ATTENTION')
+    expect(card.textContent).toContain('REALM · ATTENTION')
     expect(card.querySelector('[data-sentence]')!.textContent).toBe('1 个服务需要处理')
     const row = root.querySelector('[data-attention-row="local/process/down"]')!
     expect(row.textContent).toContain('应开未开')
@@ -1312,7 +1312,9 @@ describe('app shell', () => {
     ])
     // The overview badge counts what needs attention; the version sits in the bottom-right corner.
     expect(root.querySelector('[data-nav="overview"] [data-nav-badge]')!.textContent).toBe('1')
-    expect(root.querySelector('[data-version]')!.textContent).toBe('ELYSIAN · v0.4')
+    expect(root.querySelector('[data-version] > span:last-child')!.textContent).toBe('ELYSIAN · v0.4')
+    // The easter egg is there, shown only on hover (CSS).
+    expect(root.querySelector('[data-version-egg]')!.textContent).toBe('此处即是乐土')
     expect(nav[0]!.getAttribute('aria-current')).toBe('page')
   })
 
@@ -1348,7 +1350,7 @@ describe('app shell', () => {
     await settle()
   })
 
-  it('hides the attention card and says NOMINAL when nothing needs attention', async () => {
+  it('hides the attention card and says SERENE when nothing needs attention', async () => {
     const { useUnitsStore } = await import('@/stores/units')
     const saved = units[0]!.status
     units[0]!.status = { ...saved, phase: 'running', sync: 'ok' }
@@ -1356,7 +1358,7 @@ describe('app shell', () => {
     await settle()
     expect(root.querySelector('[data-attention-card]')).toBeNull()
     expect(root.querySelector('[data-status-card]')!.getAttribute('data-verdict')).toBe('nominal')
-    expect(root.querySelector('[data-status-card]')!.textContent).toContain('OPS · NOMINAL')
+    expect(root.querySelector('[data-status-card]')!.textContent).toContain('REALM · SERENE')
     expect(root.querySelector('[data-sentence]')!.textContent).toBe('全部 2 个服务运行正常')
     expect(root.querySelector('[data-nav="overview"] [data-nav-badge]')).toBeNull()
     units[0]!.status = saved
@@ -1997,7 +1999,7 @@ describe('app shell', () => {
     await settle()
     const card = root.querySelector('[data-status-card]')!
     expect(card.getAttribute('data-verdict')).toBe('degraded')
-    expect(card.textContent).toContain('OPS · DEGRADED')
+    expect(card.textContent).toContain('REALM · DEGRADED')
     expect(card.querySelector('[data-sentence]')!.textContent).toBe('无法连接 Docker，3 个服务状态未知')
     const banners = root.querySelectorAll('[data-provider-unreachable]')
     expect(banners).toHaveLength(1)

@@ -35,7 +35,10 @@ const version = computed(() => ['ELYSIAN', meta.versionLabel].filter(Boolean).jo
       </main>
     </div>
     <TabBar />
-    <span class="version" data-version>{{ version }}</span>
+    <span class="version" data-version
+      ><span class="egg" data-version-egg>{{ t('shell.egg') }}</span
+      ><span>{{ version }}</span></span
+    >
   </div>
 </template>
 
@@ -70,7 +73,28 @@ const version = computed(() => ['ELYSIAN', meta.versionLabel].filter(Boolean).jo
   letter-spacing: 0.2em;
   color: var(--text-3);
   white-space: nowrap;
-  pointer-events: none;
+}
+/* A line that shows only while the pointer rests on the version. */
+.egg {
+  display: inline-block;
+  max-width: 0;
+  overflow: hidden;
+  vertical-align: bottom;
+  opacity: 0;
+  transition:
+    max-width 0.4s ease,
+    margin 0.4s ease,
+    opacity 0.4s ease;
+}
+.version:hover .egg {
+  max-width: 14em;
+  margin-right: 1em;
+  opacity: 1;
+}
+@media (prefers-reduced-motion: reduce) {
+  .egg {
+    transition: none;
+  }
 }
 .outage {
   padding: 0.625rem 1rem;

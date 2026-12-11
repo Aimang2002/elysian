@@ -1,6 +1,7 @@
 // Simplified Chinese (default). Keys are grouped by area.
 export default {
   app: { name: 'Elysian' },
+  shell: { egg: '此处即是乐土' },
   nav: {
     label: '主导航',
     more: '更多',
