@@ -356,10 +356,9 @@ const colophon = computed(() => {
 }
 .boards {
   display: grid;
-  /* Each board is at most 28rem wide; extra width makes another column, not wider boards. */
-  grid-template-columns: repeat(auto-fill, minmax(min(24rem, 100%), 28rem));
-  /* Each board is as tall as its own rows; a short board does not stretch to its neighbour. */
-  align-items: start;
+  /* Columns fill the content column (itself capped by --content-max), so the boards
+     line up with the cards above; boards in a row share a height (see SourceBoard). */
+  grid-template-columns: repeat(auto-fill, minmax(min(27.5rem, 100%), 1fr));
   gap: var(--card-gap);
 }
 .boot-text {

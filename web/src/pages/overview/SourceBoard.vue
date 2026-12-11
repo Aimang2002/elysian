@@ -72,14 +72,16 @@ function onSelect(key: BatchAction): void {
         </button>
       </NDropdown>
     </CardHead>
-    <UnitLine
-      v-for="u in units"
-      :key="u.id"
-      :unit="u"
-      :spark="sparks[u.id] ?? null"
-      :now="now"
-      class="in-board"
-    />
+    <div class="rows">
+      <UnitLine
+        v-for="u in units"
+        :key="u.id"
+        :unit="u"
+        :spark="sparks[u.id] ?? null"
+        :now="now"
+        class="in-board"
+      />
+    </div>
   </Card>
 </template>
 
@@ -106,5 +108,24 @@ function onSelect(key: BatchAction): void {
 }
 .board :deep(.in-board:first-of-type) {
   border-top: 0;
+}
+.board {
+  display: flex;
+  flex-direction: column;
+}
+.rows {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+/* Desktop: a board shows about five and a half rows and scrolls the rest, so a long
+   board does not leave a hole beside a short one. Phones show every row. */
+@media (min-width: 48em) {
+  .board {
+    max-height: 25.5rem;
+  }
+  .rows {
+    overflow-y: auto;
+    scrollbar-width: thin;
+  }
 }
 </style>
