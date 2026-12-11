@@ -45,10 +45,10 @@ const gradient = `seal-${useId()}`
 <style scoped>
 .rim,
 .tree {
-  stroke: var(--accent);
+  stroke: var(--seal-a);
 }
 .ring {
-  stroke: var(--accent-line);
+  stroke: color-mix(in oklab, var(--seal-a) 45%, transparent);
 }
 .seal-a {
   stop-color: var(--seal-a);
