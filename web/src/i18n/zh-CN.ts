@@ -1404,6 +1404,7 @@ export default {
   },
   resources: {
     title: '资源',
+    toc: '本页分节',
     sampled: '最近采样 {time} · 每 {interval}一次',
     rangeLabel: '时间范围',
     range: { live: '实时', '1h': '1 小时', '6h': '6 小时', '24h': '24 小时', '7d': '7 天' },

@@ -2764,6 +2764,35 @@ describe('app shell', () => {
       'top',
     ])
     expect(root.querySelector('[data-cpu-now]')!.textContent).toBe('23.4%')
+    // The section bar (SPEC-0018): one tab per card in order, the code once when it is the name.
+    const tabs = [...root.querySelectorAll<HTMLAnchorElement>('[data-toc-bar] [data-toc]')]
+    expect(tabs.map((a) => a.getAttribute('href'))).toEqual([
+      '#cpu',
+      '#memory',
+      '#gpu',
+      '#disk',
+      '#network',
+      '#power',
+      '#top',
+    ])
+    expect(tabs.map((a) => a.textContent)).toEqual([
+      'CPU',
+      'MEM内存',
+      'GPU',
+      'DISK磁盘',
+      'NET网络',
+      'TEMP温度与电源',
+      'TOP占用排行',
+    ])
+    expect(tabs[0]!.getAttribute('aria-current')).toBe('location')
+    const diskCard = root.querySelector<HTMLElement>('#disk')!
+    const jump = vi.fn()
+    diskCard.scrollIntoView = jump
+    tabs[3]!.click()
+    await settle()
+    expect(jump).toHaveBeenCalled()
+    expect(tabs[3]!.getAttribute('aria-current')).toBe('location')
+    expect(tabs[0]!.hasAttribute('aria-current')).toBe(false)
     expect(root.querySelectorAll('[data-core]')).toHaveLength(4)
     // A core pressed takes over the CPU chart and readout; pressed again, the total comes back.
     const core2 = root.querySelector<HTMLButtonElement>('[data-core="2"]')!

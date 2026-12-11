@@ -5,7 +5,8 @@
 // 1-hour curves move with host.sample while the page is open. The refresh
 // rate (SPEC-0009, 100 ms to 1 minute, this browser's choice) sets how
 // often the current values change and how the live range (the last 2
-// minutes) is drawn.
+// minutes) is drawn. A sticky bar of section tabs jumps to each card and
+// follows the scroll (SPEC-0018).
 import { NInputNumber } from 'naive-ui'
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -207,6 +208,70 @@ const tops = computed(() =>
 )
 
 const sampler = computed(() => snap.value?.sampler)
+
+// --- section bar (SPEC-0018) -----------------------------------------------------------
+const SECTIONS = [
+  { id: 'cpu', code: 'CPU' },
+  { id: 'memory', code: 'MEM' },
+  { id: 'gpu', code: 'GPU' },
+  { id: 'disk', code: 'DISK' },
+  { id: 'network', code: 'NET' },
+  { id: 'power', code: 'TEMP' },
+  { id: 'top', code: 'TOP' },
+] as const
+const toc = computed(() =>
+  SECTIONS.map((x) => {
+    const name = t(`resources.section.${x.id}`)
+    return { ...x, name, same: name === x.code }
+  }),
+)
+const tocEl = ref<HTMLElement | null>(null)
+const current = ref<string>(SECTIONS[0].id)
+let frame = 0
+/** The current section: the last card whose top has passed the bar; the last one at the bottom. */
+function spy(): void {
+  frame = 0
+  const bar = tocEl.value
+  if (!bar) return
+  const line = bar.getBoundingClientRect().bottom + 24
+  let cur: string = SECTIONS[0].id
+  for (const x of SECTIONS) {
+    const el = document.getElementById(x.id)
+    if (el && el.getBoundingClientRect().top <= line) cur = x.id
+  }
+  const doc = document.documentElement
+  if (window.scrollY > 0 && window.innerHeight + window.scrollY >= doc.scrollHeight - 4) {
+    cur = SECTIONS[SECTIONS.length - 1]!.id
+  }
+  current.value = cur
+}
+const onScroll = () => {
+  if (!frame) frame = requestAnimationFrame(spy)
+}
+onMounted(() => window.addEventListener('scroll', onScroll, { passive: true }))
+onBeforeUnmount(() => {
+  window.removeEventListener('scroll', onScroll)
+  if (frame) cancelAnimationFrame(frame)
+})
+function go(id: string): void {
+  const el = document.getElementById(id)
+  if (!el) return
+  const still = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+  el.scrollIntoView({ behavior: still ? 'auto' : 'smooth', block: 'start' })
+  current.value = id
+}
+// On a phone the bar scrolls sideways: keep the current tab in view.
+watch(current, async (id) => {
+  await nextTick()
+  const bar = tocEl.value
+  const tab = bar?.querySelector<HTMLElement>(`[data-toc="${id}"]`)
+  if (!bar || !tab) return
+  const left = tab.offsetLeft
+  const right = left + tab.offsetWidth
+  if (left < bar.scrollLeft || right > bar.scrollLeft + bar.clientWidth) {
+    bar.scrollTo?.({ left: Math.max(0, left - 8), behavior: 'smooth' })
+  }
+})
 </script>
 
 <template>
@@ -271,6 +336,20 @@ const sampler = computed(() => snap.value?.sampler)
       </Card>
 
       <div v-else-if="snap" class="stack">
+        <nav ref="tocEl" class="toc" :aria-label="t('resources.toc')" data-toc-bar>
+          <a
+            v-for="x in toc"
+            :key="x.id"
+            :href="`#${x.id}`"
+            class="toc-item"
+            :class="{ on: current === x.id }"
+            :aria-current="current === x.id ? 'location' : undefined"
+            :data-toc="x.id"
+            @click.prevent="go(x.id)"
+            ><span v-if="!x.same" class="toc-code">{{ x.code }}</span
+            >{{ x.name }}</a
+          >
+        </nav>
         <Notice v-if="sampler && sampler.errors.length" tone="warn" data-sampler-errors>
           {{
             t('resources.samplerErrors', {
@@ -610,9 +689,65 @@ const sampler = computed(() => snap.value?.sampler)
   flex-direction: column;
   gap: 1rem;
 }
+/* Room for the top bar and the sticky section bar above a card it jumps to. */
 .stack > :deep(section),
 .stack > section {
-  scroll-margin-top: calc(var(--topbar-h, 3.5rem) + 1rem);
+  scroll-margin-top: calc(var(--topbar-h, 3.5rem) + 4.5rem);
+}
+.toc {
+  position: sticky;
+  top: var(--topbar-h, 3.5rem);
+  z-index: 15;
+  display: flex;
+  gap: 0.25rem;
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding: 0.375rem;
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  background: var(--glass);
+  backdrop-filter: blur(14px) saturate(1.2);
+}
+.toc::-webkit-scrollbar {
+  display: none;
+}
+@supports not (backdrop-filter: blur(1px)) {
+  .toc {
+    background: var(--card);
+  }
+}
+.toc-item {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  height: 2rem;
+  padding: 0 0.875rem;
+  border-radius: var(--r-sm);
+  color: var(--text-2);
+  font-size: var(--fs-sm);
+  text-decoration: none;
+  white-space: nowrap;
+  transition:
+    background var(--ease),
+    color var(--ease);
+}
+.toc-item:hover {
+  background: var(--hover);
+  text-decoration: none;
+}
+.toc-item.on {
+  background: var(--accent-soft);
+  color: var(--text);
+}
+.toc-code {
+  font-family: var(--font-mono);
+  font-size: var(--fs-eyebrow);
+  letter-spacing: 0.14em;
+  color: var(--text-3);
+}
+.toc-item.on .toc-code {
+  color: var(--accent);
 }
 .rate {
   display: flex;
