@@ -2,7 +2,7 @@
 
 | 项 | 内容 |
 |---|---|
-| 状态 | 已批准（2026-12-11） |
+| 状态 | 已完成（2026-12-11 上线；Mac 上的 MCP 重新注册由所有者执行） |
 | 日期 | 2026-12-11 |
 | 依据 | 所有者 2026-12-11："我想换个名字，想叫Elysian"；范围选"全部改"。做法沿用 [SPEC-0011](0011-rename-hearth.md)（上一次改名） |
 
@@ -83,3 +83,13 @@
 | frpc 意外重启时找不到文件 | 先改 unit 文件再 daemon-reload；符号链接也兜着旧路径 |
 | 改模块路径影响面大 | 编译和测试会报出所有漏改 |
 | 会话里的 MCP 工具名会变（`mcp__hearth__*` → `mcp__elysian__*`） | Mac 上重新注册后重开 Claude Code 会话即可 |
+
+## 6. 验收记录（2026-12-11）
+
+- 代码：提交 1f60b79。Go 测试、前端 304 个测试、类型检查、代码规范检查、改名检查都通过。`make check` 里的漏洞扫描没通过：Go 1.27.4 标准库有 4 个新公告，要升级到 1.27.5；改名前的代码也一样报，与本规格无关。
+- 没有用开发实例演练 3.2：新程序启动时会自动对齐真实服务的状态，用真实数据演练有误操作的风险。改为由迁移脚本兜底：任何一步检查失败就自动回退。
+- 服务器迁移：备份 `~/Elysian/backup-rename-20261211-1107`。两个 frpc 和 18 个服务的进程号不变；`elysian.service` 在运行，`hearth.service` 已删除；`frpc-panel.service` 改成新路径，没有重启；本机套接字是 `run/elysian.sock`；`~/Hearth → ~/Elysian` 符号链接保留一周。
+- 经域名访问：页面标题"Elysian"，左上角"ELYSIAN"，右下角"ELYSIAN · 1f60b79"。
+- VPS 哨兵：`elysian-sentinel.service` 在运行，发出了"🔔 哨兵已启动"；旧的服务文件和二进制已删除。
+- GitHub：仓库改名为 `Aimang2002/elysian`；发布脚本改为 `~/publish-elysian.sh`，试跑推送成功。
+- Mac：`~/.local/bin/elysian` 已就位，用它做 MCP 握手，服务名 `elysian`，能列出工具。在 Claude Code 里重新注册由所有者执行。
