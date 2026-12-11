@@ -356,7 +356,8 @@ const colophon = computed(() => {
 }
 .boards {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(27.5rem, 100%), 1fr));
+  /* Each board is at most 28rem wide; extra width makes another column, not wider boards. */
+  grid-template-columns: repeat(auto-fill, minmax(min(24rem, 100%), 28rem));
   gap: var(--card-gap);
 }
 .boot-text {
@@ -391,6 +392,7 @@ const colophon = computed(() => {
     gap: 0.875rem;
   }
   .boards {
+    grid-template-columns: minmax(0, 1fr);
     gap: 0.875rem;
   }
 }
