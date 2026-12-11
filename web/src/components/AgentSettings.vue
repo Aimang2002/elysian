@@ -142,7 +142,6 @@ onMounted(() => {
 <template>
   <div class="agents" data-agent-settings>
     <div class="head">
-      <p class="hint">{{ t('agents.hint') }}</p>
       <NButton v-if="isUser" type="primary" data-agent-create @click="openCreate">{{
         t('agents.create')
       }}</NButton>
@@ -290,7 +289,7 @@ onMounted(() => {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-end;
   gap: 0.75rem;
   padding: 0.875rem 1.25rem;
 }

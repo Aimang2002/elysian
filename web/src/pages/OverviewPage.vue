@@ -217,7 +217,7 @@ const colophon = computed(() => {
             class="boot-text"
             :class="`boot-${bootView.kind}`"
             >{{ bootView.text }}</RouterLink
-          ><span v-if="bootView.kind === 'bad'" class="hint"> · {{ t('bootRec.notReadyHint') }}</span></span
+          ></span
         >
       </template>
       <template v-if="store.devMode" #actions>

@@ -161,7 +161,6 @@ onMounted(async () => {
 
 <template>
   <div data-group-settings>
-    <p class="tone-muted hint">{{ t('groups.hint') }}</p>
     <StateView :loading="loading" :error="error" @retry="load">
       <p v-if="defined.length === 0" class="tone-muted">{{ t('groups.empty') }}</p>
       <p v-else class="tone-muted small">{{ t('groups.dragHint') }}</p>

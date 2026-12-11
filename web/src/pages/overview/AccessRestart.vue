@@ -53,7 +53,6 @@ async function restart(): Promise<void> {
   >
     <div class="body" data-access-restart-dialog>
       <Notice tone="warn">{{ t('access.restartWarn', { timeout }) }}</Notice>
-      <p class="hint">{{ t('access.restartHint') }}</p>
       <p v-if="error" class="error" role="alert">{{ error }}</p>
     </div>
     <template #footer>

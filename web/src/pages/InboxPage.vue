@@ -223,7 +223,7 @@ onMounted(() => void store.load())
 
 <template>
   <div class="inbox" data-inbox>
-    <PageHead :crumb="navCrumb(t, 'inbox')" :title="t('inbox.title')" :summary="t('inbox.intro')" />
+    <PageHead :crumb="navCrumb(t, 'inbox')" :title="t('inbox.title')" />
 
     <Card v-for="p in store.unavailable" :key="p.provider" tone="warn" :data-inbox-unavailable="p.provider">
       <div class="notice">
@@ -294,9 +294,6 @@ onMounted(() => void store.load())
       </Card>
       <Pager :total="rows.length" :page="page" :size="size" @go="go" @size="setSize" />
     </StateView>
-    <p v-if="store.inbox && rows.length === 0 && !store.unavailable.length" class="tone-muted">
-      {{ t('inbox.emptyHint') }}
-    </p>
 
     <Card data-inbox-ignored>
       <NCollapse class="ignored">

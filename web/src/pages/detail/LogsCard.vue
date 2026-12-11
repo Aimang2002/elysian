@@ -80,7 +80,6 @@ defineExpose({ focusLogs })
       <LogViewer v-if="tab === 'logs'" :key="unit.id" :unit-id="unit.id" />
       <div v-else-if="tab === 'events'" class="pad"><EventTimeline :key="unit.id" :unit-id="unit.id" /></div>
       <div v-else class="pad">
-        <p class="hint">{{ t('config.hint') }}</p>
         <YamlView :value="unit.unit" />
       </div>
     </div>

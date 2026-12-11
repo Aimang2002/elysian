@@ -279,7 +279,6 @@ function entryTone(e: AlertTimelineEntry) {
 
         <Card v-if="active" data-alert-suggest>
           <CardHead code="SUGGEST" :title="t('alerts.suggest.title')" compact />
-          <p class="pad hint">{{ t('alerts.suggest.hint') }}</p>
           <AttentionRow v-if="unitView" :unit="unitView" />
           <p v-else-if="alert.unit" class="pad tone-muted">
             {{ t('alerts.suggest.unitGone', { id: alert.unit }) }}

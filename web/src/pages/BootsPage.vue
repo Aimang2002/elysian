@@ -86,7 +86,7 @@ onMounted(load)
 
 <template>
   <div class="boots">
-    <PageHead :crumb="navCrumb(t, 'boots')" :title="t('bootRec.title')" :summary="t('bootRec.intro')" />
+    <PageHead :crumb="navCrumb(t, 'boots')" :title="t('bootRec.title')" />
     <StateView
       :loading="loading"
       :error="error"

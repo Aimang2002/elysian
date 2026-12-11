@@ -289,7 +289,7 @@ const sampler = computed(() => snap.value?.sampler)
             </template>
             <template v-else>
               <b class="mono" data-cpu-now>{{ nowPct(snap.cpu?.per_core_percent?.[Number(core)]) }}</b>
-              <span class="muted" data-core-focus>{{ t('resources.cpu.coreFocus', { n: core }) }}</span>
+              <span class="muted" data-core-focus>{{ t('resources.cpu.core', { n: core }) }}</span>
             </template>
           </p>
           <div class="split">
@@ -333,11 +333,6 @@ const sampler = computed(() => snap.value?.sampler)
                 type="button"
                 class="core"
                 :aria-pressed="core === c.id"
-                :title="
-                  core === c.id
-                    ? t('chart.showAll')
-                    : t('chart.only', { name: t('resources.cpu.core', { n: c.id }) })
-                "
                 :data-core="c.id"
                 @click="toggleCore(c.id)"
               >
@@ -399,7 +394,6 @@ const sampler = computed(() => snap.value?.sampler)
               >
                 <span class="fill" :class="{ 't-warn': swapPct >= 90 }" :style="{ width: `${swapPct}%` }" />
               </div>
-              <p class="note">{{ t('resources.memory.availableNote') }}</p>
             </div>
           </div>
         </Card>

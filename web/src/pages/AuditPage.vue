@@ -120,7 +120,7 @@ onMounted(async () => {
 
 <template>
   <div class="audit" data-audit-page>
-    <PageHead :crumb="navCrumb(t, 'audit')" :title="t('audit.title')" :summary="t('audit.intro')" />
+    <PageHead :crumb="navCrumb(t, 'audit')" :title="t('audit.title')" />
     <Card>
       <div class="filter">
         <NInput

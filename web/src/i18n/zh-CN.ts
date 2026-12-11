@@ -226,8 +226,6 @@ export default {
   chart: {
     noData: '这段时间没有资源数据：管理器刚重启，或这个服务现在没有在运行。',
     unsupported: '这个来源不报告资源使用，所以没有曲线。',
-    only: '只看{name}',
-    showAll: '再点一次还原',
   },
   metrics: {
     title: '资源',
@@ -471,7 +469,7 @@ export default {
   // Alert runbooks (SPEC-0007 3.6): the settings section "自动处置".
   runbooks: {
     title: '自动处置',
-    hint: '告警触发后，由面板自己按手册处置（以 system:alert/<规则> 的身份，只能动这条告警涉及的服务和手册里写的动作，照样经过策略、总开关和冷却）。接入通道服务永远不会被自动处置。手册写在 notify.yaml 的 runbooks 里，默认全部关闭；手册之外的动作只在告警详情里给出建议，由人点击。',
+    hint: '手册写在 notify.yaml 的 runbooks 里，默认全部关闭。',
     empty: '没有手册',
     firingNote: '开启后也会处理当前正在触发的告警',
     rules: '告警：{list}',
@@ -500,7 +498,6 @@ export default {
   // AI agents (SPEC-0007 3.3): the settings section.
   agents: {
     title: 'AI 代理',
-    hint: '每个 AI 一个代理：长期凭证只能换取会话凭证（默认 1 小时），吊销或删除后它的会话立刻失效。权限不能超过你自己，也永远拿不到禁区。',
     userOnly: '只有人能管理 AI 代理。',
     empty: '还没有 AI 代理',
     create: '新建代理',
@@ -535,14 +532,12 @@ export default {
     saveHint: '在 AI 所在的机器上保存为 {file}（权限 0600），再按下面配置。',
     snippetRemote: '远程（AI 客户端所在的电脑上）：命令和参数',
     snippetDesktop: '远程：MCP 客户端配置（Claude、Cursor、Gemini CLI 等通用的 mcpServers 写法）',
-    desktopHint:
-      '任何支持 MCP（stdio）的客户端都能用；不同客户端的配置位置见文档里的 AI 接入指南。很多客户端不展开 ~：把 {file} 换成凭证文件的绝对路径，command 换成 elysian 的实际位置。',
+    desktopHint: '很多客户端不展开 ~：把 {file} 换成绝对路径，command 换成 elysian 的实际位置。',
     snippetLocal: '服务器本机：以你的身份委托给这个代理（不需要上面的凭证）',
   },
   // The audit page (SPEC-0007 3.7).
   audit: {
     title: '审计',
-    intro: '谁、在什么时候、为什么做了什么，策略怎么判的，谁批准的。可以按主体链筛选：某个 AI 做过的所有事。',
     chainPlaceholder: '主体链中的一员，例如 agent:a_xxx 或 user:u_xxx',
     filter: '筛选',
     byAgent: '按 AI 代理筛选',
@@ -625,7 +620,6 @@ export default {
     lasted: '持续 {span}',
     resolvedAt: '恢复于 {time}',
     empty: '没有正在发生的告警',
-    emptyHint: '服务出问题时，这里会列出告警；恢复后移到"历史"。',
     historyEmpty: '还没有已恢复的告警',
     suppressed: {
       boot_grace: '被抑制：开机中，由开机报告汇总',
@@ -679,7 +673,6 @@ export default {
     },
     suggest: {
       title: '建议操作',
-      hint: '由你点击执行：照常弹出确认、经过策略检查，不会自动执行。',
       none: '服务现在不需要操作。',
       noUnit: '这条告警不对应具体的服务。',
       unitGone: '服务 {id} 已不在面板里。',
@@ -800,10 +793,7 @@ export default {
   },
   inbox: {
     title: '未纳管',
-    intro:
-      '这些对象存在于来源里（例如 Docker 容器、~/.config/systemd/user 下的 systemd 用户单元），但还没有被面板管理。纳管后它们出现在服务列表里；纳管不会修改对象本身。',
     empty: '没有未纳管的对象',
-    emptyHint: '新建或取消纳管的容器、用户单元会自动出现在这里。',
     name: '名称',
     source: '来源',
     state: '状态',
@@ -856,10 +846,9 @@ export default {
       as: '（服务名 {name}）',
     },
   },
-  config: { title: '配置（只读）', hint: '这里以只读方式显示当前配置；点上方的"编辑"修改。' },
+  config: { title: '配置（只读）' },
   jobs: {
     plan: '执行计划',
-    intro: '每次变更都是一个任务：谁在什么时候做了什么，以及每一步的结果。',
     summary: '成功 {succeeded}，失败 {failed}，跳过 {skipped}',
     result: '结果',
     reasonCode: {
@@ -1131,7 +1120,6 @@ export default {
   },
   access: {
     title: '接入通道',
-    hint: '这些服务承载着从外面连进来的路（SSH、面板）。它们只能在这里单独操作：批量与整组操作会跳过它们。',
     locked: '接入通道（受部署者策略保护）',
     levels: {
       locked: '已由部署者锁定',
@@ -1142,7 +1130,6 @@ export default {
     restartTitle: '重启接入通道：{unit}',
     restartWarn:
       '重启期间会短暂断开：SSH 和面板都可能连不上。面板会自动等待恢复（最多约 {timeout}），没恢复就再启动一次。',
-    restartHint: '重启由服务器执行，不依赖这个页面保持打开。',
     restartSubmitted: '已提交重启：{unit}',
     watchdogTimeout: '30 秒',
     blocked: {
@@ -1204,8 +1191,7 @@ export default {
     newOption: '新建分组 {name}',
     willCreate: '将新建分组"{name}"——确认不是已有分组的笔误',
     title: '分组管理',
-    hint: '分组用来在服务列表里筛选和批量操作，并决定它们的先后顺序；删除分组只删除定义，不会修改任何服务。',
-    empty: '还没有定义分组。服务引用的分组名照样有效，会排在已定义的分组之后。',
+    empty: '还没有定义分组',
     create: '新建分组',
     name: '名称',
     nameHint: '小写字母、数字和连字符，创建后不能修改',
@@ -1224,12 +1210,10 @@ export default {
   },
   bootRec: {
     title: '开机记录',
-    intro: '每次开机后，面板拉起了哪些服务、它们什么时候就绪。',
     empty: '还没有开机记录。',
     inProgress: '开机中：已就绪 {ready} / 共 {total}',
     allReady: '开机后 {total} 个服务全部就绪，用时 {duration}',
     notReady: '开机后有 {count} 个服务未就绪',
-    notReadyHint: '点开查看原因',
     noUnits: '本次开机没有需要拉起的服务',
     simulated: '模拟',
     started: '开机时间',
@@ -1456,7 +1440,6 @@ export default {
       load15: '15 分钟',
       cores: '{n} 核',
       core: '核心 {n}',
-      coreFocus: '核心 {n} · 再点一次还原',
     },
     memory: {
       used: '已用',
@@ -1468,7 +1451,6 @@ export default {
       noSwap: '没有交换区',
       pressure: '内存压力',
       pressureHint: '近 60 秒里有任务在等内存的时间比例（some avg60）',
-      availableNote: '可用包含可回收的缓存，所以缓存画在可用里面。',
     },
     gpu: {
       none: '未检测到 GPU',
@@ -1497,7 +1479,7 @@ export default {
       now: '当前',
       max24h: '24 小时最高',
       noSensors: '没有温度传感器',
-      noBattery: '没有电池，也没有交流电信息（台式机或云主机）',
+      noBattery: '没有电池',
       ac: '交流电',
       acOn: '已接通',
       acOff: '已断开，电池供电',

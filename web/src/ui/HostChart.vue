@@ -361,7 +361,6 @@ onBeforeUnmount(() => {
           class="key"
           :class="{ dim: focus !== null && focus !== l.key }"
           :aria-pressed="focus === l.key"
-          :title="focus === l.key ? t('chart.showAll') : t('chart.only', { name: l.label })"
           :data-legend="l.key"
           @click="toggle(l.key)"
         >

@@ -49,7 +49,6 @@ function stateText(u: UnitView): string {
       />
       <span class="level" data-access-level-label>{{ t(`access.levels.${level}`) }}</span>
     </CardHead>
-    <p class="hint">{{ t('access.hint') }}</p>
     <div
       v-for="u in units"
       :key="u.id"

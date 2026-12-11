@@ -126,7 +126,7 @@ watch(
 
 <template>
   <div class="jobs">
-    <PageHead :crumb="navCrumb(t, 'jobs')" :title="t('jobs.title')" :summary="t('jobs.intro')" />
+    <PageHead :crumb="navCrumb(t, 'jobs')" :title="t('jobs.title')" />
     <StateView
       :loading="!store.loaded && store.loading"
       :error="!store.loaded ? store.error : null"

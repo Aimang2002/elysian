@@ -203,7 +203,6 @@ onMounted(() => {
           </div>
         </Card>
       </StateView>
-      <p v-if="store.loaded && store.active.length === 0" class="hint">{{ t('alerts.emptyHint') }}</p>
     </template>
 
     <Card v-else data-alert-history>
