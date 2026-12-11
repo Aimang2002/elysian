@@ -246,20 +246,34 @@ function spy(): void {
   }
   current.value = cur
 }
+// After a tab is pressed the page scrolls on its own: the pressed tab stays
+// current until that scroll stops, so the mark neither runs through the
+// sections in between nor moves off a short last section the page cannot
+// bring to the top. Scrolling by hand marks sections again.
+let held = false
+let release = 0
+const hold = () => {
+  window.clearTimeout(release)
+  release = window.setTimeout(() => (held = false), 150)
+}
 const onScroll = () => {
+  if (held) return hold()
   if (!frame) frame = requestAnimationFrame(spy)
 }
 onMounted(() => window.addEventListener('scroll', onScroll, { passive: true }))
 onBeforeUnmount(() => {
   window.removeEventListener('scroll', onScroll)
   if (frame) cancelAnimationFrame(frame)
+  window.clearTimeout(release)
 })
 function go(id: string): void {
   const el = document.getElementById(id)
   if (!el) return
   const still = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
-  el.scrollIntoView({ behavior: still ? 'auto' : 'smooth', block: 'start' })
+  held = true
+  hold()
   current.value = id
+  el.scrollIntoView({ behavior: still ? 'auto' : 'smooth', block: 'start' })
 }
 // On a phone the bar scrolls sideways: keep the current tab in view.
 watch(current, async (id) => {

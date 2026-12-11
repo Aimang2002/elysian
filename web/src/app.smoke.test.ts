@@ -2793,6 +2793,10 @@ describe('app shell', () => {
     expect(jump).toHaveBeenCalled()
     expect(tabs[3]!.getAttribute('aria-current')).toBe('location')
     expect(tabs[0]!.hasAttribute('aria-current')).toBe(false)
+    // The page scrolling on its own after the press does not move the mark off the pressed tab.
+    window.dispatchEvent(new Event('scroll'))
+    await settle()
+    expect(tabs[3]!.getAttribute('aria-current')).toBe('location')
     expect(root.querySelectorAll('[data-core]')).toHaveLength(4)
     // A core pressed takes over the CPU chart and readout; pressed again, the total comes back.
     const core2 = root.querySelector<HTMLButtonElement>('[data-core="2"]')!
