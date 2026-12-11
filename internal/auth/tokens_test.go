@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Aimang2002/hearth/internal/core"
+	"github.com/Aimang2002/elysian/internal/core"
 )
 
 func TestPATFormat(t *testing.T) {

@@ -15,7 +15,7 @@ func TestPlaceholderAndFallback(t *testing.T) {
 	for _, p := range []string{"/", "/units/local/process/x", "/.keep", "/../etc/passwd"} {
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, p, nil))
-		if rec.Code != 200 || !strings.Contains(rec.Body.String(), "Hearth") || rec.Header().Get("X-Frame-Options") != "DENY" {
+		if rec.Code != 200 || !strings.Contains(rec.Body.String(), "Elysian") || rec.Header().Get("X-Frame-Options") != "DENY" {
 			t.Errorf("%s: %d %q", p, rec.Code, rec.Body.String()[:40])
 		}
 	}

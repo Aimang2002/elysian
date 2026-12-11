@@ -135,7 +135,7 @@
 - `GET /alerts` 按 `state`（`pending`、`firing`、`acknowledged`、`resolved`，或 `active` 表示前三者）、`severity`、`unit`、`rule` 筛选（逗号分隔），最新的在前，带 `counts`（可见的活动告警按状态计数，`unacknowledged` 是导航角标）。`pending` 的告警只在内存里，同样列出。`GET /alerts/{id}` 返回 `{alert, timeline}`。
 - 告警的 `suppressed`（`code`：`boot_grace` 开机中、`dependency` 依赖已在告警，带 `unit`、`alert_id`）和 `silenced_by`（静默 id）说明它为什么没有单独通知；时间线条目的 `kind` 有 `pending`、`fired`、`notified`、`notify_failed`、`held`（夜间攒进汇总）、`no_channel`（`detail`：`no_route` / `no_available_channel`）、`channel_skipped`（`channel` 与原因）、`suppressed`、`silenced`、`escalated`、`acknowledged`、`resolved`；通知类条目用 `reminder`、`recovery` 标出重复提醒和恢复通知。
 - `POST /alerts/{id}/ack`：`firing` → `acknowledged`；对已确认的再确认原样返回；`pending` 或已恢复的是 `conflict`。`manager_restarted` 这类一次性告警确认即恢复。
-- `PUT /alert-rules/{name}` 只改给出的字段（`enabled`、`severity`、`for`、`params`），把与默认不同的部分写进 `$HEARTH_HOME/alerts.d/<name>.yaml`；未知规则 `not_found`，未知参数或越界值 `invalid_argument`。
+- `PUT /alert-rules/{name}` 只改给出的字段（`enabled`、`severity`、`for`、`params`），把与默认不同的部分写进 `$ELYSIAN_HOME/alerts.d/<name>.yaml`；未知规则 `not_found`，未知参数或越界值 `invalid_argument`。
 - `POST /silences` 要求至少一个匹配项（`units`、`providers`、`rules`、`severities`），`ends_at` 与 `duration` 二选一，最长 90 天；受资源范围限制的令牌只能静默范围内的服务。`DELETE /silences/{id}` 立即解除。
 - `GET /notify/channels` 返回渠道配置（只有 `secret_ref`，**从不返回密钥**）、`secret_configured`、`available` 与 `unavailable_reason`（`disabled`、`unknown_type`、`invalid`、`secrets_file`、`secret_missing`、`dependency_missing`、`dependency_down`）、最近一次发送结果 `status`；`secrets_problem` 说明 `secrets.yaml` 不能用的原因（例如权限不是 0600）。`PUT /notify/channels` 替换渠道、`public_url` 与 `sentinel_note`，路由引用了被删除的渠道时拒绝。`GET /notify/routes` 带 `warnings`（`critical_single_channel`：通用的 critical 路由可用渠道少于两个）和服务器时区；`PUT /notify/routes` 替换路由与夜间时段。
 - `POST /notify/channels/{name}/test` 立即发一条测试消息（一次尝试、不合并、不受夜间时段限制），返回 `{ok, error, reason, duration_ms}`；渠道不可用时 `ok: false` 并给出 `reason`，不是 HTTP 错误。结果记为渠道的最近一次发送。
@@ -152,7 +152,7 @@
 - **分组**是 `groups.d/<name>.yaml` 里的声明式对象（`kind: Group`，`metadata.title`、`spec.order`、`spec.description`）。`PUT /groups/{name}` 写定义、`DELETE /groups/{name}` 删定义，都不改任何服务。`GET /groups` 的顺序：已定义的按 `order`、再按名称；随后是服务引用了但没有定义的（`defined: false`，按名称）；最后是未分组（名称为空）。手改 `groups.d/` 下的文件在下次读取时生效（不推送事件）；通过接口修改时推送 `groups.changed`。
 - **批量操作**：`POST /actions/batch` 的演练（`dry_run=true`）就是预览——界面只展示服务器给出的计划，不在浏览器里重算：`plan.layers` 是执行顺序，演练时已标为 `skipped` 的步骤带 `skip_code`（`already_running`、`already_stopped`、`unsupported`），`plan.confirm_required` 是需要逐个输入名称确认的受保护服务（停止和重启需要；启动不需要，与单个服务一致）。执行时某个服务失败，与它无依赖关系的继续；在所选范围内依赖它（含间接依赖）的步骤标为 `skipped`，`skip_code: dependency_failed`，`skip_params.unit` 指出是哪个依赖。结束时 Job 带 `summary`（成功、失败、跳过的步骤数），有失败时 Job 为 `failed`。
 - **开机**：检测到新的一次开机后，所有 `enabled` 的服务由一个 `boot.start` Job（系统主体 `system:boot`，`reason_code: boot`）按依赖顺序分层拉起。开机会话（`GET /boots`、`GET /boots/{id}`）记录每个服务的启动时间、就绪时间或未就绪原因（`reason_code`：`start_failed`、`dependency_failed`、`still_starting`、`unstable`、`provider_unavailable`、`not_ready`）；没有被开机任务拉起的服务没有 `started_at`，而有 `skip_code` 说明原因（如 `already_running`、`dependency_failed`、`not_in_job`）。启动时间取自任务的持久化步骤记录（引擎在宣布每一步变化之前先落库），不依赖是否收到事件。"就绪"只看本次拉起之后的状态：配置了健康检查的要求运行且 `healthy`（`starting`、`unknown` 不算），没有健康检查的要求连续运行满 `boot.stable_period`（默认 10 秒），一次性任务看本次那一轮的退出。全部就绪或超过 `boot.settle_timeout` 时会话结束，`summary` 在那一刻写入并不再重算；管理器在开机过程中重启时，会话接着跟踪，只给还没拉起的服务补一个 `boot.start` Job（记在 `job_ids`）。进行中时会话带 `progress`。
-- **模拟开机**只在开发实例上可用：`POST /dev/simulate-boot` 要求管理器以 `hearth serve --dev` 启动，否则返回 `unsupported`（501）。它像一次重启一样先停掉所有运行中的服务，再开一个新会话（`simulated: true`）并提交 `boot.start`。生产实例的 systemd 单元不带 `--dev`，这个接口在那里永远不可用。
+- **模拟开机**只在开发实例上可用：`POST /dev/simulate-boot` 要求管理器以 `elysian serve --dev` 启动，否则返回 `unsupported`（501）。它像一次重启一样先停掉所有运行中的服务，再开一个新会话（`simulated: true`）并提交 `boot.start`。生产实例的 systemd 单元不带 `--dev`，这个接口在那里永远不可用。
 
 ## 错误码
 
@@ -291,4 +291,4 @@
 
 ### 本机通道
 
-面板在 `$HEARTH_HOME/run/hearth.sock`（0600）上提供同一套 API。同一 uid 的进程连上来就是本机管理员会话（`principal.channel: "local"`），其它 uid 被拒绝；本地 CLI 默认用它，不需要令牌。经 TCP 的请求永远不算本机，即使来源是 127.0.0.1 或带了 `X-Forwarded-For`。
+面板在 `$ELYSIAN_HOME/run/elysian.sock`（0600）上提供同一套 API。同一 uid 的进程连上来就是本机管理员会话（`principal.channel: "local"`），其它 uid 被拒绝；本地 CLI 默认用它，不需要令牌。经 TCP 的请求永远不算本机，即使来源是 127.0.0.1 或带了 `X-Forwarded-For`。

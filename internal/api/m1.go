@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Aimang2002/hearth/internal/core"
+	"github.com/Aimang2002/elysian/internal/core"
 )
 
 // buildUnitSchema returns core.UnitSchema with the probe types and the

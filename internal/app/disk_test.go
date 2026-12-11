@@ -8,10 +8,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Aimang2002/hearth/internal/alert"
-	"github.com/Aimang2002/hearth/internal/config"
-	"github.com/Aimang2002/hearth/internal/core"
-	"github.com/Aimang2002/hearth/internal/store/sqlite"
+	"github.com/Aimang2002/elysian/internal/alert"
+	"github.com/Aimang2002/elysian/internal/config"
+	"github.com/Aimang2002/elysian/internal/core"
+	"github.com/Aimang2002/elysian/internal/store/sqlite"
 )
 
 // statfsFixture writes a host.statfs_file whose only file system has

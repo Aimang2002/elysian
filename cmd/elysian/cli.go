@@ -20,13 +20,13 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	"github.com/Aimang2002/hearth/internal/client"
-	"github.com/Aimang2002/hearth/internal/core"
-	"github.com/Aimang2002/hearth/internal/store/specfs"
+	"github.com/Aimang2002/elysian/internal/client"
+	"github.com/Aimang2002/elysian/internal/core"
+	"github.com/Aimang2002/elysian/internal/store/specfs"
 )
 
 // parseArgs parses flags that may appear before or after positional
-// arguments ("hearth start svc --reason x") and returns the positionals.
+// arguments ("elysian start svc --reason x") and returns the positionals.
 func parseArgs(fs *flag.FlagSet, args []string) ([]string, error) {
 	var pos []string
 	for {
@@ -104,7 +104,7 @@ func resolve(ctx context.Context, c *client.Client, arg string) (core.UnitID, er
 			return core.ParseUnitID(u.ID)
 		}
 	}
-	return core.UnitID{}, &client.Error{Code: "not_found", Message: fmt.Sprintf("unit %q not found", arg), Hint: "run `hearth status` to list units"}
+	return core.UnitID{}, &client.Error{Code: "not_found", Message: fmt.Sprintf("unit %q not found", arg), Hint: "run `elysian status` to list units"}
 }
 
 func unitPath(id core.UnitID) string {
@@ -482,7 +482,7 @@ func logsCmd(args []string, stdout, stderr io.Writer) error {
 
 func tokenCmd(args []string, stdout, stderr io.Writer) error {
 	if len(args) == 0 || args[0] != "create" {
-		return usageError{"usage: hearth token create --name NAME --scope read|operate|admin [--expires 720h] (AI agents: 设置 › AI 代理, or POST /agents)"}
+		return usageError{"usage: elysian token create --name NAME --scope read|operate|admin [--expires 720h] (AI agents: 设置 › AI 代理, or POST /agents)"}
 	}
 	fs := flag.NewFlagSet("token create", flag.ContinueOnError)
 	fs.SetOutput(stderr)

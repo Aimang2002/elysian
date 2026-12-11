@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/Aimang2002/hearth/internal/core"
+	"github.com/Aimang2002/elysian/internal/core"
 )
 
 // TestRateLimiterBounded (SPEC-0013 A4): the general rate limiter keeps at

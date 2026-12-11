@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Aimang2002/hearth/internal/config"
-	"github.com/Aimang2002/hearth/internal/core"
-	"github.com/Aimang2002/hearth/internal/provider/docker/dockertest"
+	"github.com/Aimang2002/elysian/internal/config"
+	"github.com/Aimang2002/elysian/internal/core"
+	"github.com/Aimang2002/elysian/internal/provider/docker/dockertest"
 )
 
 func startDocker(t *testing.T, home string) (*harness, *dockertest.Server) {
@@ -80,7 +80,7 @@ func TestDockerUnitControlAndUnregister(t *testing.T) {
 	home := t.TempDir()
 	t.Cleanup(func() { killLeftovers(t, home) })
 	h, d := startDocker(t, home)
-	d.Add(dockertest.Container{Name: "web", Status: "exited", RestartPolicy: "unless-stopped", Env: []string{"HEARTH_FAKE_SECRET=" + dockertest.Secret}})
+	d.Add(dockertest.Container{Name: "web", Status: "exited", RestartPolicy: "unless-stopped", Env: []string{"ELYSIAN_FAKE_SECRET=" + dockertest.Secret}})
 	// Registered after the boot settled: enabled, stopped, and still not
 	// started, because docker units are not auto-repaired.
 	writeUnit(t, home, "web", dockerUnit("web", true))

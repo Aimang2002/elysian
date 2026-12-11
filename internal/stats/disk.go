@@ -1,7 +1,7 @@
 package stats
 
 import (
-	"github.com/Aimang2002/hearth/internal/core"
+	"github.com/Aimang2002/elysian/internal/core"
 )
 
 // Disk samples the file systems holding paths (statfs), once per file

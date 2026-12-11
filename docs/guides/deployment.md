@@ -1,20 +1,20 @@
 # 部署指南
 
-本页讲怎么把 Hearth 装到一台 Linux 服务器上，以及升级、回退、备份、远程访问、告警和外部哨兵。下文假设运行目录是 `~/Hearth`，面板监听 `127.0.0.1:7778`；换成别的目录或端口时，相应改掉命令里的路径。
+本页讲怎么把 Elysian 装到一台 Linux 服务器上，以及升级、回退、备份、远程访问、告警和外部哨兵。下文假设运行目录是 `~/Elysian`，面板监听 `127.0.0.1:7778`；换成别的目录或端口时，相应改掉命令里的路径。
 
 ## 目录里有什么
 
 | 目录或文件 | 内容 |
 |---|---|
-| `~/Hearth/hearth` | 二进制（前端内嵌其中，运行时不需要 Node） |
-| `~/Hearth/hearth.prev` | 上一个版本，`make install` 自动保留，用于回退 |
-| `~/Hearth/config.yaml` | 监听地址等配置 |
-| `~/Hearth/units.d/`、`groups.d/` | 服务与分组定义（可以手改） |
-| `~/Hearth/alerts.d/`、`notify.yaml`、`secrets.yaml` | 告警规则、通知渠道与路由、渠道密钥 |
-| `~/Hearth/data/ops.db` | 事件、任务、审计、会话、开机记录、资源历史 |
-| `~/Hearth/run/` | 运行态：本机套接字 `hearth.sock`，被托管进程的 pid（面板重启后接管用） |
-| `~/Hearth/logs/` | 被托管服务的日志 |
-| `~/Hearth/acme/` | 面板自动申请的 HTTPS 证书和账号密钥（只在启用 `tls.acme` 时出现） |
+| `~/Elysian/elysian` | 二进制（前端内嵌其中，运行时不需要 Node） |
+| `~/Elysian/elysian.prev` | 上一个版本，`make install` 自动保留，用于回退 |
+| `~/Elysian/config.yaml` | 监听地址等配置 |
+| `~/Elysian/units.d/`、`groups.d/` | 服务与分组定义（可以手改） |
+| `~/Elysian/alerts.d/`、`notify.yaml`、`secrets.yaml` | 告警规则、通知渠道与路由、渠道密钥 |
+| `~/Elysian/data/ops.db` | 事件、任务、审计、会话、开机记录、资源历史 |
+| `~/Elysian/run/` | 运行态：本机套接字 `elysian.sock`，被托管进程的 pid（面板重启后接管用） |
+| `~/Elysian/logs/` | 被托管服务的日志 |
+| `~/Elysian/acme/` | 面板自动申请的 HTTPS 证书和账号密钥（只在启用 `tls.acme` 时出现） |
 
 运行目录只给面板自己的系统用户：目录 0700，文件 0600。面板每次启动时检查自己的文件和目录（上表里除二进制以外的各项），发现更宽的权限就自动收紧，并在日志里逐条记下（`file permissions tightened`）。只动属于面板用户的文件，不跟随符号链接；放在运行目录里的其它东西（例如自己的备份、`frp/`）不动，运行目录本身是 0700，其他用户已经进不来。
 
@@ -23,14 +23,14 @@
 需要：Linux（带 systemd 用户会话）；编译时需要 Go 1.27.4+、Node 24+ 和 pnpm。
 
 ```bash
-git clone https://github.com/Aimang2002/hearth.git && cd hearth
+git clone https://github.com/Aimang2002/elysian.git && cd elysian
 make build
-mkdir -m 700 -p ~/Hearth
-make install DEST=$HOME/Hearth            # 没有默认目录，必须显式指定
-cat > ~/Hearth/config.yaml <<'EOF'
+mkdir -m 700 -p ~/Elysian
+make install DEST=$HOME/Elysian            # 没有默认目录，必须显式指定
+cat > ~/Elysian/config.yaml <<'EOF'
 listen: 127.0.0.1:7778
 EOF
-HEARTH_HOME=$HOME/Hearth ~/Hearth/hearth admin init   # 设置管理员口令
+ELYSIAN_HOME=$HOME/Elysian ~/Elysian/elysian admin init   # 设置管理员口令
 ```
 
 `make install` 只复制文件：不启动、不停止任何进程，也不碰 systemd 和 crontab。
@@ -41,14 +41,14 @@ HEARTH_HOME=$HOME/Hearth ~/Hearth/hearth admin init   # 设置管理员口令
 
 ```bash
 mkdir -p ~/.config/systemd/user
-cp deploy/hearth.service ~/.config/systemd/user/hearth.service   # 运行目录不是 ~/Hearth 时，改其中的路径
+cp deploy/elysian.service ~/.config/systemd/user/elysian.service   # 运行目录不是 ~/Elysian 时，改其中的路径
 systemctl --user daemon-reload
-systemctl --user enable --now hearth
-systemctl --user status hearth
+systemctl --user enable --now elysian
+systemctl --user status elysian
 ```
 
 - **`KillMode=process` 必须保留。** 被托管的服务仍在面板的 cgroup 里；systemd 默认的 `control-group` 会在停止或重启面板时把所有服务一起杀掉。有了这一行，面板重启、升级时服务都不受影响。
-- 监听地址写在 `config.yaml`（`listen: 127.0.0.1:7778`），也可以在单元里取消 `HEARTH_LISTEN` 那一行的注释。建议只监听本机，远程访问见下文。
+- 监听地址写在 `config.yaml`（`listen: 127.0.0.1:7778`），也可以在单元里取消 `ELYSIAN_LISTEN` 那一行的注释。建议只监听本机，远程访问见下文。
 - "频繁重启"的判定默认是 10 分钟内重启 3 次，可以在 `config.yaml` 里调：`flapping: {restarts: 3, window: 10m}`。
 - 单元里**不要加 `--dev`**，它会打开开发用的接口。
 - 用户服务默认在用户登录时才启动。要随开机启动、不必登录，执行 `sudo loginctl enable-linger <用户>`。
@@ -56,10 +56,10 @@ systemctl --user status hearth
 ## 升级
 
 ```bash
-cd hearth && git pull && make build
-make install DEST=$HOME/Hearth      # 旧二进制保留为 hearth.prev，新二进制原子替换
-systemctl --user restart hearth     # 只重启面板，被托管的服务不中断
-HEARTH_HOME=$HOME/Hearth ~/Hearth/hearth status   # 各服务的 pid 应与升级前相同
+cd elysian && git pull && make build
+make install DEST=$HOME/Elysian      # 旧二进制保留为 elysian.prev，新二进制原子替换
+systemctl --user restart elysian     # 只重启面板，被托管的服务不中断
+ELYSIAN_HOME=$HOME/Elysian ~/Elysian/elysian status   # 各服务的 pid 应与升级前相同
 ```
 
 数据库结构在启动时自动升级（只增加，不删除）。
@@ -67,9 +67,9 @@ HEARTH_HOME=$HOME/Hearth ~/Hearth/hearth status   # 各服务的 pid 应与升�
 ## 回退
 
 ```bash
-cd ~/Hearth
-cp -p hearth.prev .hearth.rollback && mv -f .hearth.rollback hearth    # 原子替换回上一个版本
-systemctl --user restart hearth
+cd ~/Elysian
+cp -p elysian.prev .elysian.rollback && mv -f .elysian.rollback elysian    # 原子替换回上一个版本
+systemctl --user restart elysian
 ```
 
 旧版本能打开新版本升级过的数据库。如果某次升级的说明里写了不兼容的变化，回退前先按下面的方法恢复升级前的备份。
@@ -79,9 +79,9 @@ systemctl --user restart hearth
 要备份的是：`config.yaml`、`units.d/`、`groups.d/`、`alerts.d/`、`notify.yaml`、`secrets.yaml`（如有）、`data/`。`run/` 和 `logs/` 不必备份。
 
 ```bash
-systemctl --user stop hearth        # 只停面板，服务继续运行；保证数据库不在写入中
-tar -C ~/Hearth -czf ~/hearth-backup-$(date +%F).tar.gz config.yaml units.d groups.d data $(cd ~/Hearth && ls -d alerts.d notify.yaml secrets.yaml 2>/dev/null)
-systemctl --user start hearth
+systemctl --user stop elysian        # 只停面板，服务继续运行；保证数据库不在写入中
+tar -C ~/Elysian -czf ~/elysian-backup-$(date +%F).tar.gz config.yaml units.d groups.d data $(cd ~/Elysian && ls -d alerts.d notify.yaml secrets.yaml 2>/dev/null)
+systemctl --user start elysian
 ```
 
 恢复：停面板 → 解包覆盖上述文件 → 启动面板。各服务会被重新接管，不会被重启。
@@ -200,8 +200,8 @@ http:
 - 默认不开：不写或写成空列表，行为与没有这一项完全相同。
 - 写了之后，来源地址不在名单里的请求（接口、网页、事件流、登录，带不带凭证都一样）在一切处理之前得到一个空的 403，连接随即断开。面板不校验凭证、不读请求体、不写数据库，也不逐条记日志：日志里每分钟一条汇总 `requests refused: client address not in http.allowlist`，带次数和至多 5 个地址。
 - 检查的来源地址与限速用的相同：没写 `trusted_proxies` 时是连上来的地址，写了时是可信代理转来的客户端地址。**经代理或隧道（包括 frp）访问时，必须按上一节把代理写进 `trusted_proxies`，并让它带上真实的客户端地址**，否则所有访问者看起来都是代理的地址：名单里没有代理的地址就全部被拒，有就等于没开。面板只监听本机又没写 `trusted_proxies` 时，启动日志里会有一条警告提醒这件事。
-- 本机套接字（`run/hearth.sock`）不受白名单限制。名单写错、把自己挡在外面时，在服务器上改 `config.yaml` 再重启面板即可，这期间本机的 `hearth` 命令行照常可用。
-- 名单只能在配置文件里改，网页上没有入口；改完 `systemctl --user restart hearth` 生效（被托管的服务不受影响）。启动日志以一行 `http.allowlist is on` 列出生效的名单，改完看一眼。
+- 本机套接字（`run/elysian.sock`）不受白名单限制。名单写错、把自己挡在外面时，在服务器上改 `config.yaml` 再重启面板即可，这期间本机的 `elysian` 命令行照常可用。
+- 名单只能在配置文件里改，网页上没有入口；改完 `systemctl --user restart elysian` 生效（被托管的服务不受影响）。启动日志以一行 `http.allowlist is on` 列出生效的名单，改完看一眼。
 - 名单里有不合法的条目时面板拒绝启动，报错指出是哪一条。
 - 面板自带 HTTPS 时，名单外的地址仍然能完成 TLS 握手，然后才收到 403。
 
@@ -281,7 +281,7 @@ policy:
 - "关闭"指停止、禁用、删除、取消纳管，以及通过修改定义让它不再可用：去掉接入通道标记、改掉开机自启（`enabled`）、改它的来源或来源设置（`provider`，以及 `systemd`、`docker`、`process` 这一节：管理的是哪个对象、怎么运行）。`locked` 档下这些修改对任何人都返回 403（`access_path_locked`），错误里列出涉及的字段。标题、分组、标签、链接、健康检查、依赖、通知和 `access_check` 照常可以在网页上改。**重启在任何档位都允许**。
 - 另建一个普通服务去管理同一个 systemd 单元或容器（之后就能按普通服务停掉它）会被拒绝：接入通道的对象只能由它自己的单元管理。
 - 批量操作和整组操作会跳过接入通道，计划里写"跳过：接入通道"。
-- 改档位后要重启面板（`systemctl --user restart hearth`，被托管的服务不受影响）。
+- 改档位后要重启面板（`systemctl --user restart elysian`，被托管的服务不受影响）。
 - `locked` 下确实要停掉它时，只能在这台机器的本机终端里执行 `systemctl --user stop <单元>`。
 
 **把一个服务标成接入通道**：在它的定义里加字段，只有管理员能设置：
@@ -306,7 +306,7 @@ spec:
 
 **默认：普通账户运行时只能看。** 按上文作为用户服务运行时，系统级服务可以纳管、看状态、日志（读系统日志要 `adm` 组）和资源，不能启动、停止、重启，也不能改开机自启。
 
-**推荐：用 polkit 只给面板运行账户放行需要的几个服务。** 规则由管理员自己放在 `/etc/polkit-1/rules.d/`（需要 root，面板不替你写），例如 `/etc/polkit-1/rules.d/50-hearth.rules`：
+**推荐：用 polkit 只给面板运行账户放行需要的几个服务。** 规则由管理员自己放在 `/etc/polkit-1/rules.d/`（需要 root，面板不替你写），例如 `/etc/polkit-1/rules.d/50-elysian.rules`：
 
 ```javascript
 // 允许面板运行账户启动、停止、重启这几个系统服务
@@ -357,12 +357,12 @@ providers:
 
 ## 告警通知
 
-渠道、路由和夜间时段在 `~/Hearth/notify.yaml`，也可以在"设置 → 通知渠道与路由"里改；规则的覆盖在 `alerts.d/`。**渠道密钥只写在服务器上的 `~/Hearth/secrets.yaml`**，面板和接口永远只显示"已配置 / 未配置"。
+渠道、路由和夜间时段在 `~/Elysian/notify.yaml`，也可以在"设置 → 通知渠道与路由"里改；规则的覆盖在 `alerts.d/`。**渠道密钥只写在服务器上的 `~/Elysian/secrets.yaml`**，面板和接口永远只显示"已配置 / 未配置"。
 
 1. 建文件并收紧权限（不是 0600 时整个文件不会被使用，设置页会提示）：
 
    ```bash
-   install -m 600 /dev/null ~/Hearth/secrets.yaml
+   install -m 600 /dev/null ~/Elysian/secrets.yaml
    ```
 
 2. 用编辑器填写，名字与渠道的 `secret_ref` 对应，用不到的删掉：
@@ -401,36 +401,36 @@ host:
 
 ## 外部哨兵
 
-服务器整台断电、断网时，它自己发不出任何通知。所以可以在**另一台机器**（例如 VPS）上运行 `hearth sentinel`：每 60 秒请求一次面板的 `/api/v1/healthz`，连续 3 次失败发"服务器失联"，之后每 30 分钟提醒一次，恢复后发"服务器已恢复"并附失联时长。它只用邮件、Bark、Server酱（不依赖被监控的服务器），不需要数据库，也不需要面板的令牌。
+服务器整台断电、断网时，它自己发不出任何通知。所以可以在**另一台机器**（例如 VPS）上运行 `elysian sentinel`：每 60 秒请求一次面板的 `/api/v1/healthz`，连续 3 次失败发"服务器失联"，之后每 30 分钟提醒一次，恢复后发"服务器已恢复"并附失联时长。它只用邮件、Bark、Server酱（不依赖被监控的服务器），不需要数据库，也不需要面板的令牌。
 
 在那台机器上：
 
 ```bash
-# 二进制就是 hearth（同一个文件）
-install -m 755 hearth ~/.local/bin/hearth
-mkdir -p ~/.config/hearth-sentinel ~/.config/systemd/user
-cp deploy/sentinel/config.yaml.example ~/.config/hearth-sentinel/config.yaml
-install -m 600 /dev/null ~/.config/hearth-sentinel/secrets.yaml
+# 二进制就是 elysian（同一个文件）
+install -m 755 elysian ~/.local/bin/elysian
+mkdir -p ~/.config/elysian-sentinel ~/.config/systemd/user
+cp deploy/sentinel/config.yaml.example ~/.config/elysian-sentinel/config.yaml
+install -m 600 /dev/null ~/.config/elysian-sentinel/secrets.yaml
 # 编辑 secrets.yaml：smtp_password（用 Bark / Server酱 时另填 bark_key / serverchan_key）
 # 编辑 config.yaml：url（面板的健康地址，必填），以及 channels 里的 smtp_host、username、to 等
-~/.local/bin/hearth sentinel --check     # 校验配置和凭证
-~/.local/bin/hearth sentinel --test      # 每个渠道发一条测试消息
-cp deploy/sentinel/hearth-sentinel.service ~/.config/systemd/user/
+~/.local/bin/elysian sentinel --check     # 校验配置和凭证
+~/.local/bin/elysian sentinel --test      # 每个渠道发一条测试消息
+cp deploy/sentinel/elysian-sentinel.service ~/.config/systemd/user/
 systemctl --user daemon-reload
-systemctl --user enable --now hearth-sentinel
+systemctl --user enable --now elysian-sentinel
 sudo loginctl enable-linger "$USER"      # 没有登录会话时也保持运行
 ```
 
 启动后会收到一条"哨兵已启动"（`startup_notice: false` 可关闭）。想演练一次：在服务器上停掉通往面板的隧道或反向代理几分钟，约 3 分钟后应收到"服务器失联"，恢复后收到"服务器已恢复"。
 
-## 从旧版本（原名 Operations）升级
+## 从旧版本（曾用名 Hearth、Operations）升级
 
-Hearth 原名 Operations（命令 `ops`）。从旧版本升级时，这些旧名字仍然兼容：
+Elysian 曾用名 Hearth（命令 `hearth`）和更早的 Operations（命令 `ops`）。从旧版本升级时，这些旧名字仍然兼容：
 
 | 旧名字 | 兼容方式 |
 |---|---|
-| 环境变量 `OPS_HOME`、`OPS_LISTEN`、`OPS_TOKEN`、`OPS_SERVER`、`OPS_LOG_LEVEL` 等 | 没设对应的 `HEARTH_*` 时照样生效，日志里提示改名；两个都设时以 `HEARTH_*` 为准 |
-| 本机套接字 `run/ops.sock` | 命令行在 `run/hearth.sock` 不存在时改连旧的 |
-| 哨兵配置目录 `~/.config/ops-sentinel/` | `~/.config/hearth-sentinel/` 不存在时用旧目录 |
+| 环境变量 `HEARTH_*` 和 `OPS_*`（`HOME`、`LISTEN`、`TOKEN`、`SERVER`、`LOG_LEVEL` 等） | 没设对应的 `ELYSIAN_*` 时照样生效，日志里提示改名；同时设了多个时新名字优先（`ELYSIAN_*`，其次 `HEARTH_*`） |
+| 本机套接字 `run/hearth.sock`、`run/ops.sock` | 命令行在 `run/elysian.sock` 不存在时改连旧的 |
+| 哨兵配置目录 `~/.config/hearth-sentinel/`、`~/.config/ops-sentinel/` | `~/.config/elysian-sentinel/` 不存在时用旧目录 |
 
 以下名字没有改，也不需要改：数据库文件 `data/ops.db`、服务定义里的 `apiVersion: ops/v1`、凭证前缀 `ops_pat_` / `ops_agt_` / `ops_ses_`。

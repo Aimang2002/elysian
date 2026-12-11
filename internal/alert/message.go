@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Aimang2002/hearth/internal/core"
+	"github.com/Aimang2002/elysian/internal/core"
 )
 
 // RuleTitles are the rules' display names in notifications (the web UI
@@ -102,7 +102,7 @@ func (m *Manager) targetTitle(a core.Alert) string {
 		}
 		return "开机"
 	case RuleManagerRestarted:
-		return "Hearth 管理器"
+		return "Elysian 管理器"
 	}
 	return a.Target
 }

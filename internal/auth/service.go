@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Aimang2002/hearth/internal/core"
+	"github.com/Aimang2002/elysian/internal/core"
 )
 
 // Store is the persistence the service needs.
@@ -437,7 +437,7 @@ type TokenRequest struct {
 	AllowNever   bool
 	// Creator is the principal creating the token: a token can never
 	// create one, and a user can only grant what it holds itself. The
-	// zero principal is the manager itself (hearth admin).
+	// zero principal is the manager itself (elysian admin).
 	Creator   core.Principal
 	CreatedBy string
 }
@@ -610,7 +610,7 @@ func (s *Service) LocalAdmin(ctx context.Context) (core.Principal, error) {
 	u, err := s.opts.Store.FirstAdmin(ctx)
 	if err != nil {
 		if core.IsCode(err, core.CodeNotFound) {
-			return core.Principal{}, core.NewError(core.CodeUnauthenticated, "no admin account exists").WithHint("create one with `hearth admin create`")
+			return core.Principal{}, core.NewError(core.CodeUnauthenticated, "no admin account exists").WithHint("create one with `elysian admin create`")
 		}
 		return core.Principal{}, err
 	}

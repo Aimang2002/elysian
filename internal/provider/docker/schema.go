@@ -1,6 +1,6 @@
 package docker
 
-import "github.com/Aimang2002/hearth/internal/core"
+import "github.com/Aimang2002/elysian/internal/core"
 
 // schema describes the "docker" section for the edit form, with the
 // x-ops-* annotations documented in docs/guides/development.md. The

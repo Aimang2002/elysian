@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Aimang2002/hearth/internal/app"
-	"github.com/Aimang2002/hearth/internal/core"
+	"github.com/Aimang2002/elysian/internal/app"
+	"github.com/Aimang2002/elysian/internal/core"
 )
 
 // records counts the audit entries and the auth.failed events.

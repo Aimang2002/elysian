@@ -12,7 +12,7 @@ import (
 	"sort"
 	"time"
 
-	"github.com/Aimang2002/hearth/internal/core"
+	"github.com/Aimang2002/elysian/internal/core"
 )
 
 // proxyName is what an frp proxy name looks like; maxDownNames bounds the

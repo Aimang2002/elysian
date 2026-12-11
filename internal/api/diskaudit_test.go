@@ -9,9 +9,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Aimang2002/hearth/internal/api"
-	"github.com/Aimang2002/hearth/internal/config"
-	"github.com/Aimang2002/hearth/internal/core"
+	"github.com/Aimang2002/elysian/internal/api"
+	"github.com/Aimang2002/elysian/internal/config"
+	"github.com/Aimang2002/elysian/internal/core"
 )
 
 // TestCriticalDiskAudit (SPEC-0013 A5): with less than 256 MiB left on
@@ -27,7 +27,7 @@ func TestCriticalDiskAudit(t *testing.T) {
 	}
 	h := e.app.API.LocalHandler(os.Getuid())
 	do := func(method, path, body string) int {
-		req := httptest.NewRequest(method, "http://hearth.local/api/v1"+path, strings.NewReader(body))
+		req := httptest.NewRequest(method, "http://elysian.local/api/v1"+path, strings.NewReader(body))
 		if body != "" {
 			req.Header.Set("Content-Type", "application/yaml")
 		}

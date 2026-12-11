@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Aimang2002/hearth/internal/core"
+	"github.com/Aimang2002/elysian/internal/core"
 )
 
 // fakeProvider is a provider the API has never heard of. It declares its

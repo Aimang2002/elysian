@@ -1,20 +1,20 @@
-# systemd user unit for the Hearth manager (template; copy, do not
-# symlink). Install it as ~/.config/systemd/user/hearth.service, adjust the
+# systemd user unit for the Elysian manager (template; copy, do not
+# symlink). Install it as ~/.config/systemd/user/elysian.service, adjust the
 # runtime directory below if yours differs, then:
-#   systemctl --user daemon-reload && systemctl --user enable --now hearth
+#   systemctl --user daemon-reload && systemctl --user enable --now elysian
 # The listen address is set in <runtime dir>/config.yaml (listen: ...),
-# or uncomment HEARTH_LISTEN below. See docs/guides/deployment.md.
+# or uncomment ELYSIAN_LISTEN below. See docs/guides/deployment.md.
 [Unit]
-Description=Hearth service manager
+Description=Elysian service manager
 After=network-online.target
 Wants=network-online.target
 
 [Service]
 Type=simple
-Environment=HEARTH_HOME=%h/Hearth
-#Environment=HEARTH_LISTEN=127.0.0.1:7778
-WorkingDirectory=%h/Hearth
-ExecStart=%h/Hearth/hearth serve
+Environment=ELYSIAN_HOME=%h/Elysian
+#Environment=ELYSIAN_LISTEN=127.0.0.1:7778
+WorkingDirectory=%h/Elysian
+ExecStart=%h/Elysian/elysian serve
 Restart=always
 RestartSec=3
 # Required: stop or restart only the manager itself. With the default

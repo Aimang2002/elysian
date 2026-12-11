@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Aimang2002/hearth/internal/core"
-	"github.com/Aimang2002/hearth/internal/provider/docker/dockertest"
+	"github.com/Aimang2002/elysian/internal/core"
+	"github.com/Aimang2002/elysian/internal/provider/docker/dockertest"
 )
 
 func ref(name, container string) core.Ref {
@@ -32,7 +32,7 @@ func TestStateMapping(t *testing.T) {
 	d, p := setup(t)
 	now := time.Now()
 	zero := func(c dockertest.Container) dockertest.Container {
-		c.Env = []string{"HEARTH_FAKE_SECRET=" + dockertest.Secret}
+		c.Env = []string{"ELYSIAN_FAKE_SECRET=" + dockertest.Secret}
 		return c
 	}
 	d.Add(zero(dockertest.Container{Name: "c-created", Status: "created"}))

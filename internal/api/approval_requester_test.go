@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Aimang2002/hearth/internal/auth"
-	"github.com/Aimang2002/hearth/internal/core"
+	"github.com/Aimang2002/elysian/internal/auth"
+	"github.com/Aimang2002/elysian/internal/core"
 )
 
 // TestApprovalJudgesTheRequesterAsItIsNow (SPEC-0014 2.2): approving a

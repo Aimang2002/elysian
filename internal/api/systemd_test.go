@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Aimang2002/hearth/internal/config"
-	"github.com/Aimang2002/hearth/internal/core"
-	"github.com/Aimang2002/hearth/internal/provider/systemd/systemdtest"
+	"github.com/Aimang2002/elysian/internal/config"
+	"github.com/Aimang2002/elysian/internal/core"
+	"github.com/Aimang2002/elysian/internal/provider/systemd/systemdtest"
 )
 
 func TestMain(m *testing.M) {

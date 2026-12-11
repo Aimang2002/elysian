@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Aimang2002/hearth/internal/core"
-	"github.com/Aimang2002/hearth/internal/provider/docker/dockertest"
+	"github.com/Aimang2002/elysian/internal/core"
+	"github.com/Aimang2002/elysian/internal/provider/docker/dockertest"
 )
 
 type recorder struct {
@@ -231,7 +231,7 @@ func TestSecretsNeverLeaveTheProvider(t *testing.T) {
 	}
 	r.mu.Unlock()
 	b, _ := json.Marshal(out)
-	if strings.Contains(string(b), dockertest.Secret) || strings.Contains(string(b), "HEARTH_FAKE_SECRET") {
+	if strings.Contains(string(b), dockertest.Secret) || strings.Contains(string(b), "ELYSIAN_FAKE_SECRET") {
 		t.Fatal("the fake secret leaked out of the provider")
 	}
 	if !strings.Contains(string(b), "demo-docker-web") {

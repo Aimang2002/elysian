@@ -10,7 +10,7 @@
 
 ### 安全（SPEC-0014：三处小修）
 
-- **哨兵的地址必填**（I-02）：`hearth sentinel` 不再内置默认的健康地址，`config.yaml` 没有 `url` 时（包括 `--check`）拒绝启动并说明原因；`url` 只接受 `http`/`https` 的绝对地址。样例配置改用占位地址 `https://panel.example.com/api/v1/healthz`。已经写了 `url` 的哨兵不受影响。
+- **哨兵的地址必填**（I-02）：`elysian sentinel` 不再内置默认的健康地址，`config.yaml` 没有 `url` 时（包括 `--check`）拒绝启动并说明原因；`url` 只接受 `http`/`https` 的绝对地址。样例配置改用占位地址 `https://panel.example.com/api/v1/healthz`。已经写了 `url` 的哨兵不受影响。
 - **审批按申请人现在的权限放行**（I-04）：批准审批单时重新读取申请人。申请之后人被删除或停用、令牌被吊销或过期、AI 代理被删除或它的凭证被吊销，单子作废（`invalidated`，原因 `requester_gone`）；申请人的语句被收窄、不再覆盖这次变更需要的权限或目标，作废（`requester_narrowed`）。两种情况都返回 409，任务记为 `rejected`，什么也不执行，审计照其它作废原因记录。AI 会话自己到期不算：会话会续期换新，审批单活得更久。放行的任务以申请人现在的身份执行。升级前已经在等待的审批单同样按这条规则判。
 - **组合请求要齐各部分的权限**（I-04）：启动并设为开机自启（`start` + `enable_boot`）除了 `units:control` 还要 `units:stop`，和单独的"设为开机自启"一样；保存定义并重启（`PUT` + `restart=true`）除了 `units:edit` 还要 `units:control`，和单独的重启一样。缺任何一个就整体拒绝（`403 policy_denied`，理由写明缺的权限）；额外的权限要求批准时，整个请求等待批准。人（管理员、操作员）和按"运维""管理员"模板建的令牌都持有这些权限，不受影响；只给了其中一个权限的自定义令牌和代理会被拒绝。
 - **带来另一个动作效果的请求同样要齐权限**（SPEC-0014 补充）：新建 `enabled: true` 的服务、`PUT` 改了 `enabled`，另需 `units:stop`（同"设为/取消开机自启"）；新建后会被立即拉起（开机自启且自动修复开，预检 `create_and_start`）、`PUT` 打开自动修复让"该运行却停着"的服务被拉起，另需 `units:control`（同启动）；删除一个活动中、删除前要先停掉的服务，另需 `units:stop`（同停止）。效果按提交时服务的状态算；纳管不算。缺一个就整体拒绝（`403 policy_denied`），要批准就整体等待批准，预算和冷却照单独的动作扣。人和"运维""管理员"模板不受影响；"AI 运维"模板新建会被拉起的服务时，还要占用 `units:control` 那条语句的预算和冷却。
@@ -26,7 +26,7 @@
 
 - **内存里的表都有上限**（A4）：按地址的登录限速、登录失败记录、登录成功过的地址、通用限速和演练的计划号，满了丢掉最久没用的条目，日志里每张表一条汇总警告；以前登录失败记录和通用限速表在一分钟内涌入大量地址时会一直增长。新增配置 `memory_limit_mib`（默认 256，至少 64）：面板启动时据此设置 Go 的软内存上限，环境变量 `GOMEMLIMIT` 优先。
 - **部署指南新增"安全须知"**：被托管的服务和面板是同一个系统用户（被攻破时能连本机套接字、改数据库，也能伪造本机代理带来的来源地址，B8 评估后不在面板里识别本机进程）、面板访问 Docker 等于 root，以及相应的建议。
-- **初始化不再留下管理员令牌**（B6，L-08）：`hearth admin init` 默认不生成任何令牌（本机命令行走套接字，不需要令牌）；加 `--cli-token` 时生成的 `cli-token` 是"运维"模板、90 天后过期，不再是永不过期的管理员令牌。`--no-cli-token` 仍然接受，不再有作用。已经存在的令牌不受影响。
+- **初始化不再留下管理员令牌**（B6，L-08）：`elysian admin init` 默认不生成任何令牌（本机命令行走套接字，不需要令牌）；加 `--cli-token` 时生成的 `cli-token` 是"运维"模板、90 天后过期，不再是永不过期的管理员令牌。`--no-cli-token` 仍然接受，不再有作用。已经存在的令牌不受影响。
 - **静默有边界**（B5，L-05）：只凭 `alerts:ack` 只能静默一个服务或一条告警，最长 24 小时；全局静默、整条按服务的规则、按严重程度或来源的静默、超过 24 小时的静默需要持有 `alerts:rules` 的人，令牌和 AI 即使持有 `alerts:rules` 也不行（403，`details.permission: alerts:rules`）。网页上从告警详情静默（1、4、24 小时）不受影响；操作员角色只能静默到 24 小时。
 - **资源范围不漏**（B4，L-04）：只覆盖部分服务的令牌和 AI 代理查范围外服务的任务（`GET /jobs/{id}`）返回 404；事件流里（包括用 `Last-Event-ID` 补发的部分，以前补发时完全不按范围过滤）只收到范围内服务的事件和它们的任务事件，不再收到不属于任何服务的事件（开机、告警、未纳管、审批、登录、自动化开关）。范围覆盖全部服务的令牌不受影响。
 - **接入通道锁定不能再从定义绕过**（B3，L-02）：接入通道单元的修改如果去掉标记、改开机自启（`enabled`）、改来源或来源自己的一节（例如 `systemd.unit`），按关闭处理：`locked` 档下对管理员、令牌和 AI 都返回 `403 forbidden`（`access_path_locked`），`details.fields` 列出涉及的字段；`confirm` 档下和停止一样需要管理员或 `access_path:close`。以前改 `systemd.unit` 得到的是 400 `immutable_field`，改 `enabled` 能直接生效。标题、分组、标签、链接、健康检查、依赖、通知和 `access_check` 照常可改。另建一个普通单元管理接入通道的同一个 systemd 单元或容器会被校验拒绝（`duplicate`）。
@@ -50,11 +50,11 @@
 - **登录不能写满磁盘**（H-02）：`/auth/login` 的请求体最多 8 KiB，超出返回 413，不写审计和事件；审计主体名和 `auth.failed` 事件里的用户名只有合法时才原样写，否则写 `<invalid len=N>`；来源被锁定后的尝试只在内存里计数，锁定结束（或这个来源登录成功）时补写一条带 `suppressed: N` 的 `auth.failed` 事件和一条审计。以前每次失败（包括已被锁定的）都把用户名原样写进审计和事件，用户名不限长度。
 - **事件和审计有保留期限**：`config.yaml` 新增 `retention.events`（默认 90d，至少 7d）和 `retention.audit`（默认 400d，至少 30d）。面板启动时和之后每小时清理一次过期的行，每批最多 5000 行，清理条数写进日志。以前这两张表从不清理。
 
-### 修改（SPEC-0011：改名为 Hearth）
+### 修改（SPEC-0011：改名为 Elysian）
 
-- 项目从 Operations / `ops` 改名为 **Hearth / `hearth`**：Go 模块 `github.com/Aimang2002/hearth`，命令 `cmd/hearth`、二进制 `hearth`（`make install` 保留 `hearth.prev`；`make release` 产出 `hearth-linux-amd64`、`hearth-darwin-arm64`），本机套接字 `run/hearth.sock`，systemd 模板 `deploy/hearth.service`（`HEARTH_HOME=%h/Hearth`，`KillMode=process` 不变），哨兵 `deploy/sentinel/hearth-sentinel.service` 与 `~/.config/hearth-sentinel/`。界面的品牌字、页面标题、OpenAPI `info.title` 和 MCP 服务名（`hearth`，工具名不变）一起改。
-- 环境变量改为 `HEARTH_*`。只设了旧的 `OPS_*` 时照样生效，并在日志里记一行改名提示；两个都设时以 `HEARTH_*` 为准，兼容到下一个大版本。被托管的进程拿不到两种前缀的变量。
-- 迁移期间的兼容：`run/hearth.sock` 不存在时命令行和 `hearth mcp --agent` 改连 `run/ops.sock`；`~/.config/hearth-sentinel/` 不存在时哨兵用 `~/.config/ops-sentinel/`。
+- 项目从 Operations / `ops` 改名为 **Elysian / `elysian`**：Go 模块 `github.com/Aimang2002/elysian`，命令 `cmd/elysian`、二进制 `elysian`（`make install` 保留 `elysian.prev`；`make release` 产出 `elysian-linux-amd64`、`elysian-darwin-arm64`），本机套接字 `run/elysian.sock`，systemd 模板 `deploy/elysian.service`（`ELYSIAN_HOME=%h/Elysian`，`KillMode=process` 不变），哨兵 `deploy/sentinel/elysian-sentinel.service` 与 `~/.config/elysian-sentinel/`。界面的品牌字、页面标题、OpenAPI `info.title` 和 MCP 服务名（`elysian`，工具名不变）一起改。
+- 环境变量改为 `ELYSIAN_*`。只设了旧的 `OPS_*` 时照样生效，并在日志里记一行改名提示；两个都设时以 `ELYSIAN_*` 为准，兼容到下一个大版本。被托管的进程拿不到两种前缀的变量。
+- 迁移期间的兼容：`run/elysian.sock` 不存在时命令行和 `elysian mcp --agent` 改连 `run/ops.sock`；`~/.config/elysian-sentinel/` 不存在时哨兵用 `~/.config/ops-sentinel/`。
 - 不改：凭证前缀 `ops_pat_` / `ops_agt_` / `ops_ses_`、`x-ops-*`、浏览器设置的键、域名与 frp 名字、数据库文件 `data/ops.db`、服务定义的 `apiVersion: ops/v1`。
 - 新增 `scripts/check-names.sh`（接进 `make check`）：仓库里除了保留项和历史文档，出现旧名字就失败。
 

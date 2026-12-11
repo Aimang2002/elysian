@@ -5,9 +5,9 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/Aimang2002/hearth/internal/core"
-	"github.com/Aimang2002/hearth/internal/events"
-	"github.com/Aimang2002/hearth/internal/store/sqlite"
+	"github.com/Aimang2002/elysian/internal/core"
+	"github.com/Aimang2002/elysian/internal/events"
+	"github.com/Aimang2002/elysian/internal/store/sqlite"
 )
 
 // TestDetectSurvivesWriteFailures (SPEC-0013 A5): a new boot is detected

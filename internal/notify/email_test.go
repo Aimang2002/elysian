@@ -14,8 +14,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Aimang2002/hearth/internal/core"
-	"github.com/Aimang2002/hearth/internal/notify/smtptest"
+	"github.com/Aimang2002/elysian/internal/core"
+	"github.com/Aimang2002/elysian/internal/notify/smtptest"
 )
 
 func testCert(t *testing.T) (tls.Certificate, *x509.CertPool) {
@@ -51,7 +51,7 @@ func TestEmailDelivery(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			srv := smtptest.Start(t, smtptest.Options{Mode: mode, Cert: cert, Password: password})
 			ch := core.ChannelConfig{Name: "mail", Type: KindEmail, SecretRef: "smtp_password"}
-			cfg := SMTPConfig{Host: "127.0.0.1", Port: srv.Port, Security: mode, Username: "hearth@example.com",
+			cfg := SMTPConfig{Host: "127.0.0.1", Port: srv.Port, Security: mode, Username: "elysian@example.com",
 				To: []string{"owner@example.com"}, TLS: &tls.Config{RootCAs: pool}}
 			n, err := NewEmail(ch, cfg, sec)
 			if err != nil {
@@ -65,7 +65,7 @@ func TestEmailDelivery(t *testing.T) {
 				t.Fatalf("got %d messages", len(m))
 			}
 			got := m[0]
-			if got.From != "hearth@example.com" || strings.Join(got.To, ",") != "owner@example.com" || got.User != "hearth@example.com" {
+			if got.From != "elysian@example.com" || strings.Join(got.To, ",") != "owner@example.com" || got.User != "elysian@example.com" {
 				t.Fatalf("envelope %+v", got)
 			}
 			if got.TLS != (mode != SecurityNone) {
@@ -82,7 +82,7 @@ func TestEmailWrongPasswordIsRedacted(t *testing.T) {
 	cert, pool := testCert(t)
 	srv := smtptest.Start(t, smtptest.Options{Mode: SecurityTLS, Cert: cert, Password: "right", EchoAuth: true})
 	ch := core.ChannelConfig{Name: "mail", Type: KindEmail, SecretRef: "p"}
-	n, err := NewEmail(ch, SMTPConfig{Host: "127.0.0.1", Port: srv.Port, From: "hearth@example.com",
+	n, err := NewEmail(ch, SMTPConfig{Host: "127.0.0.1", Port: srv.Port, From: "elysian@example.com",
 		To: []string{"owner@example.com"}, TLS: &tls.Config{RootCAs: pool}}, mapSecrets{"p": "WRONG-SECRET-123"})
 	if err != nil {
 		t.Fatal(err)
@@ -97,7 +97,7 @@ func TestEmailRefusesUntrustedCertificate(t *testing.T) {
 	cert, _ := testCert(t)
 	srv := smtptest.Start(t, smtptest.Options{Mode: SecurityTLS, Cert: cert, Password: "p"})
 	n, err := NewEmail(core.ChannelConfig{Name: "mail", SecretRef: "p"},
-		SMTPConfig{Host: "127.0.0.1", Port: srv.Port, From: "hearth@example.com", To: []string{"o@example.com"}}, mapSecrets{"p": "p"})
+		SMTPConfig{Host: "127.0.0.1", Port: srv.Port, From: "elysian@example.com", To: []string{"o@example.com"}}, mapSecrets{"p": "p"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -111,7 +111,7 @@ func TestEmailRefusesUntrustedCertificate(t *testing.T) {
 
 func TestValidateEmail(t *testing.T) {
 	ch := core.ChannelConfig{Name: "mail", SecretRef: "p"}
-	ok := SMTPConfig{Host: "smtp.example.com", Username: "hearth@example.com", To: []string{"o@example.com"}}
+	ok := SMTPConfig{Host: "smtp.example.com", Username: "elysian@example.com", To: []string{"o@example.com"}}
 	if err := ValidateEmail(ch, ok); err != nil {
 		t.Fatalf("valid config refused: %v", err)
 	}
@@ -133,7 +133,7 @@ func TestValidateEmail(t *testing.T) {
 			t.Errorf("%s: want an error", name)
 		}
 	}
-	local := SMTPConfig{Host: "127.0.0.1", Security: SecurityNone, From: "hearth@example.com", To: []string{"o@example.com"}}
+	local := SMTPConfig{Host: "127.0.0.1", Security: SecurityNone, From: "elysian@example.com", To: []string{"o@example.com"}}
 	if err := ValidateEmail(core.ChannelConfig{Name: "mail"}, local); err != nil {
 		t.Fatalf("plain loopback (development) refused: %v", err)
 	}

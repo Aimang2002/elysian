@@ -4,8 +4,8 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/Aimang2002/hearth/internal/auth"
-	"github.com/Aimang2002/hearth/internal/core"
+	"github.com/Aimang2002/elysian/internal/auth"
+	"github.com/Aimang2002/elysian/internal/core"
 )
 
 // TestSilenceLimits (SPEC-0013 B5): alerts:ack silences one unit or one

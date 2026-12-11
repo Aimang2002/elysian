@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Aimang2002/hearth/internal/auth"
-	"github.com/Aimang2002/hearth/internal/core"
+	"github.com/Aimang2002/elysian/internal/auth"
+	"github.com/Aimang2002/elysian/internal/core"
 )
 
 // TestScopedJobsAndEvents (SPEC-0013 B4): a token limited to one unit gets

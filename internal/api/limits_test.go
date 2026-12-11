@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Aimang2002/hearth/internal/config"
-	"github.com/Aimang2002/hearth/internal/core"
+	"github.com/Aimang2002/elysian/internal/config"
+	"github.com/Aimang2002/elysian/internal/core"
 )
 
 // floodClient reuses its connections, so a flood does not run out of
@@ -161,7 +161,7 @@ func slowRequest(t *testing.T, e *env, addr string) (stop func()) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	head := "POST /api/v1/auth/login HTTP/1.1\r\nHost: hearth.test\r\nContent-Type: application/json\r\nContent-Length: 100\r\n"
+	head := "POST /api/v1/auth/login HTTP/1.1\r\nHost: elysian.test\r\nContent-Type: application/json\r\nContent-Length: 100\r\n"
 	if addr != "" {
 		head += "X-Forwarded-For: " + addr + "\r\n"
 	}

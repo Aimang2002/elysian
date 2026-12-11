@@ -1,4 +1,4 @@
-// Package sentinel is the external watchdog of SPEC-0006 3.8 (`hearth
+// Package sentinel is the external watchdog of SPEC-0006 3.8 (`elysian
 // sentinel`): it runs on another machine (the VPS), asks the panel's health
 // endpoint once a minute and notifies through channels that do not depend
 // on the server (Bark, Server酱, email) when the server stops answering, every 30
@@ -20,11 +20,11 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	"github.com/Aimang2002/hearth/internal/core"
-	"github.com/Aimang2002/hearth/internal/notify"
+	"github.com/Aimang2002/elysian/internal/core"
+	"github.com/Aimang2002/elysian/internal/notify"
 )
 
-// Config is ~/.config/hearth-sentinel/config.yaml.
+// Config is ~/.config/elysian-sentinel/config.yaml.
 type Config struct {
 	// URL is the panel's health endpoint (required, http or https); any
 	// 2xx answer counts as up.
@@ -52,8 +52,8 @@ type Channel struct {
 	notify.SMTPConfig  `yaml:",inline"`
 }
 
-// DefaultDir is ~/.config/hearth-sentinel (or
-// $XDG_CONFIG_HOME/hearth-sentinel). When that directory does not exist
+// DefaultDir is ~/.config/elysian-sentinel (or
+// $XDG_CONFIG_HOME/elysian-sentinel). When that directory does not exist
 // but ~/.config/ops-sentinel (its name before SPEC-0011) does, the old one
 // is returned, so an existing sentinel keeps its config after the binary
 // is replaced.
@@ -66,17 +66,20 @@ func DefaultDir() string {
 	return resolveDir(base)
 }
 
-// LegacyDirName is the sentinel's config directory name before SPEC-0011.
-const LegacyDirName = "ops-sentinel"
+// LegacyDirNames are the sentinel's config directory names before the
+// renames, newest first: SPEC-0016 (hearth) and SPEC-0011 (ops).
+var LegacyDirNames = []string{"hearth-sentinel", "ops-sentinel"}
 
-// resolveDir picks base/hearth-sentinel, or base/ops-sentinel when only
-// the old directory exists.
+// resolveDir picks base/elysian-sentinel, or the newest old directory when
+// only old ones exist.
 func resolveDir(base string) string {
-	dir := filepath.Join(base, "hearth-sentinel")
+	dir := filepath.Join(base, "elysian-sentinel")
 	if _, err := os.Stat(dir); err != nil {
-		old := filepath.Join(base, LegacyDirName)
-		if fi, err := os.Stat(old); err == nil && fi.IsDir() {
-			return old
+		for _, name := range LegacyDirNames {
+			old := filepath.Join(base, name)
+			if fi, err := os.Stat(old); err == nil && fi.IsDir() {
+				return old
+			}
 		}
 	}
 	return dir
@@ -252,7 +255,7 @@ func (s *Sentinel) Check(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	req.Header.Set("User-Agent", "hearth-sentinel")
+	req.Header.Set("User-Agent", "elysian-sentinel")
 	res, err := s.opts.HTTP.Do(req)
 	if err != nil {
 		return err
@@ -334,7 +337,7 @@ func (s *Sentinel) notify(ctx context.Context, msg core.Message) {
 func (s *Sentinel) Test(ctx context.Context) error {
 	var first error
 	for _, ch := range s.channels {
-		err := ch.n.Send(ctx, core.Message{Title: "🔔 哨兵测试", Body: "这是 hearth sentinel 的测试消息。", Severity: core.SeverityInfo,
+		err := ch.n.Send(ctx, core.Message{Title: "🔔 哨兵测试", Body: "这是 elysian sentinel 的测试消息。", Severity: core.SeverityInfo,
 			Time: s.opts.Clock.Now()})
 		if err != nil && first == nil {
 			first = fmt.Errorf("%s: %w", ch.name, err)

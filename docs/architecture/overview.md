@@ -21,7 +21,7 @@
 |---|---|
 | 手动在终端里起 | KleinBot、xray |
 | cron `@reboot` + tmux | Shigure-Kira 前端静态服务 |
-| 现有 Hearth 管理器 | frp |
+| 现有 Elysian 管理器 | frp |
 | Docker | napcat、if_napcat、xunlei |
 | systemd 用户级 | bticket-monitor |
 | systemd 系统级 | ddns-go、redis、tomcat9（不归本人管） |
@@ -142,7 +142,7 @@ local/systemd-user/bticket-monitor
 
 ```text
 ┌──────────────────────────────────────────────────────────────┐
-│  客户端：Web（Vue 3）  │  CLI（hearth）  │  自动化 / 将来的 AI 接入  │
+│  客户端：Web（Vue 3）  │  CLI（elysian）  │  自动化 / 将来的 AI 接入  │
 └───────────────┬──────────────────────────────────────────────┘
                 │  REST /api/v1  +  SSE 事件流
 ┌───────────────▼──────────────────────────────────────────────┐
@@ -421,7 +421,7 @@ Provider 在启动时向注册表登记。核心对 Provider 的调用都带超�
 4. 全部就绪或超过 `boot.settle_timeout`（默认 5 分钟）时会话结束，结论写入数据库并发布 `boot.settled`；此后结论只读，管理器重启不会重算。
 5. 管理器在开机过程中重启（同一个 boot id）：会话接着跟踪；被中断的 `boot.start` 标为中断，只给还没起来的 Unit 补提交一个 `boot.start`。
 
-开发实例可以模拟一次新的开机（`hearth serve --dev` 才有，见开发指南）。`boot.start` 结束后，调和器按 `auto_repair` 修复失败或被跳过的 Unit 时同样遵守依赖（见 7.1 的"等待依赖"）：直接依赖没在运行（或 `condition: healthy` 时没健康）就不提交修复，状态的 `waiting_for` 写明在等谁，依赖就绪后的下一次核对再修复；依赖链按拓扑顺序依次修复。
+开发实例可以模拟一次新的开机（`elysian serve --dev` 才有，见开发指南）。`boot.start` 结束后，调和器按 `auto_repair` 修复失败或被跳过的 Unit 时同样遵守依赖（见 7.1 的"等待依赖"）：直接依赖没在运行（或 `condition: healthy` 时没健康）就不提交修复，状态的 `waiting_for` 写明在等谁，依赖就绪后的下一次核对再修复；依赖链按拓扑顺序依次修复。
 
 ---
 
@@ -472,7 +472,7 @@ host.sample（临时事件）
 
 Notifier 接口 `Send(ctx, Message)`，只负责"把一条消息送到某个渠道"；`NotifierFactory` 按渠道配置创建它。内置 `qq`（OneBot 11 HTTP，复用机器上的 NapCat）、`bark`、`serverchan` 和带 HMAC 签名的 `webhook`（M4）。渠道配置在 `notify.yaml`，密钥只在 `secrets.yaml`（0600），接口从不返回原文。预留邮件、Telegram 等。
 
-什么情况下发、发给谁、如何去重、静默、合并、夜间免打扰，以及开机报告，由告警子系统决定，见 [告警](alerting.md)。服务器整台失联时由 VPS 上的 `hearth sentinel` 发通知（告警设计第 8 节）。
+什么情况下发、发给谁、如何去重、静默、合并、夜间免打扰，以及开机报告，由告警子系统决定，见 [告警](alerting.md)。服务器整台失联时由 VPS 上的 `elysian sentinel` 发通知（告警设计第 8 节）。
 
 ### 9.3 审计
 
@@ -573,7 +573,7 @@ Notifier 接口 `Send(ctx, Message)`，只负责"把一条消息送到某个渠�
 
 ### 12.3 CLI
 
-`hearth` 是同一个二进制的子命令，只是 API 客户端：`hearth status`、`hearth start <unit|@group>`、`hearth logs -f <unit>`、`hearth apply -f unit.yaml`。本机默认读本地令牌，免登录：`hearth admin init` 创建第一个管理员时，同时生成一个 `admin` 作用域的令牌，存在 `$HEARTH_HOME/cli-token`（权限 600）；CLI 从运行中的管理器写下的 `run/http.addr` 得知监听地址。
+`elysian` 是同一个二进制的子命令，只是 API 客户端：`elysian status`、`elysian start <unit|@group>`、`elysian logs -f <unit>`、`elysian apply -f unit.yaml`。本机默认读本地令牌，免登录：`elysian admin init` 创建第一个管理员时，同时生成一个 `admin` 作用域的令牌，存在 `$ELYSIAN_HOME/cli-token`（权限 600）；CLI 从运行中的管理器写下的 `run/http.addr` 得知监听地址。
 
 例外：`serve`（运行管理器）、`admin init` / `admin passwd`（直接操作本机数据库，管理器不必运行）、`import-legacy`（离线转换文件）不经过 API。
 
@@ -630,11 +630,11 @@ Notifier 接口 `Send(ctx, Message)`，只负责"把一条消息送到某个渠�
 
 **审批与总开关**（M5，SPEC-0007 3.1–3.2）：命中 `require_approval` 的变更生成 `pending_approval` 的 Job 和一张审批单（计划及其哈希、主体链、理由、命中的语句、过期时间），经 `approval` 路由提醒；只有 `user` 能批准或拒绝，批准时重新计算计划、哈希不同就作废。`POST /automation/pause` 拉手刹后，`agent`、`token` 和告警处置主体的变更一律拒绝，只有人能 `resume`，状态持久化。
 
-**本机通道**：面板同时监听 `$HEARTH_HOME/run/hearth.sock`（0600；改名前叫 `run/ops.sock`，客户端在新套接字不存在时仍会尝试旧名字，SPEC-0011），用 `SO_PEERCRED` 取对端 uid，等于面板自身 uid 时按本机管理员会话处理（渠道 `local`），其它 uid 拒绝；本地 CLI 默认走它，不再需要 `cli-token`。经 TCP 来的请求永不算本机，不论来源地址和 `X-Forwarded-For` 是什么。套接字上的请求同样过策略层和审计。
+**本机通道**：面板同时监听 `$ELYSIAN_HOME/run/elysian.sock`（0600；改名前叫 `run/ops.sock`，客户端在新套接字不存在时仍会尝试旧名字，SPEC-0011），用 `SO_PEERCRED` 取对端 uid，等于面板自身 uid 时按本机管理员会话处理（渠道 `local`），其它 uid 拒绝；本地 CLI 默认走它，不再需要 `cli-token`。经 TCP 来的请求永不算本机，不论来源地址和 `X-Forwarded-For` 是什么。套接字上的请求同样过策略层和审计。
 
 **AI 代理**（M5，SPEC-0007 3.3）：代理是有名字的 `agent` 主体；长期凭证 `ops_agt_` 只能换会话凭证 `ops_ses_`；人委托时有效权限取交集，主体类型仍是 `agent`；吊销与删除级联作废会话。审计记录主体链，可按链筛选。日志、事件和诊断输出前统一脱敏。
 
-**MCP**（M5，ADR-0016）：`hearth mcp` 是跑在 AI 所在机器上的 stdio MCP 服务，工具从 OpenAPI 生成并按权限过滤，所有判定仍在面板；配置见 [接入 AI](../guides/ai.md)。
+**MCP**（M5，ADR-0016）：`elysian mcp` 是跑在 AI 所在机器上的 stdio MCP 服务，工具从 OpenAPI 生成并按权限过滤，所有判定仍在面板；配置见 [接入 AI](../guides/ai.md)。
 
 **告警自动处置**（M5，SPEC-0007 3.6）：告警可以绑定运行手册，由面板以 `system:alert/<规则名>` 的即时授权自动重启或启动，经过同一个策略层，默认全部关闭，见[告警设计](alerting.md)第 9 节。
 
@@ -649,7 +649,7 @@ Notifier 接口 `Send(ctx, Message)`，只负责"把一条消息送到某个渠�
 - **本机伪造来源地址不做进程识别**（B8，评估后不实现）：可以通过 `/proc/net/tcp` 和各进程的 `/proc/<pid>/fd` 找到本机 TCP 连接的对端进程（这台机器上一次扫描约 18 毫秒、367 个进程里 251 个无权读取），再判断它是不是托管服务，忽略它带来的 `X-Forwarded-For`。不做的原因：被托管的服务和面板是同一个系统用户，它本来就能连本机套接字成为本机管理员、直接改数据库，伪造来源地址不会多给它什么（见部署指南"安全须知"）；Docker 容器里的进程属于 root，无法识别；面板前面的代理本身常常就是托管的接入通道单元（例如 frpc），按规格原样实现会把所有访问者都当成 `127.0.0.1`。这一残余风险写在部署指南的"安全须知"里，留给托管进程沙箱化的后续规格。
 - **磁盘满了先丢可丢的，写失败不退出**（A5）：磁盘守卫（`internal/diskguard`，`core.StorageGuard`）每分钟测一次 `data/` 所在磁盘的可用空间。低于 1 GiB 或 5% 时不再写资源历史（`host_minutes`），并由告警规则 `data_disk_low` 发 `critical` 告警；低于 256 MiB 时审计也不再记成功的演练（拒绝、失败和真正的变更照记）。事件没有调试级，照常写。任何写库失败都只记日志：事件落库失败按分钟汇总丢了多少条，任务记录写不进去时这个任务被拒绝，开机会话、清空上次开机的意图、标记被中断的任务、迁移的审计写不进去时启动照常进行；只有打不开数据库或结构迁移失败时面板才不启动。
 - **面板自己提供 HTTPS**（C1，`internal/tlscert`）：`tls.cert_file`/`key_file` 的证书在握手时至多每秒检查一次文件（修改时间、大小、inode），变了就重读，读不了就继续用旧的；`tls.acme` 用 `golang.org/x/crypto/acme` 向 CA（默认 Let's Encrypt）申请，验证方式是 TLS-ALPN-01，由面板自己的监听应答（CA 连域名的 443 端口），证书和账号密钥存在 `acme/`（0700，文件 0600），到期前 30 天（至多寿命的三分之一）续期，失败按 5 分钟起、最长 1 小时的间隔重试；续期循环受监督（A6）。TLS 1.2 起，只用 HTTP/1.1（A2 的上限按连接计）。握手失败不逐条记日志：第一条记下，之后每分钟至多一条汇总。安全响应头由 API 的最外层中间件加在每个响应上（网页文件另有自己的 CSP）；启用 TLS 或 `http.secure_cookies` 时 Cookie 带 `Secure`、响应带 HSTS。
-- **明文不对外**（C2）：`config.Validate` 在 `listen` 不是回环地址、没有 `tls`、也没有 `http.allow_plain_public: true` 时报错，面板不启动；环境变量 `HEARTH_LISTEN` 给的地址同样检查。
+- **明文不对外**（C2）：`config.Validate` 在 `listen` 不是回环地址、没有 `tls`、也没有 `http.allow_plain_public: true` 时报错，面板不启动；环境变量 `ELYSIAN_LISTEN` 给的地址同样检查。
 - **来源地址只有一种算法**（C3）：`api.Server.clientIP`：没有 `http.trusted_proxies` 时是 TCP 对端；对端是列出的代理时，从右往左取 `X-Forwarded-For` 里第一个不是可信代理的地址（有不合法的一跳就退回对端）。限速、锁定、令牌的来源地址条件和白名单都用它。
 - **来源地址白名单**（C5）：`http.allowlist` 非空时，API 最外层的一段中间件（在安全响应头、请求号、日志之前）检查来源地址，不在名单里就回一个空的 403、关闭连接，只计数，由每分钟一次的准入汇总写一条日志。本机套接字的请求带着本机通道的标记，不检查。名单只在配置文件里，启动时读入，没有接口能改。
 
@@ -699,7 +699,7 @@ Vue 3 + TypeScript + Vite + Pinia + Vue Router + Naive UI。构建产物内嵌�
 现在只实现 `local`，但以下几点从第一版就定下来，避免以后返工：
 
 - Unit 标识带节点前缀；API 的筛选和批量操作都有节点维度。
-- 节点代理与主程序是**同一个二进制**的不同运行模式（`hearth serve` / `hearth agent`）。
+- 节点代理与主程序是**同一个二进制**的不同运行模式（`elysian serve` / `elysian agent`）。
 - 代理**主动向外**连接中心（长连接），所以在内网、NAT 后面的机器不需要开端口——这台机器自己就是经 frp 才能被访问的，这个方向是必须的。
 - 中心通过 `remote` Provider 把代理上的 Unit 映射进来，对上层透明。
 
@@ -722,7 +722,7 @@ Vue 3 + TypeScript + Vite + Pinia + Vue Router + Naive UI。构建产物内嵌�
 | GPU 采集 | `GPUCollector` | NVIDIA（`nvidia-smi`）、AMD（sysfs）、其它（只列名字） | Intel 的指标 |
 | 进程归属 | `ProcessOwner`（Provider 可选） | systemd（control group）、docker（容器 cgroup） | 其它 Provider |
 | 自动处置 | `Responder` | 无（M4 只通知，建议操作由人点击） | 预设动作、AI 代理（M5） |
-| AI 接入协议 | — | REST | MCP 服务（`hearth mcp`） |
+| AI 接入协议 | — | REST | MCP 服务（`elysian mcp`） |
 | 前端详情面板 | 组件注册表 | 通用面板 | 各 Provider 专属面板 |
 
 ---
@@ -740,11 +740,11 @@ Vue 3 + TypeScript + Vite + Pinia + Vue Router + Naive UI。构建产物内嵌�
 
 ### 17.2 仓库结构
 
-源码仓库在服务器的 `~/workspace/hearth`，与运行目录 `~/Hearth` 分开：清理仓库不会碰到运行数据，开发中的实例也不会碰到线上实例。Go 模块路径为 `github.com/Aimang2002/hearth`。
+源码仓库在服务器的 `~/workspace/elysian`，与运行目录 `~/Elysian` 分开：清理仓库不会碰到运行数据，开发中的实例也不会碰到线上实例。Go 模块路径为 `github.com/Aimang2002/elysian`。
 
 ```text
-hearth/
-├── cmd/hearth/                 # 唯一入口：serve / agent / status / start ...
+elysian/
+├── cmd/elysian/                 # 唯一入口：serve / agent / status / start ...
 ├── internal/
 │   ├── core/                # 领域模型：Unit、Spec、Status、Capability、Event、Job；全部扩展点接口与泛型注册表
 │   ├── app/                 # 组装层：创建注册表、存储、总线、调和器、Job 引擎并启动它们
@@ -778,8 +778,8 @@ hearth/
 ### 17.3 运行目录（服务器）
 
 ```text
-~/Hearth/                    # 0700（SPEC-0013 B7）
-├── hearth                   # 二进制
+~/Elysian/                    # 0700（SPEC-0013 B7）
+├── elysian                   # 二进制
 ├── config.yaml
 ├── secrets.yaml             # 600，通知渠道等的密钥
 ├── notify.yaml              # 通知渠道、路由、夜间时段（不含密钥）
@@ -793,7 +793,7 @@ hearth/
 
 ### 17.4 管理器自身的守护
 
-改用 systemd 用户级单元 `hearth.service`（`Restart=always`，本机已开启 Linger，开机即启），取代现在每 2 分钟一次的 cron 看门狗。cron 方式保留为备选。
+改用 systemd 用户级单元 `elysian.service`（`Restart=always`，本机已开启 Linger，开机即启），取代现在每 2 分钟一次的 cron 看门狗。cron 方式保留为备选。
 
 ---
 
@@ -835,9 +835,9 @@ M0 就把第 16 节的接口全部定好并留出注册位置，即使当时只�
 |---|---|---|
 | 1 | 后端用 Go | [ADR-0001](../adr/0001-backend-go.md) |
 | 2 | 前端用 Vue 3 + TypeScript + Naive UI | [ADR-0002](../adr/0002-frontend-vue3.md) |
-| 3 | 源码和 Git 仓库都在服务器上（`~/workspace/hearth`），本机不存任何文件；将来可能推到 GitHub | [ADR-0009](../adr/0009-docs-first-and-repo.md) |
+| 3 | 源码和 Git 仓库都在服务器上（`~/workspace/elysian`），本机不存任何文件；将来可能推到 GitHub | [ADR-0009](../adr/0009-docs-first-and-repo.md) |
 | 4 | 登录去掉图形验证码，改为限流 + 锁定，后续加 TOTP | 13.1 |
-| 5 | 沿用 `Hearth` 名字和 7777 端口 | 第 18 节 |
+| 5 | 沿用 `Elysian` 名字和 7777 端口 | 第 18 节 |
 
 ### 风险
 

@@ -16,9 +16,9 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/Aimang2002/hearth/internal/core"
-	"github.com/Aimang2002/hearth/internal/procfs"
-	"github.com/Aimang2002/hearth/internal/provider/process/runner"
+	"github.com/Aimang2002/elysian/internal/core"
+	"github.com/Aimang2002/elysian/internal/procfs"
+	"github.com/Aimang2002/elysian/internal/provider/process/runner"
 )
 
 // Name is the runner name used in specs.

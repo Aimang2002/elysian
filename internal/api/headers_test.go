@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Aimang2002/hearth/internal/config"
+	"github.com/Aimang2002/elysian/internal/config"
 )
 
 // TestSecurityHeaders is SPEC-0013 C1: the security headers are on every

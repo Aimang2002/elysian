@@ -5,8 +5,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Aimang2002/hearth/internal/bounded"
-	"github.com/Aimang2002/hearth/internal/core"
+	"github.com/Aimang2002/elysian/internal/bounded"
+	"github.com/Aimang2002/elysian/internal/core"
 )
 
 // LoginLimits bound the password checks (argon2id) the panel does for

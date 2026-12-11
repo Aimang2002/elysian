@@ -4,8 +4,8 @@ import (
 	"context"
 	"time"
 
-	"github.com/Aimang2002/hearth/internal/auth"
-	"github.com/Aimang2002/hearth/internal/core"
+	"github.com/Aimang2002/elysian/internal/auth"
+	"github.com/Aimang2002/elysian/internal/core"
 )
 
 // loginSummaryEvery is how often RunLoginSummaries looks for ended locks.

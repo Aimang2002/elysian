@@ -14,7 +14,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/Aimang2002/hearth/internal/core"
+	"github.com/Aimang2002/elysian/internal/core"
 )
 
 // FileKind is the LogSource kind of plain log files.

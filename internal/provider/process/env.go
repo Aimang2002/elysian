@@ -12,11 +12,11 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/Aimang2002/hearth/internal/core"
+	"github.com/Aimang2002/elysian/internal/core"
 )
 
 // baseEnv returns the manager's environment minus its own variables:
-// HEARTH_* and the pre-rename OPS_* (SPEC-0011).
+// ELYSIAN_* and the pre-rename HEARTH_* (SPEC-0016) and OPS_* (SPEC-0011).
 func baseEnv() map[string]string {
 	env := map[string]string{}
 	for _, kv := range os.Environ() {
@@ -31,7 +31,7 @@ func baseEnv() map[string]string {
 
 // isManagerEnv reports whether k is one of the manager's own variables.
 func isManagerEnv(k string) bool {
-	return strings.HasPrefix(k, "HEARTH_") || strings.HasPrefix(k, "OPS_")
+	return strings.HasPrefix(k, "ELYSIAN_") || strings.HasPrefix(k, "HEARTH_") || strings.HasPrefix(k, "OPS_")
 }
 
 // parseEnvFile reads KEY=VALUE lines. Blank lines and lines starting with

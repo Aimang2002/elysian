@@ -4,7 +4,7 @@ import (
 	"context"
 	"slices"
 
-	"github.com/Aimang2002/hearth/internal/core"
+	"github.com/Aimang2002/elysian/internal/core"
 )
 
 // GrantMigration names a token or an agent whose stored grant received a

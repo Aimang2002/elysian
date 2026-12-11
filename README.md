@@ -1,8 +1,10 @@
-# Hearth
+# Elysian
 
 **一台 Linux 服务器上所有服务的控制台：进程、Docker、systemd 放在一个网页里看和管，出事发通知，也可以安全地交给 AI 处理。**
 
 *A self-hosted control panel for one Linux box: processes, Docker containers and systemd units in one place, with alerts, a boot report, host resource charts and guarded AI access over standard MCP (works with any MCP client). Single Go binary.*
+
+曾用名 Hearth、Operations。
 
 ---
 
@@ -16,7 +18,7 @@
 
 那么每次重启、断电之后，你大概都要 SSH 上去挨个检查：哪个没起来？日志在哪？它当初是怎么启动的？
 
-**Hearth 把它们放进同一个页面。** 打开就能看到哪些"应该在运行却没在运行"，点一下就能拉起来；出了问题，QQ、Bark、Server酱、webhook 或邮件会通知你。
+**Elysian 把它们放进同一个页面。** 打开就能看到哪些"应该在运行却没在运行"，点一下就能拉起来；出了问题，QQ、Bark、Server酱、webhook 或邮件会通知你。
 
 ## 一眼看懂
 
@@ -34,7 +36,7 @@
 
 ## 和常见工具的区别
 
-| 工具 | 擅长 | Hearth 多做了什么 |
+| 工具 | 擅长 | Elysian 多做了什么 |
 |---|---|---|
 | Portainer | Docker / Kubernetes | 同时管自有进程和 systemd；告警、开机报告、AI 接入 |
 | Cockpit | 系统管理（systemd、网络、存储） | 进程托管与守护；按"期望 vs 实际"找出要处理的服务；告警和 AI |
@@ -42,28 +44,28 @@
 | Uptime Kuma | 监控网址能不能访问 | 不只是监控，还能启动、停止、看日志、自动处置 |
 | Prometheus + Grafana | 大规模指标与告警 | 开箱即用，一个文件就能跑；能直接操作服务，不只是看 |
 
-Hearth 面向的是**一台（或几台）自己管的服务器**，例如家里的主机、实验室的机器、一台 VPS，不是大规模集群。
+Elysian 面向的是**一台（或几台）自己管的服务器**，例如家里的主机、实验室的机器、一台 VPS，不是大规模集群。
 
 ## 快速开始
 
 需要：Linux（带 systemd 用户会话）；编译时需要 Go 1.27.4+、Node 24+ 和 pnpm。
 
 ```bash
-git clone https://github.com/Aimang2002/hearth.git && cd hearth
+git clone https://github.com/Aimang2002/elysian.git && cd elysian
 make build
-mkdir -m 700 -p ~/Hearth && make install DEST=$HOME/Hearth
-echo 'listen: 127.0.0.1:7778' > ~/Hearth/config.yaml
-HEARTH_HOME=$HOME/Hearth ~/Hearth/hearth admin init     # 设置管理员口令
+mkdir -m 700 -p ~/Elysian && make install DEST=$HOME/Elysian
+echo 'listen: 127.0.0.1:7778' > ~/Elysian/config.yaml
+ELYSIAN_HOME=$HOME/Elysian ~/Elysian/elysian admin init     # 设置管理员口令
 
-mkdir -p ~/.config/systemd/user && cp deploy/hearth.service ~/.config/systemd/user/
-systemctl --user daemon-reload && systemctl --user enable --now hearth
+mkdir -p ~/.config/systemd/user && cp deploy/elysian.service ~/.config/systemd/user/
+systemctl --user daemon-reload && systemctl --user enable --now elysian
 ```
 
 然后打开 `http://127.0.0.1:7778`。面板默认只监听本机：要从别的机器访问，可以让面板自己提供 HTTPS 直接对外、经自己的反向代理，或者用 SSH 隧道（见部署指南的"远程访问"）。完整步骤（升级、回退、备份、告警渠道、外部哨兵）见[部署指南](docs/guides/deployment.md)。
 
-**让 AI 接入**：在面板的"设置 → AI 代理"里新建一个代理，然后在你用的 AI 客户端里把 `hearth mcp` 注册为 MCP 服务（任何支持 MCP 的客户端都可以），见 [AI 接入指南](docs/guides/ai.md)。
+**让 AI 接入**：在面板的"设置 → AI 代理"里新建一个代理，然后在你用的 AI 客户端里把 `elysian mcp` 注册为 MCP 服务（任何支持 MCP 的客户端都可以），见 [AI 接入指南](docs/guides/ai.md)。
 
-**命令行**：`hearth status`、`hearth start <服务>`、`hearth logs <服务>` 等，在本机经 unix socket 直接使用，不需要令牌。
+**命令行**：`elysian status`、`elysian start <服务>`、`elysian logs <服务>` 等，在本机经 unix socket 直接使用，不需要令牌。
 
 ## 部署架构
 
@@ -73,7 +75,7 @@ systemctl --user daemon-reload && systemctl --user enable --now hearth
 flowchart LR
     subgraph USER["使用者"]
         browser["浏览器 / 手机"]
-        ai["AI 客户端（任意 MCP 客户端）<br/>hearth mcp"]
+        ai["AI 客户端（任意 MCP 客户端）<br/>elysian mcp"]
         qqgroup["QQ 运维群"]
         mailbox["邮箱"]
     end
@@ -81,15 +83,15 @@ flowchart LR
     subgraph VPS["VPS（公网）"]
         nginx["nginx :443<br/>TLS 证书 · 反向代理"]
         frps["frps<br/>转发端口只监听 127.0.0.1"]
-        sentinel["hearth sentinel<br/>每 60 秒检查 /api/v1/healthz"]
+        sentinel["elysian sentinel<br/>每 60 秒检查 /api/v1/healthz"]
     end
 
     subgraph LAN["内网服务器（无公网 IP）"]
         frpcPanel["frpc-panel.service<br/>只转发面板 · 接入通道（锁定）"]
         frpc["frpc.service<br/>SSH 等其它端口 · 接入通道"]
-        hearth["hearth serve<br/>127.0.0.1:7778<br/>Go 单文件 + 内嵌前端 + SQLite"]
-        sock["run/hearth.sock<br/>本机通道"]
-        cli["hearth 命令行"]
+        elysian["elysian serve<br/>127.0.0.1:7778<br/>Go 单文件 + 内嵌前端 + SQLite"]
+        sock["run/elysian.sock<br/>本机通道"]
+        cli["elysian 命令行"]
         units["被管理的服务<br/>自有进程 · Docker · systemd"]
         onebot["LLOneBot<br/>OneBot 11 HTTP"]
     end
@@ -99,10 +101,10 @@ flowchart LR
     nginx -- "127.0.0.1:18778" --> frps
     frpcPanel -. "主动连出，建立隧道" .-> frps
     frpc -. "主动连出，建立隧道" .-> frps
-    frpcPanel -- "127.0.0.1:7778" --> hearth
-    cli -- "unix socket（SO_PEERCRED）" --> sock --> hearth
-    hearth -- "启动 · 停止 · 监控 · 日志" --> units
-    hearth -- "告警" --> onebot -- "群消息" --> qqgroup
+    frpcPanel -- "127.0.0.1:7778" --> elysian
+    cli -- "unix socket（SO_PEERCRED）" --> sock --> elysian
+    elysian -- "启动 · 停止 · 监控 · 日志" --> units
+    elysian -- "告警" --> onebot -- "群消息" --> qqgroup
     sentinel -- "HTTPS 健康检查" --> nginx
     sentinel -- "失联 / 恢复（SMTP）" --> mailbox
 ```
@@ -110,12 +112,12 @@ flowchart LR
 - **只出不进**：内网服务器不开放任何入站端口；两个 frpc 主动连到 VPS，VPS 上的转发端口只监听本机，由 nginx 对外。
 - **面板自己的通道单独锁定**：`frpc-panel` 只转发面板，被标记为"接入通道"，网页和 AI 都不能停掉它。
 - **本机通道**：本机的命令行走 unix socket，按进程的用户身份认证；经 TCP 来的请求一律不算本机。
-- **AI 不直接碰服务器**：AI 所在的机器上运行 `hearth mcp`，经 HTTPS 调用面板接口；长期凭证只能换 1 小时的会话凭证。
+- **AI 不直接碰服务器**：AI 所在的机器上运行 `elysian mcp`，经 HTTPS 调用面板接口；长期凭证只能换 1 小时的会话凭证。
 - **两层告警**：服务层面的问题由面板发到 QQ 运维群；整台服务器断电、断网或隧道全断时，由 VPS 上的哨兵发邮件。
 
 ## 现状
 
-作者自己的服务器上，Hearth 每天都在用，管理着 9 个服务：3 个 Docker 容器、3 个自有进程、3 个 systemd 单元，其中包括它自己的 frp 隧道。已完成的部分：进程托管、Docker、systemd、告警与外部哨兵、AI 接入（审批、代理、MCP、自动处置）、主机资源、界面重做。
+作者自己的服务器上，Elysian 每天都在用，管理着 9 个服务：3 个 Docker 容器、3 个自有进程、3 个 systemd 单元，其中包括它自己的 frp 隧道。已完成的部分：进程托管、Docker、systemd、告警与外部哨兵、AI 接入（审批、代理、MCP、自动处置）、主机资源、界面重做。
 
 接下来：多节点（把 VPS 也作为节点接入）、插件、内置 AI 助手。
 
@@ -130,7 +132,7 @@ flowchart LR
 ## 仓库结构
 
 ```text
-cmd/hearth/     唯一入口：serve、mcp、sentinel 及各个命令行子命令
+cmd/elysian/     唯一入口：serve、mcp、sentinel 及各个命令行子命令
 internal/       后端实现
 api/            openapi.yaml，接口的唯一事实来源（AI 的工具也由它生成）
 web/            Vue 3 前端
@@ -138,7 +140,7 @@ deploy/         systemd 单元、frp 与哨兵的配置样例
 docs/           文档
 ```
 
-项目原名 Operations（命令 `ops`），2026 年 12 月改名为 Hearth。
+项目原名 Operations（命令 `ops`），2026 年 12 月改名为 Elysian。
 
 ## 许可证
 

@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Aimang2002/hearth/internal/core"
-	"github.com/Aimang2002/hearth/internal/events"
+	"github.com/Aimang2002/elysian/internal/core"
+	"github.com/Aimang2002/elysian/internal/events"
 )
 
 // fakeSMI copies the fake nvidia-smi into a temporary directory with its

@@ -3,7 +3,7 @@ package policy
 import (
 	"fmt"
 
-	"github.com/Aimang2002/hearth/internal/core"
+	"github.com/Aimang2002/elysian/internal/core"
 )
 
 // AccessPathCheck is step 4 of the decision chain: the deployment's access

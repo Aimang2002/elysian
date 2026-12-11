@@ -14,7 +14,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Aimang2002/hearth/internal/core"
+	"github.com/Aimang2002/elysian/internal/core"
 )
 
 // Causes of logs_unavailable (error details "cause").

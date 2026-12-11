@@ -8,10 +8,10 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/Aimang2002/hearth/internal/core"
-	"github.com/Aimang2002/hearth/internal/logs"
-	"github.com/Aimang2002/hearth/internal/procfs"
-	"github.com/Aimang2002/hearth/internal/provider/process/runner"
+	"github.com/Aimang2002/elysian/internal/core"
+	"github.com/Aimang2002/elysian/internal/logs"
+	"github.com/Aimang2002/elysian/internal/procfs"
+	"github.com/Aimang2002/elysian/internal/provider/process/runner"
 )
 
 // unit is the supervision state machine of one process unit.

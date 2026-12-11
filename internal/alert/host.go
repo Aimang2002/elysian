@@ -6,8 +6,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Aimang2002/hearth/internal/core"
-	"github.com/Aimang2002/hearth/internal/host"
+	"github.com/Aimang2002/elysian/internal/core"
+	"github.com/Aimang2002/elysian/internal/host"
 )
 
 // Host rules (SPEC-0008 3.4).

@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Aimang2002/hearth/internal/config"
-	"github.com/Aimang2002/hearth/internal/core"
-	"github.com/Aimang2002/hearth/internal/provider/systemd/systemdtest"
+	"github.com/Aimang2002/elysian/internal/config"
+	"github.com/Aimang2002/elysian/internal/core"
+	"github.com/Aimang2002/elysian/internal/provider/systemd/systemdtest"
 )
 
 // The watchdog (ADR-0013 section 3, SPEC-0005 3.4) is exercised through the

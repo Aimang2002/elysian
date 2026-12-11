@@ -23,7 +23,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Aimang2002/hearth/internal/core"
+	"github.com/Aimang2002/elysian/internal/core"
 )
 
 // Kinds of channels.
@@ -192,7 +192,7 @@ func (n *notifier) Send(ctx context.Context, msg core.Message) error {
 		if msg.Severity == core.SeverityCritical {
 			level = "timeSensitive"
 		}
-		payload := map[string]any{"title": msg.Title, "body": msg.Body, "level": level, "group": "Hearth"}
+		payload := map[string]any{"title": msg.Title, "body": msg.Body, "level": level, "group": "Elysian"}
 		if len(msg.Links) > 0 && msg.Links[0].URL != "" {
 			payload["url"] = msg.Links[0].URL
 		}

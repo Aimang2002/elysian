@@ -24,7 +24,7 @@ import (
 
 	"golang.org/x/crypto/acme"
 
-	"github.com/Aimang2002/hearth/internal/fsutil"
+	"github.com/Aimang2002/elysian/internal/fsutil"
 )
 
 // ACMEOptions configure an ACME certificate.
@@ -254,7 +254,7 @@ func (m *ACME) account(ctx context.Context) (*acme.Client, error) {
 	if err != nil {
 		return nil, err
 	}
-	c := &acme.Client{Key: key, DirectoryURL: m.opt.DirectoryURL, HTTPClient: m.opt.HTTPClient, UserAgent: "hearth"}
+	c := &acme.Client{Key: key, DirectoryURL: m.opt.DirectoryURL, HTTPClient: m.opt.HTTPClient, UserAgent: "elysian"}
 	acct := &acme.Account{}
 	if m.opt.Email != "" {
 		acct.Contact = []string{"mailto:" + m.opt.Email}

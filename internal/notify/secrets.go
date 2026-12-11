@@ -8,10 +8,10 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	"github.com/Aimang2002/hearth/internal/core"
+	"github.com/Aimang2002/elysian/internal/core"
 )
 
-// SecretsFileName is the secrets file inside HEARTH_HOME.
+// SecretsFileName is the secrets file inside ELYSIAN_HOME.
 const SecretsFileName = "secrets.yaml"
 
 // ErrSecretsMode is returned when the secrets file can be read by other

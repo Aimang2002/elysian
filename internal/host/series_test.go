@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Aimang2002/hearth/internal/core"
-	"github.com/Aimang2002/hearth/internal/store/sqlite"
+	"github.com/Aimang2002/elysian/internal/core"
+	"github.com/Aimang2002/elysian/internal/store/sqlite"
 )
 
 // manualClock: Now moves only when the test says; tickers never fire.

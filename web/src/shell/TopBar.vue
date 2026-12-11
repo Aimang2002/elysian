@@ -19,7 +19,7 @@ import OrbitLogo from './OrbitLogo.vue'
 import ThemeToggle from './ThemeToggle.vue'
 
 const { t } = useI18n()
-const word = 'HEARTH'
+const word = 'ELYSIAN'
 const meta = useMetaStore()
 const clock = useClock()
 const nodeLine = computed(() => {

@@ -94,7 +94,7 @@ const DefaultSocket = "/var/run/docker.sock"
 // end-to-end tests run the real binary with it, so a test that forgot to
 // point the provider at a fake daemon fails instead of talking to the
 // real one. Test binaries (testing.Testing) always forbid it.
-const forbidDefaultEnv = "HEARTH_TEST_FORBID_DEFAULT_DOCKER"
+const forbidDefaultEnv = "ELYSIAN_TEST_FORBID_DEFAULT_DOCKER"
 
 func checkSocketAllowed(socket string) {
 	if socket == DefaultSocket && (testing.Testing() || os.Getenv(forbidDefaultEnv) == "1") {

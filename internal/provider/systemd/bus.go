@@ -15,7 +15,7 @@ import (
 
 	"github.com/godbus/dbus/v5"
 
-	"github.com/Aimang2002/hearth/internal/core"
+	"github.com/Aimang2002/elysian/internal/core"
 )
 
 // D-Bus names of the systemd manager.
@@ -86,7 +86,7 @@ const (
 	// forgot to point the provider at the fake systemd fails instead of
 	// talking to the real one. Test binaries (testing.Testing) always
 	// forbid it.
-	forbidDefaultEnv = "HEARTH_TEST_FORBID_DEFAULT_SYSTEMD"
+	forbidDefaultEnv = "ELYSIAN_TEST_FORBID_DEFAULT_SYSTEMD"
 )
 
 // defaultUserBus is the session bus of the user the manager runs as.

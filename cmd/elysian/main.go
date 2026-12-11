@@ -1,4 +1,4 @@
-// Command hearth is the single entry point of Hearth: the manager daemon
+// Command elysian is the single entry point of Elysian: the manager daemon
 // (serve), local administration (admin, import-legacy) and the API client
 // commands.
 package main
@@ -11,17 +11,17 @@ import (
 	"os"
 	"sync"
 
-	"github.com/Aimang2002/hearth/internal/client"
-	"github.com/Aimang2002/hearth/internal/config"
-	"github.com/Aimang2002/hearth/internal/version"
+	"github.com/Aimang2002/elysian/internal/client"
+	"github.com/Aimang2002/elysian/internal/config"
+	"github.com/Aimang2002/elysian/internal/version"
 )
 
 func main() {
 	os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
 }
 
-// getenv reads the environment with the SPEC-0011 fallback: HEARTH_* first,
-// then the old OPS_* name, which logs one deprecation line per name.
+// getenv reads the environment with the rename fallback: ELYSIAN_* first,
+// then the old HEARTH_* and OPS_* names, which logs one deprecation line per name.
 var getenv = sync.OnceValue(func() config.Getenv {
 	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
 	return config.CompatEnv(os.Getenv, func(old, new string) {
@@ -31,7 +31,7 @@ var getenv = sync.OnceValue(func() config.Getenv {
 })
 
 func usage(w io.Writer) {
-	fmt.Fprint(w, `usage: hearth <command> [flags]
+	fmt.Fprint(w, `usage: elysian <command> [flags]
 
 daemon and local administration (no running manager needed):
   serve                       run the manager in the foreground
@@ -45,7 +45,7 @@ daemon and local administration (no running manager needed):
                               MCP server (stdio) for an AI elsewhere, with the agent's credential
   version                     print the version
 
-API clients (use $HEARTH_TOKEN or $HEARTH_HOME/cli-token, and $HEARTH_SERVER or the running manager):
+API clients (use $ELYSIAN_TOKEN or $ELYSIAN_HOME/cli-token, and $ELYSIAN_SERVER or the running manager):
   status [UNIT...]                    show units
   start|stop|restart TARGET...        TARGET is a unit name, a unit id or @group
   logs [-f] [-n N] UNIT               show (and follow) a unit's output
@@ -53,7 +53,7 @@ API clients (use $HEARTH_TOKEN or $HEARTH_HOME/cli-token, and $HEARTH_SERVER or 
   delete UNIT                         stop a unit and remove its spec
   token create --name N --scope S     create an API token (the secret is shown once)
 
-Run "hearth <command> -h" for the flags of a command.
+Run "elysian <command> -h" for the flags of a command.
 `)
 }
 
@@ -66,7 +66,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	var err error
 	switch args[0] {
 	case "version", "--version", "-v":
-		fmt.Fprintln(stdout, "hearth", version.Version)
+		fmt.Fprintln(stdout, "elysian", version.Version)
 		return 0
 	case "help", "--help", "-h":
 		usage(stdout)
@@ -94,7 +94,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	case "mcp":
 		err = mcpCmd(args[1:], stdin, stdout, stderr)
 	default:
-		fmt.Fprintf(stderr, "hearth: unknown command %q\n", args[0])
+		fmt.Fprintf(stderr, "elysian: unknown command %q\n", args[0])
 		usage(stderr)
 		return 2
 	}
@@ -103,12 +103,12 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 	var ue usageError
 	if errors.As(err, &ue) {
-		fmt.Fprintln(stderr, "hearth:", ue.msg)
+		fmt.Fprintln(stderr, "elysian:", ue.msg)
 		return 2
 	}
 	var ae *client.Error
 	if errors.As(err, &ae) {
-		fmt.Fprintf(stderr, "hearth: %s: %s\n", ae.Code, ae.Message)
+		fmt.Fprintf(stderr, "elysian: %s: %s\n", ae.Code, ae.Message)
 		if ae.Hint != "" {
 			fmt.Fprintln(stderr, "hint:", ae.Hint)
 		}
@@ -121,7 +121,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		}
 		return 1
 	}
-	fmt.Fprintln(stderr, "hearth:", err)
+	fmt.Fprintln(stderr, "elysian:", err)
 	return 1
 }
 

@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# Install a built hearth binary into a runtime directory.
+# Install a built elysian binary into a runtime directory.
 #
 #   deploy/install.sh <binary> <runtime dir>     (make install DEST=<dir>)
 #
 # The runtime directory has no default and must already exist. A directory
 # that contains manager.py (the old manager) is refused. The current
-# binary is kept as hearth.prev for rollback, then the new one replaces it
+# binary is kept as elysian.prev for rollback, then the new one replaces it
 # atomically (same-directory rename). This script never starts or stops a
 # process and never touches systemd or crontab: restarting the manager is
 # a separate, manual step.
@@ -29,8 +29,8 @@ for d in "$dest" "$real"; do
 	[[ ! -e "$d/manager.py" ]] || die "$d contains manager.py: this is the old manager's directory; refusing"
 done
 
-tmp="$real/.hearth.new.$$"
-prev_tmp="$real/.hearth.prev.$$"
+tmp="$real/.elysian.new.$$"
+prev_tmp="$real/.elysian.prev.$$"
 cleanup() {
 	unlink "$tmp" 2>/dev/null || true
 	unlink "$prev_tmp" 2>/dev/null || true
@@ -41,12 +41,12 @@ cp "$src" "$tmp"
 chmod 0755 "$tmp"
 version=$("$tmp" version) || die "the new binary does not run: $src"
 
-if [[ -e "$real/hearth" ]]; then
-	cp -p "$real/hearth" "$prev_tmp"
-	mv -f "$prev_tmp" "$real/hearth.prev"
-	echo "install: previous binary kept as $real/hearth.prev"
+if [[ -e "$real/elysian" ]]; then
+	cp -p "$real/elysian" "$prev_tmp"
+	mv -f "$prev_tmp" "$real/elysian.prev"
+	echo "install: previous binary kept as $real/elysian.prev"
 fi
-mv -f "$tmp" "$real/hearth"
+mv -f "$tmp" "$real/elysian"
 sync "$real" 2>/dev/null || sync
-echo "install: $version installed as $real/hearth"
+echo "install: $version installed as $real/elysian"
 echo "install: nothing was started or stopped; restart the manager yourself (see docs/guides/deployment.md)"

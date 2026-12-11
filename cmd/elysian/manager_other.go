@@ -9,13 +9,13 @@ import (
 )
 
 // The manager itself (serve, the legacy import) runs on Linux only; the
-// macOS build is for clients: `hearth mcp --url` and the CLI against a
+// macOS build is for clients: `elysian mcp --url` and the CLI against a
 // remote panel (ADR-0016).
 
-var errLinuxOnly = errors.New("this command runs on the Linux server only; on this machine use `hearth mcp --url …`")
+var errLinuxOnly = errors.New("this command runs on the Linux server only; on this machine use `elysian mcp --url …`")
 
 func serve(_ []string, stderr io.Writer) int {
-	fmt.Fprintln(stderr, "hearth:", errLinuxOnly)
+	fmt.Fprintln(stderr, "elysian:", errLinuxOnly)
 	return 2
 }
 

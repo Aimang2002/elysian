@@ -7,7 +7,7 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/Aimang2002/hearth/internal/core"
+	"github.com/Aimang2002/elysian/internal/core"
 )
 
 // The polkit actions systemd checks for the control methods (SPEC-0015

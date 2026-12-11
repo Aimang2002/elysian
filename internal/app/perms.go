@@ -5,9 +5,9 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/Aimang2002/hearth/internal/alert"
-	"github.com/Aimang2002/hearth/internal/config"
-	"github.com/Aimang2002/hearth/internal/fsutil"
+	"github.com/Aimang2002/elysian/internal/alert"
+	"github.com/Aimang2002/elysian/internal/config"
+	"github.com/Aimang2002/elysian/internal/fsutil"
 )
 
 type runtimeEntry struct {
@@ -15,11 +15,11 @@ type runtimeEntry struct {
 	recursive bool
 }
 
-// runtimeEntries are Hearth's own files and directories in HEARTH_HOME
+// runtimeEntries are Elysian's own files and directories in ELYSIAN_HOME
 // (SPEC-0013 B7): the directory itself (not recursive), the files the
 // panel writes or reads secrets from, and the directories it owns
 // (recursive). Anything else there (backups, frp/, the binary) is not
-// Hearth's data and is left alone; HEARTH_HOME at 0700 keeps other users
+// Elysian's data and is left alone; ELYSIAN_HOME at 0700 keeps other users
 // out of all of it.
 func runtimeEntries(cfg config.Config) []runtimeEntry {
 	h := cfg.Home
@@ -33,7 +33,7 @@ func runtimeEntries(cfg config.Config) []runtimeEntry {
 	return out
 }
 
-// tightenRuntime removes group and other permissions from Hearth's own
+// tightenRuntime removes group and other permissions from Elysian's own
 // files and directories (SPEC-0013 B7): directories become 0700, files
 // 0600 (0700 if executable), only those owned by the panel's user,
 // symbolic links never followed. Each change is logged; a failure is
@@ -41,7 +41,7 @@ func runtimeEntries(cfg config.Config) []runtimeEntry {
 func tightenRuntime(cfg config.Config, log *slog.Logger) {
 	home := cfg.Home
 	if real, err := filepath.EvalSymlinks(home); err == nil && real != home {
-		// HEARTH_HOME given through a link: tighten the directory itself.
+		// ELYSIAN_HOME given through a link: tighten the directory itself.
 		cfg.Home = real
 	}
 	uid := os.Getuid()
@@ -61,6 +61,6 @@ func tightenRuntime(cfg config.Config, log *slog.Logger) {
 		}
 	}
 	if total > 0 {
-		log.Warn("file permissions were wider than Hearth allows; group and other access removed", "count", total)
+		log.Warn("file permissions were wider than Elysian allows; group and other access removed", "count", total)
 	}
 }

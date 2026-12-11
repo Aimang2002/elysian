@@ -25,38 +25,38 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/Aimang2002/hearth/internal/alert"
-	"github.com/Aimang2002/hearth/internal/api"
-	"github.com/Aimang2002/hearth/internal/auth"
-	"github.com/Aimang2002/hearth/internal/boot"
-	"github.com/Aimang2002/hearth/internal/config"
-	"github.com/Aimang2002/hearth/internal/core"
-	"github.com/Aimang2002/hearth/internal/discovery"
-	"github.com/Aimang2002/hearth/internal/diskguard"
-	"github.com/Aimang2002/hearth/internal/events"
-	"github.com/Aimang2002/hearth/internal/host"
-	"github.com/Aimang2002/hearth/internal/jobs"
-	"github.com/Aimang2002/hearth/internal/logs"
-	"github.com/Aimang2002/hearth/internal/notify"
-	"github.com/Aimang2002/hearth/internal/policy"
-	"github.com/Aimang2002/hearth/internal/probe"
-	"github.com/Aimang2002/hearth/internal/procfs"
-	"github.com/Aimang2002/hearth/internal/provider/docker"
-	"github.com/Aimang2002/hearth/internal/provider/process"
-	"github.com/Aimang2002/hearth/internal/provider/process/runner"
-	"github.com/Aimang2002/hearth/internal/provider/process/runner/native"
-	"github.com/Aimang2002/hearth/internal/provider/process/runtime"
-	"github.com/Aimang2002/hearth/internal/provider/systemd"
-	"github.com/Aimang2002/hearth/internal/reconcile"
-	"github.com/Aimang2002/hearth/internal/redact"
-	"github.com/Aimang2002/hearth/internal/registry"
-	"github.com/Aimang2002/hearth/internal/stats"
-	"github.com/Aimang2002/hearth/internal/store/groupfs"
-	"github.com/Aimang2002/hearth/internal/store/specfs"
-	"github.com/Aimang2002/hearth/internal/store/sqlite"
-	"github.com/Aimang2002/hearth/internal/tlscert"
-	"github.com/Aimang2002/hearth/internal/version"
-	"github.com/Aimang2002/hearth/internal/webui"
+	"github.com/Aimang2002/elysian/internal/alert"
+	"github.com/Aimang2002/elysian/internal/api"
+	"github.com/Aimang2002/elysian/internal/auth"
+	"github.com/Aimang2002/elysian/internal/boot"
+	"github.com/Aimang2002/elysian/internal/config"
+	"github.com/Aimang2002/elysian/internal/core"
+	"github.com/Aimang2002/elysian/internal/discovery"
+	"github.com/Aimang2002/elysian/internal/diskguard"
+	"github.com/Aimang2002/elysian/internal/events"
+	"github.com/Aimang2002/elysian/internal/host"
+	"github.com/Aimang2002/elysian/internal/jobs"
+	"github.com/Aimang2002/elysian/internal/logs"
+	"github.com/Aimang2002/elysian/internal/notify"
+	"github.com/Aimang2002/elysian/internal/policy"
+	"github.com/Aimang2002/elysian/internal/probe"
+	"github.com/Aimang2002/elysian/internal/procfs"
+	"github.com/Aimang2002/elysian/internal/provider/docker"
+	"github.com/Aimang2002/elysian/internal/provider/process"
+	"github.com/Aimang2002/elysian/internal/provider/process/runner"
+	"github.com/Aimang2002/elysian/internal/provider/process/runner/native"
+	"github.com/Aimang2002/elysian/internal/provider/process/runtime"
+	"github.com/Aimang2002/elysian/internal/provider/systemd"
+	"github.com/Aimang2002/elysian/internal/reconcile"
+	"github.com/Aimang2002/elysian/internal/redact"
+	"github.com/Aimang2002/elysian/internal/registry"
+	"github.com/Aimang2002/elysian/internal/stats"
+	"github.com/Aimang2002/elysian/internal/store/groupfs"
+	"github.com/Aimang2002/elysian/internal/store/specfs"
+	"github.com/Aimang2002/elysian/internal/store/sqlite"
+	"github.com/Aimang2002/elysian/internal/tlscert"
+	"github.com/Aimang2002/elysian/internal/version"
+	"github.com/Aimang2002/elysian/internal/webui"
 )
 
 // Options carries injectable dependencies (tests override them).
@@ -79,7 +79,7 @@ type Options struct {
 	// failed logins (default 5m; tests shorten it).
 	LoginLockout time.Duration
 	// DevMode enables development-only endpoints (POST /dev/simulate-boot).
-	// Only `hearth serve --dev` sets it; there is no config key for it.
+	// Only `elysian serve --dev` sets it; there is no config key for it.
 	DevMode bool
 	// Alert overrides the alerting manager's timing and dependencies
 	// (tests); Home, stores, bus, clock, units and boot facts are filled in.
@@ -160,7 +160,7 @@ type App struct {
 	ready    chan struct{}
 }
 
-// New assembles the manager for cfg. It takes the HEARTH_HOME lock, opens the
+// New assembles the manager for cfg. It takes the ELYSIAN_HOME lock, opens the
 // stores, detects the boot session (resetting intents on a new boot) and
 // loads persisted intents. It does not start any background work.
 func New(ctx context.Context, cfg config.Config, opts Options) (_ *App, err error) {
@@ -504,7 +504,7 @@ func (a *App) migrateHostRead(ctx context.Context) error {
 	return nil
 }
 
-// takeLock makes sure only one manager runs per HEARTH_HOME. The lock file is
+// takeLock makes sure only one manager runs per ELYSIAN_HOME. The lock file is
 // opened close-on-exec, so supervised processes never inherit it.
 func (a *App) takeLock() error {
 	f, err := os.OpenFile(filepath.Join(a.Config.RunDir(), "manager.lock"), os.O_RDWR|os.O_CREATE, 0o600)
@@ -514,7 +514,7 @@ func (a *App) takeLock() error {
 	if err := unix.Flock(int(f.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
 		_ = f.Close()
 		if errors.Is(err, unix.EWOULDBLOCK) {
-			return core.Errorf(core.CodeConflict, "another manager is already running with HEARTH_HOME=%s", a.Config.Home)
+			return core.Errorf(core.CodeConflict, "another manager is already running with ELYSIAN_HOME=%s", a.Config.Home)
 		}
 		return fmt.Errorf("lock manager: %w", err)
 	}

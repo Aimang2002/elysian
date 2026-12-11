@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Aimang2002/hearth/internal/core"
+	"github.com/Aimang2002/elysian/internal/core"
 )
 
 // Automatic remediation (SPEC-0007 3.6). While an alert fires and an

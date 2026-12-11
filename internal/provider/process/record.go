@@ -8,9 +8,9 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/Aimang2002/hearth/internal/core"
-	"github.com/Aimang2002/hearth/internal/fsutil"
-	"github.com/Aimang2002/hearth/internal/provider/process/runner"
+	"github.com/Aimang2002/elysian/internal/core"
+	"github.com/Aimang2002/elysian/internal/fsutil"
+	"github.com/Aimang2002/elysian/internal/provider/process/runner"
 )
 
 // stateRecord is the run state of one unit persisted in run/<name>.json.

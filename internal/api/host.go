@@ -3,8 +3,8 @@ package api
 import (
 	"net/http"
 
-	"github.com/Aimang2002/hearth/internal/core"
-	"github.com/Aimang2002/hearth/internal/host"
+	"github.com/Aimang2002/elysian/internal/core"
+	"github.com/Aimang2002/elysian/internal/host"
 )
 
 // Host resources (SPEC-0008 3.3): GET /host, /host/series, /host/top, all

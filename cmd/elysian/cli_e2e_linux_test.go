@@ -12,10 +12,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Aimang2002/hearth/internal/auth"
-	"github.com/Aimang2002/hearth/internal/client"
-	"github.com/Aimang2002/hearth/internal/core"
-	"github.com/Aimang2002/hearth/internal/store/sqlite"
+	"github.com/Aimang2002/elysian/internal/auth"
+	"github.com/Aimang2002/elysian/internal/client"
+	"github.com/Aimang2002/elysian/internal/core"
+	"github.com/Aimang2002/elysian/internal/store/sqlite"
 )
 
 // TestCLIEndToEnd drives the real binary: admin init, serve on an
@@ -25,13 +25,13 @@ func TestCLIEndToEnd(t *testing.T) {
 	if testing.Short() {
 		t.Skip("end-to-end test")
 	}
-	bin := buildHearth(t)
+	bin := buildElysian(t)
 	home := t.TempDir()
 	t.Cleanup(func() { killRecordedAll(home) })
 	noRealDocker(t, home)
-	env := append(os.Environ(), "HEARTH_HOME="+home, "HEARTH_LISTEN=127.0.0.1:0", "HEARTH_SERVER=", "HEARTH_TOKEN=", forbidDocker, forbidSystemd)
-	env = append(env, "OPS_HOME=", "OPS_LISTEN=", "OPS_SERVER=", "OPS_TOKEN=") // no fallback from the caller's environment
-	hearth := func(stdin string, args ...string) (string, error) {
+	env := append(os.Environ(), "ELYSIAN_HOME="+home, "ELYSIAN_LISTEN=127.0.0.1:0", "ELYSIAN_SERVER=", "ELYSIAN_TOKEN=", forbidDocker, forbidSystemd)
+	env = append(env, "HEARTH_HOME=", "HEARTH_LISTEN=", "HEARTH_SERVER=", "HEARTH_TOKEN=", "OPS_HOME=", "OPS_LISTEN=", "OPS_SERVER=", "OPS_TOKEN=") // no fallback from the caller's environment
+	elysian := func(stdin string, args ...string) (string, error) {
 		cmd := exec.Command(bin, args...)
 		cmd.Env = env
 		cmd.Stdin = strings.NewReader(stdin)
@@ -42,7 +42,7 @@ func TestCLIEndToEnd(t *testing.T) {
 	// SPEC-0013 B6: by default no token at all (the CLI uses the socket).
 	bare := t.TempDir()
 	cmd0 := exec.Command(bin, "admin", "init")
-	cmd0.Env = append(append([]string(nil), env...), "HEARTH_HOME="+bare)
+	cmd0.Env = append(append([]string(nil), env...), "ELYSIAN_HOME="+bare)
 	cmd0.Stdin = strings.NewReader("a long admin password\n")
 	if raw, err := cmd0.CombinedOutput(); err != nil || !strings.Contains(string(raw), "no CLI token created") {
 		t.Fatalf("admin init without a token: %v\n%s", err, raw)
@@ -54,7 +54,7 @@ func TestCLIEndToEnd(t *testing.T) {
 		t.Fatalf("admin init created tokens: %+v", toks)
 	}
 
-	out, err := hearth("a long admin password\n", "admin", "init", "--cli-token")
+	out, err := elysian("a long admin password\n", "admin", "init", "--cli-token")
 	if err != nil {
 		t.Fatalf("admin init: %v\n%s", err, out)
 	}
@@ -71,10 +71,10 @@ func TestCLIEndToEnd(t *testing.T) {
 		toks[0].ExpiresAt.Sub(time.Now()) < 89*24*time.Hour || toks[0].ExpiresAt.Sub(time.Now()) > 90*24*time.Hour {
 		t.Fatalf("cli token %+v", toks)
 	}
-	if out, err := hearth("another long password\n", "admin", "init"); err == nil {
+	if out, err := elysian("another long password\n", "admin", "init"); err == nil {
 		t.Fatalf("second init succeeded: %s", out)
 	}
-	if out, err := hearth("short\n", "admin", "passwd"); err == nil || !strings.Contains(out, "at least") {
+	if out, err := elysian("short\n", "admin", "passwd"); err == nil || !strings.Contains(out, "at least") {
 		t.Fatalf("weak passwd accepted: %s", out)
 	}
 
@@ -84,28 +84,28 @@ func TestCLIEndToEnd(t *testing.T) {
 	unitFile := filepath.Join(t.TempDir(), "svc.yaml")
 	_ = os.WriteFile(unitFile, []byte(fmt.Sprintf("apiVersion: ops/v1\nkind: Unit\nmetadata: {name: svc, group: demo}\nspec:\n  provider: process\n  enabled: false\n  process:\n    command: [/bin/sh, %s]\n    stop: {timeout: 2s}\n", fixture)), 0o644)
 
-	if out, err := hearth("", "apply", "-f", unitFile, "--reason", "e2e"); err != nil || !strings.Contains(out, "svc: created") || !strings.Contains(out, "succeeded") {
+	if out, err := elysian("", "apply", "-f", unitFile, "--reason", "e2e"); err != nil || !strings.Contains(out, "svc: created") || !strings.Contains(out, "succeeded") {
 		t.Fatalf("apply: %v\n%s", err, out)
 	}
-	waitFor(t, "unit listed", func() bool { out, _ := hearth("", "status"); return strings.Contains(out, "svc") })
+	waitFor(t, "unit listed", func() bool { out, _ := elysian("", "status"); return strings.Contains(out, "svc") })
 
 	// The CLI talks over the local socket (mode 0600) and needs no token.
-	sock := filepath.Join(home, "run", "hearth.sock")
+	sock := filepath.Join(home, "run", "elysian.sock")
 	if fi, err := os.Stat(sock); err != nil || fi.Mode()&os.ModeSocket == 0 || fi.Mode().Perm() != 0o600 {
 		t.Fatalf("socket: %v %v", fi, err)
 	}
 	if err := os.Rename(filepath.Join(home, "cli-token"), filepath.Join(home, "cli-token.away")); err != nil {
 		t.Fatal(err)
 	}
-	if out, err := hearth("", "status"); err != nil || !strings.Contains(out, "svc") {
+	if out, err := elysian("", "status"); err != nil || !strings.Contains(out, "svc") {
 		t.Fatalf("status over the socket without cli-token: %v %s", err, out)
 	}
 	// SPEC-0011: only the old OPS_HOME set still works and says once that
-	// it is deprecated; with both set, HEARTH_HOME wins.
+	// it is deprecated; with both set, ELYSIAN_HOME wins.
 	oldEnv := func(extra ...string) []string {
 		var e []string
 		for _, kv := range env {
-			if !strings.HasPrefix(kv, "HEARTH_HOME=") && !strings.HasPrefix(kv, "OPS_HOME=") {
+			if !strings.HasPrefix(kv, "ELYSIAN_HOME=") && !strings.HasPrefix(kv, "OPS_HOME=") {
 				e = append(e, kv)
 			}
 		}
@@ -115,22 +115,22 @@ func TestCLIEndToEnd(t *testing.T) {
 	cmd.Env = oldEnv("OPS_HOME=" + home)
 	raw, err := cmd.CombinedOutput()
 	if err != nil || !strings.Contains(string(raw), "svc") || strings.Count(string(raw), "deprecated environment variable") != 1 ||
-		!strings.Contains(string(raw), "old=OPS_HOME new=HEARTH_HOME") {
+		!strings.Contains(string(raw), "old=OPS_HOME new=ELYSIAN_HOME") {
 		t.Fatalf("status with only OPS_HOME: %v\n%s", err, raw)
 	}
 	cmd = exec.Command(bin, "status")
-	cmd.Env = oldEnv("HEARTH_HOME="+home, "OPS_HOME="+t.TempDir())
+	cmd.Env = oldEnv("ELYSIAN_HOME="+home, "OPS_HOME="+t.TempDir())
 	raw, err = cmd.CombinedOutput()
 	if err != nil || !strings.Contains(string(raw), "svc") || strings.Contains(string(raw), "deprecated") {
-		t.Fatalf("status with HEARTH_HOME and OPS_HOME: %v\n%s", err, raw)
+		t.Fatalf("status with ELYSIAN_HOME and OPS_HOME: %v\n%s", err, raw)
 	}
 	// A manager from before the rename listens on run/ops.sock: the CLI
-	// falls back to it when run/hearth.sock is missing.
+	// falls back to it when run/elysian.sock is missing.
 	legacySock := filepath.Join(home, "run", "ops.sock")
 	if err := os.Rename(sock, legacySock); err != nil {
 		t.Fatal(err)
 	}
-	out2, err := hearth("", "status")
+	out2, err := elysian("", "status")
 	if err := os.Rename(legacySock, sock); err != nil {
 		t.Fatal(err)
 	}
@@ -160,37 +160,37 @@ func TestCLIEndToEnd(t *testing.T) {
 	}()
 	time.Sleep(300 * time.Millisecond)
 
-	if out, err := hearth("", "start", "svc", "--reason", "e2e start"); err != nil || !strings.Contains(out, "succeeded") {
+	if out, err := elysian("", "start", "svc", "--reason", "e2e start"); err != nil || !strings.Contains(out, "succeeded") {
 		t.Fatalf("start: %v\n%s", err, out)
 	}
 	waitPhase(t, phases, "running")
-	out, _ = hearth("", "status")
+	out, _ = elysian("", "status")
 	if !strings.Contains(out, "running") {
 		t.Fatalf("status:\n%s", out)
 	}
-	waitFor(t, "log output", func() bool { out, _ := hearth("", "logs", "-n", "20", "svc"); return strings.Contains(out, "tick") })
+	waitFor(t, "log output", func() bool { out, _ := elysian("", "logs", "-n", "20", "svc"); return strings.Contains(out, "tick") })
 
 	// A read-only token cannot change anything.
-	secret, err := hearth("", "token", "create", "--name", "viewer", "--scope", "read")
+	secret, err := elysian("", "token", "create", "--name", "viewer", "--scope", "read")
 	if err != nil {
 		t.Fatalf("token create: %v %s", err, secret)
 	}
 	lines := strings.Split(strings.TrimSpace(secret), "\n")
 	ro := lines[len(lines)-1]
 	cmd = exec.Command(bin, "stop", "svc")
-	cmd.Env = append(env, "HEARTH_TOKEN="+ro)
+	cmd.Env = append(env, "ELYSIAN_TOKEN="+ro)
 	if out, err := cmd.CombinedOutput(); err == nil || !strings.Contains(string(out), "forbidden") {
 		t.Fatalf("read-only stop: %v %s", err, out)
 	}
 
-	if out, err := hearth("", "stop", "svc", "--reason", "e2e stop"); err != nil || !strings.Contains(out, "succeeded") {
+	if out, err := elysian("", "stop", "svc", "--reason", "e2e stop"); err != nil || !strings.Contains(out, "succeeded") {
 		t.Fatalf("stop: %v\n%s", err, out)
 	}
 	waitPhase(t, phases, "stopped")
-	if out, err := hearth("", "start", "@demo", "--dry-run"); err != nil || !strings.Contains(out, "dry run") {
+	if out, err := elysian("", "start", "@demo", "--dry-run"); err != nil || !strings.Contains(out, "dry run") {
 		t.Fatalf("dry-run batch: %v %s", err, out)
 	}
-	if out, err := hearth("", "delete", "svc", "--reason", "e2e cleanup"); err != nil || !strings.Contains(out, "succeeded") {
+	if out, err := elysian("", "delete", "svc", "--reason", "e2e cleanup"); err != nil || !strings.Contains(out, "succeeded") {
 		t.Fatalf("delete: %v\n%s", err, out)
 	}
 	if _, err := os.Stat(filepath.Join(home, "units.d", "svc.yaml")); !os.IsNotExist(err) {

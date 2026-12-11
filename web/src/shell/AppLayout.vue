@@ -20,7 +20,7 @@ import TopBar from './TopBar.vue'
 const { t } = useI18n()
 const units = useUnitsStore()
 const meta = useMetaStore()
-const version = computed(() => ['HEARTH', meta.versionLabel].filter(Boolean).join(' · '))
+const version = computed(() => ['ELYSIAN', meta.versionLabel].filter(Boolean).join(' · '))
 </script>
 
 <template>

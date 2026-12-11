@@ -8,11 +8,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Aimang2002/hearth/internal/core"
-	"github.com/Aimang2002/hearth/internal/probe"
-	"github.com/Aimang2002/hearth/internal/provider/docker"
-	"github.com/Aimang2002/hearth/internal/provider/process"
-	"github.com/Aimang2002/hearth/internal/provider/systemd"
+	"github.com/Aimang2002/elysian/internal/core"
+	"github.com/Aimang2002/elysian/internal/probe"
+	"github.com/Aimang2002/elysian/internal/provider/docker"
+	"github.com/Aimang2002/elysian/internal/provider/process"
+	"github.com/Aimang2002/elysian/internal/provider/systemd"
 )
 
 // notExec are the fields of the unit structure that were reviewed and are

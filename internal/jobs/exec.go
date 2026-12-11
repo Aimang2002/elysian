@@ -3,8 +3,8 @@ package jobs
 import (
 	"context"
 
-	"github.com/Aimang2002/hearth/internal/core"
-	"github.com/Aimang2002/hearth/internal/registry"
+	"github.com/Aimang2002/elysian/internal/core"
+	"github.com/Aimang2002/elysian/internal/registry"
 )
 
 // checkExec refuses an apply whose spec changes the execution fields of

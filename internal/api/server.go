@@ -22,18 +22,18 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/Aimang2002/hearth/internal/alert"
-	"github.com/Aimang2002/hearth/internal/auth"
-	"github.com/Aimang2002/hearth/internal/config"
-	"github.com/Aimang2002/hearth/internal/core"
-	"github.com/Aimang2002/hearth/internal/discovery"
-	"github.com/Aimang2002/hearth/internal/events"
-	"github.com/Aimang2002/hearth/internal/host"
-	"github.com/Aimang2002/hearth/internal/jobs"
-	"github.com/Aimang2002/hearth/internal/policy"
-	"github.com/Aimang2002/hearth/internal/redact"
-	"github.com/Aimang2002/hearth/internal/registry"
-	"github.com/Aimang2002/hearth/internal/stats"
+	"github.com/Aimang2002/elysian/internal/alert"
+	"github.com/Aimang2002/elysian/internal/auth"
+	"github.com/Aimang2002/elysian/internal/config"
+	"github.com/Aimang2002/elysian/internal/core"
+	"github.com/Aimang2002/elysian/internal/discovery"
+	"github.com/Aimang2002/elysian/internal/events"
+	"github.com/Aimang2002/elysian/internal/host"
+	"github.com/Aimang2002/elysian/internal/jobs"
+	"github.com/Aimang2002/elysian/internal/policy"
+	"github.com/Aimang2002/elysian/internal/redact"
+	"github.com/Aimang2002/elysian/internal/registry"
+	"github.com/Aimang2002/elysian/internal/stats"
 )
 
 // Prefix is the API path prefix.
@@ -71,7 +71,7 @@ type Deps struct {
 	Static http.Handler
 	// Boot simulates boots on dev instances.
 	Boot BootSimulator
-	// DevMode is set only by `hearth serve --dev`.
+	// DevMode is set only by `elysian serve --dev`.
 	DevMode bool
 	// Storage is the data disk's guard (SPEC-0013 A5; nil: always ok):
 	// at the critical level successful dry runs are not audited.
@@ -214,7 +214,7 @@ func WithPeerUID(ctx context.Context, uid int) context.Context {
 	return context.WithValue(ctx, peerKey{}, uid)
 }
 
-// LocalHandler serves the local channel ($HEARTH_HOME/run/hearth.sock): a
+// LocalHandler serves the local channel ($ELYSIAN_HOME/run/elysian.sock): a
 // connection from a process of the manager's own uid is the local admin
 // (channel local), anything else is refused. TCP requests never pass
 // through here, whatever their address or headers. Requests still go

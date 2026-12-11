@@ -1,9 +1,9 @@
 openapi: 3.1.0
 info:
-  title: Hearth API
+  title: Elysian API
   version: 1.0.0-m0
   description: |
-    Hearth manages services (supervised processes now; Docker containers and
+    Elysian manages services (supervised processes now; Docker containers and
     systemd units later) on one or more nodes. Every operation that the web UI
     offers is an API operation first; the CLI and AI agents use the same API.
 
@@ -1127,7 +1127,7 @@ paths:
       tags: [dev]
       summary: Simulate a new boot (development instances only)
       description: |
-        Refused with `unsupported` unless the manager was started with `hearth serve --dev`.
+        Refused with `unsupported` unless the manager was started with `elysian serve --dev`.
         Behaves like a reboot: stops every running unit (one stop job), starts a new boot
         session with a generated id (`simulated: true`) and submits its `boot.start` job.
         Returns the new session. Never available on a production instance.
@@ -1461,7 +1461,7 @@ paths:
       operationId: listAlertRules
       tags: [alerts]
       summary: List the alert rules
-      description: The built-in rules with the owner's overrides from `$HEARTH_HOME/alerts.d/*.yaml` applied. `problems` names rule files that were skipped.
+      description: The built-in rules with the owner's overrides from `$ELYSIAN_HOME/alerts.d/*.yaml` applied. `problems` names rule files that were skipped.
       x-ops-risk: R0
       x-ops-permission: alerts:read
       responses:
@@ -1565,7 +1565,7 @@ paths:
       operationId: getNotifyChannels
       tags: [alerts]
       summary: Notification channels
-      description: The channels from `$HEARTH_HOME/notify.yaml` (defaults when it is missing). Secrets are never returned; `secret_configured` says whether `secrets.yaml` holds the referenced one.
+      description: The channels from `$ELYSIAN_HOME/notify.yaml` (defaults when it is missing). Secrets are never returned; `secret_configured` says whether `secrets.yaml` holds the referenced one.
       x-ops-risk: R0
       x-ops-permission: alerts:read
       responses:
@@ -1978,7 +1978,7 @@ paths:
 
         - With the agent's long-lived credential (`Authorization: Bearer ops_agt_...`): a session
           of that agent; principal chain `agent → session`.
-        - As a user (typically the local socket, from `hearth mcp --agent NAME`): a delegated session
+        - As a user (typically the local socket, from `elysian mcp --agent NAME`): a delegated session
           of the named `agent`; chain `user → agent → session`, and its permissions are the
           intersection of the user's and the agent's. The principal is still the agent: it never
           gets the forbidden zone.
@@ -3131,7 +3131,7 @@ components:
         channel:
           type: string
           enum: [local]
-          description: Set for the local unix socket channel ($HEARTH_HOME/run/hearth.sock), absent otherwise.
+          description: Set for the local unix socket channel ($ELYSIAN_HOME/run/elysian.sock), absent otherwise.
         access_path_level:
           type: string
           enum: [locked, confirm, off]
@@ -3256,7 +3256,7 @@ components:
         counts: {$ref: "#/components/schemas/SyncCounts"}
         groups: {type: array, items: {$ref: "#/components/schemas/Group"}}
         boot: {$ref: "#/components/schemas/BootSession"}
-        dev_mode: {type: boolean, description: "The manager runs with `hearth serve --dev` (POST /dev/simulate-boot is available)."}
+        dev_mode: {type: boolean, description: "The manager runs with `elysian serve --dev` (POST /dev/simulate-boot is available)."}
         spec_problems: {type: array, items: {$ref: "#/components/schemas/SpecProblem"}}
     ProviderInfo:
       type: object

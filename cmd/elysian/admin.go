@@ -10,11 +10,11 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/Aimang2002/hearth/internal/auth"
-	"github.com/Aimang2002/hearth/internal/config"
-	"github.com/Aimang2002/hearth/internal/core"
-	"github.com/Aimang2002/hearth/internal/fsutil"
-	"github.com/Aimang2002/hearth/internal/store/sqlite"
+	"github.com/Aimang2002/elysian/internal/auth"
+	"github.com/Aimang2002/elysian/internal/config"
+	"github.com/Aimang2002/elysian/internal/core"
+	"github.com/Aimang2002/elysian/internal/fsutil"
+	"github.com/Aimang2002/elysian/internal/store/sqlite"
 )
 
 func loadConfig() (config.Config, error) {
@@ -43,7 +43,7 @@ func openAuth(ctx context.Context, cfg config.Config) (*auth.Service, *sqlite.St
 	return svc, st, nil
 }
 
-// CLITokenTTL is the lifetime of the fallback CLI token `hearth admin
+// CLITokenTTL is the lifetime of the fallback CLI token `elysian admin
 // init --cli-token` creates (SPEC-0013 B6).
 const CLITokenTTL = 90 * 24 * time.Hour
 
@@ -76,7 +76,7 @@ func adminCmd(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 			return err
 		}
 		if has {
-			return errors.New("already initialized: an account exists; use `hearth admin passwd` to change a password")
+			return errors.New("already initialized: an account exists; use `elysian admin passwd` to change a password")
 		}
 		pw, err := readPassword(stdin, stderr, fmt.Sprintf("Password for %s: ", *username))
 		if err != nil {

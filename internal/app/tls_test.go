@@ -23,10 +23,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Aimang2002/hearth/internal/config"
-	"github.com/Aimang2002/hearth/internal/core"
-	"github.com/Aimang2002/hearth/internal/tlscert"
-	"github.com/Aimang2002/hearth/internal/tlscert/acmetest"
+	"github.com/Aimang2002/elysian/internal/config"
+	"github.com/Aimang2002/elysian/internal/core"
+	"github.com/Aimang2002/elysian/internal/tlscert"
+	"github.com/Aimang2002/elysian/internal/tlscert/acmetest"
 )
 
 type lockedBuf struct {
@@ -54,7 +54,7 @@ func writeCert(t *testing.T, certFile, keyFile string, serial int64) *x509.Certi
 	if err != nil {
 		t.Fatal(err)
 	}
-	tmpl := &x509.Certificate{SerialNumber: big.NewInt(serial), Subject: pkix.Name{CommonName: "hearth test"},
+	tmpl := &x509.Certificate{SerialNumber: big.NewInt(serial), Subject: pkix.Name{CommonName: "elysian test"},
 		IPAddresses: []net.IP{net.ParseIP("127.0.0.1")}, NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour),
 		KeyUsage: x509.KeyUsageDigitalSignature | x509.KeyUsageCertSign, IsCA: true, BasicConstraintsValid: true,
 		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}}
@@ -187,7 +187,7 @@ func TestOwnHTTPSFromFiles(t *testing.T) {
 
 // TestOwnHTTPSFromACME is SPEC-0013 C1 with a fake CA: the panel obtains
 // its certificate through the TLS-ALPN-01 challenge answered by its own
-// listener and keeps it under HEARTH_HOME/acme (0700, files 0600).
+// listener and keeps it under ELYSIAN_HOME/acme (0700, files 0600).
 func TestOwnHTTPSFromACME(t *testing.T) {
 	home := t.TempDir()
 	var addrMu sync.Mutex

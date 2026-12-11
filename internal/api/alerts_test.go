@@ -11,8 +11,8 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/Aimang2002/hearth/internal/auth"
-	"github.com/Aimang2002/hearth/internal/core"
+	"github.com/Aimang2002/elysian/internal/auth"
+	"github.com/Aimang2002/elysian/internal/core"
 )
 
 // Fake channel secrets for the leak test; no API response may contain them.

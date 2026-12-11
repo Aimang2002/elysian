@@ -39,7 +39,7 @@ export const useUnitsStore = defineStore('units', () => {
   const specProblems = ref<SpecProblem[]>([])
   /** Groups as the server orders them (definitions, titles). */
   const serverGroups = ref<Group[]>([])
-  /** The manager runs with `hearth serve --dev`. */
+  /** The manager runs with `elysian serve --dev`. */
   const devMode = ref(false)
   const lastSync = ref<number | null>(null)
   const stream = shallowRef<EventStream | null>(null)

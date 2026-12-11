@@ -5,7 +5,7 @@ import (
 	"runtime/debug"
 	"testing"
 
-	"github.com/Aimang2002/hearth/internal/config"
+	"github.com/Aimang2002/elysian/internal/config"
 )
 
 // TestSetMemoryLimit: memory_limit_mib applies (default 256 MiB) unless

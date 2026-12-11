@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Aimang2002/hearth/internal/core"
-	"github.com/Aimang2002/hearth/internal/procfs"
-	"github.com/Aimang2002/hearth/internal/provider/process/runner"
+	"github.com/Aimang2002/elysian/internal/core"
+	"github.com/Aimang2002/elysian/internal/procfs"
+	"github.com/Aimang2002/elysian/internal/provider/process/runner"
 )
 
 func fixture(t *testing.T) string {

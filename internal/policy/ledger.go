@@ -10,7 +10,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Aimang2002/hearth/internal/core"
+	"github.com/Aimang2002/elysian/internal/core"
 )
 
 // keep is how long usage is remembered: the budget window is an hour and

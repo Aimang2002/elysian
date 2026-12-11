@@ -351,7 +351,7 @@ func (s *Server) Add(u Unit) {
 		u.ExecStart = []string{"/usr/bin/fake-service", "--name=" + u.Name}
 	}
 	if u.Environment == nil {
-		u.Environment = []string{"HEARTH_FAKE_SECRET=" + Secret}
+		u.Environment = []string{"ELYSIAN_FAKE_SECRET=" + Secret}
 	}
 	s.mu.Lock()
 	if u.ActiveState == "active" && u.MainPID == 0 {

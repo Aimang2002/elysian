@@ -15,7 +15,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Aimang2002/hearth/internal/core"
+	"github.com/Aimang2002/elysian/internal/core"
 
 	_ "modernc.org/sqlite" // database/sql driver "sqlite"
 )

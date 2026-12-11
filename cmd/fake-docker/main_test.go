@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Aimang2002/hearth/internal/provider/docker/dockertest"
+	"github.com/Aimang2002/elysian/internal/provider/docker/dockertest"
 )
 
 func TestControlCommands(t *testing.T) {

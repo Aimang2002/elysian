@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Aimang2002/hearth/internal/core"
+	"github.com/Aimang2002/elysian/internal/core"
 )
 
 type manualClock struct {
@@ -184,11 +184,11 @@ func TestSentinelStartupNoticeAndConfig(t *testing.T) {
 	}
 }
 
-// TestResolveDir: ~/.config/hearth-sentinel, or ~/.config/ops-sentinel
+// TestResolveDir: ~/.config/elysian-sentinel, or ~/.config/ops-sentinel
 // (the name before SPEC-0011) while only the old directory exists.
 func TestResolveDir(t *testing.T) {
 	base := t.TempDir()
-	newDir, oldDir := filepath.Join(base, "hearth-sentinel"), filepath.Join(base, "ops-sentinel")
+	newDir, oldDir := filepath.Join(base, "elysian-sentinel"), filepath.Join(base, "ops-sentinel")
 	if got := resolveDir(base); got != newDir {
 		t.Fatalf("neither exists: %q", got)
 	}
@@ -197,6 +197,13 @@ func TestResolveDir(t *testing.T) {
 	}
 	if got := resolveDir(base); got != oldDir {
 		t.Fatalf("only the old one: %q", got)
+	}
+	hearthDir := filepath.Join(base, "hearth-sentinel") // SPEC-0016
+	if err := os.Mkdir(hearthDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if got := resolveDir(base); got != hearthDir {
+		t.Fatalf("hearth-sentinel before ops-sentinel: %q", got)
 	}
 	if err := os.Mkdir(newDir, 0o700); err != nil {
 		t.Fatal(err)

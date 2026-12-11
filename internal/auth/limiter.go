@@ -4,8 +4,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Aimang2002/hearth/internal/bounded"
-	"github.com/Aimang2002/hearth/internal/core"
+	"github.com/Aimang2002/elysian/internal/bounded"
+	"github.com/Aimang2002/elysian/internal/core"
 )
 
 // Limiter counts failed logins per source address. After Threshold

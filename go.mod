@@ -1,4 +1,4 @@
-module github.com/Aimang2002/hearth
+module github.com/Aimang2002/elysian
 
 go 1.27.4
 

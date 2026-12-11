@@ -10,9 +10,9 @@ import (
 	"os/signal"
 	"syscall"
 
-	"github.com/Aimang2002/hearth/internal/app"
-	"github.com/Aimang2002/hearth/internal/config"
-	"github.com/Aimang2002/hearth/internal/version"
+	"github.com/Aimang2002/elysian/internal/app"
+	"github.com/Aimang2002/elysian/internal/config"
+	"github.com/Aimang2002/elysian/internal/version"
 )
 
 // serve runs the manager daemon in the foreground. WP1 has no HTTP
@@ -26,18 +26,18 @@ func serve(args []string, stderr io.Writer) int {
 	}
 	home, err := config.ResolveHome(getenv())
 	if err != nil {
-		fmt.Fprintln(stderr, "hearth serve:", err)
+		fmt.Fprintln(stderr, "elysian serve:", err)
 		return 1
 	}
 	cfg, err := config.Load(home, getenv())
 	if err != nil {
-		fmt.Fprintln(stderr, "hearth serve:", err)
+		fmt.Fprintln(stderr, "elysian serve:", err)
 		return 1
 	}
 	var level slog.Level
 	_ = level.UnmarshalText([]byte(cfg.LogLevel))
 	logger := slog.New(slog.NewTextHandler(stderr, &slog.HandlerOptions{Level: level}))
-	logger.Info("starting hearth", "version", version.Version, "home", cfg.Home, "pid", os.Getpid())
+	logger.Info("starting elysian", "version", version.Version, "home", cfg.Home, "pid", os.Getpid())
 	app.SetMemoryLimit(cfg, os.Getenv, logger)
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

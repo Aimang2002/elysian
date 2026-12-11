@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Aimang2002/hearth/internal/core"
+	"github.com/Aimang2002/elysian/internal/core"
 )
 
 // CheckRecovery implements core.RecoveryChecker: the unit is back when it

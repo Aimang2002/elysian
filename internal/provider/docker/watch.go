@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Aimang2002/hearth/internal/core"
+	"github.com/Aimang2002/elysian/internal/core"
 )
 
 // Watch implements core.Watcher. Each (re)connection subscribes to the

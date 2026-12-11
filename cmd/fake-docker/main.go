@@ -43,7 +43,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/Aimang2002/hearth/internal/provider/docker/dockertest"
+	"github.com/Aimang2002/elysian/internal/provider/docker/dockertest"
 )
 
 func main() {
@@ -254,7 +254,7 @@ func (d *daemon) run(cmd string, a []string) (string, error) {
 			return "", fmt.Errorf("container %s already exists", a[0])
 		}
 		c := dockertest.Container{Name: a[0], Image: "fake/new:1", Status: "running", RestartPolicy: "no",
-			Env: []string{"HEARTH_FAKE_SECRET=" + dockertest.Secret}, Cmd: []string{"/app/" + a[0], "--token=" + dockertest.Secret}}
+			Env: []string{"ELYSIAN_FAKE_SECRET=" + dockertest.Secret}, Cmd: []string{"/app/" + a[0], "--token=" + dockertest.Secret}}
 		for i := 1; i+1 < len(a); i += 2 {
 			switch a[i] {
 			case "--policy":

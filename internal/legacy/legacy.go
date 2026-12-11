@@ -14,7 +14,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	"github.com/Aimang2002/hearth/internal/core"
+	"github.com/Aimang2002/elysian/internal/core"
 )
 
 // Service is the old format.
@@ -121,7 +121,7 @@ func Convert(file string, data []byte, protected bool) (Result, error) {
 		res.Notes = append(res.Notes, fmt.Sprintf("name %q became %q", svc.Name, name))
 	}
 	if svc.LogFile != "" {
-		res.Notes = append(res.Notes, fmt.Sprintf("log_file %q dropped: output now goes to $HEARTH_HOME/logs/%s.log with rotation", svc.LogFile, name))
+		res.Notes = append(res.Notes, fmt.Sprintf("log_file %q dropped: output now goes to $ELYSIAN_HOME/logs/%s.log with rotation", svc.LogFile, name))
 	}
 	if svc.AdoptExisting || svc.ProcessMatch != "" {
 		res.Notes = append(res.Notes, "adopt_existing/process_match dropped: taking over a process started by the old manager is not supported in M0 (migration step 5)")
@@ -169,7 +169,7 @@ func convertHealth(h map[string]any) (*core.HealthSpec, string) {
 // Render produces the YAML file content with a header comment.
 func Render(r Result) ([]byte, error) {
 	var buf bytes.Buffer
-	fmt.Fprintf(&buf, "# Imported from %s by `hearth import-legacy`.\n", filepath.Base(r.Source))
+	fmt.Fprintf(&buf, "# Imported from %s by `elysian import-legacy`.\n", filepath.Base(r.Source))
 	notes := append([]string(nil), r.Notes...)
 	sort.Strings(notes)
 	for _, n := range notes {

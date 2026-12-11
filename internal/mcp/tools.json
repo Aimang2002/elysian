@@ -1170,7 +1170,7 @@
     },
     {
       "name": "get_notify_channels",
-      "description": "Notification channels\n\nThe channels from `$HEARTH_HOME/notify.yaml` (defaults when it is missing). Secrets are never returned; `secret_configured` says whether `secrets.yaml` holds the referenced one.\n\nRisk R0, permission alerts:read.",
+      "description": "Notification channels\n\nThe channels from `$ELYSIAN_HOME/notify.yaml` (defaults when it is missing). Secrets are never returned; `secret_configured` says whether `secrets.yaml` holds the referenced one.\n\nRisk R0, permission alerts:read.",
       "method": "GET",
       "path": "/notify/channels",
       "permission": "alerts:read",
@@ -1442,7 +1442,7 @@
     },
     {
       "name": "list_alert_rules",
-      "description": "List the alert rules\n\nThe built-in rules with the owner's overrides from `$HEARTH_HOME/alerts.d/*.yaml` applied. `problems` names rule files that were skipped.\n\nRisk R0, permission alerts:read.",
+      "description": "List the alert rules\n\nThe built-in rules with the owner's overrides from `$ELYSIAN_HOME/alerts.d/*.yaml` applied. `problems` names rule files that were skipped.\n\nRisk R0, permission alerts:read.",
       "method": "GET",
       "path": "/alert-rules",
       "permission": "alerts:read",
@@ -2601,7 +2601,7 @@
     },
     {
       "operation": "POST /agents/session",
-      "why": "sessions: hearth mcp opens and renews its own"
+      "why": "sessions: elysian mcp opens and renews its own"
     },
     {
       "operation": "GET /agents/{name}",
@@ -2633,19 +2633,19 @@
     },
     {
       "operation": "POST /auth/login",
-      "why": "authentication: handled by hearth mcp itself"
+      "why": "authentication: handled by elysian mcp itself"
     },
     {
       "operation": "POST /auth/logout",
-      "why": "authentication: handled by hearth mcp itself"
+      "why": "authentication: handled by elysian mcp itself"
     },
     {
       "operation": "GET /auth/me",
-      "why": "authentication: handled by hearth mcp itself"
+      "why": "authentication: handled by elysian mcp itself"
     },
     {
       "operation": "POST /auth/password",
-      "why": "authentication: handled by hearth mcp itself"
+      "why": "authentication: handled by elysian mcp itself"
     },
     {
       "operation": "POST /automation/resume",

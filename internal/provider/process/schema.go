@@ -1,6 +1,6 @@
 package process
 
-import "github.com/Aimang2002/hearth/internal/core"
+import "github.com/Aimang2002/elysian/internal/core"
 
 // schema describes the "process" section for the create/edit form, with
 // the x-ops-* UI annotations documented in docs/guides/development.md.

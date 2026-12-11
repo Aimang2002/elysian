@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Aimang2002/hearth/internal/bounded"
-	"github.com/Aimang2002/hearth/internal/core"
+	"github.com/Aimang2002/elysian/internal/bounded"
+	"github.com/Aimang2002/elysian/internal/core"
 )
 
 type fixedClock struct{ now time.Time }

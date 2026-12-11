@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Aimang2002/hearth/internal/core"
+	"github.com/Aimang2002/elysian/internal/core"
 )
 
 // TestDefinitionSecrets is SPEC-0013 B1: a read-only token, an AI agent

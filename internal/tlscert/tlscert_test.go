@@ -22,8 +22,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Aimang2002/hearth/internal/tlscert"
-	"github.com/Aimang2002/hearth/internal/tlscert/acmetest"
+	"github.com/Aimang2002/elysian/internal/tlscert"
+	"github.com/Aimang2002/elysian/internal/tlscert/acmetest"
 )
 
 // syncBuf is a log sink safe for concurrent writes.

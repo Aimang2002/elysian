@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Aimang2002/hearth/internal/core"
+	"github.com/Aimang2002/elysian/internal/core"
 )
 
 // TestNotifyIsHumanOnly is SPEC-0013 B2.1-2.2: where notifications go

@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Aimang2002/hearth/internal/core"
+	"github.com/Aimang2002/elysian/internal/core"
 )
 
 func raw(process map[string]any) core.RawSpec {
@@ -134,19 +134,23 @@ func TestEnvFileAndResolve(t *testing.T) {
 }
 
 // TestBaseEnvDropsManagerVariables: supervised processes get neither the
-// manager's HEARTH_* variables nor the pre-rename OPS_* ones (SPEC-0011).
+// manager's ELYSIAN_* variables nor the pre-rename OPS_* ones (SPEC-0011).
 func TestBaseEnvDropsManagerVariables(t *testing.T) {
-	t.Setenv("HEARTH_HOME", "/h")
+	t.Setenv("ELYSIAN_HOME", "/h")
 	t.Setenv("OPS_TOKEN", "t")
-	t.Setenv("HEARTHSTONE", "kept")
+	t.Setenv("HEARTH_TOKEN", "t")
+	t.Setenv("ELYSIANSTONE", "kept")
 	env := baseEnv()
-	if _, ok := env["HEARTH_HOME"]; ok {
-		t.Fatal("HEARTH_HOME passed to the child")
+	if _, ok := env["ELYSIAN_HOME"]; ok {
+		t.Fatal("ELYSIAN_HOME passed to the child")
+	}
+	if _, ok := env["HEARTH_TOKEN"]; ok {
+		t.Fatal("HEARTH_TOKEN passed to the child")
 	}
 	if _, ok := env["OPS_TOKEN"]; ok {
 		t.Fatal("OPS_TOKEN passed to the child")
 	}
-	if env["HEARTHSTONE"] != "kept" {
+	if env["ELYSIANSTONE"] != "kept" {
 		t.Fatal("unrelated variable dropped")
 	}
 }

@@ -10,12 +10,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Aimang2002/hearth/internal/core"
+	"github.com/Aimang2002/elysian/internal/core"
 )
 
 // TestRuntimePermissionsTightened (SPEC-0013 B7): a runtime directory at
 // 0755 with a database at 0644 is tightened on start (0700, 0600) and the
-// change is logged; directories that are not Hearth's (frp/) and files
+// change is logged; directories that are not Elysian's (frp/) and files
 // reached through symbolic links are left alone; the socket stays usable.
 func TestRuntimePermissionsTightened(t *testing.T) {
 	home := t.TempDir()

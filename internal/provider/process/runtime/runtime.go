@@ -10,7 +10,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/Aimang2002/hearth/internal/core"
+	"github.com/Aimang2002/elysian/internal/core"
 )
 
 // Context is the command being prepared. Runtimes modify it in place.

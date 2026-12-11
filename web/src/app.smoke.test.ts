@@ -715,7 +715,7 @@ async function fakeFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
   requests.push({ method, url, body: typeof init?.body === 'string' ? init.body : undefined })
   const path = url.replace(/^https?:\/\/[^/]+/, '').split('?')[0]
   if (paged) {
-    const r = paged(path ?? '', new URL(url, 'http://hearth.local').searchParams, method)
+    const r = paged(path ?? '', new URL(url, 'http://elysian.local').searchParams, method)
     if (r) return r
   }
   if (path === '/api/v1/auth/me')
@@ -1279,7 +1279,7 @@ describe('app shell', () => {
   })
 
   it('draws the shell: logo with the node line, clock, live pill, theme toggle and account', async () => {
-    expect(root.querySelector('[data-topbar] .word')!.textContent).toBe('HEARTH')
+    expect(root.querySelector('[data-topbar] .word')!.textContent).toBe('ELYSIAN')
     expect(root.querySelector('[data-node-line]')!.textContent).toBe('SHINE · NODE 01')
     expect(root.querySelector('[data-clock]')!.textContent).toMatch(/^\d\d:\d\d:\d\d$/)
     expect(root.querySelector('[data-live-pill]')!.textContent).toContain('实时')
@@ -1312,7 +1312,7 @@ describe('app shell', () => {
     ])
     // The overview badge counts what needs attention; the version sits in the bottom-right corner.
     expect(root.querySelector('[data-nav="overview"] [data-nav-badge]')!.textContent).toBe('1')
-    expect(root.querySelector('[data-version]')!.textContent).toBe('HEARTH · v0.4')
+    expect(root.querySelector('[data-version]')!.textContent).toBe('ELYSIAN · v0.4')
     expect(nav[0]!.getAttribute('aria-current')).toBe('page')
   })
 
@@ -1842,7 +1842,7 @@ describe('app shell', () => {
     const panel = root.querySelector('[data-docker-panel]')!
     expect(panel.querySelector('[data-attr="image"]')!.textContent).toBe('nginx:alpine')
     expect(panel.querySelector('[data-attr="ports"]')!.textContent).toBe('0.0.0.0:8080→80/tcp')
-    expect(panel.textContent).not.toContain('HEARTH_FAKE_SECRET')
+    expect(panel.textContent).not.toContain('ELYSIAN_FAKE_SECRET')
     expect(root.querySelector('[data-capability-notes]')!.textContent).toContain('日志驱动 none 不支持读取')
     expect(root.querySelector('[data-unregister-note]')!.textContent).toContain('不会停止或删除容器')
     const banner = root.querySelector('[data-boot-mismatch]')!
@@ -2186,7 +2186,7 @@ describe('app shell', () => {
     expect(light.getAttribute('data-paused')).toBe('false')
   })
 
-  it('creates an AI agent in the settings and shows its credential once with the hearth mcp configuration', async () => {
+  it('creates an AI agent in the settings and shows its credential once with the elysian mcp configuration', async () => {
     const { router } = await import('@/router')
     await router.push('/settings')
     await settle()
@@ -2207,16 +2207,16 @@ describe('app shell', () => {
     await settle()
     const box = document.querySelector('[data-agent-secret]')!
     expect(box.textContent).toContain('ops_agt_FAKE')
-    expect(box.querySelector('[data-snippet-remote]')!.textContent).toContain('hearth mcp --url')
+    expect(box.querySelector('[data-snippet-remote]')!.textContent).toContain('elysian mcp --url')
     expect(box.querySelector('[data-snippet-desktop]')!.textContent).toContain('"mcpServers"')
     expect(box.querySelector('[data-snippet-desktop]')!.textContent).not.toContain('~')
     expect(box.querySelector('[data-snippet-desktop]')!.textContent).toContain(
-      '/Users/<you>/.config/hearth/agent',
+      '/Users/<you>/.config/elysian/agent',
     )
     expect(box.querySelector('[data-snippet-remote]')!.textContent).toContain(
       '--url https://ops.example.test ',
     )
-    expect(box.querySelector('[data-snippet-local]')!.textContent).toBe('hearth mcp --agent claude-desktop')
+    expect(box.querySelector('[data-snippet-local]')!.textContent).toBe('elysian mcp --agent claude-desktop')
     const post = requests.find((r) => r.method === 'POST' && r.url.endsWith('/agents'))!
     expect(JSON.parse(post.body!)).toMatchObject({
       name: 'claude-desktop',
@@ -3055,7 +3055,7 @@ describe('paging (SPEC-0010)', () => {
   /** The query of the last GET of an API path. */
   const lastGet = (api: string) => {
     const r = [...requests].reverse().find((x) => x.method === 'GET' && x.url.split('?')[0]!.endsWith(api))
-    return new URL(r!.url, 'http://hearth.local').searchParams
+    return new URL(r!.url, 'http://elysian.local').searchParams
   }
   async function click(sel: string): Promise<void> {
     root.querySelector<HTMLButtonElement>(sel)!.click()

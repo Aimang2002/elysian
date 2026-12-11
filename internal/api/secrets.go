@@ -6,8 +6,8 @@ import (
 	"net/http"
 	"slices"
 
-	"github.com/Aimang2002/hearth/internal/core"
-	"github.com/Aimang2002/hearth/internal/redact"
+	"github.com/Aimang2002/elysian/internal/core"
+	"github.com/Aimang2002/elysian/internal/redact"
 )
 
 // Secrets of service definitions (SPEC-0013 B1). The values of `env`

@@ -1,0 +1,21 @@
+# Elysian external sentinel (SPEC-0006 3.8): a systemd *user* service on
+# the VPS, not on the server it watches. Install (see docs/guides/deployment.md):
+#   install -m 755 elysian ~/.local/bin/elysian
+#   mkdir -p ~/.config/elysian-sentinel ~/.config/systemd/user
+#   cp config.yaml.example ~/.config/elysian-sentinel/config.yaml
+#   install -m 600 /dev/null ~/.config/elysian-sentinel/secrets.yaml   # then fill it in
+#   cp elysian-sentinel.service ~/.config/systemd/user/
+#   systemctl --user daemon-reload && systemctl --user enable --now elysian-sentinel
+#   loginctl enable-linger "$USER"   # keep it running without a login session
+[Unit]
+Description=Elysian sentinel (notifies when the panel is unreachable)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=%h/.local/bin/elysian sentinel --config %h/.config/elysian-sentinel/config.yaml --secrets %h/.config/elysian-sentinel/secrets.yaml
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=default.target

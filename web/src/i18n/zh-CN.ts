@@ -1,6 +1,6 @@
 // Simplified Chinese (default). Keys are grouped by area.
 export default {
-  app: { name: 'Hearth' },
+  app: { name: 'Elysian' },
   nav: {
     label: '主导航',
     more: '更多',
@@ -63,7 +63,7 @@ export default {
   },
   theme: { toDay: '切换到白天', toNight: '切换到夜间' },
   auth: {
-    title: '登录 Hearth',
+    title: '登录 Elysian',
     signIn: '登录控制台',
     username: '用户名',
     password: '密码',
@@ -194,7 +194,7 @@ export default {
     },
     boardActions: '整组操作',
     noUnits: '还没有登记任何服务。',
-    noUnitsHint: '用 hearth apply -f 登记一个服务后，它会出现在这里。',
+    noUnitsHint: '用 elysian apply -f 登记一个服务后，它会出现在这里。',
     bootStarted: '开机于 {time}',
     bootUptime: '已运行 {duration}',
     specProblems: '{count} 个配置文件无法加载，原有服务不受影响',
@@ -533,7 +533,7 @@ export default {
     snippetRemote: '远程（AI 客户端所在的电脑上）：命令和参数',
     snippetDesktop: '远程：MCP 客户端配置（Claude、Cursor、Gemini CLI 等通用的 mcpServers 写法）',
     desktopHint:
-      '任何支持 MCP（stdio）的客户端都能用；不同客户端的配置位置见文档里的 AI 接入指南。很多客户端不展开 ~：把 {file} 换成凭证文件的绝对路径，command 换成 hearth 的实际位置。',
+      '任何支持 MCP（stdio）的客户端都能用；不同客户端的配置位置见文档里的 AI 接入指南。很多客户端不展开 ~：把 {file} 换成凭证文件的绝对路径，command 换成 elysian 的实际位置。',
     snippetLocal: '服务器本机：以你的身份委托给这个代理（不需要上面的凭证）',
   },
   // The audit page (SPEC-0007 3.7).
@@ -610,7 +610,7 @@ export default {
     target: {
       provider: '来源 {name}',
       boot: '开机 {id}',
-      manager: 'Hearth 管理器',
+      manager: 'Elysian 管理器',
       disk: '磁盘 {path}',
       dataDisk: '数据目录 {path}',
       memory: '内存',

@@ -8,7 +8,7 @@ import (
 
 func TestRunCommands(t *testing.T) {
 	var out, errOut bytes.Buffer
-	if code := run([]string{"version"}, nil, &out, &errOut); code != 0 || !strings.HasPrefix(out.String(), "hearth ") {
+	if code := run([]string{"version"}, nil, &out, &errOut); code != 0 || !strings.HasPrefix(out.String(), "elysian ") {
 		t.Fatalf("version: %d %q", code, out.String())
 	}
 	if code := run(nil, nil, &out, &errOut); code != 2 {

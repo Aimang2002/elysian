@@ -1,6 +1,6 @@
-// Package config loads the manager configuration: $HEARTH_HOME/config.yaml
-// overlaid with OPS_* environment variables. The runtime directory is
-// HEARTH_HOME; every path the manager uses is derived from it.
+// Package config loads the manager configuration: $ELYSIAN_HOME/config.yaml
+// overlaid with ELYSIAN_* environment variables. The runtime directory is
+// ELYSIAN_HOME; every path the manager uses is derived from it.
 package config
 
 import (
@@ -21,10 +21,10 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	"github.com/Aimang2002/hearth/internal/core"
+	"github.com/Aimang2002/elysian/internal/core"
 )
 
-// FileName is the config file inside HEARTH_HOME.
+// FileName is the config file inside ELYSIAN_HOME.
 const FileName = "config.yaml"
 
 // DefaultListen is the default HTTP listen address (development port; the
@@ -34,7 +34,7 @@ const DefaultListen = "127.0.0.1:7790"
 
 // Config is the manager configuration.
 type Config struct {
-	// Home is the runtime directory (HEARTH_HOME). Not read from the file.
+	// Home is the runtime directory (ELYSIAN_HOME). Not read from the file.
 	Home string `yaml:"-"`
 	// Node is this machine's node name in unit ids.
 	Node string `yaml:"node"`
@@ -198,7 +198,7 @@ const LetsEncryptURL = "https://acme-v02.api.letsencrypt.org/directory"
 // Enabled reports whether the panel serves HTTPS itself.
 func (t TLSConfig) Enabled() bool { return t.CertFile != "" || t.KeyFile != "" || t.ACME != nil }
 
-// ACMEDir is HEARTH_HOME/acme: the ACME account key and the obtained
+// ACMEDir is ELYSIAN_HOME/acme: the ACME account key and the obtained
 // certificate (directory 0700, files 0600).
 func (c Config) ACMEDir() string { return filepath.Join(c.Home, "acme") }
 
@@ -433,17 +433,16 @@ func Default(home string) Config {
 type Getenv func(string) string
 
 // EnvPrefix is the prefix of the manager's environment variables
-// (HEARTH_HOME, HEARTH_LISTEN, ...). LegacyEnvPrefix is the prefix they had
-// before the project was renamed (SPEC-0011); the old names still work
-// until the next major version.
-const (
-	EnvPrefix       = "HEARTH_"
-	LegacyEnvPrefix = "OPS_"
-)
+// (ELYSIAN_HOME, ELYSIAN_LISTEN, ...). LegacyEnvPrefixes are the prefixes they
+// had before the project was renamed, newest first: HEARTH_ (SPEC-0016) and
+// OPS_ (SPEC-0011). The old names still work until the next major version.
+const EnvPrefix = "ELYSIAN_"
 
-// CompatEnv wraps getenv for the rename of SPEC-0011: a lookup of a
-// HEARTH_* name that is unset (or empty) falls back to the same name with
-// the old OPS_ prefix. HEARTH_* wins when both are set. The first time an
+var LegacyEnvPrefixes = []string{"HEARTH_", "OPS_"}
+
+// CompatEnv wraps getenv for the renames (SPEC-0011, SPEC-0016): a lookup of
+// an ELYSIAN_* name that is unset (or empty) falls back to the same name with
+// an old prefix, HEARTH_ before OPS_. The newest name that is set wins. The first time an
 // old name is used, deprecated is called with the old and the new name
 // (once per name; nil to stay silent). Other names pass through unchanged.
 // The returned function is safe for concurrent use.
@@ -455,8 +454,13 @@ func CompatEnv(getenv Getenv, deprecated func(old, new string)) Getenv {
 		if v != "" || !strings.HasPrefix(name, EnvPrefix) {
 			return v
 		}
-		old := LegacyEnvPrefix + strings.TrimPrefix(name, EnvPrefix)
-		v = getenv(old)
+		var old string
+		for _, p := range LegacyEnvPrefixes {
+			old = p + strings.TrimPrefix(name, EnvPrefix)
+			if v = getenv(old); v != "" {
+				break
+			}
+		}
 		if v == "" || deprecated == nil {
 			return v
 		}
@@ -471,20 +475,20 @@ func CompatEnv(getenv Getenv, deprecated func(old, new string)) Getenv {
 	}
 }
 
-// ResolveHome returns HEARTH_HOME, falling back to the directory that contains
+// ResolveHome returns ELYSIAN_HOME, falling back to the directory that contains
 // the running executable (the production layout keeps the binary inside
 // its runtime directory).
 func ResolveHome(getenv Getenv) (string, error) {
-	if h := getenv("HEARTH_HOME"); h != "" {
+	if h := getenv("ELYSIAN_HOME"); h != "" {
 		return filepath.Abs(h)
 	}
 	exe, err := os.Executable()
 	if err != nil {
-		return "", fmt.Errorf("resolve HEARTH_HOME: %w", err)
+		return "", fmt.Errorf("resolve ELYSIAN_HOME: %w", err)
 	}
 	exe, err = filepath.EvalSymlinks(exe)
 	if err != nil {
-		return "", fmt.Errorf("resolve HEARTH_HOME: %w", err)
+		return "", fmt.Errorf("resolve ELYSIAN_HOME: %w", err)
 	}
 	return filepath.Dir(exe), nil
 }
@@ -505,18 +509,18 @@ func Load(home string, getenv Getenv) (Config, error) {
 	default:
 		return Config{}, fmt.Errorf("read config: %w", err)
 	}
-	if v := getenv("HEARTH_NODE"); v != "" {
+	if v := getenv("ELYSIAN_NODE"); v != "" {
 		cfg.Node = v
 	}
-	if v := getenv("HEARTH_LISTEN"); v != "" {
+	if v := getenv("ELYSIAN_LISTEN"); v != "" {
 		cfg.Listen = v
 	}
-	if v := getenv("HEARTH_LOG_LEVEL"); v != "" {
+	if v := getenv("ELYSIAN_LOG_LEVEL"); v != "" {
 		cfg.LogLevel = v
 	}
-	if v := getenv("HEARTH_RECONCILE_INTERVAL"); v != "" {
+	if v := getenv("ELYSIAN_RECONCILE_INTERVAL"); v != "" {
 		if err := cfg.Reconcile.Interval.UnmarshalText([]byte(v)); err != nil {
-			return Config{}, fmt.Errorf("HEARTH_RECONCILE_INTERVAL: %w", err)
+			return Config{}, fmt.Errorf("ELYSIAN_RECONCILE_INTERVAL: %w", err)
 		}
 	}
 	return cfg, cfg.Validate()
@@ -526,7 +530,7 @@ func Load(home string, getenv Getenv) (Config, error) {
 func (c Config) Validate() error {
 	v := &core.ValidationError{}
 	if c.Home == "" || !filepath.IsAbs(c.Home) {
-		v.Add("home", "HEARTH_HOME must be an absolute path")
+		v.Add("home", "ELYSIAN_HOME must be an absolute path")
 	}
 	if _, err := core.NewUnitID(c.Node, "x", "x"); err != nil {
 		v.Add("node", "invalid node name %q", c.Node)
@@ -750,29 +754,34 @@ func validDirectoryURL(s string) bool {
 	return false
 }
 
-// CLITokenPath is HEARTH_HOME/cli-token: the local CLI's API token (0600).
+// CLITokenPath is ELYSIAN_HOME/cli-token: the local CLI's API token (0600).
 func (c Config) CLITokenPath() string { return filepath.Join(c.Home, "cli-token") }
 
-// HTTPAddrPath is HEARTH_HOME/run/http.addr: the address the running manager
-// listens on, written by hearth serve for local CLI clients.
+// HTTPAddrPath is ELYSIAN_HOME/run/http.addr: the address the running manager
+// listens on, written by elysian serve for local CLI clients.
 func (c Config) HTTPAddrPath() string { return filepath.Join(c.RunDir(), "http.addr") }
 
-// SocketPath is HEARTH_HOME/run/hearth.sock: the local channel (mode 0600),
+// SocketPath is ELYSIAN_HOME/run/elysian.sock: the local channel (mode 0600),
 // where processes of the manager's own user are the local admin
 // (SPEC-0005 3.3).
-func (c Config) SocketPath() string { return filepath.Join(c.RunDir(), "hearth.sock") }
+func (c Config) SocketPath() string { return filepath.Join(c.RunDir(), "elysian.sock") }
 
-// LegacySocketPath is HEARTH_HOME/run/ops.sock, the name of the local
-// channel before the rename (SPEC-0011). The manager no longer listens
+// HearthSocketPath is ELYSIAN_HOME/run/hearth.sock, the name of the local
+// channel before the rename to Elysian (SPEC-0016); clients still try it,
+// like LegacySocketPath.
+func (c Config) HearthSocketPath() string { return filepath.Join(c.RunDir(), "hearth.sock") }
+
+// LegacySocketPath is ELYSIAN_HOME/run/ops.sock, the name of the local
+// channel before the rename to Hearth (SPEC-0011). The manager no longer listens
 // there; clients still try it so that a manager from before the rename
 // can be reached during the migration.
 func (c Config) LegacySocketPath() string { return filepath.Join(c.RunDir(), "ops.sock") }
 
 // ClientSocket returns the local channel a client should dial: SocketPath
-// when a socket exists there, else LegacySocketPath when a socket exists
-// there, else "".
+// when a socket exists there, else HearthSocketPath, else LegacySocketPath
+// (the first that is a socket), else "".
 func (c Config) ClientSocket() string {
-	for _, p := range []string{c.SocketPath(), c.LegacySocketPath()} {
+	for _, p := range []string{c.SocketPath(), c.HearthSocketPath(), c.LegacySocketPath()} {
 		if fi, err := os.Stat(p); err == nil && fi.Mode()&os.ModeSocket != 0 {
 			return p
 		}
@@ -786,20 +795,20 @@ func (c Config) ProviderEnabled(kind string) bool {
 	return !ok || p.Enabled == nil || *p.Enabled
 }
 
-// UnitsDir is HEARTH_HOME/units.d.
+// UnitsDir is ELYSIAN_HOME/units.d.
 func (c Config) UnitsDir() string { return filepath.Join(c.Home, "units.d") }
 
-// GroupsDir is HEARTH_HOME/groups.d.
+// GroupsDir is ELYSIAN_HOME/groups.d.
 func (c Config) GroupsDir() string { return filepath.Join(c.Home, "groups.d") }
 
-// DatabasePath is HEARTH_HOME/data/ops.db.
+// DatabasePath is ELYSIAN_HOME/data/ops.db.
 func (c Config) DatabasePath() string { return filepath.Join(c.Home, "data", "ops.db") }
 
-// LogsDir is HEARTH_HOME/logs.
+// LogsDir is ELYSIAN_HOME/logs.
 func (c Config) LogsDir() string { return filepath.Join(c.Home, "logs") }
 
-// RunDir is HEARTH_HOME/run (process run state, the manager lock).
+// RunDir is ELYSIAN_HOME/run (process run state, the manager lock).
 func (c Config) RunDir() string { return filepath.Join(c.Home, "run") }
 
-// SecretsPath is HEARTH_HOME/secrets.yaml.
+// SecretsPath is ELYSIAN_HOME/secrets.yaml.
 func (c Config) SecretsPath() string { return filepath.Join(c.Home, "secrets.yaml") }

@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Aimang2002/hearth/internal/procfs"
+	"github.com/Aimang2002/elysian/internal/procfs"
 )
 
 // TestManagerKilledHardKeepsServiceAndReadopts is the end-to-end check of
@@ -23,7 +23,7 @@ func TestManagerKilledHardKeepsServiceAndReadopts(t *testing.T) {
 	if testing.Short() {
 		t.Skip("end-to-end test")
 	}
-	bin := buildHearth(t)
+	bin := buildElysian(t)
 	home := t.TempDir()
 	noRealDocker(t, home)
 	fixture, err := filepath.Abs("../../testdata/fixtures/service.sh")
@@ -76,9 +76,9 @@ spec:
 		t.Fatalf("service should not be a child of the new manager: %+v %v", st, err)
 	}
 
-	// A second manager on the same HEARTH_HOME is refused.
+	// A second manager on the same ELYSIAN_HOME is refused.
 	second := exec.Command(bin, "serve")
-	second.Env = append(os.Environ(), "HEARTH_HOME="+home, "HEARTH_LISTEN=127.0.0.1:0", forbidDocker, forbidSystemd, forbidNvidia)
+	second.Env = append(os.Environ(), "ELYSIAN_HOME="+home, "ELYSIAN_LISTEN=127.0.0.1:0", forbidDocker, forbidSystemd, forbidNvidia)
 	out, err := second.CombinedOutput()
 	if err == nil || !strings.Contains(string(out), "another manager is already running") {
 		t.Fatalf("second manager: %v\n%s", err, out)
@@ -168,7 +168,7 @@ func startManager(t *testing.T, bin, home, name string) *manager {
 	}
 	defer f.Close()
 	cmd := exec.Command(bin, "serve")
-	cmd.Env = append(os.Environ(), "HEARTH_HOME="+home, "HEARTH_LOG_LEVEL=debug", "HEARTH_LISTEN=127.0.0.1:0", forbidDocker, forbidSystemd, forbidNvidia)
+	cmd.Env = append(os.Environ(), "ELYSIAN_HOME="+home, "ELYSIAN_LOG_LEVEL=debug", "ELYSIAN_LISTEN=127.0.0.1:0", forbidDocker, forbidSystemd, forbidNvidia)
 	cmd.Stdout, cmd.Stderr = f, f
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if err := cmd.Start(); err != nil {
@@ -184,18 +184,18 @@ func startManager(t *testing.T, bin, home, name string) *manager {
 	return m
 }
 
-func buildHearth(t *testing.T) string {
+func buildElysian(t *testing.T) string {
 	t.Helper()
 	goBin, err := exec.LookPath("go")
 	if err != nil {
 		goBin = filepath.Join(runtime.GOROOT(), "bin", "go")
 	}
-	bin := filepath.Join(t.TempDir(), "hearth")
+	bin := filepath.Join(t.TempDir(), "elysian")
 	cmd := exec.Command(goBin, "build", "-o", bin, ".")
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
-		t.Fatalf("build hearth: %v\n%s", err, stderr.String())
+		t.Fatalf("build elysian: %v\n%s", err, stderr.String())
 	}
 	return bin
 }
@@ -203,11 +203,11 @@ func buildHearth(t *testing.T) string {
 // forbidDocker and forbidSystemd make the binary panic if it dials the
 // real Docker socket or a real systemd bus.
 const (
-	forbidDocker  = "HEARTH_TEST_FORBID_DEFAULT_DOCKER=1"
-	forbidSystemd = "HEARTH_TEST_FORBID_DEFAULT_SYSTEMD=1"
+	forbidDocker  = "ELYSIAN_TEST_FORBID_DEFAULT_DOCKER=1"
+	forbidSystemd = "ELYSIAN_TEST_FORBID_DEFAULT_SYSTEMD=1"
 	// forbidNvidia makes it panic if it would run the nvidia-smi on the
 	// PATH (SPEC-0008 3.6).
-	forbidNvidia = "HEARTH_TEST_FORBID_DEFAULT_NVIDIA_SMI=1"
+	forbidNvidia = "ELYSIAN_TEST_FORBID_DEFAULT_NVIDIA_SMI=1"
 )
 
 // noRealDocker points the docker provider of a test manager at a socket

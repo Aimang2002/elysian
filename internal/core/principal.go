@@ -82,7 +82,7 @@ func (p Principal) ChainList() []string {
 	return []string{p.String()}
 }
 
-// ChannelLocal marks requests that came in over $HEARTH_HOME/run/hearth.sock
+// ChannelLocal marks requests that came in over $ELYSIAN_HOME/run/elysian.sock
 // from a process of the manager's own user.
 const ChannelLocal = "local"
 

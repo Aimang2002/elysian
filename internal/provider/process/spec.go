@@ -9,8 +9,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/Aimang2002/hearth/internal/core"
-	"github.com/Aimang2002/hearth/internal/procfs"
+	"github.com/Aimang2002/elysian/internal/core"
+	"github.com/Aimang2002/elysian/internal/procfs"
 )
 
 // Type is the process type.

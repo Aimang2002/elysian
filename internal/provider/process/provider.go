@@ -16,10 +16,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Aimang2002/hearth/internal/core"
-	"github.com/Aimang2002/hearth/internal/procfs"
-	"github.com/Aimang2002/hearth/internal/provider/process/runner"
-	"github.com/Aimang2002/hearth/internal/provider/process/runtime"
+	"github.com/Aimang2002/elysian/internal/core"
+	"github.com/Aimang2002/elysian/internal/procfs"
+	"github.com/Aimang2002/elysian/internal/provider/process/runner"
+	"github.com/Aimang2002/elysian/internal/provider/process/runtime"
 )
 
 // Kind is the provider name.

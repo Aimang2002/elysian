@@ -7,9 +7,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Aimang2002/hearth/internal/core"
-	"github.com/Aimang2002/hearth/internal/events"
-	"github.com/Aimang2002/hearth/internal/stats"
+	"github.com/Aimang2002/elysian/internal/core"
+	"github.com/Aimang2002/elysian/internal/events"
+	"github.com/Aimang2002/elysian/internal/stats"
 )
 
 // Defaults of Options.

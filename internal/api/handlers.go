@@ -9,12 +9,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Aimang2002/hearth/internal/auth"
-	"github.com/Aimang2002/hearth/internal/core"
-	"github.com/Aimang2002/hearth/internal/jobs"
-	"github.com/Aimang2002/hearth/internal/registry"
-	"github.com/Aimang2002/hearth/internal/stats"
-	"github.com/Aimang2002/hearth/internal/store/specfs"
+	"github.com/Aimang2002/elysian/internal/auth"
+	"github.com/Aimang2002/elysian/internal/core"
+	"github.com/Aimang2002/elysian/internal/jobs"
+	"github.com/Aimang2002/elysian/internal/registry"
+	"github.com/Aimang2002/elysian/internal/stats"
+	"github.com/Aimang2002/elysian/internal/store/specfs"
 )
 
 func (s *Server) healthz(w http.ResponseWriter, _ *http.Request) error {
@@ -149,7 +149,7 @@ func (s *Server) me(w http.ResponseWriter, r *http.Request) error {
 func (s *Server) changePassword(w http.ResponseWriter, r *http.Request) error {
 	info := infoFrom(r.Context())
 	if info.principal.Kind != core.PrincipalUser {
-		return core.NewError(core.CodeForbidden, "only a logged-in user can change a password").WithHint("log in with the account in a browser session or use `hearth admin passwd`")
+		return core.NewError(core.CodeForbidden, "only a logged-in user can change a password").WithHint("log in with the account in a browser session or use `elysian admin passwd`")
 	}
 	var req struct {
 		Current string `json:"current_password"`
@@ -1218,7 +1218,7 @@ func (s *Server) getBoot(w http.ResponseWriter, r *http.Request) error {
 func (s *Server) simulateBoot(w http.ResponseWriter, r *http.Request) error {
 	if !s.d.DevMode || s.d.Boot == nil {
 		return core.NewError(core.CodeUnsupported, "simulated boots are only available on a development instance").
-			WithHint("start the manager with `hearth serve --dev` (never on a production instance)")
+			WithHint("start the manager with `elysian serve --dev` (never on a production instance)")
 	}
 	b, err := s.d.Boot.Simulate(r.Context())
 	if err != nil {

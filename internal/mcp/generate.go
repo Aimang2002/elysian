@@ -53,16 +53,16 @@ type Catalog struct {
 
 // excluded decides which operations are not tools: the forbidden zone
 // (only people do it, never through an AI), logging in and sessions
-// (`hearth mcp` handles credentials itself), the event stream (SSE is not a
+// (`elysian mcp` handles credentials itself), the event stream (SSE is not a
 // tool call) and development endpoints.
 func excluded(method, path, risk string) string {
 	switch {
 	case risk == "forbidden":
 		return "forbidden zone: only a user, on the web page"
 	case strings.HasPrefix(path, "/auth/"):
-		return "authentication: handled by hearth mcp itself"
+		return "authentication: handled by elysian mcp itself"
 	case path == "/agents/session":
-		return "sessions: hearth mcp opens and renews its own"
+		return "sessions: elysian mcp opens and renews its own"
 	case path == "/events/stream":
 		return "event stream (SSE): not a request/response tool"
 	case strings.HasPrefix(path, "/dev/"):

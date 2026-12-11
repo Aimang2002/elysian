@@ -1,4 +1,4 @@
-# ~/.config/hearth-sentinel/config.yaml on the VPS (SPEC-0006 3.8).
+# ~/.config/elysian-sentinel/config.yaml on the VPS (SPEC-0006 3.8).
 # Secrets are not written here: secret_ref names an entry of secrets.yaml
 # (same directory, mode 0600), for example:
 #   smtp_password: <the mailbox's SMTP password or authorization code>
@@ -17,7 +17,7 @@ channels:           # email, bark, serverchan: they do not depend on the server
     smtp_host: smtp.example.com   # e.g. smtp.qq.com, smtp.163.com
     smtp_port: 465
     security: tls                 # tls (465) or starttls (587); the certificate is always verified
-    username: hearth@example.com     # login; also the sender unless from is set
+    username: elysian@example.com     # login; also the sender unless from is set
     to: [you@example.com]
     secret_ref: smtp_password
   # - {name: bark, type: bark, secret_ref: bark_key}

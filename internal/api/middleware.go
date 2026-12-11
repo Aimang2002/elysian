@@ -18,10 +18,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Aimang2002/hearth/internal/auth"
-	"github.com/Aimang2002/hearth/internal/bounded"
-	"github.com/Aimang2002/hearth/internal/config"
-	"github.com/Aimang2002/hearth/internal/core"
+	"github.com/Aimang2002/elysian/internal/auth"
+	"github.com/Aimang2002/elysian/internal/bounded"
+	"github.com/Aimang2002/elysian/internal/config"
+	"github.com/Aimang2002/elysian/internal/core"
 )
 
 // reqInfo is per-request state shared by the middleware chain.
@@ -327,7 +327,7 @@ func (s *Server) resolveCredentials(r *http.Request, info *reqInfo) {
 	if isLocal(r) && r.Header.Get("Authorization") == "" {
 		// The local channel: the peer's uid was checked by
 		// LocalHandler. No cookies, so no CSRF. A request that brings a
-		// credential (an agent session of `hearth mcp`) is that
+		// credential (an agent session of `elysian mcp`) is that
 		// credential's principal instead (its source stays local).
 		p, err := s.d.Auth.LocalAdmin(r.Context())
 		if err != nil {

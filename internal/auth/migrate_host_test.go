@@ -5,7 +5,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/Aimang2002/hearth/internal/core"
+	"github.com/Aimang2002/elysian/internal/core"
 )
 
 // TestMigrateHostRead: grants still equal to their template as it was

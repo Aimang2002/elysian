@@ -13,10 +13,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Aimang2002/hearth/internal/api"
-	"github.com/Aimang2002/hearth/internal/app"
-	"github.com/Aimang2002/hearth/internal/config"
-	"github.com/Aimang2002/hearth/internal/core"
+	"github.com/Aimang2002/elysian/internal/api"
+	"github.com/Aimang2002/elysian/internal/app"
+	"github.com/Aimang2002/elysian/internal/config"
+	"github.com/Aimang2002/elysian/internal/core"
 )
 
 type logSink struct {
@@ -115,7 +115,7 @@ func TestAllowlist(t *testing.T) {
 	}
 	// The local socket is not limited (the owner fixes the list from the
 	// host).
-	req := httptest.NewRequest("GET", "http://hearth.local/api/v1/auth/me", nil)
+	req := httptest.NewRequest("GET", "http://elysian.local/api/v1/auth/me", nil)
 	req = req.WithContext(api.WithPeerUID(req.Context(), os.Getuid()))
 	w := httptest.NewRecorder()
 	e.app.API.LocalHandler(os.Getuid()).ServeHTTP(w, req)

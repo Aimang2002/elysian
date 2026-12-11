@@ -4,8 +4,8 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/Aimang2002/hearth/internal/auth"
-	"github.com/Aimang2002/hearth/internal/core"
+	"github.com/Aimang2002/elysian/internal/auth"
+	"github.com/Aimang2002/elysian/internal/core"
 )
 
 // AI agents (SPEC-0007 3.3). Managing agents needs agents:manage (the

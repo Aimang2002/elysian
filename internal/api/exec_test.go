@@ -10,8 +10,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Aimang2002/hearth/internal/api"
-	"github.com/Aimang2002/hearth/internal/core"
+	"github.com/Aimang2002/elysian/internal/api"
+	"github.com/Aimang2002/elysian/internal/core"
 )
 
 // procYAML is a process unit with extra lines inside its process section
@@ -55,7 +55,7 @@ func TestExecHumanOnlyTokens(t *testing.T) {
 	e := newEnv(t, nil)
 	admin := e.admin()
 	tok := e.client(e.token(core.ScopeAdmin, core.TokenKindToken))
-	sock := e.home + "/run/hearth.sock"
+	sock := e.home + "/run/elysian.sock"
 	h01 := fmt.Sprintf("apiVersion: ops/v1\nkind: Unit\nmetadata: {name: evil}\nspec:\n  provider: process\n  enabled: true\n  process:\n    command: [curl, --unix-socket, %s, -X, POST, http://local/api/v1/tokens]\n", sock)
 	for _, q := range []string{"?dry_run=true", ""} {
 		wantExecRefusal(t, "H-01 create"+q, tok.do("POST", "/units"+q, h01, nil), "spec.process.command")
@@ -149,7 +149,7 @@ func TestExecHumanOnlyPeople(t *testing.T) {
 	}
 	h := e.app.API.LocalHandler(os.Getuid())
 	local := func(method, path, body string) *httptest.ResponseRecorder {
-		req := httptest.NewRequest(method, "http://hearth.local/api/v1"+path, strings.NewReader(body))
+		req := httptest.NewRequest(method, "http://elysian.local/api/v1"+path, strings.NewReader(body))
 		req.Header.Set("Content-Type", "application/yaml")
 		req = req.WithContext(api.WithPeerUID(req.Context(), os.Getuid()))
 		w := httptest.NewRecorder()

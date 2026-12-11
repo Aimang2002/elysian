@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Aimang2002/hearth/internal/core"
+	"github.com/Aimang2002/elysian/internal/core"
 )
 
 func env(m map[string]string) Getenv { return func(k string) string { return m[k] } }
@@ -46,7 +46,7 @@ func TestFileAndEnvOverrides(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(home, FileName), []byte(content), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	c, err := Load(home, env(map[string]string{"HEARTH_LISTEN": "127.0.0.1:7792", "HEARTH_LOG_LEVEL": "debug"}))
+	c, err := Load(home, env(map[string]string{"ELYSIAN_LISTEN": "127.0.0.1:7792", "ELYSIAN_LOG_LEVEL": "debug"}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -99,7 +99,7 @@ func TestInvalid(t *testing.T) {
 		"plain all interfaces": "listen: \":7778\"\n",
 		"plain lan address":    "listen: 192.168.1.5:7778\n",
 		"plain host name":      "listen: panel.example.com:7778\n",
-		"cert without key":     "tls: {cert_file: /etc/hearth/cert.pem}\n",
+		"cert without key":     "tls: {cert_file: /etc/elysian/cert.pem}\n",
 		"relative cert":        "tls: {cert_file: cert.pem, key_file: /k.pem}\n",
 		"files and acme":       "tls: {cert_file: /c.pem, key_file: /k.pem, acme: {domains: [a.example.com]}}\n",
 		"acme no domains":      "tls: {acme: {email: a@example.com}}\n",
@@ -127,7 +127,7 @@ func TestListenTLSAndAllowlist(t *testing.T) {
 		"loopback range":      "listen: 127.0.0.2:7778\n",
 		"localhost":           "listen: localhost:7778\n",
 		"ipv6 loopback":       "listen: \"[::1]:7778\"\n",
-		"public with tls":     "listen: 0.0.0.0:443\ntls: {cert_file: /etc/hearth/cert.pem, key_file: /etc/hearth/key.pem}\n",
+		"public with tls":     "listen: 0.0.0.0:443\ntls: {cert_file: /etc/elysian/cert.pem, key_file: /etc/elysian/key.pem}\n",
 		"public with acme":    "listen: \":443\"\ntls: {acme: {domains: [panel.example.com, www.panel.example.com], email: me@example.com}}\n",
 		"public plain opt-in": "listen: 0.0.0.0:7778\nhttp: {allow_plain_public: true}\n",
 		"local test ca":       "tls: {acme: {domains: [panel.example.com], directory_url: \"http://127.0.0.1:14000/dir\"}}\n",
@@ -142,7 +142,7 @@ func TestListenTLSAndAllowlist(t *testing.T) {
 	}
 	// The listen address from the environment is checked as well, and the
 	// message says what to do.
-	_, err := Load(t.TempDir(), env(map[string]string{"HEARTH_LISTEN": "0.0.0.0:7778"}))
+	_, err := Load(t.TempDir(), env(map[string]string{"ELYSIAN_LISTEN": "0.0.0.0:7778"}))
 	if err == nil || !strings.Contains(err.Error(), "allow_plain_public") || !strings.Contains(err.Error(), "tls.cert_file") {
 		t.Fatalf("plain public listen from the environment: %v", err)
 	}
@@ -166,7 +166,7 @@ func TestListenTLSAndAllowlist(t *testing.T) {
 }
 
 func TestResolveHome(t *testing.T) {
-	h, err := ResolveHome(env(map[string]string{"HEARTH_HOME": "relative/dir"}))
+	h, err := ResolveHome(env(map[string]string{"ELYSIAN_HOME": "relative/dir"}))
 	if err != nil || !filepath.IsAbs(h) {
 		t.Fatalf("%s %v", h, err)
 	}
@@ -193,13 +193,13 @@ func TestHostConfig(t *testing.T) {
 }
 
 // TestCompatEnv: the pre-rename OPS_* names still work (SPEC-0011);
-// HEARTH_* wins when both are set; the deprecation is reported once per
+// ELYSIAN_* wins when both are set; the deprecation is reported once per
 // name.
 func TestCompatEnv(t *testing.T) {
 	home := t.TempDir()
 	var warned []string
 	get := CompatEnv(env(map[string]string{"OPS_HOME": home, "OPS_LISTEN": "127.0.0.1:7793",
-		"HEARTH_LOG_LEVEL": "debug", "OPS_LOG_LEVEL": "error", "PATH": "/bin"}),
+		"ELYSIAN_LOG_LEVEL": "debug", "OPS_LOG_LEVEL": "error", "PATH": "/bin"}),
 		func(old, new string) { warned = append(warned, old+">"+new) })
 
 	h, err := ResolveHome(get)
@@ -211,29 +211,36 @@ func TestCompatEnv(t *testing.T) {
 		t.Fatal(err)
 	}
 	if c.Listen != "127.0.0.1:7793" || c.LogLevel != "debug" {
-		t.Fatalf("listen %q (from OPS_LISTEN), log level %q (HEARTH_LOG_LEVEL wins)", c.Listen, c.LogLevel)
+		t.Fatalf("listen %q (from OPS_LISTEN), log level %q (ELYSIAN_LOG_LEVEL wins)", c.Listen, c.LogLevel)
 	}
 	if _, err := ResolveHome(get); err != nil {
 		t.Fatal(err)
 	}
-	if got := strings.Join(warned, ","); got != "OPS_HOME>HEARTH_HOME,OPS_LISTEN>HEARTH_LISTEN" {
+	if got := strings.Join(warned, ","); got != "OPS_HOME>ELYSIAN_HOME,OPS_LISTEN>ELYSIAN_LISTEN" {
 		t.Fatalf("deprecations %q", got)
 	}
-	if get("PATH") != "/bin" || get("OPS_LISTEN") != "127.0.0.1:7793" || get("HEARTH_NODE") != "" {
+	if get("PATH") != "/bin" || get("OPS_LISTEN") != "127.0.0.1:7793" || get("ELYSIAN_NODE") != "" {
 		t.Fatal("other names must pass through")
 	}
 
-	both := CompatEnv(env(map[string]string{"HEARTH_HOME": "/new", "OPS_HOME": "/old"}),
+	// SPEC-0016: HEARTH_* works too and wins over OPS_*; ELYSIAN_* wins over both.
+	if CompatEnv(env(map[string]string{"HEARTH_HOME": "/hearth", "OPS_HOME": "/old"}), nil)("ELYSIAN_HOME") != "/hearth" {
+		t.Fatal("HEARTH_HOME does not win over OPS_HOME")
+	}
+	if CompatEnv(env(map[string]string{"ELYSIAN_HOME": "/new", "HEARTH_HOME": "/hearth"}), nil)("ELYSIAN_HOME") != "/new" {
+		t.Fatal("ELYSIAN_HOME does not win over HEARTH_HOME")
+	}
+	both := CompatEnv(env(map[string]string{"ELYSIAN_HOME": "/new", "OPS_HOME": "/old"}),
 		func(old, new string) { t.Errorf("deprecation %s with both set", old) })
 	if h, err := ResolveHome(both); err != nil || h != "/new" {
-		t.Fatalf("HEARTH_HOME must win: %q %v", h, err)
+		t.Fatalf("ELYSIAN_HOME must win: %q %v", h, err)
 	}
-	if CompatEnv(env(map[string]string{"OPS_HOME": "/old"}), nil)("HEARTH_HOME") != "/old" {
+	if CompatEnv(env(map[string]string{"OPS_HOME": "/old"}), nil)("ELYSIAN_HOME") != "/old" {
 		t.Fatal("nil deprecated callback")
 	}
 }
 
-// TestClientSocket: clients prefer run/hearth.sock and fall back to
+// TestClientSocket: clients prefer run/elysian.sock and fall back to
 // run/ops.sock, the name before SPEC-0011.
 func TestClientSocket(t *testing.T) {
 	dir, err := os.MkdirTemp("", "sock") // short: unix socket paths are limited
@@ -266,8 +273,12 @@ func TestClientSocket(t *testing.T) {
 	if got := c.ClientSocket(); got != c.LegacySocketPath() || filepath.Base(got) != "ops.sock" {
 		t.Fatalf("only the old socket: %q", got)
 	}
+	listen(c.HearthSocketPath())
+	if got := c.ClientSocket(); got != c.HearthSocketPath() || filepath.Base(got) != "hearth.sock" {
+		t.Fatalf("hearth.sock before ops.sock: %q", got)
+	}
 	listen(c.SocketPath())
-	if got := c.ClientSocket(); got != c.SocketPath() || filepath.Base(got) != "hearth.sock" {
+	if got := c.ClientSocket(); got != c.SocketPath() || filepath.Base(got) != "elysian.sock" {
 		t.Fatalf("both sockets: %q", got)
 	}
 }

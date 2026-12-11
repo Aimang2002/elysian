@@ -7,8 +7,8 @@ import (
 
 	"log/slog"
 
-	"github.com/Aimang2002/hearth/internal/config"
-	"github.com/Aimang2002/hearth/internal/tlscert"
+	"github.com/Aimang2002/elysian/internal/config"
+	"github.com/Aimang2002/elysian/internal/tlscert"
 )
 
 // newTLS builds the certificate source of the panel's own HTTPS

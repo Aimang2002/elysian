@@ -8,12 +8,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Aimang2002/hearth/internal/core"
-	"github.com/Aimang2002/hearth/internal/logs"
-	"github.com/Aimang2002/hearth/internal/procfs"
-	"github.com/Aimang2002/hearth/internal/provider/process/runner"
-	"github.com/Aimang2002/hearth/internal/provider/process/runner/native"
-	"github.com/Aimang2002/hearth/internal/provider/process/runtime"
+	"github.com/Aimang2002/elysian/internal/core"
+	"github.com/Aimang2002/elysian/internal/logs"
+	"github.com/Aimang2002/elysian/internal/procfs"
+	"github.com/Aimang2002/elysian/internal/provider/process/runner"
+	"github.com/Aimang2002/elysian/internal/provider/process/runner/native"
+	"github.com/Aimang2002/elysian/internal/provider/process/runtime"
 )
 
 func writeFile(p, content string) error { return os.WriteFile(p, []byte(content), 0o644) }

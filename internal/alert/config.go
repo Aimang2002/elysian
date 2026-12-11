@@ -13,8 +13,8 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	"github.com/Aimang2002/hearth/internal/core"
-	"github.com/Aimang2002/hearth/internal/fsutil"
+	"github.com/Aimang2002/elysian/internal/core"
+	"github.com/Aimang2002/elysian/internal/fsutil"
 )
 
 // Built-in rule names (SPEC-0006 3.2). Each is also its evaluator's kind.
@@ -39,14 +39,14 @@ const (
 	RuleTest = "test"
 )
 
-// RulesDir and NotifyFileName live in HEARTH_HOME.
+// RulesDir and NotifyFileName live in ELYSIAN_HOME.
 const (
 	RulesDir       = "alerts.d"
 	NotifyFileName = "notify.yaml"
 )
 
 // BuiltinRules returns the default built-in rules in display order. home
-// is HEARTH_HOME (disk_usage watches / and the partition holding it).
+// is ELYSIAN_HOME (disk_usage watches / and the partition holding it).
 func BuiltinRules(home string) []core.AlertRule {
 	d := func(x time.Duration) core.Duration { return core.Duration(x) }
 	mounts := []any{"/"}
@@ -289,7 +289,7 @@ type QuietHours struct {
 	End     string `yaml:"end" json:"end"`     // "08:00"
 }
 
-// NotifyConfig is $HEARTH_HOME/notify.yaml.
+// NotifyConfig is $ELYSIAN_HOME/notify.yaml.
 type NotifyConfig struct {
 	// PublicURL is the panel's address in notification links
 	// ("https://ops.example.com"); empty leaves links out.

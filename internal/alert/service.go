@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Aimang2002/hearth/internal/core"
+	"github.com/Aimang2002/elysian/internal/core"
 )
 
 // --- alerts -------------------------------------------------------------------------
@@ -475,7 +475,7 @@ func (m *Manager) TestChannel(ctx context.Context, name, actor string) (TestResu
 		return res, nil
 	}
 	now := m.opts.Clock.Now()
-	msg := core.Message{Title: "🔔 测试 · Hearth 通知渠道 " + name,
+	msg := core.Message{Title: "🔔 测试 · Elysian 通知渠道 " + name,
 		Body: "这是一条测试消息，由 " + actor + " 发送。\n" + now.In(m.opts.Location).Format(timeLayout), Severity: core.SeverityInfo, Time: now,
 		Labels: map[string]string{"rule": RuleTest}}
 	if cfg.PublicURL != "" {

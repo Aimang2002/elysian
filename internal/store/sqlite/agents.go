@@ -8,7 +8,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/Aimang2002/hearth/internal/core"
+	"github.com/Aimang2002/elysian/internal/core"
 )
 
 var _ core.AgentStore = (*Store)(nil)

@@ -1,4 +1,4 @@
-// Package client is a small HTTP client for the Hearth API, used by the
+// Package client is a small HTTP client for the Elysian API, used by the
 // CLI. It speaks the contract of api/openapi.yaml.
 package client
 
@@ -16,7 +16,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Aimang2002/hearth/internal/config"
+	"github.com/Aimang2002/elysian/internal/config"
 )
 
 // Error is an API error response.
@@ -55,24 +55,24 @@ func NewLocal(socket string) *Client {
 		var d net.Dialer
 		return d.DialContext(ctx, "unix", socket)
 	}}
-	return &Client{Base: "http://hearth.local", HTTP: &http.Client{Timeout: 60 * time.Second, Transport: tr}}
+	return &Client{Base: "http://elysian.local", HTTP: &http.Client{Timeout: 60 * time.Second, Transport: tr}}
 }
 
-// FromEnv builds the local CLI client. Without HEARTH_SERVER and HEARTH_TOKEN it
-// uses the local socket HEARTH_HOME/run/hearth.sock when it exists (or
-// run/ops.sock, the name before SPEC-0011, when only that one does; see
+// FromEnv builds the local CLI client. Without ELYSIAN_SERVER and ELYSIAN_TOKEN it
+// uses the local socket ELYSIAN_HOME/run/elysian.sock when it exists (or
+// run/hearth.sock or run/ops.sock, the names before the renames, when only one does; see
 // config.ClientSocket). getenv should come from config.CompatEnv so that
-// the old OPS_* names keep working. Otherwise:
-// server HEARTH_SERVER, else the address the running manager wrote to
-// run/http.addr, else config listen; token HEARTH_TOKEN, else
-// HEARTH_HOME/cli-token (must not be readable by group or others).
+// the old HEARTH_* and OPS_* names keep working. Otherwise:
+// server ELYSIAN_SERVER, else the address the running manager wrote to
+// run/http.addr, else config listen; token ELYSIAN_TOKEN, else
+// ELYSIAN_HOME/cli-token (must not be readable by group or others).
 func FromEnv(cfg config.Config, getenv func(string) string) (*Client, error) {
-	if getenv("HEARTH_SERVER") == "" && getenv("HEARTH_TOKEN") == "" {
+	if getenv("ELYSIAN_SERVER") == "" && getenv("ELYSIAN_TOKEN") == "" {
 		if sock := cfg.ClientSocket(); sock != "" {
 			return NewLocal(sock), nil
 		}
 	}
-	base := getenv("HEARTH_SERVER")
+	base := getenv("ELYSIAN_SERVER")
 	if base == "" {
 		if b, err := os.ReadFile(cfg.HTTPAddrPath()); err == nil {
 			base = strings.TrimSpace(string(b))
@@ -81,12 +81,12 @@ func FromEnv(cfg config.Config, getenv func(string) string) (*Client, error) {
 	if base == "" {
 		base = "http://" + cfg.Listen
 	}
-	token := getenv("HEARTH_TOKEN")
+	token := getenv("ELYSIAN_TOKEN")
 	if token == "" {
 		path := cfg.CLITokenPath()
 		fi, err := os.Stat(path)
 		if err != nil {
-			return nil, fmt.Errorf("no API token: set HEARTH_TOKEN or run `hearth admin init` (expected %s)", path)
+			return nil, fmt.Errorf("no API token: set ELYSIAN_TOKEN or run `elysian admin init` (expected %s)", path)
 		}
 		if fi.Mode().Perm()&0o077 != 0 {
 			return nil, fmt.Errorf("%s is accessible by other users (mode %v); run chmod 600 %s", path, fi.Mode().Perm(), filepath.Base(path))
