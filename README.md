@@ -48,7 +48,7 @@ Elysian 面向的是**一台（或几台）自己管的服务器**，例如家�
 
 ## 快速开始
 
-需要：Linux（带 systemd 用户会话）；编译时需要 Go 1.27.4+、Node 24+ 和 pnpm。
+需要：Linux（带 systemd 用户会话）；编译时需要 Go 1.27.5+、Node 24+ 和 pnpm。
 
 ```bash
 git clone https://github.com/Aimang2002/elysian.git && cd elysian

@@ -4,6 +4,14 @@
 
 ## 未发布
 
+### 变更（SPEC-0016：改名为 Elysian）
+
+- **项目改名为 Elysian**：命令 `hearth` 改为 `elysian`，Go 模块改为 `github.com/Aimang2002/elysian`，环境变量改为 `ELYSIAN_*`，本机套接字改为 `run/elysian.sock`，systemd 服务模板改为 `elysian.service`，哨兵改为 `elysian-sentinel`，界面品牌和 MCP 服务名改为 Elysian / `elysian`。旧名字仍然兼容：`HEARTH_*` 和 `OPS_*` 环境变量照样生效（新名字优先），`run/hearth.sock` 照样能连，`~/.config/hearth-sentinel/` 照样能找到。凭证前缀、数据库文件和服务定义格式不变。升级做法见部署指南。
+
+### 安全
+
+- **Go 工具链升到 1.27.5**：修复 Go 1.27.4 标准库的 4 个已知漏洞（含 GO-2026-7038，`encoding/json` 解码时内存占用过多）。编译需要 Go 1.27.5 及以上。
+
 ### 变更（SPEC-0015：系统级服务按面板运行账户的系统权限操作）
 
 - **系统级 systemd 服务不再写死只读**（ADR-0018，修订 ADR-0015 第 3 条）：面板能不能启动、停止、重启系统级服务、改它的开机自启，等于运行面板的账户能不能做。面板以 root 运行时全部能管；以普通账户运行时问 polkit（`org.freedesktop.systemd1.manage-units`，带单元名和操作；开机自启另问 `manage-unit-files` 和 `reload-daemon`），回答缓存约 1 分钟，polkit 问不到按不允许。不允许的操作不显示按钮，能力说明由 `system_scope_read_only` 改为 `system_scope_not_permitted`（参数 `user`），页面写"面板以 <账户> 运行，系统不允许它操作这个服务"。系统总线的方法白名单加上控制方法和 polkit 的 `CheckAuthorization`，仍不调 `Subscribe`。强行请求时由 systemd 拒绝，任务失败，错误是 `forbidden` 并写明账户、操作和单元名。表单里作用域的"系统级（只读）"改为"系统级"。不放 polkit 规则、以普通账户运行的部署行为不变：系统级服务照旧只能看。部署指南新增"管理系统级服务"。

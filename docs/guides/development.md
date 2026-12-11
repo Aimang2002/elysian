@@ -10,7 +10,7 @@
 
 | 工具 | 版本 | 说明 |
 |---|---|---|
-| Go | 1.27.4 及以上 | `go.mod` 要求 1.27.4；本机的 `go` 较旧时按 `GOTOOLCHAIN=auto` 自动取用新的工具链。安装在 `/usr/local/go`；非交互式 shell 里用绝对路径 `/usr/local/go/bin/go` 或先导出 `PATH` |
+| Go | 1.27.5 及以上 | `go.mod` 要求 1.27.5；本机的 `go` 较旧时按 `GOTOOLCHAIN=auto` 自动取用新的工具链。安装在 `/usr/local/go`；非交互式 shell 里用绝对路径 `/usr/local/go/bin/go` 或先导出 `PATH` |
 | Node | 24（nvm） | 使用前先 `source ~/.nvm/nvm.sh`；系统自带的 v12 不可用 |
 | pnpm | 通过 corepack 启用 | `corepack enable pnpm` |
 | Go 模块代理 | `https://goproxy.cn,direct` | |
