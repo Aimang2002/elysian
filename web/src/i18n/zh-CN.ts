@@ -226,6 +226,8 @@ export default {
   chart: {
     noData: '这段时间没有资源数据：管理器刚重启，或这个服务现在没有在运行。',
     unsupported: '这个来源不报告资源使用，所以没有曲线。',
+    only: '只看{name}',
+    showAll: '再点一次还原',
   },
   metrics: {
     title: '资源',
@@ -1454,6 +1456,7 @@ export default {
       load15: '15 分钟',
       cores: '{n} 核',
       core: '核心 {n}',
+      coreFocus: '核心 {n} · 再点一次还原',
     },
     memory: {
       used: '已用',

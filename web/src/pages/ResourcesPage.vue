@@ -7,7 +7,7 @@
 // often the current values change and how the live range (the last 2
 // minutes) is drawn.
 import { NInputNumber } from 'naive-ui'
-import { computed, nextTick, onBeforeUnmount, onMounted, reactive, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { RouterLink, useRoute } from 'vue-router'
 
@@ -126,6 +126,27 @@ const cores = computed(() =>
     values: buckets(valuesOf(r.value, `cpu.core{${c}}`), 60),
     now: snap.value?.cpu?.per_core_percent?.[Number(c)],
   })),
+)
+// One core drawn alone in the big chart (SPEC-0017); the same core again restores it.
+const core = ref<string | null>(null)
+const toggleCore = (id: string) => (core.value = core.value === id ? null : id)
+watch(cores, (list) => {
+  if (core.value !== null && !list.some((c) => c.id === core.value)) core.value = null
+})
+const cpuChart = computed(() =>
+  core.value === null
+    ? { lines: cpuLines.value, stacked: true }
+    : {
+        lines: [
+          {
+            key: `core-${core.value}`,
+            label: t('resources.cpu.core', { n: core.value }),
+            values: valuesOf(r.value, `cpu.core{${core.value}}`),
+            color: 1 as const,
+          },
+        ],
+        stacked: false,
+      },
 )
 
 // --- memory --------------------------------------------------------------------------
@@ -262,16 +283,22 @@ const sampler = computed(() => snap.value?.sampler)
         <Card id="cpu" aria-labelledby="cpu-title" data-section="cpu">
           <CardHead code="CPU" :title="t('resources.section.cpu')" title-id="cpu-title" />
           <p class="nowrow">
-            <b class="mono" data-cpu-now>{{ nowPct(snap.cpu?.total_percent) }}</b>
-            <span class="muted">{{ t('resources.cpu.cores', { n: snap.cpu?.cores ?? 0 }) }}</span>
+            <template v-if="core === null">
+              <b class="mono" data-cpu-now>{{ nowPct(snap.cpu?.total_percent) }}</b>
+              <span class="muted">{{ t('resources.cpu.cores', { n: snap.cpu?.cores ?? 0 }) }}</span>
+            </template>
+            <template v-else>
+              <b class="mono" data-cpu-now>{{ nowPct(snap.cpu?.per_core_percent?.[Number(core)]) }}</b>
+              <span class="muted" data-core-focus>{{ t('resources.cpu.coreFocus', { n: core }) }}</span>
+            </template>
           </p>
           <div class="split">
             <HostChart
               class="main"
               :times="times"
-              :lines="cpuLines"
+              :lines="cpuChart.lines"
               unit="percent"
-              stacked
+              :stacked="cpuChart.stacked"
               :range="range"
               :empty-text="emptyText"
               :label="aria(t('resources.section.cpu'))"
@@ -301,10 +328,23 @@ const sampler = computed(() => snap.value?.sampler)
             </div>
           </div>
           <ul v-if="cores.length" class="cores" data-cores>
-            <li v-for="c in cores" :key="c.id" :data-core="c.id">
-              <span class="core-name">{{ t('resources.cpu.core', { n: c.id }) }}</span>
-              <Sparkline :values="c.values" :width="120" :height="28" />
-              <span class="mono core-now">{{ nowPct(c.now) }}</span>
+            <li v-for="c in cores" :key="c.id">
+              <button
+                type="button"
+                class="core"
+                :aria-pressed="core === c.id"
+                :title="
+                  core === c.id
+                    ? t('chart.showAll')
+                    : t('chart.only', { name: t('resources.cpu.core', { n: c.id }) })
+                "
+                :data-core="c.id"
+                @click="toggleCore(c.id)"
+              >
+                <span class="core-name">{{ t('resources.cpu.core', { n: c.id }) }}</span>
+                <Sparkline :values="c.values" :width="120" :height="28" />
+                <span class="mono core-now">{{ nowPct(c.now) }}</span>
+              </button>
             </li>
           </ul>
         </Card>
@@ -693,11 +733,31 @@ const sampler = computed(() => snap.value?.sampler)
   padding: 0 1.125rem 0.875rem;
   list-style: none;
 }
-.cores li {
+.core {
   display: flex;
   align-items: center;
   gap: 0.5rem;
+  width: 100%;
+  margin: 0 -0.375rem;
+  padding: 0.125rem 0.375rem;
+  box-sizing: content-box;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: inherit;
+  font: inherit;
   font-size: var(--fs-xs);
+  text-align: left;
+  cursor: pointer;
+}
+.core:hover {
+  background: var(--hover);
+}
+.core[aria-pressed='true'] {
+  background: var(--accent-soft);
+}
+.core[aria-pressed='true'] .core-name {
+  color: var(--text);
 }
 .core-name {
   width: 3rem;

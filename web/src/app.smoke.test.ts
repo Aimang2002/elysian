@@ -2765,6 +2765,19 @@ describe('app shell', () => {
     ])
     expect(root.querySelector('[data-cpu-now]')!.textContent).toBe('23.4%')
     expect(root.querySelectorAll('[data-core]')).toHaveLength(4)
+    // A core pressed takes over the CPU chart and readout; pressed again, the total comes back.
+    const core2 = root.querySelector<HTMLButtonElement>('[data-core="2"]')!
+    core2.click()
+    await settle()
+    expect(core2.getAttribute('aria-pressed')).toBe('true')
+    expect(root.querySelector('[data-cpu-now]')!.textContent).toBe('22%')
+    expect(root.querySelector('[data-core-focus]')!.textContent).toContain('核心 2')
+    expect(root.querySelector('[data-section="cpu"] [data-chart-legend]')).toBeNull()
+    core2.click()
+    await settle()
+    expect(core2.getAttribute('aria-pressed')).toBe('false')
+    expect(root.querySelector('[data-cpu-now]')!.textContent).toBe('23.4%')
+    expect(root.querySelector('[data-section="cpu"] [data-chart-legend]')).not.toBeNull()
     expect(root.querySelector('[data-load]')!.textContent).toContain('0.99')
     // Swap: a meter as full as the swap is (1 of 2 GiB).
     expect(root.querySelector<HTMLElement>('[data-swap-bar] .fill')!.style.width).toBe('50%')

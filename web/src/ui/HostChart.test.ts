@@ -93,6 +93,46 @@ describe('HostChart', () => {
     ])
   })
 
+  it('draws one legend entry alone when pressed and everything again when pressed twice', async () => {
+    const props = reactive<Record<string, unknown>>({
+      times: [1, 2, 3],
+      lines: lines(),
+      unit: 'bytes',
+      stacked: true,
+      label: '内存',
+    })
+    const el = document.createElement('div')
+    Object.defineProperty(el, 'clientWidth', { value: 600 })
+    document.body.append(el)
+    app = createApp({ render: () => h(HostChart, props as never) }).use(i18n)
+    app.mount(el)
+    await nextTick()
+    const cache = el.querySelector<HTMLButtonElement>('[data-legend="cache"]')!
+    cache.click()
+    await nextTick()
+    await nextTick()
+    let f = fakes.instances.at(-1) as Fake
+    expect(f.opts.series.map((s) => s.label)).toEqual([undefined, '缓存'])
+    // Its own values, not the running sum it had on the stack.
+    expect(f.data[1]).toEqual([3, 3, 3])
+    expect(cache.getAttribute('aria-pressed')).toBe('true')
+    expect(el.querySelector('[data-legend="used"]')!.classList.contains('dim')).toBe(true)
+    cache.click()
+    await nextTick()
+    await nextTick()
+    f = fakes.instances.at(-1) as Fake
+    expect(f.opts.series).toHaveLength(5)
+    expect(cache.getAttribute('aria-pressed')).toBe('false')
+    // A focused line that goes away lets everything back.
+    cache.click()
+    await nextTick()
+    props.lines = lines().filter((l) => l.key !== 'cache')
+    await nextTick()
+    await nextTick()
+    f = fakes.instances.at(-1) as Fake
+    expect(f.opts.series.map((s) => s.label)).toEqual([undefined, '已用', '可用', '总量'])
+  })
+
   it('caps a percentage axis at 100 and has no legend for one series', async () => {
     const el = mount({
       times: [1, 2],

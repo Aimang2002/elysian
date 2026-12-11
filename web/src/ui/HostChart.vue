@@ -6,7 +6,9 @@
 // Series of one kind keep a fixed colour (series 1-4), a reference line
 // (a total) is dashed in --line-strong; with more than one series a legend
 // names them. Stacked charts draw running sums with the bands between them
-// filled; the tooltip always shows each series' own value.
+// filled; the tooltip always shows each series' own value. Each legend
+// entry is a toggle (SPEC-0017): pressed, the chart draws that series alone;
+// pressed again, everything comes back.
 import uPlot from 'uplot'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -70,10 +72,25 @@ const tip = ref<{
   rows: [],
 })
 
-const hasData = computed(() => props.lines.some((l) => l.values.some((v) => v !== null && v !== undefined)))
+/** The legend entry drawn alone, or null for every line. */
+const focus = ref<string | null>(null)
+const toggle = (key: string) => (focus.value = focus.value === key ? null : key)
+// The focused line went away (another core, a disk unplugged): show everything again.
+watch(
+  () => props.lines.map((l) => l.key),
+  (keys) => {
+    if (focus.value !== null && !keys.includes(focus.value)) focus.value = null
+  },
+)
+/** The lines drawn: all of them, or the focused one. */
+const shown = computed(() =>
+  focus.value === null ? props.lines : props.lines.filter((l) => l.key === focus.value),
+)
+
+const hasData = computed(() => shown.value.some((l) => l.values.some((v) => v !== null && v !== undefined)))
 const legend = computed(() => props.lines.length > 1)
 /** The lines that stack (reference lines never do). */
-const stackedLines = computed(() => props.lines.filter((l) => l.color !== 'ref'))
+const stackedLines = computed(() => shown.value.filter((l) => l.color !== 'ref'))
 
 const colors: Record<string, string> = {}
 function readColors(): void {
@@ -93,10 +110,10 @@ const fillOf = (l: ChartLine) => (l.color === 'ref' ? undefined : colors[`f${l.c
 
 /** The drawn values: running sums for a stacked chart. */
 function drawn(): Array<Array<number | null>> {
-  if (!props.stacked) return props.lines.map((l) => [...l.values])
+  if (!props.stacked) return shown.value.map((l) => [...l.values])
   const sums = stack(stackedLines.value.map((l) => l.values))
   let k = 0
-  return props.lines.map((l) => (l.color === 'ref' ? [...l.values] : sums[k++]!))
+  return shown.value.map((l) => (l.color === 'ref' ? [...l.values] : sums[k++]!))
 }
 
 function data(): uPlot.AlignedData {
@@ -131,7 +148,7 @@ function plotHeight(): number {
 
 function options(width: number): uPlot.Options {
   const font = `${canvasPx(0.6875)}px "JetBrains Mono", ui-monospace, monospace`
-  const lines = props.lines
+  const lines = shown.value
   const series: uPlot.Series[] = [{}]
   lines.forEach((l, i) => {
     const s: uPlot.Series = {
@@ -216,7 +233,7 @@ function onCursor(u: uPlot): void {
     if (tip.value.show) tip.value = { ...tip.value, show: false }
     return
   }
-  const rows = props.lines
+  const rows = shown.value
     .map((l) => ({ l, v: l.values[idx] ?? null }))
     .filter((x) => x.v !== null)
     .map(({ l, v }) => ({ key: l.key, label: l.label, color: stroke(l), value: formatValue(v!, props.unit) }))
@@ -298,7 +315,7 @@ onMounted(() => {
 
 // The set of lines changed (a card appeared, a disk was added): build again.
 const shape = computed(
-  () => props.lines.map((l) => `${l.key}:${l.color}`).join('|') + (props.stacked ? '/s' : ''),
+  () => shown.value.map((l) => `${l.key}:${l.color}`).join('|') + (props.stacked ? '/s' : ''),
 )
 watch(shape, () => {
   destroy()
@@ -306,7 +323,7 @@ watch(shape, () => {
 })
 // New data: replace it, keep the chart.
 watch(
-  () => [props.times, props.lines.map((l) => l.values)],
+  () => [props.times, shown.value.map((l) => l.values)],
   () => {
     if (!plot) return void nextTick(build)
     plot.setData(data(), true)
@@ -336,16 +353,28 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="hchart" role="img" :aria-label="label" data-host-chart>
+  <div class="hchart" data-host-chart>
     <ul v-if="legend" class="legend" data-chart-legend>
-      <li v-for="l in lines" :key="l.key" :data-legend="l.key">
-        <span class="swatch" :class="l.color === 'ref' ? 'ref' : `c${l.color}`" />{{ l.label }}
+      <li v-for="l in lines" :key="l.key">
+        <button
+          type="button"
+          class="key"
+          :class="{ dim: focus !== null && focus !== l.key }"
+          :aria-pressed="focus === l.key"
+          :title="focus === l.key ? t('chart.showAll') : t('chart.only', { name: l.label })"
+          :data-legend="l.key"
+          @click="toggle(l.key)"
+        >
+          <span class="swatch" :class="l.color === 'ref' ? 'ref' : `c${l.color}`" />{{ l.label }}
+        </button>
       </li>
     </ul>
-    <div v-show="hasData" ref="host" class="plot" :style="{ height: CHART_HEIGHT[size] }" />
-    <p v-if="!hasData" class="nodata" :style="{ minHeight: CHART_HEIGHT[size] }" data-chart-empty>
-      {{ emptyText || t('chart.noData') }}
-    </p>
+    <div role="img" :aria-label="label">
+      <div v-show="hasData" ref="host" class="plot" :style="{ height: CHART_HEIGHT[size] }" />
+      <p v-if="!hasData" class="nodata" :style="{ minHeight: CHART_HEIGHT[size] }" data-chart-empty>
+        {{ emptyText || t('chart.noData') }}
+      </p>
+    </div>
     <div
       v-if="tip.show"
       class="tip"
@@ -380,10 +409,33 @@ onBeforeUnmount(() => {
   font-size: var(--fs-xs);
   color: var(--text-2);
 }
-.legend li {
+.key {
   display: flex;
   align-items: center;
   gap: 0.375rem;
+  padding: 0.125rem 0.375rem;
+  margin: 0 -0.375rem;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  transition: opacity 0.2s ease;
+}
+.key:hover {
+  background: var(--hover);
+}
+.key[aria-pressed='true'] {
+  color: var(--text);
+}
+.key.dim {
+  opacity: 0.45;
+}
+@media (prefers-reduced-motion: reduce) {
+  .key {
+    transition: none;
+  }
 }
 .swatch {
   width: 0.75rem;
