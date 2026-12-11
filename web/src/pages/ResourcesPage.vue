@@ -796,17 +796,20 @@ const sampler = computed(() => snap.value?.sampler)
   background: var(--line);
   overflow: hidden;
 }
+/* A capacity fill fades in from a light tint to its full tone at the used end. */
 .fill {
+  --tone: var(--accent);
   display: block;
   height: 100%;
   border-radius: 0.25rem;
-  background: var(--accent);
+  background: var(--tone);
+  background: linear-gradient(90deg, color-mix(in oklab, var(--tone) 35%, transparent), var(--tone));
 }
 .fill.t-warn {
-  background: var(--warn);
+  --tone: var(--warn);
 }
 .fill.t-danger {
-  background: var(--danger);
+  --tone: var(--danger);
 }
 .grid {
   display: grid;
