@@ -216,6 +216,17 @@ async function save(r: AlertRule): Promise<void> {
 .problem {
   margin: 0 1.25rem 0.75rem;
 }
+/* On a desktop the list keeps the card short and scrolls inside; a phone
+   shows every rule in the page. */
+@media (min-width: 48em) {
+  .rules {
+    max-height: min(32rem, 62vh);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+    border-bottom: 1px solid var(--line);
+  }
+}
 .rule {
   display: grid;
   grid-template-columns: minmax(10rem, 13.75rem) minmax(0, 1fr);
