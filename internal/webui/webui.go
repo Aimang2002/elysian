@@ -6,6 +6,7 @@ package webui
 
 import (
 	"bytes"
+	"compress/gzip"
 	"crypto/sha256"
 	"embed"
 	"encoding/base64"
@@ -15,6 +16,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/Aimang2002/elysian/internal/httpgzip"
 )
 
 //go:embed all:dist
@@ -33,7 +36,7 @@ func Handler() http.Handler {
 }
 
 func newHandler(files fs.FS) handler {
-	h := handler{files: files}
+	h := handler{files: files, gz: precompress(files)}
 	h.csp = contentSecurityPolicy(h.index())
 	return h
 }
@@ -43,6 +46,37 @@ type handler struct {
 	// csp is the Content-Security-Policy header, computed once from the
 	// served index.html.
 	csp string
+	// gz holds the gzip form of each compressible file, made once at
+	// start: memory for CPU, so no request compresses anything.
+	gz map[string][]byte
+}
+
+// compressible lists the text types worth compressing; images other than
+// SVG and fonts are compressed already.
+var compressible = map[string]bool{".js": true, ".css": true, ".svg": true, ".html": true, ".json": true, ".txt": true}
+
+// precompress gzips every compressible file of at least 1 KiB whose
+// compressed form is smaller.
+func precompress(files fs.FS) map[string][]byte {
+	out := map[string][]byte{}
+	_ = fs.WalkDir(files, ".", func(name string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() || !compressible[path.Ext(name)] {
+			return nil
+		}
+		raw, err := fs.ReadFile(files, name)
+		if err != nil || len(raw) < 1024 {
+			return nil
+		}
+		var b bytes.Buffer
+		zw, _ := gzip.NewWriterLevel(&b, gzip.BestCompression)
+		_, _ = zw.Write(raw)
+		_ = zw.Close()
+		if b.Len() < len(raw) {
+			out[name] = b.Bytes()
+		}
+		return nil
+	})
+	return out
 }
 
 // inlineScript matches classic inline scripts (no src attribute) of an HTML
@@ -99,6 +133,14 @@ func (h handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			if err == nil && !st.IsDir() {
 				if strings.HasPrefix(name, "assets/") {
 					w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+				}
+				if z, ok := h.gz[name]; ok {
+					w.Header().Add("Vary", "Accept-Encoding")
+					if httpgzip.Accepts(r) {
+						w.Header().Set("Content-Encoding", "gzip")
+						http.ServeContent(w, r, name, st.ModTime(), bytes.NewReader(z))
+						return
+					}
 				}
 				http.ServeFileFS(w, r, h.files, name)
 				return

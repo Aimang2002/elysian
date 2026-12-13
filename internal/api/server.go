@@ -29,6 +29,7 @@ import (
 	"github.com/Aimang2002/elysian/internal/discovery"
 	"github.com/Aimang2002/elysian/internal/events"
 	"github.com/Aimang2002/elysian/internal/host"
+	"github.com/Aimang2002/elysian/internal/httpgzip"
 	"github.com/Aimang2002/elysian/internal/jobs"
 	"github.com/Aimang2002/elysian/internal/policy"
 	"github.com/Aimang2002/elysian/internal/redact"
@@ -147,7 +148,10 @@ type route struct {
 	// server's http.max_body_bytes). A larger body is refused with 413
 	// before the audit stage, so it leaves no record.
 	maxBody int64
-	h       handlerFunc
+	// gzip: compress the response (SPEC-0020). Only for large numeric
+	// series that carry no secrets.
+	gzip bool
+	h    handlerFunc
 }
 
 // loginBodyLimit is the body limit of POST /auth/login (SPEC-0012 3.2): a
@@ -268,8 +272,8 @@ func (s *Server) routeTable() []*route {
 		{method: "POST", path: "/actions/batch", action: "unit.batch", perm: core.PermUnitsControl, risk: r2, mutating: true, h: s.batch},
 		{method: "GET", path: unitPath + "/logs", action: "units.logs", perm: core.PermLogsRead, risk: r0, h: s.unitLogs},
 		{method: "GET", path: unitPath + "/events", action: "units.events", perm: core.PermUnitsRead, risk: r0, h: s.unitEvents},
-		{method: "GET", path: unitPath + "/stats", action: "units.stats", perm: core.PermUnitsRead, risk: r0, h: s.unitStats},
-		{method: "GET", path: "/stats/sparklines", action: "stats.sparklines", perm: core.PermUnitsRead, risk: r0, h: s.sparklines},
+		{method: "GET", path: unitPath + "/stats", action: "units.stats", perm: core.PermUnitsRead, risk: r0, gzip: true, h: s.unitStats},
+		{method: "GET", path: "/stats/sparklines", action: "stats.sparklines", perm: core.PermUnitsRead, risk: r0, gzip: true, h: s.sparklines},
 		{method: "GET", path: "/events/stream", action: "events.stream", perm: core.PermUnitsRead, risk: r0, h: s.streamEvents},
 		{method: "GET", path: "/jobs", action: "jobs.list", perm: core.PermJobsRead, risk: r0, h: s.listJobs},
 		{method: "GET", path: "/jobs/{job_id}", action: "jobs.get", perm: core.PermJobsRead, risk: r0, h: s.getJob},
@@ -325,7 +329,7 @@ func (s *Server) routeTable() []*route {
 		{method: "PUT", path: "/runbooks/{name}", action: "runbooks.put", perm: core.PermAlertsRules, risk: r3, mutating: true, h: s.putRunbook},
 		// SPEC-0008: host resources.
 		{method: "GET", path: "/host", action: "host.get", perm: core.PermHostRead, risk: r0, h: s.getHost},
-		{method: "GET", path: "/host/series", action: "host.series", perm: core.PermHostRead, risk: r0, h: s.getHostSeries},
+		{method: "GET", path: "/host/series", action: "host.series", perm: core.PermHostRead, risk: r0, gzip: true, h: s.getHostSeries},
 		{method: "GET", path: "/host/top", action: "host.top", perm: core.PermHostRead, risk: r0, h: s.getHostTop},
 	}
 }
@@ -349,6 +353,9 @@ func (s *Server) build() http.Handler {
 		h = s.hideSecrets(rt, h)
 		h = s.requirePrincipal(rt, h)
 		h = s.authenticate(rt, h)
+		if rt.gzip {
+			h = httpgzip.Handler(h)
+		}
 		mux.Handle(rt.method+" "+Prefix+rt.path, h)
 	}
 	mux.HandleFunc(Prefix+"/", func(w http.ResponseWriter, r *http.Request) {

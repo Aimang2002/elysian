@@ -68,6 +68,8 @@ export interface EventStreamOptions {
   /** The event types to listen to (default EVENT_TYPES); a stream of transient types (host.sample) names them here and in its URL. */
   types?: readonly string[]
   timers?: Timers
+  /** Asked after a connection fails: false (the session has ended) stops the stream instead of retrying. */
+  check?: () => Promise<boolean>
 }
 
 const defaultTimers: Timers = {
@@ -76,8 +78,8 @@ const defaultTimers: Timers = {
 }
 
 export class EventStream {
-  private readonly opts: Required<Omit<EventStreamOptions, 'onOpen' | 'types'>> &
-    Pick<EventStreamOptions, 'onOpen' | 'types'>
+  private readonly opts: Required<Omit<EventStreamOptions, 'onOpen' | 'types' | 'check'>> &
+    Pick<EventStreamOptions, 'onOpen' | 'types' | 'check'>
   private source: EventSourceLike | null = null
   private timer: unknown = null
   private attempt = 0
@@ -144,7 +146,25 @@ export class EventStream {
     }
     src.onerror = () => {
       if (this.source !== src) return
-      this.scheduleReconnect()
+      const check = this.opts.check
+      if (!check) {
+        this.scheduleReconnect()
+        return
+      }
+      // EventSource hides the status of a failed connection, so a 401
+      // looks like an outage: ask the session before retrying.
+      this.closeSource()
+      this.setStatus('reconnecting')
+      void check().then(
+        (ok) => {
+          if (this.stopped || this.source !== null || this.timer !== null) return
+          if (ok) this.scheduleReconnect()
+          else this.stop()
+        },
+        () => {
+          if (!this.stopped && this.source === null && this.timer === null) this.scheduleReconnect()
+        },
+      )
     }
     const handle = (ev: MessageEvent<string>) => {
       if (this.source !== src) return

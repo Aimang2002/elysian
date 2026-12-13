@@ -146,4 +146,49 @@ describe('EventStream', () => {
     FakeEventSource.last().emitRaw('unit.sync_changed', 'not json')
     expect(events).toHaveLength(0)
   })
+
+  it('stops instead of retrying once the session has ended', async () => {
+    const check = vi.fn<() => Promise<boolean>>().mockResolvedValue(false)
+    const statuses: StreamStatus[] = []
+    const s = new EventStream({
+      url: '/api/v1/events/stream',
+      factory: (url) => new FakeEventSource(url),
+      onEvent: () => {},
+      onStatus: (st) => statuses.push(st),
+      onReset: () => {},
+      backoff: [100],
+      check,
+    })
+    s.start()
+    FakeEventSource.last().fail()
+    await vi.runAllTimersAsync()
+    expect(check).toHaveBeenCalledTimes(1)
+    expect(FakeEventSource.instances).toHaveLength(1)
+    expect(s.currentStatus).toBe('idle')
+  })
+
+  it('retries when the session check passes or cannot answer', async () => {
+    const check = vi
+      .fn<() => Promise<boolean>>()
+      .mockResolvedValueOnce(true)
+      .mockRejectedValueOnce(new Error('offline'))
+    const s = new EventStream({
+      url: '/api/v1/events/stream',
+      factory: (url) => new FakeEventSource(url),
+      onEvent: () => {},
+      onStatus: () => {},
+      onReset: () => {},
+      backoff: [100],
+      check,
+    })
+    s.start()
+    FakeEventSource.last().fail()
+    await vi.advanceTimersByTimeAsync(100)
+    expect(FakeEventSource.instances).toHaveLength(2)
+    FakeEventSource.last().fail()
+    await vi.advanceTimersByTimeAsync(100)
+    expect(FakeEventSource.instances).toHaveLength(3)
+    expect(check).toHaveBeenCalledTimes(2)
+    s.stop()
+  })
 })

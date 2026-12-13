@@ -27,6 +27,8 @@ export interface StoreDeps {
   factory?: EventSourceFactory
   /** Delay before refetching a unit after an event, coalescing bursts. */
   refreshDelay?: number
+  /** Session probe after a failed stream (default: GET /auth/me). */
+  check?: () => Promise<boolean>
 }
 
 export const useUnitsStore = defineStore('units', () => {
@@ -270,6 +272,7 @@ export const useUnitsStore = defineStore('units', () => {
     const s = new EventStream({
       url: buildUrl('/events/stream'),
       ...(deps.factory ? { factory: deps.factory } : {}),
+      check: deps.check ?? api.signedIn,
       onEvent: applyEvent,
       onStatus: (st) => (connection.value = st),
       onReset: () => void resync(),

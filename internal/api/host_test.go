@@ -58,6 +58,13 @@ func TestHostEndpoints(t *testing.T) {
 	if ser.status != http.StatusOK || ser.body["interval"] != "1s" {
 		t.Fatalf("series %d %s", ser.status, ser.raw)
 	}
+	// SPEC-0020: the series is compressed, the snapshot and the session
+	// are not.
+	for p, want := range map[string]string{"/host/series?range=1h&metrics=mem": "gzip", "/host": "", "/auth/me": ""} {
+		if r := admin.do("GET", p, nil, map[string]string{"Accept-Encoding": "gzip"}); r.header.Get("Content-Encoding") != want {
+			t.Errorf("%s: Content-Encoding %q", p, r.header.Get("Content-Encoding"))
+		}
+	}
 	keys := map[string]bool{}
 	for _, s := range ser.body["series"].([]any) {
 		m := s.(map[string]any)

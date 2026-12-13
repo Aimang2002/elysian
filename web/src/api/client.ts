@@ -1,6 +1,6 @@
 // Typed API operations (one function per operation in api/openapi.yaml
 // that the UI uses).
-import { request } from './http'
+import { ApiError, request } from './http'
 import type {
   BatchAction,
   BatchTargets,
@@ -87,6 +87,12 @@ export const api = {
     request<Me>('POST', '/auth/login', { body: { username, password }, noAuthRedirect: true }),
   logout: () => request<void>('POST', '/auth/logout'),
   me: () => request<Me>('GET', '/auth/me', { noAuthRedirect: true }),
+  /** False once the session has ended; the 401 also sends the page to the login. Other failures count as signed in. */
+  signedIn: () =>
+    request<Me>('GET', '/auth/me').then(
+      () => true,
+      (e: unknown) => !(e instanceof ApiError && e.status === 401),
+    ),
   changePassword: (current_password: string, new_password: string) =>
     request<void>('POST', '/auth/password', { body: { current_password, new_password } }),
 

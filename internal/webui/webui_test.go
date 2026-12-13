@@ -1,8 +1,11 @@
 package webui
 
 import (
+	"bytes"
+	"compress/gzip"
 	"crypto/sha256"
 	"encoding/base64"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -60,5 +63,54 @@ func TestContentSecurityPolicyWithoutInlineScripts(t *testing.T) {
 	csp := contentSecurityPolicy([]byte(`<script type="module" src="/a.js"></script>`))
 	if strings.Contains(csp, "sha256-") || !strings.Contains(csp, "script-src 'self';") {
 		t.Fatalf("%q", csp)
+	}
+}
+
+func TestPrecompressedAssets(t *testing.T) {
+	js := []byte(strings.Repeat("console.log('elysian');\n", 200))
+	h := newHandler(fstest.MapFS{
+		"index.html":       {Data: []byte("<html></html>")},
+		"assets/app.js":    {Data: js},
+		"assets/tiny.css":  {Data: []byte("a{}")},
+		"assets/photo.png": {Data: bytes.Repeat([]byte{1}, 4096)},
+	})
+	get := func(p, enc string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodGet, p, nil)
+		if enc != "" {
+			req.Header.Set("Accept-Encoding", enc)
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec
+	}
+
+	rec := get("/assets/app.js", "br, gzip")
+	if rec.Header().Get("Content-Encoding") != "gzip" || !strings.Contains(rec.Header().Get("Vary"), "Accept-Encoding") {
+		t.Fatalf("headers %v", rec.Header())
+	}
+	if !strings.Contains(rec.Header().Get("Content-Type"), "javascript") || rec.Body.Len() >= len(js) {
+		t.Fatalf("type %q, %d bytes", rec.Header().Get("Content-Type"), rec.Body.Len())
+	}
+	zr, err := gzip.NewReader(rec.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := io.ReadAll(zr); !bytes.Equal(got, js) {
+		t.Fatal("decompressed body differs")
+	}
+
+	for _, c := range []struct{ path, enc string }{
+		{"/assets/app.js", ""},
+		{"/assets/app.js", "gzip;q=0"},
+		{"/assets/tiny.css", "gzip"},
+		{"/assets/photo.png", "gzip"},
+	} {
+		rec := get(c.path, c.enc)
+		if rec.Code != 200 || rec.Header().Get("Content-Encoding") != "" {
+			t.Errorf("%s %q: %d %v", c.path, c.enc, rec.Code, rec.Header())
+		}
+	}
+	if b := get("/assets/app.js", "").Body.Bytes(); !bytes.Equal(b, js) {
+		t.Error("plain body differs")
 	}
 }
