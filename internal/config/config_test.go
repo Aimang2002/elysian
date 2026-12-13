@@ -298,4 +298,14 @@ func TestRetention(t *testing.T) {
 	if c.Retention.Events.D() != 7*24*time.Hour || c.Retention.Audit.String() != "30d" {
 		t.Fatalf("retention %v %v", c.Retention.Events, c.Retention.Audit)
 	}
+	// retention.metrics (SPEC-0019): 30d by default, from 1d to 400d.
+	if c.Retention.Metrics.String() != "30d" {
+		t.Fatalf("metrics default %v", c.Retention.Metrics)
+	}
+	for v, ok := range map[string]bool{"1d": true, "400d": true, "12h": false, "401d": false} {
+		_ = os.WriteFile(filepath.Join(home, FileName), []byte("retention:\n  metrics: "+v+"\n"), 0o600)
+		if _, err := Load(home, env(nil)); (err == nil) != ok {
+			t.Errorf("retention.metrics %s: %v", v, err)
+		}
+	}
 }

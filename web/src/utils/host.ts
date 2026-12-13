@@ -9,8 +9,10 @@ import type { HostSeriesResult, HostSnapshot } from '@/api/types'
  * chosen refresh rate, kept in the browser only (SPEC-0009); the others
  * come from GET /host/series.
  */
-export type HostRange = 'live' | '1h' | '6h' | '24h' | '7d'
-export const HOST_RANGES: readonly HostRange[] = ['live', '1h', '6h', '24h', '7d']
+export type HostRange = 'live' | '1h' | '6h' | '24h' | '7d' | '30d'
+export const HOST_RANGES: readonly HostRange[] = ['live', '1h', '6h', '24h', '7d', '30d']
+/** The ranges served from aggregates (SPEC-0019): cached per range, refreshed as buckets close. */
+export const LONG_RANGES: readonly HostRange[] = ['7d', '30d']
 
 /** Seconds between two time labels and the window shown, by range. */
 export const HOST_TICKS: Record<HostRange, { step: number; window: number }> = {
@@ -19,6 +21,7 @@ export const HOST_TICKS: Record<HostRange, { step: number; window: number }> = {
   '6h': { step: 3600, window: 21600 },
   '24h': { step: 21600, window: 86400 },
   '7d': { step: 86400, window: 604800 },
+  '30d': { step: 432000, window: 2592000 },
 }
 
 /** The refresh rates (ms) of the resources page and the overview (SPEC-0009 3.1). */

@@ -3,9 +3,12 @@ import { remPx } from '@/utils/rem'
 // Pure helpers of MetricChart: scale, tick positions and number formats.
 
 /** The time ranges of the resource charts. */
-export type ChartRange = '15m' | '1h' | '6h' | '24h'
+export type ChartRange = '15m' | '1h' | '6h' | '24h' | '7d' | '30d'
 
-export const CHART_RANGES: readonly ChartRange[] = ['15m', '1h', '6h', '24h']
+export const CHART_RANGES: readonly ChartRange[] = ['15m', '1h', '6h', '24h', '7d', '30d']
+
+/** Ranges whose labels are dates, not clock times. */
+export const DAY_RANGES: readonly string[] = ['7d', '30d']
 
 /** Seconds between two time labels, and the window shown, by range (design guide 7.2: 5 min, 15 min, 1 h, 6 h). */
 export const RANGE_TICKS: Record<ChartRange, { step: number; window: number }> = {
@@ -13,6 +16,8 @@ export const RANGE_TICKS: Record<ChartRange, { step: number; window: number }> =
   '1h': { step: 900, window: 3600 },
   '6h': { step: 3600, window: 21600 },
   '24h': { step: 21600, window: 86400 },
+  '7d': { step: 86400, window: 604800 },
+  '30d': { step: 432000, window: 2592000 },
 }
 
 /**
@@ -48,6 +53,12 @@ export function timeSplits(min: number, max: number, step: number, offset: numbe
 const pad = (n: number) => String(n).padStart(2, '0')
 
 /** Local HH:MM, or HH:MM:SS. */
+/** "12-14": the month and day of a time (labels of the 7- and 30-day ranges). */
+export function dayLabel(sec: number): string {
+  const d = new Date(sec * 1000)
+  return `${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
+}
+
 export function clock(sec: number, withSeconds = false): string {
   const d = new Date(sec * 1000)
   const hm = `${pad(d.getHours())}:${pad(d.getMinutes())}`

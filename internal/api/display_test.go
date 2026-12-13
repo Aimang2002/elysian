@@ -175,7 +175,7 @@ func TestUnitStatsRanges(t *testing.T) {
 	if def.body["range"] != "1h" || def.body["interval"] != "1s" {
 		t.Fatalf("default response %s", def.raw)
 	}
-	for rng, want := range map[string]string{"15m": "1s", "1h": "1s", "6h": "1m", "24h": "1m"} {
+	for rng, want := range map[string]string{"15m": "1s", "1h": "1s", "6h": "1m", "24h": "1m", "7d": "10m", "30d": "1h"} {
 		r := ro.do("GET", path+"?range="+rng, nil, nil)
 		if r.status != 200 || r.body["range"] != rng || r.body["interval"] != want {
 			t.Fatalf("range %s: %d %s", rng, r.status, r.raw)
@@ -188,6 +188,14 @@ func TestUnitStatsRanges(t *testing.T) {
 		if (rng == "15m" || rng == "1h") && len(samples) < 2 {
 			t.Fatalf("range %s: %s", rng, r.raw)
 		}
+	}
+	week := ro.do("GET", path+"?range=7d", nil, nil)
+	etag := week.header.Get("ETag")
+	if etag == "" || week.header.Get("Cache-Control") != "private, no-cache" {
+		t.Fatalf("7d headers: %q", etag)
+	}
+	if again := ro.do("GET", path+"?range=7d", nil, map[string]string{"If-None-Match": etag}); again.status != 304 {
+		t.Fatalf("7d revalidation: %d", again.status)
 	}
 	bad := ro.do("GET", path+"?range=2h", nil, nil)
 	if bad.status != 400 || bad.code() != "invalid_argument" {

@@ -36,6 +36,49 @@ type HostMetricsStore interface {
 	HostMinutes(ctx context.Context, from, to time.Time) ([]HostMinute, error)
 	// PruneHostMinutes deletes the minutes before t and returns how many.
 	PruneHostMinutes(ctx context.Context, before time.Time) (int64, error)
+	// SaveHostRollups writes aggregates of step (10 minutes, 1 hour;
+	// SPEC-0019 3.2) in one transaction; Minute is the bucket's start. A
+	// bucket written again replaces the earlier row.
+	SaveHostRollups(ctx context.Context, step time.Duration, rows []HostMinute) error
+	// HostRollups returns the aggregates of step in [from, to), oldest first.
+	HostRollups(ctx context.Context, step time.Duration, from, to time.Time) ([]HostMinute, error)
+	// LastHostRollup returns the start of the newest aggregate of step.
+	LastHostRollup(ctx context.Context, step time.Duration) (time.Time, bool, error)
+	// PruneHostRollups deletes the aggregates that start before t.
+	PruneHostRollups(ctx context.Context, before time.Time) (int64, error)
+}
+
+// UnitMinute is one stored minute of a unit's resource usage (SPEC-0019
+// 3.1): the mean and maximum CPU (100 = one core) and memory, and the last
+// cumulative CPU seconds and process count of the minute.
+type UnitMinute struct {
+	Unit       string
+	Minute     time.Time
+	CPU        float64
+	CPUMax     float64
+	RSS        uint64
+	RSSMax     uint64
+	CPUSeconds float64
+	Processes  int
+}
+
+// UnitMetricsStore keeps the units' one-minute aggregates (SPEC-0019).
+// Minutes are returned oldest first; a minute written again replaces the
+// earlier row.
+type UnitMetricsStore interface {
+	SaveUnitMinutes(ctx context.Context, rows []UnitMinute) error
+	// UnitMinutes returns one unit's minutes in [from, to).
+	UnitMinutes(ctx context.Context, unit string, from, to time.Time) ([]UnitMinute, error)
+	// UnitBuckets returns one unit's minutes in [from, to) aggregated to
+	// buckets of step, oldest first: Minute is the bucket's start, CPU the
+	// mean, CPUMax and RSSMax the maxima, RSS the mean, CPUSeconds and
+	// Processes those of the bucket's last minute.
+	UnitBuckets(ctx context.Context, unit string, step time.Duration, from, to time.Time) ([]UnitMinute, error)
+	// AllUnitMinutes returns every unit's minutes in [from, to) (start-up
+	// backfill), ordered by unit and minute.
+	AllUnitMinutes(ctx context.Context, from, to time.Time) ([]UnitMinute, error)
+	// PruneUnitMinutes deletes the minutes before t and returns how many.
+	PruneUnitMinutes(ctx context.Context, before time.Time) (int64, error)
 }
 
 // ProcessInfo describes a process of the host for attribution: its pid,

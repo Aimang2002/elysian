@@ -9,6 +9,7 @@ import {
   DEFAULT_RATE,
   HOST_RANGES,
   HOST_TICKS,
+  LONG_RANGES,
   appendSample,
   intervalMs,
   isRefreshRate,
@@ -67,7 +68,7 @@ export interface HostSample {
 /**
  * The host's resources (SPEC-0008 3.5, SPEC-0009): the snapshot, the
  * curves of the chosen range, the rankings and the 7-day temperature and
- * power history. Pages call watch(scope) while they are shown; the first
+ * power history (taken from the 7-day curves). Pages call watch(scope) while they are shown; the first
  * watcher loads and opens a stream of host.sample (only those, a stream of
  * its own) at the chosen refresh rate, the last one closes it. Samples
  * update the current values (`current`), extend the 1-hour curves at the
@@ -75,7 +76,11 @@ export interface HostSample {
  * browser only); readouts and charts change at most 10 times a second.
  * While the page is hidden the rate drops to the recording interval and
  * comes back when it is shown. The snapshot and the rankings refresh every
- * 30 s, longer ranges every minute. A principal without host:read gets
+ * 30 s, 6 and 24 hours every minute, 7 and 30 days as a bucket closes (10
+ * minutes, an hour). The ranges keep their last curves: switching back
+ * shows them at once while they load again (for 7 and 30 days the browser
+ * checks its copy, SPEC-0019 3.7), and the page loads the 7 days with its
+ * first curves. A principal without host:read gets
  * `forbidden` and nothing is opened.
  */
 export const useHostStore = defineStore('host', () => {
@@ -89,7 +94,10 @@ export const useHostStore = defineStore('host', () => {
   const range = ref<HostRange>(savedRange())
   const scope = ref<HostScope>('overview')
   const tops = ref<Record<TopBy, HostTop | null>>({ cpu: null, mem: null, gpu_mem: null })
-  const history = ref<HostSeriesResult | null>(null)
+  /** The page's last curves of each range (all categories). */
+  const byRange = shallowRef<Partial<Record<HostRange, HostSeriesResult>>>({})
+  /** The 7-day temperature and power history: the 7-day curves. */
+  const history = computed<HostSeriesResult | null>(() => byRange.value['7d'] ?? null)
   /** The latest host.sample. */
   const live = shallowRef<HostSample | null>(null)
   /** The chosen refresh rate in ms (this browser's choice). */
@@ -145,17 +153,33 @@ export const useHostStore = defineStore('host', () => {
     }
   }
 
+  function remember(r: HostRange, res: HostSeriesResult): void {
+    if (r !== 'live' && r !== '1h') byRange.value = { ...byRange.value, [r]: res }
+  }
+
   async function loadSeries(): Promise<void> {
     const metrics = scope.value === 'overview' ? OVERVIEW_METRICS : []
     const r = shown()
     try {
       // The live range starts with the recorded samples of its window.
       const res = await api.hostSeries(r === 'live' ? '1h' : r, metrics)
+      if (scope.value === 'page') remember(r, res)
       // A range switched while loading: the newer request wins.
       if (shown() === r) series.value = r === 'live' ? tail(res, HOST_TICKS.live.window) : res
       seriesError.value = null
     } catch (e) {
       seriesError.value = e
+    }
+  }
+
+  /** Loads a range the page does not show (the 7 days in the background). */
+  async function loadQuiet(r: HostRange): Promise<void> {
+    try {
+      const res = await api.hostSeries(r, [])
+      remember(r, res)
+      if (shown() === r) series.value = res
+    } catch {
+      // The range loads again when it is chosen.
     }
   }
 
@@ -171,14 +195,6 @@ export const useHostStore = defineStore('host', () => {
       }),
     )
     tops.value = out
-  }
-
-  async function loadHistory(): Promise<void> {
-    try {
-      history.value = await api.hostSeries('7d', ['temp', 'power'])
-    } catch {
-      history.value = null
-    }
   }
 
   /** Applies the samples received since the last flush. */
@@ -286,8 +302,22 @@ export const useHostStore = defineStore('host', () => {
     timers.push(
       setInterval(() => {
         const r = shown()
-        if (visible() && r !== '1h' && r !== 'live') void loadSeries()
+        if (visible() && (r === '6h' || r === '24h')) void loadSeries()
       }, 60_000),
+    )
+    // The long ranges change when a bucket closes; in between the browser's
+    // check costs a 304. The 7 days also keep the temperature history fresh.
+    timers.push(
+      setInterval(() => {
+        if (!visible() || scope.value !== 'page') return
+        if (shown() === '7d') void loadSeries()
+        else void loadQuiet('7d')
+      }, 600_000),
+    )
+    timers.push(
+      setInterval(() => {
+        if (visible() && shown() === '30d') void loadSeries()
+      }, 3_600_000),
     )
   }
 
@@ -299,10 +329,13 @@ export const useHostStore = defineStore('host', () => {
   async function begin(): Promise<void> {
     await loadSnapshot()
     if (forbidden.value || !snapshot.value) return
+    // The page also loads the 7 days at once: the temperature history needs
+    // them, and choosing "7 天" then shows them without waiting.
+    const page = scope.value === 'page'
     await Promise.all([
       loadSeries(),
-      scope.value === 'page' ? loadTops() : null,
-      scope.value === 'page' ? loadHistory() : null,
+      page ? loadTops() : null,
+      page && shown() !== '7d' ? loadQuiet('7d') : null,
     ])
     if (watchers === 0) return
     if (snapshot.value.supported) openStream()
@@ -342,7 +375,8 @@ export const useHostStore = defineStore('host', () => {
     } catch {
       // The choice still applies for this page view.
     }
-    series.value = null
+    // What this range showed last, at once; then the fresh curves.
+    series.value = LONG_RANGES.includes(r) || r === '6h' || r === '24h' ? (byRange.value[r] ?? null) : null
     void loadSeries()
   }
 

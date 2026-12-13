@@ -84,12 +84,17 @@ type RetentionConfig struct {
 	Events Period `yaml:"events"`
 	// Audit: default 400d, at least 30d.
 	Audit Period `yaml:"audit"`
+	// Metrics: the host's and the units' resource minutes and the host's
+	// aggregates (SPEC-0019); default 30d, from 1d to 400d.
+	Metrics Period `yaml:"metrics"`
 }
 
 // Minimum retention periods (SPEC-0012 3.3).
 const (
-	MinEventsRetention = 7 * 24 * time.Hour
-	MinAuditRetention  = 30 * 24 * time.Hour
+	MinEventsRetention  = 7 * 24 * time.Hour
+	MinAuditRetention   = 30 * 24 * time.Hour
+	MinMetricsRetention = 24 * time.Hour
+	MaxMetricsRetention = 400 * 24 * time.Hour
 )
 
 // Period is a duration written in days ("90d") or as a Go duration
@@ -424,7 +429,7 @@ func Default(home string) Config {
 		Approvals: ApprovalsConfig{Expiry: core.Duration(core.DefaultApprovalExpiry),
 			NightExpiry: core.Duration(core.DefaultNightApprovalExpiry)},
 		Host:           HostConfig{Interval: core.Duration(5 * time.Second)},
-		Retention:      RetentionConfig{Events: Period(90 * 24 * time.Hour), Audit: Period(400 * 24 * time.Hour)},
+		Retention:      RetentionConfig{Events: Period(90 * 24 * time.Hour), Audit: Period(400 * 24 * time.Hour), Metrics: Period(30 * 24 * time.Hour)},
 		MemoryLimitMiB: DefaultMemoryLimitMiB,
 	}
 }
@@ -648,6 +653,9 @@ func (c Config) Validate() error {
 	}
 	if c.Retention.Audit.D() < MinAuditRetention {
 		v.Add("retention.audit", "must be at least 30d")
+	}
+	if d := c.Retention.Metrics.D(); d < MinMetricsRetention || d > MaxMetricsRetention {
+		v.Add("retention.metrics", "must be between 1d and 400d")
 	}
 	if c.MemoryLimitMiB < 64 {
 		v.Add("memory_limit_mib", "must be at least 64")

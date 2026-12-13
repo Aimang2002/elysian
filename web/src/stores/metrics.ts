@@ -9,20 +9,28 @@ export type { ChartRange }
 
 export interface MetricEntry {
   samples: StatsSample[]
-  /** The granularity the server served ("10s", "1m"). */
+  /** The granularity the server served ("10s", "1m", "10m", "1h"). */
   interval: string
+  /** After a restart: up to this time (seconds) the points are stored minutes, a minute apart. */
+  minutesUntil: number | null
   loaded: boolean
   error: unknown
 }
 
-const EMPTY: MetricEntry = { samples: [], interval: '10s', loaded: false, error: null }
+const EMPTY: MetricEntry = { samples: [], interval: '10s', minutesUntil: null, loaded: false, error: null }
 
-/** Seconds between two refreshes of a range: new points every 10 s for 15 minutes and 1 hour, every minute for 6 and 24 hours. */
+/**
+ * Milliseconds between two refreshes of a range: new points every 10 s for
+ * 15 minutes and 1 hour, every minute for 6 and 24 hours, and as a bucket
+ * closes for 7 and 30 days (the server answers 304 in between).
+ */
 export const REFRESH_MS: Record<ChartRange, number> = {
   '15m': 10_000,
   '1h': 10_000,
   '6h': 60_000,
   '24h': 60_000,
+  '7d': 600_000,
+  '30d': 3_600_000,
 }
 
 /**
@@ -47,6 +55,7 @@ export const useMetricsStore = defineStore('metrics', () => {
         [k]: {
           samples: Array.isArray(r.samples) ? r.samples : [],
           interval: r.interval,
+          minutesUntil: r.minutes_until ? Math.floor(Date.parse(r.minutes_until) / 1000) : null,
           loaded: true,
           error: null,
         },

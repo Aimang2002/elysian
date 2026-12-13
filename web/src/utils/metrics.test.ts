@@ -21,6 +21,26 @@ describe('intervalSeconds', () => {
 })
 
 describe('toSeries', () => {
+  it('treats stored minutes before minutesUntil as a minute apart, not as gaps (SPEC-0019)', () => {
+    const until = Math.floor(Date.parse('2026-11-26T12:02:00Z') / 1000)
+    const s = toSeries(
+      [
+        sample('2026-11-26T12:00:00Z', 1),
+        sample('2026-11-26T12:01:00Z', 2),
+        sample('2026-11-26T12:02:00Z', 3),
+        sample('2026-11-26T12:02:40Z', 4),
+        sample('2026-11-26T12:02:50Z', 5),
+      ],
+      10,
+      cpuOf,
+      until,
+    )
+    expect(s.values).toEqual([1, 2, 3, 4, 5])
+    // Without it the same minutes are gaps at a 10-second interval.
+    expect(
+      toSeries([sample('2026-11-26T12:00:00Z', 1), sample('2026-11-26T12:01:00Z', 2)], 10, cpuOf).values,
+    ).toEqual([1, null, 2])
+  })
   it('maps samples to seconds and values, in order', () => {
     const s = toSeries([sample('2026-11-26T12:00:00Z', 1.5), sample('2026-11-26T12:00:10Z', 2.5)], 10, cpuOf)
     expect(s.times).toEqual([Date.UTC(2026, 10, 26, 12) / 1000, Date.UTC(2026, 10, 26, 12) / 1000 + 10])

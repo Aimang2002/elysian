@@ -93,21 +93,35 @@ func decodeMinute(data []byte) (map[string][]float64, error) {
 // Range is how far back GET /host/series looks.
 type Range string
 
-// The ranges: 1h from the 5-second samples, 6h and 24h from the minute
-// aggregates, 7d from the minutes aggregated to 10 minutes at query time.
+// The ranges: 1h from the 5-second samples (after a restart, the stored
+// minutes before the first sample), 6h and 24h from the minute aggregates,
+// 7d and 30d from the 10-minute and 1-hour aggregates in memory
+// (SPEC-0019).
 const (
 	Range1h  Range = "1h"
 	Range6h  Range = "6h"
 	Range24h Range = "24h"
 	Range7d  Range = "7d"
+	Range30d Range = "30d"
 )
+
+// Long reports whether the range reads the aggregates (7d, 30d).
+func (r Range) Long() bool { return r == Range7d || r == Range30d }
+
+// step is the aggregate a long range reads.
+func (r Range) step() time.Duration {
+	if r == Range30d {
+		return Step1h
+	}
+	return Step10m
+}
 
 // ParseRange validates a range ("" is 1h).
 func ParseRange(v string) (Range, bool) {
 	switch Range(v) {
 	case "":
 		return Range1h, true
-	case Range1h, Range6h, Range24h, Range7d:
+	case Range1h, Range6h, Range24h, Range7d, Range30d:
 		return Range(v), true
 	}
 	return "", false
@@ -121,6 +135,8 @@ func (r Range) window() time.Duration {
 		return 24 * time.Hour
 	case Range7d:
 		return 7 * 24 * time.Hour
+	case Range30d:
+		return 30 * 24 * time.Hour
 	}
 	return time.Hour
 }
@@ -166,16 +182,33 @@ func (s *Service) SeriesFor(ctx context.Context, r Range, categories []string) (
 	res := SeriesResult{Range: r, From: from, To: now, Times: []int64{}, Series: []Series{}}
 	var pts []point
 	var step time.Duration
+	// seeded is how many leading points are stored minutes (the 1h range
+	// after a restart): between them a gap is a missing minute, not a
+	// missing sample.
+	seeded := 0
 	switch r {
 	case Range1h:
 		step = s.o.Interval
 		s.mu.Lock()
+		first := now
+		if len(s.ring) > 0 {
+			first = s.ring[0].Time
+		}
+		for _, smp := range s.seed {
+			if !smp.Time.Before(from) && smp.Time.Before(first) {
+				pts = append(pts, point{t: smp.Time, mean: smp.Values})
+			}
+		}
+		seeded = len(pts)
 		for _, smp := range s.ring {
 			if !smp.Time.Before(from) && !smp.Time.After(now) {
 				pts = append(pts, point{t: smp.Time, mean: smp.Values})
 			}
 		}
 		s.mu.Unlock()
+	case Range7d, Range30d:
+		step = r.step()
+		pts, _ = s.rolledPoints(step, from)
 	default:
 		step = time.Minute
 		if s.o.Store == nil {
@@ -204,10 +237,6 @@ func (s *Service) SeriesFor(ctx context.Context, r Range, categories []string) (
 			}
 			pts = append(pts, p)
 		}
-		if r == Range7d {
-			step = 10 * time.Minute
-			pts = bucket(pts, step)
-		}
 	}
 	res.Interval = durationName(step)
 	want := map[string]bool{}
@@ -232,8 +261,12 @@ func (s *Service) SeriesFor(ctx context.Context, r Range, categories []string) (
 	}
 	var rows []row
 	for i, p := range pts {
-		if i > 0 && p.t.Sub(pts[i-1].t) > step*3/2 {
-			rows = append(rows, row{t: pts[i-1].t.Add(step), gap: true})
+		gapStep := step
+		if i > 0 && i-1 < seeded {
+			gapStep = time.Minute // from a stored minute to the next point
+		}
+		if i > 0 && p.t.Sub(pts[i-1].t) > gapStep*3/2 {
+			rows = append(rows, row{t: pts[i-1].t.Add(gapStep), gap: true})
 		}
 		rows = append(rows, row{t: p.t, p: p})
 	}
@@ -250,15 +283,22 @@ func (s *Service) SeriesFor(ctx context.Context, r Range, categories []string) (
 		if withMax {
 			se.Max = make([]*float64, len(rows))
 		}
+		long := r.Long()
 		for i, rw := range rows {
 			if rw.gap {
 				continue
 			}
 			if v, ok := rw.p.mean[k]; ok {
+				if long {
+					v = roundFor(m.Unit, v)
+				}
 				se.Values[i] = &v
 			}
 			if withMax {
 				if v, ok := rw.p.max[k]; ok {
+					if long {
+						v = roundFor(m.Unit, v)
+					}
 					se.Max[i] = &v
 				}
 			}

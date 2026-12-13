@@ -272,4 +272,28 @@ CREATE TABLE host_minutes (
 	data   TEXT NOT NULL
 );
 `,
+	// 9: SPEC-0019: the host's 10-minute and 1-hour aggregates (step and
+	// bucket in seconds; data as in host_minutes) and the units' minutes,
+	// both kept as long as retention.metrics.
+	`
+CREATE TABLE host_rollups (
+	step   INTEGER NOT NULL,
+	bucket INTEGER NOT NULL,
+	data   TEXT    NOT NULL,
+	PRIMARY KEY (step, bucket)
+) WITHOUT ROWID;
+
+CREATE TABLE unit_minutes (
+	unit        TEXT    NOT NULL,
+	minute      INTEGER NOT NULL,
+	cpu         REAL    NOT NULL,
+	cpu_max     REAL    NOT NULL,
+	rss         INTEGER NOT NULL,
+	rss_max     INTEGER NOT NULL,
+	cpu_seconds REAL    NOT NULL,
+	procs       INTEGER NOT NULL,
+	PRIMARY KEY (unit, minute)
+) WITHOUT ROWID;
+CREATE INDEX unit_minutes_minute ON unit_minutes(minute);
+`,
 }

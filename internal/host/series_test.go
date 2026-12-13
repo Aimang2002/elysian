@@ -124,14 +124,19 @@ func TestMinutesGapsRestartAndPrune(t *testing.T) {
 	if fine.Interval != "5s" || len(fine.Times) != 13 {
 		t.Fatalf("1h: %s, %d points", fine.Interval, len(fine.Times))
 	}
-	// Pruning: minutes older than 7 days go at the next hourly prune.
-	if err := st.SaveHostMinute(ctx, core.HostMinute{Minute: t0.Add(-8 * 24 * time.Hour), Data: []byte(`{"mem.total":[1]}`)}); err != nil {
+	// Pruning: minutes and aggregates older than the retention (30 days
+	// by default) go at the next hourly prune.
+	if err := st.SaveHostMinute(ctx, core.HostMinute{Minute: t0.Add(-31 * 24 * time.Hour), Data: []byte(`{"mem.total":[1]}`)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SaveHostRollups(ctx, Step1h, []core.HostMinute{{Minute: t0.Add(-31 * 24 * time.Hour), Data: []byte(`{"mem.total":[1]}`)}}); err != nil {
 		t.Fatal(err)
 	}
 	sample(t0.Add(2 * time.Hour)) // more than an hour after the last prune
-	old, _ := st.HostMinutes(ctx, t0.Add(-9*24*time.Hour), t0)
-	if len(old) != 0 {
-		t.Fatalf("minutes older than 7 days were not pruned: %d", len(old))
+	old, _ := st.HostMinutes(ctx, t0.Add(-32*24*time.Hour), t0)
+	oldAgg, _ := st.HostRollups(ctx, Step1h, t0.Add(-32*24*time.Hour), t0)
+	if len(old) != 0 || len(oldAgg) != 0 {
+		t.Fatalf("minutes (%d) and aggregates (%d) older than 30 days were not pruned", len(old), len(oldAgg))
 	}
 	kept, _ := st.HostMinutes(ctx, t0, t0.Add(time.Hour))
 	if len(kept) != 6 { // minutes 0-3, 6 and 7 (closed by the last sample)
@@ -158,6 +163,9 @@ func TestSevenDaysInTenMinutes(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// The 7-day range reads the 10-minute aggregates, written at start-up
+	// from the stored minutes.
+	s.initHistory(ctx)
 	res, err := s.SeriesFor(ctx, Range7d, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -216,5 +224,122 @@ func TestTopAndCPUMean(t *testing.T) {
 	}
 	if g := s.TopUsage(TopGPUMem, 0); g.Total != nil || len(g.Items) != 0 || g.Other != 0 {
 		t.Fatalf("gpu top without GPU %+v", g)
+	}
+}
+
+// minuteData writes stored minutes: cpu.total = f(i) for minute i after
+// start (n minutes), mem.used a gauge with a different maximum.
+func saveMinutes(t *testing.T, st core.HostMetricsStore, start time.Time, n int, f func(i int) int) {
+	t.Helper()
+	for i := 0; i < n; i++ {
+		data := []byte(`{"cpu.total":[` + itoa(f(i)) + `],"mem.used":[1000.4,2000.6]}`)
+		if err := st.SaveHostMinute(context.Background(), core.HostMinute{Minute: start.Add(time.Duration(i) * time.Minute), Data: data}); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestAggregatesCatchUpCloseAndServe(t *testing.T) {
+	ctx := context.Background()
+	dbPath := filepath.Join(t.TempDir(), "ops.db")
+	st := openStore(t, dbPath)
+	defer st.Close()
+	now := time.Date(2026, 12, 2, 12, 5, 0, 0, time.UTC)
+	clk := &manualClock{now: now}
+	// Two hours of minutes before 12:00 (cpu = 1 in the first hour, 3 in
+	// the second), and minutes 12:00-12:04.
+	saveMinutes(t, st, now.Add(-125*time.Minute), 125, func(i int) int {
+		if i < 60 {
+			return 1
+		}
+		return 3
+	})
+	s := sampledService(t, st, clk)
+	s.initHistory(ctx)
+	// Start-up wrote every closed bucket: 12 of 10 minutes, 2 hours.
+	ten, _ := st.HostRollups(ctx, Step10m, now.Add(-3*time.Hour), now)
+	hours, _ := st.HostRollups(ctx, Step1h, now.Add(-3*time.Hour), now)
+	if len(ten) != 12 || len(hours) != 2 {
+		t.Fatalf("aggregates after catch-up: %d of 10 minutes, %d hours", len(ten), len(hours))
+	}
+	res, _ := s.SeriesFor(ctx, Range30d, []string{"cpu", "mem"})
+	if res.Interval != "1h" || len(res.Times) != 2 {
+		t.Fatalf("30d: %s %v", res.Interval, res.Times)
+	}
+	for _, se := range res.Series {
+		switch se.Key {
+		case "cpu.total":
+			if *se.Values[0] != 1 || *se.Values[1] != 3 {
+				t.Fatalf("30d cpu %v", se.Values)
+			}
+		case "mem.used":
+			// Long ranges are rounded to what is shown: whole bytes.
+			if *se.Values[0] != 1000 || *se.Max[0] != 2001 {
+				t.Fatalf("30d mem rounded: %v / %v", *se.Values[0], *se.Max[0])
+			}
+		}
+	}
+	// The encoded response is cached with a weak ETag that stays until a
+	// bucket closes.
+	body1, etag1, err := s.SeriesJSON(ctx, Range7d, []string{"cpu"})
+	if err != nil || len(body1) == 0 || etag1 == "" || etag1[:2] != "W/" {
+		t.Fatalf("7d json: %q %v", etag1, err)
+	}
+	body2, etag2, _ := s.SeriesJSON(ctx, Range7d, []string{"cpu"})
+	if etag2 != etag1 || &body2[0] != &body1[0] {
+		t.Fatal("the second request must come from the cache")
+	}
+	// Minutes 12:05-12:09 arrive; the 10-minute bucket 12:00 closes when
+	// minute 12:09 is written.
+	for sec := 0; sec <= 5*60; sec += 5 {
+		clk.Set(now.Add(time.Duration(sec) * time.Second))
+		s.SampleOnce(ctx)
+	}
+	if got, _ := st.HostRollups(ctx, Step10m, now.Add(-10*time.Minute), now.Add(time.Hour)); len(got) != 1 || !got[0].Minute.Equal(now.Add(-5*time.Minute)) {
+		t.Fatalf("bucket 12:00 must close at 12:10: %v", got)
+	}
+	_, etag3, _ := s.SeriesJSON(ctx, Range7d, []string{"cpu"})
+	if etag3 == etag1 {
+		t.Fatal("a closed bucket must change the ETag")
+	}
+	// A restart catches up the same buckets without writing them twice.
+	s2 := sampledService(t, st, clk)
+	s2.initHistory(ctx)
+	if got, _ := st.HostRollups(ctx, Step10m, now.Add(-3*time.Hour), now.Add(time.Hour)); len(got) != 13 {
+		t.Fatalf("after restart: %d aggregates of 10 minutes, want 13", len(got))
+	}
+}
+
+func TestHourSeededAfterRestart(t *testing.T) {
+	ctx := context.Background()
+	st := openStore(t, filepath.Join(t.TempDir(), "ops.db"))
+	defer st.Close()
+	now := time.Date(2026, 12, 2, 12, 0, 30, 0, time.UTC)
+	clk := &manualClock{now: now}
+	saveMinutes(t, st, now.Truncate(time.Minute).Add(-30*time.Minute), 30, func(i int) int { return i })
+	s := sampledService(t, st, clk)
+	s.initHistory(ctx)
+	for sec := 0; sec <= 20; sec += 5 {
+		clk.Set(now.Add(time.Duration(sec) * time.Second))
+		s.SampleOnce(ctx)
+	}
+	res, _ := s.SeriesFor(ctx, Range1h, []string{"cpu"})
+	// 30 stored minutes, then 5 samples: no gap between the minutes or
+	// before the samples.
+	if len(res.Times) != 35 {
+		t.Fatalf("1h after restart: %d points %v", len(res.Times), res.Times)
+	}
+	// (The first sample has no CPU rate yet: only the stored minutes are
+	// checked for values.)
+	for _, se := range res.Series {
+		for i, v := range se.Values[:30] {
+			if v == nil || *v != float64(i) {
+				t.Fatalf("%s: minute %d is %v", se.Key, i, v)
+			}
+		}
+	}
+	// The seed is not a sample: alerts (CPUMean) only see the ring.
+	if len(s.ring) != 5 || len(s.seed) != 30 {
+		t.Fatalf("ring %d, seed %d", len(s.ring), len(s.seed))
 	}
 }

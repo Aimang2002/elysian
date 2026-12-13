@@ -27,10 +27,10 @@ export function useMetricRange(): Ref<ChartRange> {
 }
 
 /**
- * The CPU and memory series of a unit for a range. Loads the range at once
- * and refreshes it while the page is visible: every 10 s for 15 minutes and
- * 1 hour, every minute for 6 and 24 hours (a hidden page waits and refreshes
- * when it is shown again). Stops when the component goes away.
+ * The CPU and memory series of a unit for a range. Shows what was loaded
+ * for that range before at once, loads it again and refreshes it while the
+ * page is visible (REFRESH_MS; a hidden page waits and refreshes when it is
+ * shown again). Stops when the component goes away.
  */
 export function useMetrics(unitId: () => string, range: Ref<ChartRange>, supported: () => boolean) {
   const store = useMetricsStore()
@@ -62,8 +62,8 @@ export function useMetrics(unitId: () => string, range: Ref<ChartRange>, support
 
   const entry = computed(() => store.entry(unitId(), range.value))
   const step = computed(() => intervalSeconds(entry.value.interval))
-  const cpu = computed(() => toSeries(entry.value.samples, step.value, cpuOf))
-  const memory = computed(() => toSeries(entry.value.samples, step.value, memoryMB))
+  const cpu = computed(() => toSeries(entry.value.samples, step.value, cpuOf, entry.value.minutesUntil))
+  const memory = computed(() => toSeries(entry.value.samples, step.value, memoryMB, entry.value.minutesUntil))
   return {
     entry,
     cpu,

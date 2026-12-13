@@ -2544,9 +2544,23 @@ describe('app shell', () => {
     const card = root.querySelector('[data-metrics-card]')!
     expect(card.querySelector('.code, [class*="eyebrow"]')!.textContent).toBe('METRICS')
     const ranges = [...card.querySelectorAll('[data-range]')]
-    expect(ranges.map((r) => r.textContent!.trim())).toEqual(['15 分钟', '1 小时', '6 小时', '24 小时'])
+    expect(ranges.map((r) => r.textContent!.trim())).toEqual([
+      '15 分钟',
+      '1 小时',
+      '6 小时',
+      '24 小时',
+      '7 天',
+      '30 天',
+    ])
     // Default: one hour, from the fine buffer; pressed state for assistive technology.
-    expect(ranges.map((r) => r.getAttribute('aria-pressed'))).toEqual(['false', 'true', 'false', 'false'])
+    expect(ranges.map((r) => r.getAttribute('aria-pressed'))).toEqual([
+      'false',
+      'true',
+      'false',
+      'false',
+      'false',
+      'false',
+    ])
     expect(statsRequests.at(-1)).toBe('1h')
     // Two charts, one series each; the newest values are shown with their unit.
     const charts = [...card.querySelectorAll('[data-chart]')]
@@ -2840,6 +2854,18 @@ describe('app shell', () => {
     expect(root.querySelector('[data-temp="coretemp"]')!.textContent).toContain('79 °C')
     expect(root.querySelector('[data-ac]')!.textContent).toContain('已接通')
     expect(root.querySelector('[data-outage]')!.textContent).toContain('最近一次断电')
+    // SPEC-0019: the page loads the 7 days with its first curves (all
+    // categories; the temperature history comes from them, no request of
+    // its own), so choosing 7 days shows them before any new request.
+    const series7d = requests.filter((x) => x.url.includes('/host/series') && x.url.includes('range=7d'))
+    expect(series7d.length).toBeGreaterThan(0)
+    expect(series7d.every((x) => !x.url.includes('metrics='))).toBe(true)
+    const hostStore = (await import('@/stores/host')).useHostStore()
+    hostStore.setRange('7d')
+    expect(hostStore.series?.range).toBe('7d')
+    expect(root.querySelector('[data-range="30d"]')!.textContent!.trim()).toBe('30 天')
+    hostStore.setRange('1h')
+    await settle()
     // The ranking links to the unit and lists "other".
     const top = root.querySelector('[data-top="mem"]')!
     expect(top.querySelector('a')!.getAttribute('href')).toBe('/units/local/process/web')

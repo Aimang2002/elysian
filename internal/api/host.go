@@ -2,6 +2,7 @@ package api
 
 import (
 	"net/http"
+	"strings"
 
 	"github.com/Aimang2002/elysian/internal/core"
 	"github.com/Aimang2002/elysian/internal/host"
@@ -54,7 +55,7 @@ func (s *Server) getHostSeries(w http.ResponseWriter, r *http.Request) error {
 	q := r.URL.Query()
 	rng, ok := host.ParseRange(q.Get("range"))
 	if !ok {
-		return core.NewError(core.CodeInvalidArgument, "range must be 1h, 6h, 24h or 7d")
+		return core.NewError(core.CodeInvalidArgument, "range must be 1h, 6h, 24h, 7d or 30d")
 	}
 	cats := splitList(q.Get("metrics"))
 	for _, c := range cats {
@@ -63,12 +64,50 @@ func (s *Server) getHostSeries(w http.ResponseWriter, r *http.Request) error {
 				WithDetail("metrics", c)
 		}
 	}
+	if rng.Long() {
+		body, etag, err := h.SeriesJSON(r.Context(), rng, cats)
+		if err != nil {
+			return err
+		}
+		writeRevalidated(w, r, body, etag)
+		return nil
+	}
 	res, err := h.SeriesFor(r.Context(), rng, cats)
 	if err != nil {
 		return err
 	}
 	writeJSON(w, http.StatusOK, res)
 	return nil
+}
+
+// writeRevalidated writes a JSON body the browser may keep and must check
+// again before each use (SPEC-0019 3.7): with its ETag, and 304 without a
+// body when the browser already has it. Only for numeric series without
+// secrets.
+func writeRevalidated(w http.ResponseWriter, r *http.Request, body []byte, etag string) {
+	h := w.Header()
+	h.Set("ETag", etag)
+	h.Set("Cache-Control", "private, no-cache")
+	if inm := r.Header.Get("If-None-Match"); inm != "" && etagMatch(inm, etag) {
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
+	h.Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(body)
+}
+
+// etagMatch reports whether an If-None-Match header names etag (weak
+// comparison: W/ prefixes are ignored).
+func etagMatch(header, etag string) bool {
+	want := strings.TrimPrefix(etag, "W/")
+	for _, t := range strings.Split(header, ",") {
+		t = strings.TrimSpace(t)
+		if t == "*" || strings.TrimPrefix(t, "W/") == want {
+			return true
+		}
+	}
+	return false
 }
 
 // hostTopItem is one row of GET /host/top.

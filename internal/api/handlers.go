@@ -2,6 +2,8 @@ package api
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"sort"
@@ -1239,11 +1241,38 @@ func (s *Server) unitStats(w http.ResponseWriter, r *http.Request) error {
 	raw := r.URL.Query().Get("range")
 	rng, ok := stats.ParseRange(raw)
 	if !ok {
-		return core.Errorf(core.CodeInvalidArgument, "range must be one of 15m, 1h, 6h, 24h").WithDetail("range", raw)
+		return core.Errorf(core.CodeInvalidArgument, "range must be one of 15m, 1h, 6h, 24h, 7d, 30d").WithDetail("range", raw)
+	}
+	if rng.Long() {
+		// The stored minutes in buckets; the ETag changes when a bucket
+		// closes, so a browser checking again gets 304 without a query.
+		etag := fmt.Sprintf(`W/"%s-%s-%d"`, v.ID, rng, s.d.Clock.Now().Truncate(rng.Step()).Unix())
+		if inm := r.Header.Get("If-None-Match"); inm != "" && etagMatch(inm, etag) {
+			w.Header().Set("ETag", etag)
+			w.Header().Set("Cache-Control", "private, no-cache")
+			w.WriteHeader(http.StatusNotModified)
+			return nil
+		}
+		pts, _, err := s.d.Stats.LongSeries(r.Context(), v.ID, rng)
+		if err != nil {
+			return err
+		}
+		body, err := json.Marshal(map[string]any{"range": string(rng), "interval": durationLabel(rng.Step()), "samples": pts})
+		if err != nil {
+			return err
+		}
+		writeRevalidated(w, r, append(body, '\n'), etag)
+		return nil
 	}
 	// Without a range the whole fine buffer is returned, as before.
 	samples, step := s.d.Stats.Series(v.ID, rng, raw == "")
-	writeJSON(w, http.StatusOK, map[string]any{"range": string(rng), "interval": durationLabel(step), "samples": samples})
+	out := map[string]any{"range": string(rng), "interval": durationLabel(step), "samples": samples}
+	if raw != "" {
+		if until := s.d.Stats.SeededUntil(v.ID, rng); !until.IsZero() {
+			out["minutes_until"] = until.UTC().Format(time.RFC3339)
+		}
+	}
+	writeJSON(w, http.StatusOK, out)
 	return nil
 }
 
@@ -1263,8 +1292,12 @@ func (s *Server) sparklines(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
-// durationLabel spells a granularity the way the API documents it: 10s, 1m.
+// durationLabel spells a granularity the way the API documents it: 10s, 1m,
+// 10m, 1h.
 func durationLabel(d time.Duration) string {
+	if d >= time.Hour && d%time.Hour == 0 {
+		return strconv.Itoa(int(d/time.Hour)) + "h"
+	}
 	if d >= time.Minute && d%time.Minute == 0 {
 		return strconv.Itoa(int(d/time.Minute)) + "m"
 	}

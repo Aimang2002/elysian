@@ -19,6 +19,7 @@ import { HOST_TICKS, axisValue, formatValue, stack, type HostRange, type HostUni
 import {
   CHART_HEIGHT,
   CHART_HEIGHT_PX,
+  DAY_RANGES,
   canvasPx,
   clock,
   isolatedIndices,
@@ -208,7 +209,9 @@ function options(width: number): uPlot.Options {
         splits: (_u, _i, min, max) =>
           timeSplits(min, max, step, new Date(min * 1000).getTimezoneOffset() * -60),
         values: (_u, splits) =>
-          splits.map((s) => (props.range === '7d' ? dateLabel(s) : clock(s, props.range === 'live'))),
+          splits.map((s) =>
+            DAY_RANGES.includes(props.range) ? dateLabel(s) : clock(s, props.range === 'live'),
+          ),
       },
       {
         font,
@@ -251,10 +254,9 @@ function onCursor(u: uPlot): void {
     left,
     top,
     flip: left > u.width * 0.6,
-    time:
-      props.range === '7d'
-        ? `${dateLabel(props.times[idx]!)} ${clock(props.times[idx]!, false)}`
-        : clock(props.times[idx]!, props.range === '1h' || props.range === 'live'),
+    time: DAY_RANGES.includes(props.range)
+      ? `${dateLabel(props.times[idx]!)} ${clock(props.times[idx]!, false)}`
+      : clock(props.times[idx]!, props.range === '1h' || props.range === 'live'),
     rows,
   }
 }

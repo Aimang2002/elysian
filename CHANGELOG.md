@@ -4,6 +4,13 @@
 
 ## 未发布
 
+### 变更（SPEC-0019：资源数据落库，保留 30 天）
+
+- **重启不再丢资源曲线**：每个服务的 CPU、内存每分钟写进数据库（新表 `unit_minutes`），启动时把最近 24 小时和最近一小时垫回内存。资源页的「1 小时」、服务详情的「15 分钟」「1 小时」、总览和列表的迷你曲线重启后不再是空的：前半段每分钟一个点，之后变密。
+- **资源数据保留 30 天**：主机分钟数据从 7 天改为 30 天，新配置项 `retention.metrics`（默认 `30d`，1d 到 400d）。资源页新增「30 天」，服务详情新增「7 天」「30 天」。
+- **7 天、30 天更快**：主机每满 10 分钟、1 小时写一条汇总（新表 `host_rollups`），常驻内存，响应预先编码并带 ETag，没变化时回 304；数值按显示精度取整。前端每个范围看过的曲线留在页面里，切回去立即显示；资源页打开时就把 7 天一起加载，温度历史不再单独请求；7 天每 10 分钟、30 天每小时刷新。
+- 接口：`GET /host/series` 新增 `range=30d`；`GET /units/{id}/stats` 新增 `range=7d|30d`，`15m`、`1h` 在重启后返回 `minutes_until`。数据库自动迁移，旧配置不用改。
+
 ### 变更（SPEC-0016：改名为 Elysian）
 
 - **项目改名为 Elysian**：命令 `hearth` 改为 `elysian`，Go 模块改为 `github.com/Aimang2002/elysian`，环境变量改为 `ELYSIAN_*`，本机套接字改为 `run/elysian.sock`，systemd 服务模板改为 `elysian.service`，哨兵改为 `elysian-sentinel`，界面品牌和 MCP 服务名改为 Elysian / `elysian`。旧名字仍然兼容：`HEARTH_*` 和 `OPS_*` 环境变量照样生效（新名字优先），`run/hearth.sock` 照样能连，`~/.config/hearth-sentinel/` 照样能找到。凭证前缀、数据库文件和服务定义格式不变。升级做法见部署指南。

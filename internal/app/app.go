@@ -352,7 +352,8 @@ func New(ctx context.Context, cfg config.Config, opts Options) (_ *App, err erro
 	a.Storage = diskguard.New(diskguard.Options{Path: filepath.Dir(cfg.DatabasePath()), Statfs: statfs, Clock: opts.Clock,
 		Logger: opts.Logger.With("component", "diskguard")})
 	a.Stats = stats.New(stats.Options{Units: a.Units, Providers: a.Providers, Clock: opts.Clock, Logger: opts.Logger,
-		Interval: cfg.Stats.Interval.D(), Keep: cfg.Stats.Keep})
+		Interval: cfg.Stats.Interval.D(), Keep: cfg.Stats.Keep,
+		Store: a.State, Retention: cfg.Retention.Metrics.D(), Storage: a.Storage})
 	a.Host = a.newHost()
 	a.Alerts = a.newAlerts()
 	for _, e := range a.Alerts.Evaluators() {
@@ -392,7 +393,8 @@ func (a *App) newHost() *host.Service {
 	attr := &host.Attributor{ProcRoot: hc.ProcRoot, Units: a.Units.List, Providers: a.Providers}
 	return host.New(host.Options{
 		ProcRoot: hc.ProcRoot, SysRoot: hc.SysRoot, NvidiaSMI: hc.NvidiaSMI, NetExclude: hc.NetExclude, StatfsFile: hc.StatfsFile,
-		Interval: hc.Interval.D(), Store: a.State, Bus: a.Bus, Clock: a.Clock, Logger: a.Log, Attribute: attr.Attribute, Storage: a.Storage,
+		Interval: hc.Interval.D(), Retention: a.Config.Retention.Metrics.D(),
+		Store: a.State, Bus: a.Bus, Clock: a.Clock, Logger: a.Log, Attribute: attr.Attribute, Storage: a.Storage,
 		Units: func() []host.UnitUsage {
 			latest := a.Stats.Latest(3 * a.Stats.Interval())
 			out := make([]host.UnitUsage, 0, len(latest))

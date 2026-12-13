@@ -16,7 +16,7 @@ import (
 const (
 	DefaultInterval  = 5 * time.Second
 	DefaultKeep      = time.Hour
-	DefaultRetention = 7 * 24 * time.Hour
+	DefaultRetention = 30 * 24 * time.Hour
 	pruneEvery       = time.Hour
 )
 
@@ -44,7 +44,8 @@ type Options struct {
 	// Statfs overrides how file systems are measured (tests).
 	Statfs func(mount string) (core.DiskUsage, bool)
 	// Interval between samples [5s]; Keep is the in-memory window [1h];
-	// Retention is how long minutes stay in the store [7d].
+	// Retention is how long minutes and aggregates stay in the store [30d]
+	// (retention.metrics).
 	Interval  time.Duration
 	Keep      time.Duration
 	Retention time.Duration
@@ -96,13 +97,21 @@ type Service struct {
 	gpuDetected  bool
 	health       SamplerHealth
 	ring         []Sample // oldest first, at most keepN
-	keepN        int
-	acc          minuteAcc
-	lastPrune    time.Time
+	// seed are the stored minutes of the hour before the first sample,
+	// read at start-up (SPEC-0019 3.3); only the 1h series reads them.
+	seed      []Sample
+	keepN     int
+	acc       minuteAcc
+	lastPrune time.Time
 
 	// lmu guards live; it is never held together with mu.
 	lmu  sync.Mutex
 	live liveState
+
+	// rmu guards roll and cache (SPEC-0019); never held together with mu.
+	rmu   sync.Mutex
+	roll  map[time.Duration]*rollMem
+	cache map[string]cachedSeries
 }
 
 // New creates the service.
@@ -139,6 +148,8 @@ func New(o Options) *Service {
 		col: NewCollector(CollectorOptions{ProcRoot: o.ProcRoot, SysRoot: o.SysRoot, NetExclude: o.NetExclude, Statfs: statfs})}
 	s.health = SamplerHealth{State: "starting", Errors: []SourceError{}}
 	s.live.subs = map[*LiveSub]struct{}{}
+	s.roll = map[time.Duration]*rollMem{}
+	s.cache = map[string]cachedSeries{}
 	if o.GPUCollectors != nil {
 		s.gpus = o.GPUCollectors
 	} else {
@@ -195,6 +206,7 @@ func (s *Service) Run(ctx context.Context) {
 	for _, g := range active {
 		core.GoLoop(gctx, &wg, "host.gpu", g.Run)
 	}
+	s.initHistory(ctx)
 	t := s.o.Clock.NewTicker(s.o.Interval)
 	defer t.Stop()
 	s.SampleOnce(ctx)
@@ -259,13 +271,25 @@ func (s *Service) SampleOnce(ctx context.Context) {
 	s.mu.Unlock()
 	if finished && s.o.Store != nil {
 		s.save(ctx, done)
+		s.closeBuckets(ctx, Step10m, done.minute.Add(time.Minute))
 	}
 	if prune {
-		if n, err := s.o.Store.PruneHostMinutes(ctx, start.Add(-s.o.Retention)); err != nil {
+		cut := start.Add(-s.o.Retention)
+		if n, err := s.o.Store.PruneHostMinutes(ctx, cut); err != nil {
 			s.o.Logger.Warn("prune host minutes", "err", err)
 		} else if n > 0 {
 			s.o.Logger.Debug("pruned host minutes", "rows", n)
 		}
+		if _, err := s.o.Store.PruneHostRollups(ctx, cut); err != nil {
+			s.o.Logger.Warn("prune host aggregates", "err", err)
+		}
+		s.rmu.Lock()
+		for step, rm := range s.roll {
+			if rm != nil {
+				s.trimLocked(step, start)
+			}
+		}
+		s.rmu.Unlock()
 	}
 	if s.o.Bus != nil {
 		data := make(map[string]any, len(values))

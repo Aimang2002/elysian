@@ -590,12 +590,17 @@ export interface paths {
         };
         /**
          * Recent CPU and memory samples of a unit
-         * @description Samples kept in memory, oldest first. Empty after a manager restart until new samples
-         *     arrive. Not a long-term metrics store: the buffers are lost on restart.
+         * @description Samples, oldest first. Every finished minute is also stored (SQLite, `retention.metrics`,
+         *     30 days by default) and the buffers are filled again from it when the manager starts
+         *     (SPEC-0019), so a restart loses at most the minute in progress.
          *
          *     `range` picks how far back to look and, with it, the granularity:
          *     `15m` and `1h` come from the fine buffer (one sample per sampling interval, 10 s by
-         *     default, one hour kept); `6h` and `24h` come from the 1-minute buffer (1440 points, 24 hours).
+         *     default, one hour kept); after a restart they begin with the stored minutes before the first
+         *     sample, and `minutes_until` says until when points are a minute apart. `6h` and `24h` come
+         *     from the 1-minute buffer (1440 points, 24 hours). `7d` and `30d` read the stored minutes in
+         *     buckets of 10 minutes and 1 hour (the bucket in progress is left out), with a weak `ETag` and
+         *     `Cache-Control: private, no-cache`: `If-None-Match` with it gives `304` until a bucket closes.
          *     Each minute point is built from the fine samples of that minute: `cpu_percent` is their mean,
          *     `rss_bytes` their maximum, `cpu_seconds` and `processes` the last values; `time` is the start
          *     of the minute. A minute without any sample has no point (clients draw a gap, never interpolate).
@@ -627,7 +632,7 @@ export interface paths {
          *     in that hour, in one request (the overview and the list draw all rows from it). The hour is
          *     cut into 24 buckets of 150 seconds, oldest first; each value is the average of the samples
          *     in the bucket and `null` when the bucket holds none. Units without samples are left out.
-         *     Kept in memory like `/units/{id}/stats`: empty after a manager restart until samples arrive.
+         *     Kept in memory like `/units/{id}/stats`, and filled from the stored minutes after a manager restart.
          *     Clients poll it (every 30 s) only while the page is visible; it is not part of the event stream.
          */
         get: operations["getSparklines"];
@@ -1705,10 +1710,17 @@ export interface paths {
         /**
          * Curves of the host resources
          * @description `range` picks the window and with it the granularity: `1h` from the 5-second samples kept
-         *     in memory (lost on a panel restart), `6h` and `24h` from the one-minute aggregates kept in
-         *     SQLite for 7 days, `7d` from those minutes aggregated to 10 minutes at query time.
+         *     in memory (after a panel restart, the stored minutes before the first sample: one point a
+         *     minute, then denser), `6h` and `24h` from the one-minute aggregates kept in SQLite
+         *     (`retention.metrics`, 30 days by default), `7d` and `30d` from the 10-minute and 1-hour
+         *     aggregates written as each bucket closes (SPEC-0019; the bucket in progress is not shown).
          *     Aggregated points carry the mean in `values` and, for gauges, the maximum in `max`; rates
-         *     store the mean only.
+         *     store the mean only. In `7d` and `30d` values are rounded to what is shown: whole bytes,
+         *     one decimal otherwise.
+         *
+         *     `7d` and `30d` answers carry a weak `ETag` and `Cache-Control: private, no-cache`: send
+         *     it back in `If-None-Match` and the answer is `304` without a body until the next bucket
+         *     closes. The shorter ranges are not cached (`no-store`).
          *
          *     `times` (Unix seconds, oldest first) is shared by every series. Where the panel was not
          *     sampling (a restart, a stop) a point whose values are all null marks the gap: draw a
@@ -3323,7 +3335,7 @@ export interface components {
         };
         HostSeriesResult: {
             /** @enum {string} */
-            range: "1h" | "6h" | "24h" | "7d";
+            range: "1h" | "6h" | "24h" | "7d" | "30d";
             /** @description 5s, 1m or 10m. */
             interval: string;
             /** Format: date-time */
@@ -4150,7 +4162,7 @@ export interface operations {
         parameters: {
             query?: {
                 /** @description How far back to look. Default `1h` (the whole fine buffer). */
-                range?: "15m" | "1h" | "6h" | "24h";
+                range?: "15m" | "1h" | "6h" | "24h" | "7d" | "30d";
             };
             header?: never;
             path: {
@@ -4170,9 +4182,14 @@ export interface operations {
                 content: {
                     "application/json": {
                         /** @enum {string} */
-                        range: "15m" | "1h" | "6h" | "24h";
-                        /** @description Granularity of the points: the sampling interval (`10s`) or `1m`. */
+                        range: "15m" | "1h" | "6h" | "24h" | "7d" | "30d";
+                        /** @description Granularity of the points: the sampling interval (`10s`), `1m`, `10m` or `1h`. */
                         interval: string;
+                        /**
+                         * Format: date-time
+                         * @description `15m` and `1h` after a restart: the time of the last stored minute shown before the first sample; up to it points are a minute apart.
+                         */
+                        minutes_until?: string;
                         samples: components["schemas"]["StatsSample"][];
                     };
                 };
@@ -5696,7 +5713,7 @@ export interface operations {
         parameters: {
             query?: {
                 /** @description How far back to look (default `1h`). */
-                range?: "1h" | "6h" | "24h" | "7d";
+                range?: "1h" | "6h" | "24h" | "7d" | "30d";
                 /** @description Comma-separated categories (default all). */
                 metrics?: string;
             };

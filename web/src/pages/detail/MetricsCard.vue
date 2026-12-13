@@ -10,7 +10,7 @@ import type { UnitView } from '@/api/types'
 import { useMetricRange, useMetrics } from '@/composables/useMetrics'
 import Card from '@/ui/Card.vue'
 import CardHead from '@/ui/CardHead.vue'
-import { CHART_RANGES, RANGE_TICKS, clock, fmt, type ChartRange } from '@/ui/chart'
+import { CHART_RANGES, DAY_RANGES, RANGE_TICKS, clock, dayLabel, fmt, type ChartRange } from '@/ui/chart'
 import MetricChart from '@/ui/MetricChart.vue'
 import { formatPoint } from '@/utils/format'
 
@@ -50,13 +50,15 @@ const panels = computed(() => [
 // The table lists the points of the range, newest first.
 const rows = computed(() => {
   const out: Array<{ time: string; cpu: string; memory: string }> = []
-  const wide = range.value === '6h' || range.value === '24h'
+  const wide = range.value !== '15m' && range.value !== '1h'
+  const days = DAY_RANGES.includes(range.value)
   for (let i = cpu.value.times.length - 1; i >= 0; i--) {
     const c = cpu.value.values[i]
     const m = memory.value.values[i]
     if (c === null || c === undefined) continue
+    const at = cpu.value.times[i]!
     out.push({
-      time: clock(cpu.value.times[i]!, !wide),
+      time: days ? `${dayLabel(at)} ${clock(at, false)}` : clock(at, !wide),
       cpu: fmt(c),
       memory: m === null || m === undefined ? '—' : fmt(m),
     })

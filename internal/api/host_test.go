@@ -85,10 +85,26 @@ func TestHostEndpoints(t *testing.T) {
 			t.Errorf("%s: %d %s", bad, r.status, r.raw)
 		}
 	}
-	for _, r := range []string{"6h", "24h", "7d"} {
+	for _, r := range []string{"6h", "24h", "7d", "30d"} {
 		if x := admin.do("GET", "/host/series?range="+r, nil, nil); x.status != http.StatusOK || x.body["range"] != r {
 			t.Errorf("range %s: %d %s", r, x.status, x.raw)
 		}
+	}
+	// The long ranges may be kept by the browser and checked again: a weak
+	// ETag, and 304 without a body when it still matches (SPEC-0019 3.7).
+	long := admin.do("GET", "/host/series?range=7d&metrics=cpu", nil, nil)
+	etag := long.header.Get("ETag")
+	if !strings.HasPrefix(etag, `W/"7d-`) || long.header.Get("Cache-Control") != "private, no-cache" {
+		t.Fatalf("7d headers: %q %q", etag, long.header.Get("Cache-Control"))
+	}
+	if again := admin.do("GET", "/host/series?range=7d&metrics=cpu", nil, map[string]string{"If-None-Match": etag}); again.status != http.StatusNotModified || len(again.raw) != 0 {
+		t.Fatalf("revalidation: %d %q", again.status, again.raw)
+	}
+	if other := admin.do("GET", "/host/series?range=7d&metrics=mem", nil, map[string]string{"If-None-Match": etag}); other.status != http.StatusOK {
+		t.Fatalf("another selection must not match: %d", other.status)
+	}
+	if short := admin.do("GET", "/host/series?range=1h", nil, nil); short.header.Get("ETag") != "" || short.header.Get("Cache-Control") != "no-store" {
+		t.Fatalf("short ranges stay uncached: %q %q", short.header.Get("ETag"), short.header.Get("Cache-Control"))
 	}
 	top := admin.do("GET", "/host/top?by=mem", nil, nil)
 	if top.status != http.StatusOK || top.body["unit"] != "bytes" || top.body["total"] == nil {

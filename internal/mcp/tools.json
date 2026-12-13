@@ -1085,7 +1085,7 @@
     },
     {
       "name": "get_host_series",
-      "description": "Curves of the host resources\n\n`range` picks the window and with it the granularity: `1h` from the 5-second samples kept\nin memory (lost on a panel restart), `6h` and `24h` from the one-minute aggregates kept in\nSQLite for 7 days, `7d` from those minutes aggregated to 10 minutes at query time.\nAggregated points carry the mean in `values` and, for gauges, the maximum in `max`; rates\nstore the mean only.\n\n`times` (Unix seconds, oldest first) is shared by every series. Where the panel was not\nsampling (a restart, a stop) a point whose values are all null marks the gap: draw a\nbreak, never a line across, and never interpolate. A null in one series alone means that\nvalue was not available then (a rate's first sample, a disk that was not mounted).\n\nSeries keys are a metric, optionally with a label in braces: `cpu.total`, `cpu.core{0}`,\n`mem.available`, `disk.used{/mnt/data}`, `diskio.read{nvme0n1}`, `net.rx{enp2s0f1}`,\n`temp{coretemp}`, `power.ac`, `battery.capacity{BAT0}`, `gpu.util{nvidia0}`. Each series\nstates its `unit` and `interval`. `metrics` selects categories (comma-separated): cpu,\ncpu_cores, load, mem, swap, disk, diskio, net, temp, power, gpu; default all.\n\nRisk R0, permission host:read.",
+      "description": "Curves of the host resources\n\n`range` picks the window and with it the granularity: `1h` from the 5-second samples kept\nin memory (after a panel restart, the stored minutes before the first sample: one point a\nminute, then denser), `6h` and `24h` from the one-minute aggregates kept in SQLite\n(`retention.metrics`, 30 days by default), `7d` and `30d` from the 10-minute and 1-hour\naggregates written as each bucket closes (SPEC-0019; the bucket in progress is not shown).\nAggregated points carry the mean in `values` and, for gauges, the maximum in `max`; rates\nstore the mean only. In `7d` and `30d` values are rounded to what is shown: whole bytes,\none decimal otherwise.\n\n`7d` and `30d` answers carry a weak `ETag` and `Cache-Control: private, no-cache`: send\nit back in `If-None-Match` and the answer is `304` without a body until the next bucket\ncloses. The shorter ranges are not cached (`no-store`).\n\n`times` (Unix seconds, oldest first) is shared by every series. Where the panel was not\nsampling (a restart, a stop) a point whose values are all null marks the gap: draw a\nbreak, never a line across, and never interpolate. A null in one series alone means that\nvalue was not available then (a rate's first sample, a disk that was not mounted).\n\nSeries keys are a metric, optionally with a label in braces: `cpu.total`, `cpu.core{0}`,\n`mem.available`, `disk.used{/mnt/data}`, `diskio.read{nvme0n1}`, `net.rx{enp2s0f1}`,\n`temp{coretemp}`, `power.ac`, `battery.capacity{BAT0}`, `gpu.util{nvidia0}`. Each series\nstates its `unit` and `interval`. `metrics` selects categories (comma-separated): cpu,\ncpu_cores, load, mem, swap, disk, diskio, net, temp, power, gpu; default all.\n\nRisk R0, permission host:read.",
       "method": "GET",
       "path": "/host/series",
       "permission": "host:read",
@@ -1107,7 +1107,8 @@
               "1h",
               "6h",
               "24h",
-              "7d"
+              "7d",
+              "30d"
             ],
             "type": "string"
           }
@@ -1206,7 +1207,7 @@
     },
     {
       "name": "get_sparklines",
-      "description": "Mini CPU curves of every unit\n\nThe last hour of `cpu_percent` for every unit that reports resource usage and has samples\nin that hour, in one request (the overview and the list draw all rows from it). The hour is\ncut into 24 buckets of 150 seconds, oldest first; each value is the average of the samples\nin the bucket and `null` when the bucket holds none. Units without samples are left out.\nKept in memory like `/units/{id}/stats`: empty after a manager restart until samples arrive.\nClients poll it (every 30 s) only while the page is visible; it is not part of the event stream.\n\nRisk R0, permission units:read.",
+      "description": "Mini CPU curves of every unit\n\nThe last hour of `cpu_percent` for every unit that reports resource usage and has samples\nin that hour, in one request (the overview and the list draw all rows from it). The hour is\ncut into 24 buckets of 150 seconds, oldest first; each value is the average of the samples\nin the bucket and `null` when the bucket holds none. Units without samples are left out.\nKept in memory like `/units/{id}/stats`, and filled from the stored minutes after a manager restart.\nClients poll it (every 30 s) only while the page is visible; it is not part of the event stream.\n\nRisk R0, permission units:read.",
       "method": "GET",
       "path": "/stats/sparklines",
       "permission": "units:read",
@@ -1302,7 +1303,7 @@
     },
     {
       "name": "get_unit_stats",
-      "description": "Recent CPU and memory samples of a unit\n\nSamples kept in memory, oldest first. Empty after a manager restart until new samples\narrive. Not a long-term metrics store: the buffers are lost on restart.\n\n`range` picks how far back to look and, with it, the granularity:\n`15m` and `1h` come from the fine buffer (one sample per sampling interval, 10 s by\ndefault, one hour kept); `6h` and `24h` come from the 1-minute buffer (1440 points, 24 hours).\nEach minute point is built from the fine samples of that minute: `cpu_percent` is their mean,\n`rss_bytes` their maximum, `cpu_seconds` and `processes` the last values; `time` is the start\nof the minute. A minute without any sample has no point (clients draw a gap, never interpolate).\nA minute point is written when the minute is over. The response says which range was served and\nthe actual `interval` (`10s`, `1m`).\n\nWithout `range` the response is what it always was: every sample of the fine buffer (`range` in\nthe response is then `1h`). Memory: about 48 bytes per point, roughly 70 KB per unit for both buffers.\n\nRisk R0, permission units:read.",
+      "description": "Recent CPU and memory samples of a unit\n\nSamples, oldest first. Every finished minute is also stored (SQLite, `retention.metrics`,\n30 days by default) and the buffers are filled again from it when the manager starts\n(SPEC-0019), so a restart loses at most the minute in progress.\n\n`range` picks how far back to look and, with it, the granularity:\n`15m` and `1h` come from the fine buffer (one sample per sampling interval, 10 s by\ndefault, one hour kept); after a restart they begin with the stored minutes before the first\nsample, and `minutes_until` says until when points are a minute apart. `6h` and `24h` come\nfrom the 1-minute buffer (1440 points, 24 hours). `7d` and `30d` read the stored minutes in\nbuckets of 10 minutes and 1 hour (the bucket in progress is left out), with a weak `ETag` and\n`Cache-Control: private, no-cache`: `If-None-Match` with it gives `304` until a bucket closes.\nEach minute point is built from the fine samples of that minute: `cpu_percent` is their mean,\n`rss_bytes` their maximum, `cpu_seconds` and `processes` the last values; `time` is the start\nof the minute. A minute without any sample has no point (clients draw a gap, never interpolate).\nA minute point is written when the minute is over. The response says which range was served and\nthe actual `interval` (`10s`, `1m`).\n\nWithout `range` the response is what it always was: every sample of the fine buffer (`range` in\nthe response is then `1h`). Memory: about 48 bytes per point, roughly 70 KB per unit for both buffers.\n\nRisk R0, permission units:read.",
       "method": "GET",
       "path": "/units/{node}/{provider}/{name}/stats",
       "permission": "units:read",
@@ -1319,7 +1320,9 @@
               "15m",
               "1h",
               "6h",
-              "24h"
+              "24h",
+              "7d",
+              "30d"
             ],
             "type": "string"
           },

@@ -12,11 +12,13 @@ import { useI18n } from 'vue-i18n'
 import { useTheme } from '@/theme/useTheme'
 
 import {
+  DAY_RANGES,
   CHART_HEIGHT,
   CHART_HEIGHT_PX,
   RANGE_TICKS,
   canvasPx,
   clock,
+  dayLabel,
   fmt,
   isolatedIndices,
   niceMax,
@@ -119,7 +121,8 @@ function options(width: number): uPlot.Options {
         gap: canvasPx(0.25),
         splits: (_u, _i, min, max) =>
           timeSplits(min, max, TICKS[props.range].step, new Date(min * 1000).getTimezoneOffset() * -60),
-        values: (_u, splits) => splits.map((s) => clock(s, false)),
+        values: (_u, splits) =>
+          splits.map((s) => (DAY_RANGES.includes(props.range) ? dayLabel(s) : clock(s, false))),
       },
       {
         font,
@@ -166,13 +169,14 @@ function onCursor(u: uPlot): void {
   }
   const left = (u.cursor.left ?? 0) + u.over.offsetLeft
   const top = u.valToPos(v, 'y') + u.over.offsetTop
-  const wide = props.range === '6h' || props.range === '24h'
+  const at = props.series.times[idx]!
+  const wide = props.range !== '15m' && props.range !== '1h'
   tip.value = {
     show: true,
     left,
     top,
     flip: left > u.width * 0.6,
-    time: clock(props.series.times[idx]!, !wide),
+    time: DAY_RANGES.includes(props.range) ? `${dayLabel(at)} ${clock(at, false)}` : clock(at, !wide),
     value: withUnitText(v),
   }
 }

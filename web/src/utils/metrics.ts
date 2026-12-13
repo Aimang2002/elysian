@@ -23,6 +23,7 @@ export function toSeries(
   samples: ReadonlyArray<StatsSample>,
   interval: number,
   pick: (s: StatsSample) => number,
+  minutesUntil: number | null = null,
 ): MetricSeries {
   const times: number[] = []
   const values: Array<number | null> = []
@@ -30,8 +31,11 @@ export function toSeries(
   for (const s of samples) {
     const t = Math.floor(Date.parse(s.time) / 1000)
     if (Number.isNaN(t)) continue
-    if (prev !== null && t - prev > interval * 1.5) {
-      times.push(prev + interval)
+    // After a stored minute (a restart's backfill) the next point is up to a minute away.
+    const step =
+      minutesUntil !== null && prev !== null && prev <= minutesUntil ? Math.max(interval, 60) : interval
+    if (prev !== null && t - prev > step * 1.5) {
+      times.push(prev + step)
       values.push(null)
     }
     times.push(t)

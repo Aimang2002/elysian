@@ -1070,7 +1070,7 @@ watch(current, async (id) => {
     width: 100%;
   }
   .seg {
-    /* Five equal segments that always fit a 390 px phone: no content-based
+    /* Six equal segments that always fit a 375 px phone: no content-based
        width, so "24 小时" cannot push "7 天" off the screen. */
     flex: 1 1 0;
     min-width: 0;
