@@ -2742,12 +2742,36 @@ describe('app shell', () => {
     await settle()
     expect(root.querySelector('[data-live-pill]')!.textContent).toContain('已断开')
     expect(root.querySelector('[data-outage]')).not.toBeNull()
+    // SPEC-0021: the pill's warn dot breathes, the seal's dots dim and rest.
+    expect(root.querySelector('[data-live-pill] .dot')!.classList.contains('breathe')).toBe(true)
+    expect(root.querySelector('[data-topbar] svg')!.getAttribute('data-pulse')).toBe('off')
     // The stream reconnects on its own after its first back-off (1 s) with a new source.
     await new Promise((r) => setTimeout(r, 1100))
     streams().at(-1)!.open()
     await settle()
     expect(root.querySelector('[data-live-pill]')!.textContent).toContain('实时')
     expect(root.querySelector('[data-outage]')).toBeNull()
+    expect(root.querySelector('[data-live-pill] .dot')!.classList.contains('breathe')).toBe(false)
+    expect(root.querySelector('[data-topbar] svg')!.getAttribute('data-pulse')).toBe('live')
+  })
+  it('lets the cards rise when a page is entered, not when its query changes (SPEC-0021)', async () => {
+    const { router } = await import('@/router')
+    const main = () => root.querySelector('main')!
+    await router.push('/jobs')
+    await settle()
+    const first = main().getAttribute('data-enter')
+    expect(first === 'a' || first === 'b').toBe(true)
+    // Paging and filters change the query only: no new entrance.
+    await router.push('/jobs?page=2')
+    await settle()
+    expect(main().getAttribute('data-enter')).toBe(first)
+    // A new path plays again, with the other name so the animation restarts.
+    await router.push('/audit')
+    await settle()
+    expect(main().getAttribute('data-enter')).toBe(first === 'a' ? 'b' : 'a')
+    // The mark goes after the entrance window: cards appearing later just appear.
+    await new Promise((r) => setTimeout(r, 1300))
+    expect(main().hasAttribute('data-enter')).toBe(false)
   })
   it('shows 10 资源 with every section, the GPU by state, gaps, the ranking and live samples (SPEC-0008)', async () => {
     const { router } = await import('@/router')

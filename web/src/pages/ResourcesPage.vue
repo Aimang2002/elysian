@@ -947,7 +947,9 @@ watch(current, async (id) => {
   overflow: hidden;
 }
 /* A capacity fill fades in from a light tint to its full tone at the used end. */
+/* A new value slides there (SPEC-0021); the tone switches at once. */
 .fill {
+  transition: width 0.6s cubic-bezier(0.2, 0.7, 0.2, 1);
   --tone: var(--accent);
   display: block;
   height: 100%;
@@ -1043,6 +1045,11 @@ watch(current, async (id) => {
 }
 .top .other {
   color: var(--text-3);
+}
+@media (prefers-reduced-motion: reduce) {
+  .fill {
+    transition: none;
+  }
 }
 @media (max-width: 47.9375em) {
   .split {

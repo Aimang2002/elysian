@@ -5,9 +5,9 @@
 // The background layer is drawn once in App.vue, under all of it. The build
 // version sits in the bottom-right corner on every page (not on a phone, where
 // the tab bar is; the overview sign-off carries it there).
-import { computed } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { RouterView } from 'vue-router'
+import { RouterView, useRoute } from 'vue-router'
 
 import { useMetaStore } from '@/stores/meta'
 import { useUnitsStore } from '@/stores/units'
@@ -21,6 +21,26 @@ const { t } = useI18n()
 const units = useUnitsStore()
 const meta = useMetaStore()
 const version = computed(() => ['ELYSIAN', meta.versionLabel].filter(Boolean).join(' · '))
+
+// Entering a page (a new path, not a new query: paging and filters keep the
+// path) lets its first cards rise in turn (SPEC-0021). The mark alternates
+// so a quick second visit plays again, and goes after the entrance window,
+// so a card that appears later (a page of a list, a filter) just appears.
+const route = useRoute()
+const enter = ref<'a' | 'b' | ''>('')
+let clearEnter: ReturnType<typeof setTimeout> | null = null
+watch(
+  () => route.path,
+  () => {
+    enter.value = enter.value === 'a' ? 'b' : 'a'
+    if (clearEnter) clearTimeout(clearEnter)
+    clearEnter = setTimeout(() => (enter.value = ''), 1200)
+  },
+  { immediate: true },
+)
+onBeforeUnmount(() => {
+  if (clearEnter) clearTimeout(clearEnter)
+})
 </script>
 
 <template>
@@ -28,7 +48,7 @@ const version = computed(() => ['ELYSIAN', meta.versionLabel].filter(Boolean).jo
     <TopBar />
     <div class="body">
       <SideNav />
-      <main class="main">
+      <main class="main" :data-enter="enter || undefined">
         <div v-if="units.outage" class="outage" role="status" data-outage>{{ t('conn.staleBanner') }}</div>
         <PausedBanner />
         <RouterView />
@@ -126,6 +146,54 @@ const version = computed(() => ['ELYSIAN', meta.versionLabel].filter(Boolean).jo
   }
   .version {
     display: none;
+  }
+}
+/* Entering a page (SPEC-0021): its first six cards
+   rise in turn. Two identical animations so a new entrance restarts it. */
+.main[data-enter='a'] :deep(.card) {
+  animation: card-rise-a 0.28s ease-out both;
+}
+.main[data-enter='b'] :deep(.card) {
+  animation: card-rise-b 0.28s ease-out both;
+}
+.main[data-enter] :deep(.card):nth-child(2) {
+  animation-delay: 60ms;
+}
+.main[data-enter] :deep(.card):nth-child(3) {
+  animation-delay: 120ms;
+}
+.main[data-enter] :deep(.card):nth-child(4) {
+  animation-delay: 180ms;
+}
+.main[data-enter] :deep(.card):nth-child(5) {
+  animation-delay: 240ms;
+}
+.main[data-enter] :deep(.card):nth-child(n + 6) {
+  animation-delay: 300ms;
+}
+@keyframes card-rise-a {
+  from {
+    opacity: 0;
+    transform: translateY(0.5rem);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes card-rise-b {
+  from {
+    opacity: 0;
+    transform: translateY(0.5rem);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .main[data-enter] :deep(.card) {
+    animation: none;
   }
 }
 </style>

@@ -8,8 +8,12 @@ import { useId } from 'vue'
 
 import { remOf } from '@/utils/rem'
 
-/** `size` is in the old pixel units (16 = 1rem); the logo is sized in rem. */
-withDefaults(defineProps<{ size?: number }>(), { size: 30 })
+/**
+ * `size` is in the old pixel units (16 = 1rem); the logo is sized in rem.
+ * `pulse` (SPEC-0021): `live`, the dots light in turn every 4 s; `off`, they
+ * dim and rest; unset (the login page), still.
+ */
+withDefaults(defineProps<{ size?: number; pulse?: 'live' | 'off' }>(), { size: 30, pulse: undefined })
 const gradient = `seal-${useId()}`
 </script>
 
@@ -21,6 +25,8 @@ const gradient = `seal-${useId()}`
     viewBox="0 0 32 32"
     fill="none"
     aria-hidden="true"
+    :class="pulse ? `pulse-${pulse}` : undefined"
+    :data-pulse="pulse"
   >
     <defs>
       <linearGradient :id="gradient" x1="0" y1="0" x2="1" y2="1">
@@ -36,9 +42,9 @@ const gradient = `seal-${useId()}`
       stroke-width="1.8"
       stroke-linecap="round"
     />
-    <circle cx="19.6" cy="10" r="1.9" :fill="`url(#${gradient})`" />
-    <circle cx="19.6" cy="16" r="1.9" :fill="`url(#${gradient})`" />
-    <circle cx="19.6" cy="22" r="1.9" :fill="`url(#${gradient})`" />
+    <circle class="dot" cx="19.6" cy="10" r="1.9" :fill="`url(#${gradient})`" />
+    <circle class="dot dot-2" cx="19.6" cy="16" r="1.9" :fill="`url(#${gradient})`" />
+    <circle class="dot dot-3" cx="19.6" cy="22" r="1.9" :fill="`url(#${gradient})`" />
   </svg>
 </template>
 
@@ -55,5 +61,35 @@ const gradient = `seal-${useId()}`
 }
 .seal-b {
   stop-color: var(--seal-b);
+}
+.dot {
+  transition: opacity 0.4s ease;
+}
+.pulse-live .dot {
+  animation: seal-beat 4s ease-in-out infinite;
+}
+.pulse-live .dot-2 {
+  animation-delay: 0.25s;
+}
+.pulse-live .dot-3 {
+  animation-delay: 0.5s;
+}
+.pulse-off .dot {
+  opacity: 0.3;
+}
+@keyframes seal-beat {
+  0%,
+  70%,
+  100% {
+    opacity: 0.45;
+  }
+  8% {
+    opacity: 1;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pulse-live .dot {
+    animation: none;
+  }
 }
 </style>

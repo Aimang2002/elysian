@@ -10,6 +10,7 @@ import { RouterLink } from 'vue-router'
 
 import { useClock } from '@/composables/useClock'
 import { useMetaStore } from '@/stores/meta'
+import { useUnitsStore } from '@/stores/units'
 import { pad2 } from '@/utils/format'
 
 import AccountMenu from './AccountMenu.vue'
@@ -21,6 +22,7 @@ import ThemeToggle from './ThemeToggle.vue'
 const { t } = useI18n()
 const word = 'ELYSIAN'
 const meta = useMetaStore()
+const units = useUnitsStore()
 const clock = useClock()
 const nodeLine = computed(() => {
   const n = meta.nodeLine
@@ -31,7 +33,7 @@ const nodeLine = computed(() => {
 <template>
   <header class="top" data-topbar>
     <RouterLink to="/" class="brand" :aria-label="t('app.name')">
-      <SealLogo class="logo" />
+      <SealLogo class="logo" :pulse="units.connection === 'live' ? 'live' : 'off'" />
       <span class="names">
         <span class="word">{{ word }}</span>
         <span v-if="nodeLine" class="node" data-node-line>{{ nodeLine }}</span>
