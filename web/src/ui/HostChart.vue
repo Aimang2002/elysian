@@ -20,10 +20,12 @@ import {
   CHART_HEIGHT,
   CHART_HEIGHT_PX,
   DAY_RANGES,
+  AXIS_END_ROOM,
   canvasPx,
   clock,
   isolatedIndices,
   niceMax,
+  snapWindow,
   timeSplits,
   type ChartSize,
 } from './chart'
@@ -127,7 +129,8 @@ let observer: ResizeObserver | null = null
 function xRange(): [number, number] {
   const times = props.times
   const end = times.length ? times[times.length - 1]! : Math.floor(Date.now() / 1000)
-  return [end - HOST_TICKS[props.range].window, end]
+  const { step, window } = HOST_TICKS[props.range]
+  return snapWindow(end, window, step, new Date(end * 1000).getTimezoneOffset() * -60)
 }
 
 function dateLabel(sec: number): string {
@@ -186,7 +189,7 @@ function options(width: number): uPlot.Options {
     width,
     height: plotHeight(),
     legend: { show: false },
-    padding: [canvasPx(0.75), canvasPx(0.5), 0, 0],
+    padding: [canvasPx(0.75), canvasPx(AXIS_END_ROOM), 0, 0],
     cursor: {
       x: true,
       y: false,
