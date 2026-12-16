@@ -16,14 +16,12 @@ import {
   CHART_HEIGHT,
   CHART_HEIGHT_PX,
   RANGE_TICKS,
-  AXIS_END_ROOM,
   canvasPx,
   clock,
   dayLabel,
   fmt,
   isolatedIndices,
   niceMax,
-  snapWindow,
   timeSplits,
   withUnit,
   type ChartRange,
@@ -81,8 +79,7 @@ let removeTouch: (() => void) | null = null
 function xRange(): [number, number] {
   const times = props.series.times
   const end = times.length ? times[times.length - 1]! : Math.floor(Date.now() / 1000)
-  const { step, window } = TICKS[props.range]
-  return snapWindow(end, window, step, new Date(end * 1000).getTimezoneOffset() * -60)
+  return [end - TICKS[props.range].window, end]
 }
 
 /** The plot's height in px: its box (sized by the --chart-h tokens), before layout the default. */
@@ -98,7 +95,7 @@ function options(width: number): uPlot.Options {
     width,
     height: plotHeight(),
     legend: { show: false },
-    padding: [canvasPx(0.75), canvasPx(AXIS_END_ROOM), 0, 0],
+    padding: [canvasPx(0.75), canvasPx(0.5), 0, 0],
     cursor: {
       x: true,
       y: false,
