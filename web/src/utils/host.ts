@@ -266,7 +266,7 @@ export function overlaySnapshot(
       : {}),
     ...(v(`diskio.busy{${d.device}}`) !== undefined ? { busy_percent: v(`diskio.busy{${d.device}}`) } : {}),
   }))
-  out.temperatures = snap.temperatures.map((x) => ({ ...x, celsius: v(`temp{${x.sensor}}`) ?? x.celsius }))
+  out.temperatures = snap.temperatures.map((x) => ({ ...x, celsius: v(`temp{${x.id}}`) ?? x.celsius }))
   out.gpus = snap.gpus.map((g) => {
     if (g.state !== 'ok') return g
     const k = (m: string) => v(`${m}{${g.id}}`)

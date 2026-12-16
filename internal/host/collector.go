@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"errors"
+	"fmt"
 	"os"
 	"path"
 	"path/filepath"
@@ -493,20 +494,62 @@ func readInt(p string) (int64, bool) {
 	return n, err == nil
 }
 
+// gpuHwmon are the hwmon names of graphics cards: their temperature is
+// already in the GPU readings, so the sensor list leaves them out.
+var gpuHwmon = map[string]bool{"amdgpu": true, "nouveau": true, "radeon": true}
+
+// tempLimit keeps a hwmon max/crit value that is a plausible temperature:
+// some hardware reports 0 or tens of thousands of degrees.
+func tempLimit(v float64) bool { return v >= 1 && v <= 150 }
+
+// hwmonDevice names the device behind a hwmon directory: DEVNAME from its
+// uevent (nvme0), else the directory the device link points at.
+func hwmonDevice(dir string) string {
+	if b, err := os.ReadFile(filepath.Join(dir, "device", "uevent")); err == nil {
+		for _, l := range strings.Split(string(b), "\n") {
+			if v, ok := strings.CutPrefix(strings.TrimSpace(l), "DEVNAME="); ok && v != "" {
+				return filepath.Base(v)
+			}
+		}
+	}
+	if t, err := os.Readlink(filepath.Join(dir, "device")); err == nil {
+		return filepath.Base(t)
+	}
+	return ""
+}
+
+// hwmonIndex orders hwmon directories by their number (hwmon2 before hwmon10).
+func hwmonIndex(name string) int {
+	n, err := strconv.Atoi(strings.TrimPrefix(name, "hwmon"))
+	if err != nil {
+		return 1 << 30
+	}
+	return n
+}
+
+// temperatures reads /sys/class/hwmon (SPEC-0024): one entry per hwmon
+// directory with temperature inputs, its highest reading, and the lowest
+// max and crit of those inputs as the hardware's warning and critical
+// levels. A name seen once keeps the name as its id, so its curve goes on;
+// a name seen on several devices is split into name/device (nvme/nvme0),
+// or name#n by hwmon order when the device has no name.
 func (c *Collector) temperatures() []Temperature {
 	out := []Temperature{}
 	entries, err := os.ReadDir(c.sys("class", "hwmon"))
 	if err != nil {
 		return out
 	}
-	best := map[string]float64{}
+	sort.SliceStable(entries, func(i, j int) bool { return hwmonIndex(entries[i].Name()) < hwmonIndex(entries[j].Name()) })
+	var found []Temperature
 	for _, e := range entries {
 		dir := c.sys("class", "hwmon", e.Name())
 		name, err := readTrim(filepath.Join(dir, "name"))
-		if err != nil || name == "" {
+		if err != nil || name == "" || gpuHwmon[name] {
 			continue
 		}
 		files, _ := os.ReadDir(dir)
+		var t Temperature
+		seen := false
 		for _, f := range files {
 			n := f.Name()
 			if !strings.HasPrefix(n, "temp") || !strings.HasSuffix(n, "_input") {
@@ -516,16 +559,50 @@ func (c *Collector) temperatures() []Temperature {
 			if !ok {
 				continue
 			}
-			t := float64(v) / 1000
-			if cur, seen := best[name]; !seen || t > cur {
-				best[name] = t
+			if x := float64(v) / 1000; !seen || x > t.Celsius {
+				t.Celsius = x
+			}
+			seen = true
+			base := strings.TrimSuffix(n, "_input")
+			for suffix, dst := range map[string]**float64{"_max": &t.WarningCelsius, "_crit": &t.CriticalCelsius} {
+				if l, ok := readInt(filepath.Join(dir, base+suffix)); ok {
+					if x := float64(l) / 1000; tempLimit(x) && (*dst == nil || x < **dst) {
+						*dst = &x
+					}
+				}
 			}
 		}
+		if !seen {
+			continue
+		}
+		if t.WarningCelsius != nil && t.CriticalCelsius != nil && *t.WarningCelsius >= *t.CriticalCelsius {
+			t.WarningCelsius = nil
+		}
+		t.Sensor = name
+		t.Device = hwmonDevice(dir)
+		if m, err := readTrim(filepath.Join(dir, "device", "model")); err == nil {
+			t.Model = m
+		}
+		found = append(found, t)
 	}
-	for name, t := range best {
-		out = append(out, Temperature{Sensor: name, Celsius: t})
+	count := map[string]int{}
+	for _, t := range found {
+		count[t.Sensor]++
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Sensor < out[j].Sensor })
+	nth := map[string]int{}
+	for _, t := range found {
+		nth[t.Sensor]++
+		switch {
+		case count[t.Sensor] == 1:
+			t.ID = t.Sensor
+		case t.Device != "":
+			t.ID = t.Sensor + "/" + t.Device
+		default:
+			t.ID = fmt.Sprintf("%s#%d", t.Sensor, nth[t.Sensor])
+		}
+		out = append(out, t)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
 	return out
 }
 

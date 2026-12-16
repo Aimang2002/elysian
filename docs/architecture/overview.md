@@ -491,7 +491,7 @@ Notifier 接口 `Send(ctx, Message)`，只负责"把一条消息送到某个渠�
 
 `internal/host` 采样面板所在的机器本身，和上面按服务的采样互相独立：
 
-- **来源**：只读 `/proc`、`/sys`（根目录可配置：`host.proc_root`、`host.sys_root`，测试和开发实例指向 `testdata/host/` 的夹具），不用 cgo。CPU（`/proc/stat`、`/proc/loadavg`）、内存与压力（`/proc/meminfo`、`/proc/pressure/memory`）、磁盘容量（`/proc/mounts` 里的真实文件系统，复用 `statfs`）、磁盘吞吐（`/proc/diskstats`，只算 `/sys/block` 里的物理盘）、网络（`/proc/net/dev`，默认排除 `lo`、`veth*`、`br-*`）、温度（`/sys/class/hwmon`，每个传感器名取最高值）、电源（`/sys/class/power_supply`）。
+- **来源**：只读 `/proc`、`/sys`（根目录可配置：`host.proc_root`、`host.sys_root`，测试和开发实例指向 `testdata/host/` 的夹具），不用 cgo。CPU（`/proc/stat`、`/proc/loadavg`）、内存与压力（`/proc/meminfo`、`/proc/pressure/memory`）、磁盘容量（`/proc/mounts` 里的真实文件系统，复用 `statfs`）、磁盘吞吐（`/proc/diskstats`，只算 `/sys/block` 里的物理盘）、网络（`/proc/net/dev`，默认排除 `lo`、`veth*`、`br-*`）、温度（`/sys/class/hwmon`，每个设备一条取最高值；同名多设备按设备拆开，带硬件的 `temp*_max`、`temp*_crit` 作为偏高线和危险线；显卡的 hwmon 不算，见 SPEC-0024）、电源（`/sys/class/power_supply`）。
 - **采样**：每 5 秒一次；速率类由两次采样的差值算出，第一次只做基线；计数器回退或网卡重新出现时丢弃这一个差值。主采样器从不等待 GPU。
 - **GPU**：扩展点 `GPUCollector`，按 NVIDIA、AMD、其它的顺序探测 `/sys/class/drm/card*`，每块卡只归一个采集器。NVIDIA 用一个常驻的 `nvidia-smi --query-gpu=… -lms 5000`（15 秒没有输出判 `stale`，杀掉后退避重启，最长 5 分钟；进程带 `Pdeathsig`，随面板退出），每 30 秒再查一次 `--query-compute-apps` 把显存归到服务。每块卡有状态 `ok`、`no_metrics`、`driver_error`、`stale`。
 - **显存归属**：进程是服务的主进程或其子孙（看 `Status.PID`），或者它所在的 cgroup 属于某个服务。后者由 Provider 的可选接口 `ProcessOwner` 判断：systemd 看单元的 `ControlGroup`，docker 看 cgroup 路径里的容器 ID；核心代码不按 Provider 类型分支。

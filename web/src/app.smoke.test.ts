@@ -368,7 +368,20 @@ function hostSnapshot(
       { device: 'nvme0n1', read_bytes_per_second: 1000, write_bytes_per_second: 2000, busy_percent: 3 },
     ],
     network: [{ interface: 'enp2s0f1', rx_bytes_per_second: 10000, tx_bytes_per_second: 2000 }],
-    temperatures: [{ sensor: 'coretemp', celsius: 71 }],
+    temperatures: [
+      { id: 'acpitz', sensor: 'acpitz', celsius: 64 },
+      { id: 'coretemp', sensor: 'coretemp', celsius: 71, warning_celsius: 84, critical_celsius: 100 },
+      {
+        id: 'nvme/nvme0',
+        sensor: 'nvme',
+        device: 'nvme0',
+        model: 'INTEL SSDPEKKW256G8',
+        celsius: 35,
+        warning_celsius: 74.85,
+        critical_celsius: 79.85,
+      },
+      { id: 'nvme/nvme1', sensor: 'nvme', device: 'nvme1', celsius: 36, warning_celsius: 79.85 },
+    ],
     power: { ac_online: true, batteries: [{ name: 'BAT0', capacity_percent: 100, status: 'full' }] },
     gpu_detected: gpus.length > 0,
     gpus,
@@ -2884,7 +2897,30 @@ describe('app shell', () => {
     expect(root.querySelector('[data-disk="/"]')!.getAttribute('data-tone')).toBe('ok')
     expect(root.querySelector('[data-iface="enp2s0f1"]')).not.toBeNull()
     // Temperatures with the 24-hour maximum; the battery and the last outage.
-    expect(root.querySelector('[data-temp="coretemp"]')!.textContent).toContain('79 °C')
+    // SPEC-0024: a gauge per sensor and per GPU, CPU first, the SSDs numbered.
+    const gauges = [...root.querySelectorAll('[data-temp]')]
+    expect(gauges.map((g) => g.getAttribute('data-temp'))).toEqual([
+      'coretemp',
+      'acpitz',
+      'nvme/nvme0',
+      'nvme/nvme1',
+      'gpu:nvidia0',
+    ])
+    const cpuGauge = root.querySelector('[data-temp="coretemp"]')!
+    expect(cpuGauge.textContent).toContain('CPU')
+    expect(cpuGauge.textContent).toContain('24 小时最高 79 °C')
+    expect(cpuGauge.querySelector('[data-temp-band="warn"]')).not.toBeNull()
+    expect(cpuGauge.querySelector('[data-temp-band="critical"]')).toBeNull()
+    expect(root.querySelector('[data-temp="acpitz"] [data-temp-band]')).toBeNull()
+    expect(root.querySelector('[data-temp="nvme/nvme0"]')!.textContent).toContain('固态盘 1')
+    expect(root.querySelector('[data-temp="nvme/nvme0"]')!.textContent).toContain(
+      'nvme0 · INTEL SSDPEKKW256G8',
+    )
+    expect(root.querySelector('[data-temp="nvme/nvme1"]')!.textContent).toContain('固态盘 2')
+    const gpuGauge = root.querySelector('[data-temp="gpu:nvidia0"]')!
+    expect(gpuGauge.textContent).toContain('显卡')
+    expect(gpuGauge.getAttribute('data-tone')).toBe('ok')
+    expect(gpuGauge.querySelector('[data-temp-band="critical"]')).not.toBeNull()
     expect(root.querySelector('[data-ac]')!.textContent).toContain('已接通')
     expect(root.querySelector('[data-outage]')!.textContent).toContain('最近一次断电')
     // SPEC-0019: the page loads the 7 days with its first curves (all

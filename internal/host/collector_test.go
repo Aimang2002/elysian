@@ -83,7 +83,7 @@ func TestFixtureSets(t *testing.T) {
 			mounts: []string{"/", "/boot/efi", "/mnt/data", "/mnt/data/share"},
 			disks:  []string{"nvme0n1", "nvme1n1", "sda"},
 			ifaces: []string{"docker0", "enp2s0f1", "wlp3s0", "ztabcdef12"},
-			temps:  map[string]float64{"acpitz": 64, "coretemp": 71, "iwlwifi_1": 42, "nvme": 44.85},
+			temps:  map[string]float64{"acpitz": 64, "coretemp": 71, "iwlwifi_1": 42, "nvme/nvme0": 42.85, "nvme/nvme1": 44.85},
 			ac:     ptr(true), batteries: 1, pressure: true, swap: true, loadOne: 0.99},
 		{set: "cloud", cores: 2, memTotal: 2014000 * 1024, availBytes: 1200000 * 1024,
 			mounts: []string{"/"}, disks: []string{"vda"}, ifaces: []string{"docker0", "eth0"},
@@ -149,8 +149,8 @@ func TestFixtureSets(t *testing.T) {
 				t.Fatalf("temperatures %+v", r.Temperatures)
 			}
 			for _, tt := range r.Temperatures {
-				if !near(tt.Celsius, c.temps[tt.Sensor]) {
-					t.Fatalf("temperature %s = %v, want %v (highest of the sensor name)", tt.Sensor, tt.Celsius, c.temps[tt.Sensor])
+				if want, ok := c.temps[tt.ID]; !ok || !near(tt.Celsius, want) {
+					t.Fatalf("temperature %s = %v, want %v (highest of the device)", tt.ID, tt.Celsius, c.temps[tt.ID])
 				}
 			}
 			if (r.Power.ACOnline == nil) != (c.ac == nil) || (c.ac != nil && *r.Power.ACOnline != *c.ac) || len(r.Power.Batteries) != c.batteries {
@@ -402,5 +402,60 @@ func TestKeys(t *testing.T) {
 	keys := sortedKeys(map[string]bool{"cpu.core{10}": true, "cpu.core{2}": true, "cpu.total": true, "mem.used": true})
 	if !slices.Equal(keys, []string{"cpu.total", "cpu.core{2}", "cpu.core{10}", "mem.used"}) {
 		t.Fatal(keys)
+	}
+}
+
+// SPEC-0024: one entry per hwmon device; a name seen twice is split by
+// device (or by hwmon order), limits come from max/crit, GPU hwmon is left
+// to the GPU readings.
+func TestTemperaturesByDevice(t *testing.T) {
+	col := newFixtureCollector(fixture(t, "owner"))
+	r, _ := col.Collect(time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC))
+	by := map[string]Temperature{}
+	for _, x := range r.Temperatures {
+		by[x.ID] = x
+	}
+	cpu, n0, n1 := by["coretemp"], by["nvme/nvme0"], by["nvme/nvme1"]
+	if cpu.Sensor != "coretemp" || cpu.WarningCelsius == nil || *cpu.WarningCelsius != 84 || cpu.CriticalCelsius == nil || *cpu.CriticalCelsius != 100 {
+		t.Fatalf("coretemp %+v", cpu)
+	}
+	if n0.Sensor != "nvme" || n0.Device != "nvme0" || n0.Model != "INTEL SSDPEKKW256G8" || !near(*n0.WarningCelsius, 74.85) || !near(*n0.CriticalCelsius, 79.85) {
+		t.Fatalf("nvme0 %+v", n0)
+	}
+	if n1.Device != "nvme1" || !near(*n1.WarningCelsius, 79.85) {
+		t.Fatalf("nvme1 %+v", n1)
+	}
+	if a := by["acpitz"]; a.WarningCelsius != nil || a.CriticalCelsius != nil {
+		t.Fatalf("acpitz has no limits: %+v", a)
+	}
+
+	dir := t.TempDir()
+	hw := func(n, name string, files map[string]string) {
+		d := filepath.Join(dir, "sys", "class", "hwmon", n)
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		write(t, filepath.Join(d, "name"), name+"\n")
+		for f, v := range files {
+			write(t, filepath.Join(d, f), v+"\n")
+		}
+	}
+	hw("hwmon10", "drivetemp", map[string]string{"temp1_input": "41000", "temp1_max": "0", "temp1_crit": "65261850"})
+	hw("hwmon2", "drivetemp", map[string]string{"temp1_input": "39000", "temp1_max": "90000", "temp1_crit": "80000"})
+	hw("hwmon3", "amdgpu", map[string]string{"temp1_input": "60000"})
+	hw("hwmon4", "BAT0", map[string]string{})
+	r2 := NewCollector(CollectorOptions{ProcRoot: filepath.Join(dir, "proc"), SysRoot: filepath.Join(dir, "sys")}).temperatures()
+	if len(r2) != 2 {
+		t.Fatalf("want two drivetemp entries, amdgpu and sensorless hwmon left out: %+v", r2)
+	}
+	first, second := r2[0], r2[1]
+	if first.ID != "drivetemp#1" || first.Celsius != 39 || second.ID != "drivetemp#2" || second.Celsius != 41 {
+		t.Fatalf("split by hwmon order (hwmon2 before hwmon10): %+v", r2)
+	}
+	if first.WarningCelsius != nil || first.CriticalCelsius == nil || *first.CriticalCelsius != 80 {
+		t.Fatalf("a warning not below critical is dropped: %+v", first)
+	}
+	if second.WarningCelsius != nil || second.CriticalCelsius != nil {
+		t.Fatalf("limits outside 1-150 are ignored: %+v", second)
 	}
 }

@@ -25,6 +25,7 @@ import RingChart from '@/ui/RingChart.vue'
 import Notice from '@/ui/Notice.vue'
 import PageHead from '@/ui/PageHead.vue'
 import Sparkline from '@/ui/Sparkline.vue'
+import TempGauges, { type TempGauge } from '@/ui/TempGauges.vue'
 import { formatPoint, formatSpan } from '@/utils/format'
 import {
   HOST_RANGES,
@@ -53,6 +54,7 @@ const host = useHostStore()
 
 let stop: (() => void) | null = null
 const disk = reactive({ warning: 90, critical: 95 })
+const gpuHeat = reactive({ warning: 85, critical: 92 })
 onMounted(() => {
   stop = host.watch('page')
   // The disk columns change colour at the disk_usage thresholds.
@@ -62,6 +64,10 @@ onMounted(() => {
       const p = r.items.find((x) => x.name === 'disk_usage')?.params ?? {}
       if (typeof p.warning_percent === 'number') disk.warning = p.warning_percent
       if (typeof p.critical_percent === 'number') disk.critical = p.critical_percent
+      // The GPU gauges' bands are the gpu_overheat levels (SPEC-0024).
+      const g = r.items.find((x) => x.name === 'gpu_overheat')?.params ?? {}
+      if (typeof g.warning_celsius === 'number') gpuHeat.warning = g.warning_celsius
+      if (typeof g.critical_celsius === 'number') gpuHeat.critical = g.critical_celsius
     })
     .catch(() => {})
 })
@@ -184,12 +190,58 @@ const ifaces = computed(() => labelsOf(r.value, 'net.rx'))
 
 // --- temperatures and power ----------------------------------------------------------
 const hist = computed(() => host.history)
-const temps = computed(() =>
-  (snap.value?.temperatures ?? []).map((x) => ({
-    ...x,
-    max24: maxSince(hist.value?.times ?? [], maxOf(hist.value, `temp{${x.sensor}}`), 86400),
-  })),
-)
+/** The kind of a hwmon sensor, by its name: it gives the gauge's name and order (SPEC-0024). */
+type TempKind = 'cpu' | 'board' | 'ssd' | 'disk' | 'gpu' | 'wifi' | 'chipset' | 'other'
+const KIND_ORDER: TempKind[] = ['cpu', 'board', 'ssd', 'disk', 'gpu']
+function tempKind(sensor: string): TempKind {
+  if (['coretemp', 'k10temp', 'zenpower'].includes(sensor)) return 'cpu'
+  if (sensor === 'acpitz') return 'board'
+  if (sensor === 'nvme') return 'ssd'
+  if (sensor === 'drivetemp') return 'disk'
+  if (/^(iwlwifi|ath|mt7)/.test(sensor)) return 'wifi'
+  if (sensor.startsWith('pch_')) return 'chipset'
+  return 'other'
+}
+const peakOf = (key: string) => maxSince(hist.value?.times ?? [], maxOf(hist.value, key), 86400)
+/** One gauge per sensor and per GPU with a temperature, in order: CPU, board, SSDs, disks, GPUs, the rest by name. */
+const gauges = computed<Array<TempGauge & { kind: TempKind }>>(() => {
+  const s = snap.value
+  const out: Array<TempGauge & { kind: TempKind }> = (s?.temperatures ?? []).map((x) => {
+    const kind = tempKind(x.sensor)
+    const dev = [x.device, x.model].filter(Boolean).join(' · ')
+    return {
+      kind,
+      id: x.id,
+      name: kind === 'other' ? x.sensor : t(`resources.temp.${kind}`),
+      sub: kind === 'ssd' || kind === 'disk' ? dev || x.sensor : kind === 'other' ? undefined : x.sensor,
+      celsius: x.celsius,
+      peak: peakOf(`temp{${x.id}}`),
+      warning: x.warning_celsius,
+      critical: x.critical_celsius,
+    }
+  })
+  for (const g of s?.gpus ?? []) {
+    if (g.state !== 'ok' || g.temperature_celsius === undefined) continue
+    out.push({
+      kind: 'gpu',
+      id: `gpu:${g.id}`,
+      name: t('resources.temp.gpu'),
+      sub: g.name,
+      celsius: g.temperature_celsius,
+      peak: peakOf(`gpu.temp{${g.id}}`),
+      warning: gpuHeat.warning,
+      critical: gpuHeat.critical,
+    })
+  }
+  const rank = (k: TempKind) => (KIND_ORDER.includes(k) ? KIND_ORDER.indexOf(k) : KIND_ORDER.length)
+  out.sort((a, b) => rank(a.kind) - rank(b.kind) || a.name.localeCompare(b.name) || a.id.localeCompare(b.id))
+  // Two of a kind are numbered: 固态盘 1, 固态盘 2.
+  for (const k of ['ssd', 'disk', 'gpu'] as const) {
+    const same = out.filter((x) => x.kind === k)
+    if (same.length > 1) same.forEach((x, i) => (x.name = t(`resources.temp.${k}N`, { n: i + 1 })))
+  }
+  return out
+})
 const outage = computed(() => {
   const h = hist.value
   if (!h) return null
@@ -618,66 +670,45 @@ watch(current, async (id) => {
         <!-- temperatures and power -->
         <Card id="power" aria-labelledby="power-title" data-section="power">
           <CardHead code="TEMP" :title="t('resources.section.power')" title-id="power-title" />
-          <div class="two">
-            <div class="col">
-              <h3 class="cell-title">{{ t('resources.power.temps') }}</h3>
-              <p v-if="!temps.length" class="note">{{ t('resources.power.noSensors') }}</p>
-              <table v-else class="kvt" data-temps>
-                <thead>
-                  <tr>
-                    <th scope="col">{{ t('resources.power.sensor') }}</th>
-                    <th scope="col">{{ t('resources.power.now') }}</th>
-                    <th scope="col">{{ t('resources.power.max24h') }}</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  <tr v-for="x in temps" :key="x.sensor" :data-temp="x.sensor">
-                    <td class="mono">{{ x.sensor }}</td>
-                    <td class="mono">{{ formatValue(x.celsius, 'celsius') }}</td>
-                    <td class="mono">{{ x.max24 === null ? '—' : formatValue(x.max24, 'celsius') }}</td>
-                  </tr>
-                </tbody>
-              </table>
-            </div>
-            <div class="col" data-power>
-              <h3 class="cell-title">{{ t('resources.power.title') }}</h3>
-              <p
-                v-if="!snap.power.batteries.length && snap.power.ac_online === undefined"
-                class="note"
-                data-no-battery
-              >
-                {{ t('resources.power.noBattery') }}
-              </p>
-              <template v-else>
-                <div v-if="snap.power.ac_online !== undefined" class="kv" data-ac>
-                  <span>{{ t('resources.power.ac') }}</span>
-                  <b :class="snap.power.ac_online ? 'ok' : 'warn'">{{
-                    snap.power.ac_online ? t('resources.power.acOn') : t('resources.power.acOff')
-                  }}</b>
-                </div>
-                <div v-for="b in snap.power.batteries" :key="b.name" class="kv" :data-battery="b.name">
-                  <span>{{ t('resources.power.battery', { name: b.name }) }}</span>
-                  <b class="mono"
-                    >{{ b.capacity_percent ?? '—' }}% · {{ batteryStatus(b.status)
-                    }}<template v-if="b.seconds_remaining !== undefined">
-                      ·
-                      {{
-                        t('resources.power.remaining', { span: formatSpan(b.seconds_remaining, t) })
-                      }}</template
-                    ></b
-                  >
-                </div>
-                <p v-if="snap.power.batteries.length" class="note" data-outage>
-                  {{
-                    outage === null
-                      ? t('resources.power.noOutage')
-                      : t('resources.power.lastOutage', {
-                          time: formatPoint(new Date(outage * 1000).toISOString(), t),
-                        })
-                  }}
-                </p>
-              </template>
-            </div>
+          <TempGauges v-if="gauges.length" :gauges="gauges" />
+          <p v-else class="line">{{ t('resources.power.noSensors') }}</p>
+          <div class="power-row" data-power>
+            <span
+              v-if="!snap.power.batteries.length && snap.power.ac_online === undefined"
+              class="note"
+              data-no-battery
+            >
+              {{ t('resources.power.noBattery') }}
+            </span>
+            <template v-else>
+              <span v-if="snap.power.ac_online !== undefined" class="pk" data-ac>
+                {{ t('resources.power.ac')
+                }}<b :class="snap.power.ac_online ? 'ok' : 'warn'">{{
+                  snap.power.ac_online ? t('resources.power.acOn') : t('resources.power.acOff')
+                }}</b>
+              </span>
+              <span v-for="b in snap.power.batteries" :key="b.name" class="pk" :data-battery="b.name">
+                {{ t('resources.power.battery', { name: b.name })
+                }}<b class="mono"
+                  >{{ b.capacity_percent ?? '—' }}% · {{ batteryStatus(b.status)
+                  }}<template v-if="b.seconds_remaining !== undefined">
+                    ·
+                    {{
+                      t('resources.power.remaining', { span: formatSpan(b.seconds_remaining, t) })
+                    }}</template
+                  ></b
+                >
+              </span>
+              <span v-if="snap.power.batteries.length" class="pk" data-outage>
+                {{
+                  outage === null
+                    ? t('resources.power.noOutage')
+                    : t('resources.power.lastOutage', {
+                        time: formatPoint(new Date(outage * 1000).toISOString(), t),
+                      })
+                }}
+              </span>
+            </template>
           </div>
         </Card>
 
@@ -1006,6 +1037,26 @@ watch(current, async (id) => {
   flex-direction: column;
   gap: 0.375rem;
   min-width: 0;
+}
+.power-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.375rem 2.25rem;
+  padding: 0.75rem 1.125rem;
+  font-size: var(--fs-sm);
+  color: var(--text-2);
+  border-top: 1px solid var(--line);
+}
+.pk b {
+  margin-left: 0.625rem;
+  font-weight: 600;
+  color: var(--text);
+}
+.pk b.ok {
+  color: var(--ok);
+}
+.pk b.warn {
+  color: var(--warn);
 }
 .kvt {
   width: 100%;

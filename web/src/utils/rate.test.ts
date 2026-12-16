@@ -109,7 +109,7 @@ describe('overlaySnapshot', () => {
     disks: [],
     disk_io: [{ device: 'sda', read_bytes_per_second: 1 }],
     network: [{ interface: 'eth0', rx_bytes_per_second: 1, tx_bytes_per_second: 1 }],
-    temperatures: [{ sensor: 'coretemp', celsius: 50 }],
+    temperatures: [{ id: 'coretemp', sensor: 'coretemp', celsius: 50 }],
     power: { batteries: [] },
     gpu_detected: true,
     gpus: [

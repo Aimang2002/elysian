@@ -3250,11 +3250,22 @@ export interface components {
             rx_bytes_per_second?: number;
             tx_bytes_per_second?: number;
         };
+        /** @description One hwmon device (SPEC-0024). GPU hwmon (amdgpu, nouveau, radeon) is left out; GPU temperatures are in `gpus`. */
         HostTemperature: {
+            /** @description Unique; labels the curve temp{<id>}. The hwmon name when it is seen once; name/device (nvme/nvme0) when several devices share it, or name#n by hwmon order when the device has no name. */
+            id: string;
             /** @description The hwmon name (coretemp */
             sensor: string;
-            /** @description The highest reading of the sensors with this name. */
+            /** @description The device behind it, e.g. nvme0 (DEVNAME in its uevent, else the device link's target). */
+            device?: string;
+            /** @description The device's model when it reports one. */
+            model?: string;
+            /** @description The highest reading of this device's inputs. */
             celsius: number;
+            /** @description The hardware's own warning level: the lowest temp*_max, when it is between 1 and 150 and below the critical level. */
+            warning_celsius?: number;
+            /** @description The hardware's own critical level: the lowest temp*_crit, when it is between 1 and 150. */
+            critical_celsius?: number;
         };
         HostPower: {
             /** @description Absent when the machine reports no mains supply. */

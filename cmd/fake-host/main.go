@@ -27,6 +27,9 @@
 //	                                   ok for owner, two for nvidia2, none
 //	                                   for the others)
 //	gpu-temp <celsius>                 the first NVIDIA card's temperature
+//	temp <sensor> <celsius>|auto       hold one hwmon sensor (its name, or
+//	                                   name/device such as nvme/nvme0) at
+//	                                   celsius, or let it drift again
 package main
 
 import (
@@ -40,6 +43,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"syscall"
@@ -208,6 +212,108 @@ func tick(dir string, interval time.Duration) error {
 	if avail, ok := knob(dir, "mem"); ok {
 		_ = setAvailable(filepath.Join(root, "proc", "meminfo"), avail)
 	}
+	return tickTemps(dir)
+}
+
+// The temperatures held by "ctl temp", one "<sensor> <celsius>" per line.
+const tempHolds = "temps"
+
+func readHolds(dir string) map[string]float64 {
+	out := map[string]float64{}
+	b, _ := os.ReadFile(filepath.Join(dir, tempHolds))
+	for _, l := range strings.Split(string(b), "\n") {
+		if f := strings.Fields(l); len(f) == 2 {
+			if v, err := strconv.ParseFloat(f[1], 64); err == nil {
+				out[f[0]] = v
+			}
+		}
+	}
+	return out
+}
+
+func writeHolds(dir string, h map[string]float64) error {
+	if len(h) == 0 {
+		err := os.Remove(filepath.Join(dir, tempHolds))
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	keys := make([]string, 0, len(h))
+	for k := range h {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	var b strings.Builder
+	for _, k := range keys {
+		fmt.Fprintf(&b, "%s %g\n", k, h[k])
+	}
+	return writeAtomic(filepath.Join(dir, tempHolds), []byte(b.String()), 0o644)
+}
+
+// hwmonIDs gives a hwmon directory the names a hold may use: its name and
+// name/DEVNAME.
+func hwmonIDs(d string) []string {
+	name, err := os.ReadFile(filepath.Join(d, "name"))
+	if err != nil {
+		return nil
+	}
+	n := strings.TrimSpace(string(name))
+	ids := []string{n}
+	if b, err := os.ReadFile(filepath.Join(d, "device", "uevent")); err == nil {
+		for _, l := range strings.Split(string(b), "\n") {
+			if v, ok := strings.CutPrefix(strings.TrimSpace(l), "DEVNAME="); ok && v != "" {
+				ids = append(ids, n+"/"+v)
+			}
+		}
+	}
+	return ids
+}
+
+// tickTemps sets every temperature input: held ones to their value, the
+// others to the fixture's reading (kept beside it as <input>.base) plus a
+// small drift.
+func tickTemps(dir string) error {
+	holds := readHolds(dir)
+	base := filepath.Join(dir, "root", "sys", "class", "hwmon")
+	entries, err := os.ReadDir(base)
+	if err != nil {
+		return nil
+	}
+	for _, e := range entries {
+		d := filepath.Join(base, e.Name())
+		held, hold := 0.0, false
+		for _, id := range hwmonIDs(d) {
+			if v, ok := holds[id]; ok {
+				held, hold = v, true
+			}
+		}
+		files, _ := os.ReadDir(d)
+		for _, f := range files {
+			if !strings.HasPrefix(f.Name(), "temp") || !strings.HasSuffix(f.Name(), "_input") {
+				continue
+			}
+			p := filepath.Join(d, f.Name())
+			// The base is taken before the first write, so a hold never
+			// becomes the reading it drifts around afterwards.
+			b, err := os.ReadFile(p + ".base")
+			if err != nil {
+				if b, err = os.ReadFile(p); err != nil {
+					continue
+				}
+				_ = writeAtomic(p+".base", b, 0o644)
+			}
+			if hold {
+				_ = writeFile(p, strconv.Itoa(int(held*1000)))
+				continue
+			}
+			v, err := strconv.Atoi(strings.TrimSpace(string(b)))
+			if err != nil {
+				continue
+			}
+			_ = writeFile(p, strconv.Itoa(v+rand.IntN(3001)-1500))
+		}
+	}
 	return nil
 }
 
@@ -362,6 +468,24 @@ func ctl(dir, fixtures string, args []string) error {
 			return errors.New("gpu-temp takes whole degrees")
 		}
 		return writeFile(filepath.Join(dir, "nvidia-smi.temp"), arg)
+	case "temp":
+		if len(args) < 3 {
+			return errors.New("temp takes a sensor and whole degrees or auto")
+		}
+		holds := readHolds(dir)
+		if args[2] == "auto" {
+			delete(holds, arg)
+		} else {
+			v, err := strconv.Atoi(args[2])
+			if err != nil {
+				return errors.New("temp takes whole degrees or auto")
+			}
+			holds[arg] = float64(v)
+		}
+		if err := writeHolds(dir, holds); err != nil {
+			return err
+		}
+		return tickTemps(dir)
 	}
 	usage()
 	return nil

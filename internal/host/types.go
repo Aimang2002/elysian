@@ -74,10 +74,17 @@ type NetIf struct {
 	TxBytesPerSecond *float64 `json:"tx_bytes_per_second,omitempty"`
 }
 
-// Temperature is the highest reading of one sensor name.
+// Temperature is one hwmon device's highest reading (SPEC-0024). ID is
+// unique and labels its curve (temp{<id>}); Sensor is the hwmon name.
+// Warning and critical are the hardware's own max and crit, when given.
 type Temperature struct {
-	Sensor  string  `json:"sensor"`
-	Celsius float64 `json:"celsius"`
+	ID              string   `json:"id"`
+	Sensor          string   `json:"sensor"`
+	Device          string   `json:"device,omitempty"`
+	Model           string   `json:"model,omitempty"`
+	Celsius         float64  `json:"celsius"`
+	WarningCelsius  *float64 `json:"warning_celsius,omitempty"`
+	CriticalCelsius *float64 `json:"critical_celsius,omitempty"`
 }
 
 // Power is the power supplies: AC is nil when the machine reports no

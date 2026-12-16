@@ -3988,10 +3988,16 @@ components:
         tx_bytes_per_second: {type: number}
     HostTemperature:
       type: object
-      required: [sensor, celsius]
+      description: One hwmon device (SPEC-0024). GPU hwmon (amdgpu, nouveau, radeon) is left out; GPU temperatures are in `gpus`.
+      required: [id, sensor, celsius]
       properties:
+        id: {type: string, description: "Unique; labels the curve temp{<id>}. The hwmon name when it is seen once; name/device (nvme/nvme0) when several devices share it, or name#n by hwmon order when the device has no name."}
         sensor: {type: string, description: The hwmon name (coretemp, k10temp, nvme, acpitz, ...).}
-        celsius: {type: number, description: The highest reading of the sensors with this name.}
+        device: {type: string, description: "The device behind it, e.g. nvme0 (DEVNAME in its uevent, else the device link's target)."}
+        model: {type: string, description: The device's model when it reports one.}
+        celsius: {type: number, description: The highest reading of this device's inputs.}
+        warning_celsius: {type: number, description: "The hardware's own warning level: the lowest temp*_max, when it is between 1 and 150 and below the critical level."}
+        critical_celsius: {type: number, description: "The hardware's own critical level: the lowest temp*_crit, when it is between 1 and 150."}
     HostPower:
       type: object
       required: [batteries]

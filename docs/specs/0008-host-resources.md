@@ -63,7 +63,7 @@
 | 磁盘容量 | 复用 `internal/stats` 的 `statfs` | 每个真实挂载点的已用和总量。自动从 `/proc/mounts` 选出 ext4、xfs、btrfs、vfat、ntfs、zfs 等，排除 tmpfs、overlay、squashfs、proc 等 |
 | 磁盘吞吐 | `/proc/diskstats` | 每块物理盘的读写速率（字节每秒）和繁忙度（%）。排除 loop、ram、dm 等虚拟设备，分区汇总到所属的磁盘 |
 | 网络 | `/proc/net/dev` | 每个网卡的收发速率。默认排除 `lo`、`veth*`、`br-*`；`docker0`、ZeroTier 等其它网卡都保留。排除列表可以配置 |
-| 温度 | `/sys/class/hwmon/*` | 按传感器名（例如 coretemp、k10temp、nvme、acpitz）取每个传感器的最高温度，单位 °C |
+| 温度 | `/sys/class/hwmon/*` | 每个 hwmon 设备取最高温度，单位 °C；同名多设备（例如两个 nvme）按设备拆开，并带出硬件自带的偏高线和危险线（SPEC-0024 修订，原为按传感器名合并） |
 | 电源 | `/sys/class/power_supply/*` | 交流电是否接通（`AC*/online`）；每块电池的电量、状态（充电、放电、已充满），以及能算出来时的剩余时间 |
 
 **采样**：

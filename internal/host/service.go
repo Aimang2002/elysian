@@ -418,7 +418,7 @@ func flatten(r Reading, gpus []GPU) map[string]float64 {
 		put(Key("net.tx", n.Interface), n.TxBytesPerSecond)
 	}
 	for _, t := range r.Temperatures {
-		v[Key("temp", t.Sensor)] = t.Celsius
+		v[Key("temp", t.ID)] = t.Celsius
 	}
 	if r.Power.ACOnline != nil {
 		v["power.ac"] = 0
