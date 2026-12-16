@@ -25,7 +25,7 @@ parts() {
 	cat <<EOF
 fake-docker|$REPO/bin/fake-docker|serve -socket $DEV/docker.sock -control $DEV/fake-docker.ctl
 fake-systemd|$REPO/bin/fake-systemd|serve -dir $DEV/fake-systemd
-fake-host|$REPO/bin/fake-host|serve -dir $DEV/fake-host -set $SET
+fake-host|$REPO/bin/fake-host|serve -dir $DEV/fake-host -set $SET -interval 250ms
 fake-notify|$REPO/bin/fake-notify|-listen $NOTIFY -dir $DEV/fake-notify
 serve|$REPO/bin/elysian|serve --dev
 EOF

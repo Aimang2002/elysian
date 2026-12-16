@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { fmt, isolatedIndices, niceMax, snapWindow, timeSplits, withUnit } from './chart'
+import { fmt, isolatedIndices, niceMax, timeSplits, withUnit } from './chart'
 
 describe('niceMax', () => {
   it('rounds the data maximum up to 1, 2, 2.5, 5 or 10 times a power of ten, with a little headroom', () => {
@@ -36,36 +36,6 @@ describe('timeSplits', () => {
     expect(timeSplits(min, max, 900, offset)).toHaveLength(9)
     // Not aligned at the start: the first label is the next multiple.
     expect(timeSplits(min + 10, max, 3600, offset)).toEqual([utc(3), utc(4)])
-  })
-})
-
-describe('snapWindow', () => {
-  // UTC+8, the 1-hour range: a label every 15 minutes.
-  const offset = 8 * 3600
-  const at = (h: number, m: number, s = 0) => Date.UTC(2026, 11, 16, h - 8, m, s) / 1000
-  it('ends at the next label, so the labels stay put while samples arrive', () => {
-    const w = snapWindow(at(12, 41, 5), 3600, 900, offset)
-    expect(w).toEqual([at(11, 45), at(12, 45)])
-    // Samples every 5 s until 12:45 keep the same window.
-    for (let s = at(12, 41, 10); s <= at(12, 45); s += 5) expect(snapWindow(s, 3600, 900, offset)).toEqual(w)
-    // The next sample moves the axis on by one step.
-    expect(snapWindow(at(12, 45, 5), 3600, 900, offset)).toEqual([at(12, 0), at(13, 0)])
-  })
-  it('keeps the window and puts both ends on labels', () => {
-    const cases: Array<[number, number]> = [
-      [120, 30],
-      [21600, 3600],
-      [86400, 21600],
-      [604800, 86400],
-    ]
-    for (const [win, step] of cases) {
-      const [a, b] = snapWindow(at(12, 41, 7), win, step, offset)
-      expect(b - a).toBe(win)
-      expect(timeSplits(a, b, step, offset)[0]).toBe(a)
-      expect(timeSplits(a, b, step, offset).at(-1)).toBe(b)
-      expect(b).toBeGreaterThanOrEqual(at(12, 41, 7))
-      expect(b - at(12, 41, 7)).toBeLessThan(step)
-    }
   })
 })
 

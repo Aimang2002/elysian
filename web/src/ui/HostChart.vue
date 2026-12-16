@@ -24,7 +24,6 @@ import {
   clock,
   isolatedIndices,
   niceMax,
-  snapWindow,
   type ChartSize,
 } from './chart'
 
@@ -127,10 +126,9 @@ let observer: ResizeObserver | null = null
 function xRange(): [number, number] {
   const times = props.times
   const end = times.length ? times[times.length - 1]! : Math.floor(Date.now() / 1000)
-  const { step, window } = HOST_TICKS[props.range]
-  // The window ends at the next label: the curve grows to the right and the
-  // chart moves on one step at a time, not with every sample (snapWindow).
-  return snapWindow(end, window, step, new Date(end * 1000).getTimezoneOffset() * -60)
+  // The window ends at the last sample: each new sample moves the curve on
+  // by one step, at the rate the samples come in; nothing is empty on the right.
+  return [end - HOST_TICKS[props.range].window, end]
 }
 
 function dateLabel(sec: number): string {
