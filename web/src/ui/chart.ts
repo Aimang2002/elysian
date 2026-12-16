@@ -41,6 +41,22 @@ export function niceMax(max: number): number {
 }
 
 /**
+ * The time window of a chart whose last point is `last`: `window` seconds
+ * ending at the next label (a multiple of `step` in local time, as in
+ * timeSplits). The labels then stay put while the curve grows to the right,
+ * and the whole axis moves on by one step when the curve reaches the end;
+ * a window that ended at the last point would slide with every sample.
+ * `offset` is local time minus UTC, in seconds.
+ */
+export function snapWindow(last: number, window: number, step: number, offset: number): [number, number] {
+  const end = Math.ceil((last + offset) / step) * step - offset
+  return [end - window, end]
+}
+
+/** Room at the plot's right for the half of the last time label past the end, in rem. */
+export const AXIS_END_ROOM = 1.75
+
+/**
  * Time labels at multiples of `step` seconds in local time between min and
  * max (seconds since the epoch). `offset` is local time minus UTC, in seconds.
  */
