@@ -24,6 +24,7 @@ import {
   clock,
   isolatedIndices,
   niceMax,
+  timeSplits,
   type ChartSize,
 } from './chart'
 
@@ -126,8 +127,6 @@ let observer: ResizeObserver | null = null
 function xRange(): [number, number] {
   const times = props.times
   const end = times.length ? times[times.length - 1]! : Math.floor(Date.now() / 1000)
-  // The window ends at the last sample: each new sample moves the curve on
-  // by one step, at the rate the samples come in; nothing is empty on the right.
   return [end - HOST_TICKS[props.range].window, end]
 }
 
@@ -182,11 +181,12 @@ function options(width: number): uPlot.Options {
       bands.push({ series: [idx[k]!, idx[k - 1]!], fill: () => fillOf(l)! })
     }
   }
+  const step = HOST_TICKS[props.range].step
   return {
     width,
     height: plotHeight(),
     legend: { show: false },
-    padding: [canvasPx(0.75), canvasPx(0.5), canvasPx(0.5), 0],
+    padding: [canvasPx(0.75), canvasPx(0.5), 0, 0],
     cursor: {
       x: true,
       y: false,
@@ -199,8 +199,20 @@ function options(width: number): uPlot.Options {
     },
     bands,
     axes: [
-      // No time labels under the resources charts: the time is in the tooltip.
-      { show: false },
+      {
+        font,
+        stroke: () => colors.text!,
+        grid: { show: false },
+        ticks: { show: false },
+        size: canvasPx(1.625),
+        gap: canvasPx(0.25),
+        splits: (_u, _i, min, max) =>
+          timeSplits(min, max, step, new Date(min * 1000).getTimezoneOffset() * -60),
+        values: (_u, splits) =>
+          splits.map((s) =>
+            DAY_RANGES.includes(props.range) ? dateLabel(s) : clock(s, props.range === 'live'),
+          ),
+      },
       {
         font,
         stroke: () => colors.text!,
