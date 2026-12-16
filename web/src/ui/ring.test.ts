@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { foldRanked, RING_C, RING_GAP, ringArcs } from './ring'
+import { RING_C, RING_GAP, ringArcs } from './ring'
 
 const seg = (key: string, value: number) => ({ key, label: key, value, color: 'red' })
 
@@ -26,20 +26,5 @@ describe('ringArcs', () => {
   it('never draws a negative length for a sliver', () => {
     const a = ringArcs([seg('a', 1e-6), seg('b', 1)])
     expect(parseFloat(a[0]!.dash)).toBe(0)
-  })
-})
-
-describe('foldRanked', () => {
-  const fmt = (v: number) => `${v}`
-  const items = [1, 2, 3, 4, 5, 6].map((v) => ({ key: `u${v}`, label: `u${v}`, value: v }))
-  it('keeps four colours and folds the rest into other', () => {
-    const s = foldRanked(items, 10, '其它', fmt)
-    expect(s.map((x) => x.key)).toEqual(['u1', 'u2', 'u3', 'u4', 'other'])
-    expect(s[4]!.value).toBe(5 + 6 + 10)
-    expect(s[4]!.color).toBe('var(--muted)')
-    expect(s[0]!.color).toBe('var(--series-1)')
-  })
-  it('drops an empty other', () => {
-    expect(foldRanked(items.slice(0, 2), 0, '其它', fmt).map((x) => x.key)).toEqual(['u1', 'u2'])
   })
 })

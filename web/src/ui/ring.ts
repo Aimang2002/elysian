@@ -44,25 +44,3 @@ export function ringArcs(segments: ReadonlyArray<RingSegment>): RingArc[] {
     return arc
   })
 }
-
-/** Categorical colours for ranked items, in fixed order; the rest is gray. */
-export const SERIES_COLORS = ['var(--series-1)', 'var(--series-2)', 'var(--series-3)', 'var(--series-4)']
-export const OTHER_COLOR = 'var(--muted)'
-
-/**
- * Ranked items as ring segments: the first four keep their own colour,
- * anything after them joins "other" together with the given remainder.
- */
-export function foldRanked(
-  items: ReadonlyArray<{ key: string; label: string; value: number; text?: string }>,
-  other: number,
-  otherLabel: string,
-  fmt: (v: number) => string,
-): RingSegment[] {
-  const head = items.slice(0, SERIES_COLORS.length)
-  const rest = items.slice(SERIES_COLORS.length).reduce((a, it) => a + it.value, other)
-  const out: RingSegment[] = head.map((it, i) => ({ ...it, color: SERIES_COLORS[i]! }))
-  if (rest > 0)
-    out.push({ key: 'other', label: otherLabel, value: rest, color: OTHER_COLOR, text: fmt(rest) })
-  return out
-}

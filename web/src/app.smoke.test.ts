@@ -2903,11 +2903,12 @@ describe('app shell', () => {
     const top = root.querySelector('[data-top="mem"]')!
     expect(top.querySelector('a')!.getAttribute('href')).toBe('/units/local/process/web')
     expect(top.querySelector('[data-top-other]')!.textContent).toContain('11.0 GiB')
-    // Memory ranks on a ring (unit first, then other); CPU stays a list (SPEC-0022).
+    // Rankings are bars relative to the leader, with the managed share by the title (SPEC-0022 补充).
+    expect(top.querySelector<HTMLElement>('[data-rank-fill]')!.style.width).toBe('100%')
+    expect(top.querySelector('[data-top-share]')!.textContent).toBe('托管 8%')
+    expect(root.querySelector('[data-top="cpu"] li')!.textContent).toContain('0.40 核')
     const arcs = (sel: string) =>
       [...root.querySelectorAll(`${sel} [data-arc]`)].map((a) => a.getAttribute('data-arc'))
-    expect(arcs('[data-top-ring="mem"]')).toEqual(['local/process/web', 'other'])
-    expect(root.querySelector('[data-top-ring="cpu"]')).toBeNull()
     // The memory ring: used, cache, free of the snapshot, the used amount inside.
     expect(arcs('[data-mem-ring]')).toEqual(['used', 'cache', 'free'])
     expect(root.querySelector('[data-mem-ring]')!.textContent).toContain('12.0 GiB')

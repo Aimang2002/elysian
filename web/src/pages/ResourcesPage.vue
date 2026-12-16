@@ -21,7 +21,6 @@ import Card from '@/ui/Card.vue'
 import CardHead from '@/ui/CardHead.vue'
 import HostChart from '@/ui/HostChart.vue'
 import DiskColumns from '@/ui/DiskColumns.vue'
-import { foldRanked, OTHER_COLOR, SERIES_COLORS } from '@/ui/ring'
 import RingChart from '@/ui/RingChart.vue'
 import Notice from '@/ui/Notice.vue'
 import PageHead from '@/ui/PageHead.vue'
@@ -201,33 +200,26 @@ const batteryStatus = (s: string) =>
 
 // --- top -------------------------------------------------------------------------------
 const topCols: TopBy[] = ['cpu', 'mem', 'gpu_mem']
+/** CPU in cores: two decimals below one core, so light services do not all read 0. */
 const topValue = (by: TopBy, v: number) =>
-  by === 'cpu' ? t('resources.top.cores', { v: num(v / 100) }) : formatBytes(v)
+  by === 'cpu'
+    ? t('resources.top.cores', { v: v < 100 ? (v / 100).toFixed(2) : num(v / 100) })
+    : formatBytes(v)
+// A ranking is bars (SPEC-0022 补充): each bar is relative to the column's leader,
+// "other" is text only; the share of the host the managed units take sits by the title.
 const tops = computed(() =>
   topCols
     .filter((by) => by !== 'gpu_mem' || snap.value?.gpu_detected)
     .map((by) => {
       const top = host.tops[by]
-      // Memory and GPU memory are shares of one whole; CPU can pass 100% (SPEC-0022).
-      const ring =
-        by !== 'cpu' && top && top.total !== undefined && top.items.length
-          ? foldRanked(
-              top.items.map((it) => ({
-                key: it.unit,
-                label: it.title,
-                value: it.value,
-                text: topValue(by, it.value),
-              })),
-              top.other,
-              t('resources.top.other'),
-              (v) => topValue(by, v),
-            )
+      const max = Math.max(0, ...(top?.items ?? []).map((it) => it.value))
+      const share =
+        top && top.total !== undefined && top.total > 0
+          ? Math.round(((top.total - top.other) / top.total) * 100)
           : null
-      return { by, top, ring }
+      return { by, top, max, share }
     }),
 )
-/** The swatch of a ranked item: its ring colour, gray after the fourth. */
-const swatch = (i: number) => SERIES_COLORS[i] ?? OTHER_COLOR
 
 // --- memory ring (SPEC-0022): the same three parts as the stacked chart ---------------
 const memRing = computed(() => {
@@ -694,27 +686,29 @@ watch(current, async (id) => {
           <CardHead code="TOP" :title="t('resources.section.top')" title-id="top-title" />
           <div class="tops">
             <section v-for="c in tops" :key="c.by" class="top" :data-top="c.by">
-              <h3 class="cell-title">{{ t(`resources.top.${c.by}`) }}</h3>
+              <h3 class="cell-title top-title">
+                {{ t(`resources.top.${c.by}`) }}
+                <small v-if="c.share !== null" class="mono share" data-top-share>{{
+                  t('resources.top.managed', { v: c.share })
+                }}</small>
+              </h3>
               <p v-if="!c.top || (!c.top.items.length && c.top.total === undefined)" class="note">
                 {{ t('resources.top.empty') }}
               </p>
-              <RingChart
-                v-if="c.ring"
-                class="top-ring"
-                :segments="c.ring"
-                :label="t(`resources.top.${c.by}`)"
-                :data-top-ring="c.by"
-              />
               <ol v-if="c.top && (c.top.items.length || c.top.total !== undefined)">
-                <li v-for="(it, i) in c.top.items" :key="it.unit">
-                  <i v-if="c.ring" class="sw" :style="{ background: swatch(i) }" aria-hidden="true" />
+                <li v-for="it in c.top.items" :key="it.unit">
                   <RouterLink :to="unitRoute(it.unit)" class="name" :title="it.title">{{
                     it.title
                   }}</RouterLink>
                   <span class="mono val">{{ topValue(c.by, it.value) }}</span>
+                  <span class="rank-bar" aria-hidden="true"
+                    ><span
+                      class="rank-fill"
+                      data-rank-fill
+                      :style="{ width: `${c.max > 0 ? (it.value / c.max) * 100 : 0}%` }"
+                  /></span>
                 </li>
                 <li v-if="c.top.total !== undefined" class="other" data-top-other>
-                  <i v-if="c.ring" class="sw" :style="{ background: swatch(99) }" aria-hidden="true" />
                   <span class="name">{{ t('resources.top.other') }}</span>
                   <span class="mono val">{{ topValue(c.by, c.top.other) }}</span>
                 </li>
@@ -1042,22 +1036,39 @@ watch(current, async (id) => {
 }
 .top li {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
-  gap: 0.75rem;
+  gap: 0 0.75rem;
   padding: 0.3125rem 0;
   border-bottom: 1px solid var(--line);
   font-size: var(--fs-sm);
 }
-.top-ring,
 .mem-ring {
   margin: 0.25rem auto 0.75rem;
 }
-.sw {
-  flex: none;
-  width: 0.5rem;
-  height: 0.5rem;
-  margin-top: 0.3125rem;
+.top-title {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+}
+.share {
+  font-size: var(--fs-xs);
+  font-weight: 400;
+  color: var(--text-3);
+}
+.rank-bar {
+  flex-basis: 100%;
+  height: 0.25rem;
+  margin: 0.3125rem 0 0.0625rem;
   border-radius: 2px;
+  background: var(--line);
+}
+.rank-fill {
+  display: block;
+  height: 100%;
+  border-radius: 2px;
+  background: var(--accent);
+  transition: width 0.6s cubic-bezier(0.2, 0.7, 0.2, 1);
 }
 .top .name {
   flex: 1;
@@ -1074,6 +1085,7 @@ watch(current, async (id) => {
   color: var(--text-3);
 }
 @media (prefers-reduced-motion: reduce) {
+  .rank-fill,
   .fill {
     transition: none;
   }

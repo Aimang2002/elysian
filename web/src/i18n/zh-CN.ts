@@ -1510,6 +1510,7 @@ export default {
       other: '其它（未托管）',
       empty: '还没有托管服务的数据',
       cores: '{v} 核',
+      managed: '托管 {v}%',
     },
     overview: {
       label: '主机资源',
