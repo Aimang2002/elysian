@@ -20,6 +20,7 @@ import { useHostStore, type TopBy } from '@/stores/host'
 import Card from '@/ui/Card.vue'
 import CardHead from '@/ui/CardHead.vue'
 import HostChart from '@/ui/HostChart.vue'
+import DiskColumns from '@/ui/DiskColumns.vue'
 import { foldRanked, OTHER_COLOR, SERIES_COLORS } from '@/ui/ring'
 import RingChart from '@/ui/RingChart.vue'
 import Notice from '@/ui/Notice.vue'
@@ -55,7 +56,7 @@ let stop: (() => void) | null = null
 const disk = reactive({ warning: 90, critical: 95 })
 onMounted(() => {
   stop = host.watch('page')
-  // The capacity bars change colour at the disk_usage thresholds.
+  // The disk columns change colour at the disk_usage thresholds.
   void api
     .listAlertRules()
     .then((r) => {
@@ -179,7 +180,6 @@ const swapPct = computed(() => {
 })
 
 // --- disks ---------------------------------------------------------------------------
-const diskTone = (pct: number) => (pct >= disk.critical ? 'danger' : pct >= disk.warning ? 'warn' : 'ok')
 const ioDisks = computed(() => labelsOf(r.value, 'diskio.read'))
 const ifaces = computed(() => labelsOf(r.value, 'net.rx'))
 
@@ -560,32 +560,7 @@ watch(current, async (id) => {
         <!-- disks -->
         <Card id="disk" aria-labelledby="disk-title" data-section="disk">
           <CardHead code="DISK" :title="t('resources.section.disk')" title-id="disk-title" />
-          <ul class="bars" data-disks>
-            <li v-for="d in snap.disks" :key="d.mount" :data-disk="d.mount" :data-tone="diskTone(d.percent)">
-              <div class="bar-head">
-                <span class="mono">{{ d.mount }}</span>
-                <span class="muted mono">{{ d.device }} · {{ d.fstype }}</span>
-                <span class="mono bar-val"
-                  >{{ formatBytes(d.used_bytes) }} / {{ formatBytes(d.total_bytes) }} ·
-                  {{ num(d.percent) }}%</span
-                >
-              </div>
-              <div
-                class="bar"
-                role="meter"
-                :aria-valuenow="Math.round(d.percent)"
-                aria-valuemin="0"
-                aria-valuemax="100"
-                :aria-label="d.mount"
-              >
-                <span
-                  class="fill"
-                  :class="`t-${diskTone(d.percent)}`"
-                  :style="{ width: `${Math.min(100, d.percent)}%` }"
-                />
-              </div>
-            </li>
-          </ul>
+          <DiskColumns :disks="snap.disks" :warning="disk.warning" :critical="disk.critical" />
           <div v-if="ioDisks.length" class="grid">
             <section v-for="dev in ioDisks" :key="dev" class="cell" :data-diskio="dev">
               <h3 class="cell-title mono">{{ dev }}</h3>
@@ -980,25 +955,6 @@ watch(current, async (id) => {
   font-size: var(--fs-sm);
   color: var(--text-3);
 }
-.bars {
-  display: flex;
-  flex-direction: column;
-  gap: 0.625rem;
-  margin: 0;
-  padding: 0.875rem 1.125rem;
-  list-style: none;
-}
-.bar-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 0.25rem 0.625rem;
-  margin-bottom: 0.25rem;
-  font-size: var(--fs-sm);
-}
-.bar-val {
-  margin-left: auto;
-}
 .bar {
   height: 0.5rem;
   border-radius: 0.25rem;
@@ -1128,7 +1084,6 @@ watch(current, async (id) => {
     padding: 0.75rem 1rem;
   }
   .cores,
-  .bars,
   .two,
   .tops {
     padding-inline: 1rem;
