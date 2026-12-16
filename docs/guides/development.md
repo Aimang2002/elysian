@@ -45,6 +45,22 @@
 
 ## 开发实例
 
+### 一条命令起演示面板（SPEC-0022）
+
+只想用假数据看看界面、试试新功能时，不用一步步按下面的做：
+
+```bash
+make demo          # 编译，起四个伪造组件和开发实例，纳管演示服务
+make demo-status   # 各部分在不在跑
+make demo-stop     # 先停演示服务自己的进程，再按记录的 pid 停掉五个进程
+```
+
+- `make demo` 调用 `scripts/demo.sh up`：编译 `bin/elysian` 和四个伪造组件（`fake-docker`、`fake-systemd`、`fake-host`，默认夹具 `owner`，可用 `SET=cloud make demo` 换、`fake-notify`），在后台运行，pid 记在 `.dev/*.pid`；`.dev/config.yaml` 不存在时按下面各节的写法生成；第一次运行时生成一个管理员 `admin`，口令写在 `.dev/admin-password`（0600），不打印到屏幕；纳管 `testdata/demo/` 的三组演示服务，暂停 `demo-paused`；让伪造的 `nvidia-smi` 列出一个属于 `demo-sysd-web` 的进程，显存排行就不是空的。重复运行没问题：在跑的部分跳过，演示服务重新 apply。
+- `make demo-stop` 只结束 `.dev/*.pid` 里记录的进程，并且先核对这个 pid 运行的确实是本仓库的那个程序，对不上就跳过并提示；不用 `pkill`。被托管的演示进程会比管理器活得久，所以先通过面板把它们停掉（受保护的 `demo-guarded` 带 `--confirm`）。
+- 只重启开发实例（重新编译后）：`scripts/demo.sh restart`。
+- 从自己的电脑看：`ssh -L 7790:127.0.0.1:7790 <服务器>`，再打开 `http://127.0.0.1:7790`，用 `admin` 和 `.dev/admin-password` 登录。改前端时另起 `pnpm dev`（5173，已代理到 7790），改动即时生效。
+- 已有 `.dev/config.yaml` 时脚本不改它。要换回脚本生成的配置，先把旧文件挪开。
+
 | 项 | 值 |
 |---|---|
 | 运行目录（`ELYSIAN_HOME`） | 仓库内的 `.dev/`（已被 Git 忽略） |
@@ -193,7 +209,7 @@ ELYSIAN_HOME=$PWD/.dev ./bin/elysian logs -f some-unit
     nvidia_smi: /home/you/workspace/elysian/.dev/fake-host/nvidia-smi
   ```
 
-  浏览器验收时逐个切换（每条命令后刷新资源页；换套夹具后先 `.dev/restart-dev.sh`）：
+  浏览器验收时逐个切换（每条命令后刷新资源页；换套夹具后先 `scripts/demo.sh restart`）：
 
   | 要看的状态 | 命令 |
   |---|---|

@@ -10,6 +10,7 @@ import type { Group, Tone } from '@/status/present'
 import Card from '@/ui/Card.vue'
 import Eyebrow from '@/ui/Eyebrow.vue'
 import Readout from '@/ui/Readout.vue'
+import RingChart from '@/ui/RingChart.vue'
 
 import type { Verdict } from './verdict'
 
@@ -36,10 +37,39 @@ const readouts = computed(() => {
   if (c.busy > 0) list.push({ group: 'busy', tone: 'busy', number: 'default' })
   return list
 })
+
+// The ring (SPEC-0022): the readouts as shares, in the readouts' tones.
+// Unknown is drawn darker than its dot so it stands out from the track.
+const TONE_COLOR: Record<Tone, string> = {
+  ok: 'var(--ok)',
+  warn: 'var(--warn)',
+  danger: 'var(--danger)',
+  busy: 'var(--busy)',
+  muted: 'var(--muted)',
+  unknown: 'var(--line-strong)',
+}
+const total = computed(() => readouts.value.reduce((a, r) => a + props.counts[r.group], 0))
+const segments = computed(() =>
+  readouts.value.map((r) => ({
+    key: r.group,
+    label: t(`present.group.${r.group}`),
+    value: props.counts[r.group],
+    color: TONE_COLOR[r.tone],
+    text: String(props.counts[r.group]),
+  })),
+)
 </script>
 
 <template>
   <Card :aria-label="t('overview.statusLabel')" class="status" data-status-card :data-verdict="verdict.kind">
+    <RingChart
+      v-if="total > 0"
+      class="ring"
+      :segments="segments"
+      :label="t('overview.statusLabel')"
+      :center="String(total)"
+      data-status-ring
+    />
     <div class="verdict">
       <Eyebrow :tone="verdict.tone" class="eyebrow">{{ verdict.eyebrow }}</Eyebrow>
       <span class="sentence" data-sentence>{{ sentence }}</span>
@@ -71,6 +101,11 @@ const readouts = computed(() => {
   display: flex;
   flex-wrap: wrap;
   align-items: stretch;
+}
+.ring {
+  align-self: center;
+  width: 5.5rem;
+  margin-left: 1.5rem;
 }
 .verdict {
   display: flex;
@@ -113,6 +148,10 @@ const readouts = computed(() => {
   grid-template-columns: repeat(var(--cols, 4), minmax(0, 1fr));
 }
 @media (max-width: 47.9375em) {
+  /* The phone keeps the card compact: the readouts carry the numbers. */
+  .ring {
+    display: none;
+  }
   .verdict {
     flex-basis: 100%;
     gap: 0.375rem;

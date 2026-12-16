@@ -1234,6 +1234,15 @@ describe('app shell', () => {
     expect(card.getAttribute('data-verdict')).toBe('attention')
     expect(card.textContent).toContain('REALM · ATTENTION')
     expect(card.querySelector('[data-sentence]')!.textContent).toBe('1 个服务需要处理')
+    // The status ring (SPEC-0022): one arc per non-empty readout, in the readouts' order.
+    const ring = card.querySelector('[data-status-ring]')!
+    const shown = [...card.querySelectorAll('[data-readout]')]
+      .filter(
+        (r) =>
+          Number(r.querySelector('.value, b, strong')?.textContent ?? r.textContent!.replace(/\D/g, '')) > 0,
+      )
+      .map((r) => r.getAttribute('data-readout'))
+    expect([...ring.querySelectorAll('[data-arc]')].map((a) => a.getAttribute('data-arc'))).toEqual(shown)
     const row = root.querySelector('[data-attention-row="local/process/down"]')!
     expect(row.textContent).toContain('应开未开')
     // One problem: its own primary button, no "start all".
@@ -2894,6 +2903,14 @@ describe('app shell', () => {
     const top = root.querySelector('[data-top="mem"]')!
     expect(top.querySelector('a')!.getAttribute('href')).toBe('/units/local/process/web')
     expect(top.querySelector('[data-top-other]')!.textContent).toContain('11.0 GiB')
+    // Memory ranks on a ring (unit first, then other); CPU stays a list (SPEC-0022).
+    const arcs = (sel: string) =>
+      [...root.querySelectorAll(`${sel} [data-arc]`)].map((a) => a.getAttribute('data-arc'))
+    expect(arcs('[data-top-ring="mem"]')).toEqual(['local/process/web', 'other'])
+    expect(root.querySelector('[data-top-ring="cpu"]')).toBeNull()
+    // The memory ring: used, cache, free of the snapshot, the used amount inside.
+    expect(arcs('[data-mem-ring]')).toEqual(['used', 'cache', 'free'])
+    expect(root.querySelector('[data-mem-ring]')!.textContent).toContain('12.0 GiB')
     // A stream of host.sample only, opened for this page.
     const live = FakeEventSource.instances.slice(before).filter((x) => x.url.includes('type=host.sample'))
     expect(live.length).toBeGreaterThan(0)

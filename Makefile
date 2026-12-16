@@ -11,7 +11,7 @@ GO_DIRS   := cmd internal
 # govulncheck: from PATH, else where `go install` puts it.
 GOVULNCHECK ?= $(or $(shell command -v govulncheck 2>/dev/null),$(shell $(GO) env GOPATH 2>/dev/null)/bin/govulncheck)
 
-.PHONY: all build build-go test lint fmt-check vet depcheck vulncheck names web web-gen web-fixtures web-check check dev install fake-docker fake-systemd fake-notify fake-host clean release mcp-gen
+.PHONY: demo demo-stop demo-status all build build-go test lint fmt-check vet depcheck vulncheck names web web-gen web-fixtures web-check check dev install fake-docker fake-systemd fake-notify fake-host clean release mcp-gen
 
 all: build
 
@@ -123,6 +123,17 @@ fake-host:
 	CGO_ENABLED=0 go build -o bin/fake-host ./cmd/fake-host
 	@mkdir -p $(ELYSIAN_HOME)
 	./bin/fake-host serve -dir $(ELYSIAN_HOME)/fake-host -set $(or $(SET),owner)
+
+## demo: build and start the demo panel on fake data (fakes + dev instance in .dev, demo units adopted;
+##       SPEC-0022). demo-stop stops only what it started; demo-status lists what runs.
+demo:
+	@scripts/demo.sh up
+
+demo-stop:
+	@scripts/demo.sh down
+
+demo-status:
+	@scripts/demo.sh status
 
 ## clean: remove build outputs
 clean:
